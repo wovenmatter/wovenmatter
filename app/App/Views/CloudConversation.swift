@@ -1022,6 +1022,7 @@ struct MessageRow: View, Equatable {
     let offersNewSession: Bool
     let actions: ConversationRowActions
     @Environment(\.conversationCopyScope) private var copyScope
+    @Environment(\.conversationTranscriptState) private var transcriptState
 
     /// The same data draws the same row: a pass of the transcript for its
     /// scroll or layout leaves the row as it is.
@@ -1032,6 +1033,15 @@ struct MessageRow: View, Equatable {
 
     private var isStreaming: Bool {
         AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status)
+    }
+
+    /// While its turn runs with its work folded, the agent's newest note stays
+    /// where the reply goes until the next one takes its place. With the work
+    /// open, the note shows in its place in the work instead.
+    private var keepsLatestNote: Bool {
+        guard let run, run.status == .running else { return false }
+        let key = ConversationTranscriptState.disclosureKey(runID: run.id, itemID: "turn:running")
+        return transcriptState?.isExpanded(key) != true
     }
 
     var body: some View {
@@ -1069,7 +1079,7 @@ struct MessageRow: View, Equatable {
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
-                isStreaming: isStreaming, running: run?.status == .running, records: activities))
+                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities))
         }
     }
 
@@ -1097,9 +1107,7 @@ struct MessageRow: View, Equatable {
                         run: run,
                         records: activities,
                         commentaryIDs: display.commentaryIDs,
-                        // A note kept in view while the turn runs is not an answer
-                        // after the work: the work's live rows stay live.
-                        hasFollowingResponse: hasResponseText && showsReply && !display.holdsNote,
+                        hasFollowingResponse: hasResponseText && showsReply,
                         replyStartsWithBox: display.replyStartsWithBox,
                         timeline: display.timeline,
                         orderedActivities: display.orderedActivities
