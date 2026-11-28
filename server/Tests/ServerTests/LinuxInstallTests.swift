@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import WovenLibrary
+import WovenProtocol
 @testable import WovenServerKit
 
 /// SSH reaches an installed Linux machine with exactly the host and user given
@@ -50,6 +52,29 @@ func anInstalledServerKeepsItsSSHRouteOnItsOwnRow() async throws {
   defer { server.stopLater() }
   let route = try #require(try await server.library.sshRoute(of: server.machineID))
   #expect(route.host == "box.example.ts.net" && route.user == "person")
+}
+
+/// A machine is reached over SSH by the host and user recorded at install,
+/// or, when none was recorded, by its tailnet name, rather than refused.
+@Test
+func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-route-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder, machineName: "Mac")
+  let peers = PeerSync(library: library, tailnet: StandInTailnet(),
+                       hello: Hello(role: .server, machine: Machine(id: library.machineID, name: "Mac"), appVersion: "0"),
+                       interval: .seconds(3600))
+
+  let unrecorded = Machine(id: "workstation-id", name: "workstation-home-1", platform: .linux)
+  #expect(try await sshTarget(of: unrecorded, library: library, peers: peers)
+          == LinuxInstall.Target(host: "workstation-home-1", user: nil, machineID: "workstation-id"))
+  let renamed = Machine(id: "workstation-id", name: "Home workstation", platform: .linux)
+  #expect(try await sshTarget(of: renamed, library: library, peers: peers) == nil)
+
+  try await library.setSSHRoute(of: library.machineID, host: "box.example.ts.net", user: "person")
+  let recorded = Machine(id: library.machineID, name: "Home workstation", platform: .linux)
+  #expect(try await sshTarget(of: recorded, library: library, peers: peers)
+          == LinuxInstall.Target(host: "box.example.ts.net", user: "person", machineID: library.machineID))
 }
 
 #if os(macOS)
