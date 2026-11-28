@@ -200,68 +200,6 @@ struct SettingsBotsMachineView: View {
     }
 }
 
-// MARK: - Woven MCP for bots
-
-/// Settings → Woven MCP → Bots: whether bots reach Woven MCP, and each bot's own access.
-struct SettingsBotsMCPAccessSection: View {
-    @Bindable var bots: BotsStore
-    @State private var busy = false
-    @State private var error: String?
-    @State private var revoking: PiBotSummary?
-
-    private var revoked: Int { bots.bots.filter { !bots.mayUseWovenTools($0.id) }.count }
-
-    var body: some View {
-        SettingsSection(title: "Bots", detail: "Each bot gets its own key, so its calls are attributed to it.") {
-            SettingsToggleRow(
-                title: "Give bots Woven MCP",
-                isOn: Binding(get: { !bots.toolsPaused }, set: { enabled in perform { try await bots.setToolsPaused(!enabled) } })
-            )
-            if !bots.bots.isEmpty {
-                SettingsSummaryRow("Bot keys", value: revoked == 0 ? "\(bots.bots.count) active" : "\(revoked) revoked",
-                                   tone: revoked == 0 ? nil : .warning) {
-                    ForEach(bots.bots) { bot in
-                        SettingsRow(title: bot.name) {
-                            if bots.mayUseWovenTools(bot.id) {
-                                Button("Revoke") { revoking = bot }
-                                    .buttonStyle(SettingsQuietButtonStyle())
-                            } else {
-                                SettingsStatus("Revoked", tone: .warning)
-                                Button("Reinstate") { perform { try await bots.setMayUseWovenTools(botID: bot.id, true) } }
-                                    .buttonStyle(SettingsQuietButtonStyle())
-                            }
-                        }
-                    }
-                }
-            }
-            if let error { SettingsError(error) }
-        }
-        .disabled(busy)
-        .task { await bots.refresh() }
-        .confirmationDialog(revoking.map { "Revoke \($0.name)'s Woven MCP key?" } ?? "", isPresented: Binding(
-            get: { revoking != nil }, set: { if !$0 { revoking = nil } }
-        ), titleVisibility: .visible) {
-            Button("Revoke", role: .destructive) {
-                let bot = revoking
-                revoking = nil
-                if let bot { perform { try await bots.setMayUseWovenTools(botID: bot.id, false) } }
-            }
-            Button("Cancel", role: .cancel) { revoking = nil }
-        } message: {
-            Text("Its calls stop at once. Reinstate it here to give it a new key.")
-        }
-    }
-
-    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
-        busy = true; error = nil
-        Task {
-            defer { busy = false }
-            do { try await work() } catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
 // MARK: - Shared
 
 /// How Settings names the bots' state, contents, and resources.

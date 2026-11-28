@@ -476,10 +476,16 @@ window holds, and returns a screenshot; it saves nothing.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`) is
   always offered to sessions. Bots are offered only the tools meant for them,
-  and a call to any other is refused. Bots are offered the browser, the
-  computer and `preview_html` as sessions are, while **Give bots Woven MCP** is
-  on. Nothing on the host's disk is read for a bot's visual reply, so it is
-  previewed and stored as written.
+  and a call to any other is refused. Bots have the same groups, in the synced
+  setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, a key per
+  bot that can be revoked, the groups every bot may use, and a bot's own groups
+  in their place. Unset, a bot may use what a session may (all but the
+  computer). The host's server offers a bot only its groups, refuses a call to
+  any other when it is made, and tells the runtime when the setting changes,
+  so every bot asks for its tools again. A session a bot starts takes the
+  defaults for new chats on its machine, as any new session does. Nothing on
+  the host's disk is read for a bot's visual reply, so it is previewed and
+  stored as written.
 - Agents outside Woven Matter on that machine can use the same bridge without a
   key, only while the person turns that on, and only with the groups chosen
   for them.

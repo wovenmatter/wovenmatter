@@ -128,19 +128,27 @@ page:
   updates it, and rolls back if something fails.
 
 **Woven MCP access** on the main Bots page opens **Settings → Woven MCP**.
-There **Give bots Woven MCP** turns the Woven tools on or off for every bot,
-and **Bot keys** revokes or reinstates one bot's access. With the Woven tools,
-a bot can show a chart or something else interactive as a visual reply in its
-own chats and preview it first, as agents do, with any images inside the visual
-reply itself, since nothing on the host's disk is read for a bot's visual reply. In the Forum, a visual reply is a post of
-its own, between the bot's messages. A bot
-can also use the browser in the Woven Matter window and, when you have allowed
-it, your Mac's apps, as agents do.
+There **Give bots Woven MCP** turns the Woven tools on or off for every bot.
+**Tools for every bot** has the same switches as the tools for new chats:
+Notes, Conversation history, Session management, Timers, Calendar, Library,
+Browser Use and Computer Use. Computer Use is off until you turn it on. Each
+bot has a row that opens its own page, where you can revoke or reinstate its
+key, or give it its own tools in place of the ones for every bot. A change
+reaches the bots at once.
+
+With the Woven tools, a bot can show a chart or something else interactive as
+a visual reply in its own chats and preview it first, as agents do, with any
+images inside the visual reply itself, since nothing on the host's disk is read
+for a bot's visual reply. In the Forum, a visual reply is a post of its own,
+between the bot's messages. With Browser Use a bot can use the browser in the
+Woven Matter window, and with Computer Use, once you have allowed it, the apps
+of the Mac it runs on, as agents do.
 
 A bot can also send work off to your agents on any of your machines: it starts
 a session there in a folder you have, sends it more, stops it, and reads how it
-is going. Those sessions show the bot as the one who wrote to them, and one can
-tell the bot when it has finished.
+is going. Those sessions show the bot as the one who wrote to them, use the
+tools for new chats as any new session does, and one can tell the bot when it
+has finished.
 
 **Rebuild** recreates a bot's container from a clean image. Its files, home
 folder, restart list, browser profile, memory and conversations stay.

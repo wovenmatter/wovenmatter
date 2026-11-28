@@ -149,26 +149,42 @@ final class BotsStore {
 
     // MARK: Bot access
 
-    /// Every bot's Woven tools are paused.
-    var toolsPaused: Bool { wovenTools["paused"]?.bool ?? false }
-    private var deniedBots: [String] { (wovenTools["denied"]?.array ?? []).compactMap(\.string) }
-    private var wovenTools: [String: JSONValue] { settings?.values[botsWovenToolsSetting]?.objectValue ?? [:] }
+    /// The setting `bots.wovenTools`: which bots may use the Woven tools, and which groups of them.
+    var wovenTools: BotsWovenTools {
+        settings?.values[botsWovenToolsSetting].flatMap { try? $0.decode(BotsWovenTools.self) } ?? BotsWovenTools()
+    }
 
-    func mayUseWovenTools(_ botID: String) -> Bool { !deniedBots.contains(botID) }
+    /// Every bot's Woven tools are paused.
+    var toolsPaused: Bool { wovenTools.paused }
+
+    func mayUseWovenTools(_ botID: String) -> Bool { !wovenTools.denied.contains(botID) }
 
     func setToolsPaused(_ paused: Bool) async throws {
-        try await setWovenTools(paused: paused, denied: deniedBots)
+        try await updateWovenTools { $0.paused = paused }
     }
 
     func setMayUseWovenTools(botID: String, _ allowed: Bool) async throws {
-        var denied = deniedBots.filter { $0 != botID }
-        if !allowed { denied.append(botID) }
-        try await setWovenTools(paused: toolsPaused, denied: denied)
+        try await updateWovenTools { tools in
+            tools.denied.removeAll { $0 == botID }
+            if !allowed { tools.denied.append(botID) }
+        }
     }
 
-    private func setWovenTools(paused: Bool, denied: [String]) async throws {
+    /// The groups every bot without its own set may use.
+    func setDefaultToolGroups(_ groups: Set<ToolGroup>) async throws {
+        try await updateWovenTools { $0.groups = groups }
+    }
+
+    /// A bot's own groups; nil has it follow the groups for every bot.
+    func setToolGroups(botID: String, _ groups: Set<ToolGroup>?) async throws {
+        try await updateWovenTools { $0.botGroups[botID] = groups }
+    }
+
+    private func updateWovenTools(_ change: (inout BotsWovenTools) -> Void) async throws {
         guard let settings else { throw ClientError.notConnected }
-        try await settings.set(botsWovenToolsSetting, to: .object(["paused": .bool(paused), "denied": .array(denied.map(JSONValue.string))]))
+        var tools = wovenTools
+        change(&tools)
+        try await settings.set(botsWovenToolsSetting, to: try JSONValue(encoding: tools))
     }
 
     // MARK: Bots runtime

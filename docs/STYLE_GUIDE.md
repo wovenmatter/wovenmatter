@@ -221,6 +221,11 @@ when an intentional design change is accepted.
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → Woven MCP** holds tool defaults, connected apps, bots, and outside
   agents; agent pages show one Woven MCP summary row for their own defaults.
+  Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
+  row with the same group switches as the tools for new chats, and one summary
+  link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
+  bot's page is the one home for its key (**Revoke**, **Reinstate**) and its own
+  tools, behind one "Use the tools for every bot" switch.
 - **Permissions & Access:** Keychain and every macOS permission Woven Matter uses
   live on this one Settings page, directly after General. It opens with one sentence:
   agents on this Mac or the user's other machines stop at a prompt here without
