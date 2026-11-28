@@ -422,6 +422,12 @@ online or offline, titled by the machine's name. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 A new folder is created by the machine that will own it.
 
+Chats are listed newest first by when a message was last sent to them, by the
+person, a schedule or another agent, or a turn last ended: it finished, failed,
+was stopped, or was cut short because its server stopped. Nothing in between
+moves a chat: its notes, tool calls and approvals do not. Several chats can run
+at once and keep their places until one is sent a message or finishes.
+
 ## Notes, pages, sheets and apps
 
 These are documents in the library. Any machine can edit them at any time

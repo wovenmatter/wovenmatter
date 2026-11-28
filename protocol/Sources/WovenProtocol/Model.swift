@@ -103,7 +103,10 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
-  /// When its newest item was saved, or when it was created.
+  /// When a message was last sent to it, by the person, a schedule or an
+  /// agent, or a turn last ended, however it ended or was cut short; else
+  /// when it was created. The work in between does not count, so a running
+  /// chat keeps its place in a list. A bot chat's is its newest item's.
   public var lastActivityAt: Date
   /// The start of its last user or assistant message.
   public var preview: String?

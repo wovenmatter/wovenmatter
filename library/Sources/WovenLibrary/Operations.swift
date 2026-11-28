@@ -102,7 +102,7 @@ extension Library {
     }
   }
 
-  /// Sessions, most recently active first.
+  /// Sessions, most recently active first (`Session.lastActivityAt`).
   public func sessions(machineID: String? = nil, includeArchived: Bool = false) async throws -> [Session] {
     try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
@@ -112,17 +112,25 @@ extension Library {
         values.append(.text(machineID))
       }
       if !includeArchived { sql += " AND s.archived = 0" }
-      return try db.query(sql + " ORDER BY last_at DESC, s.id", values).map(Self.session)
+      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
     }
   }
 
   /// Leaves out a turn's end, which says nothing a list or a reader sees.
   static let shownItem = "NOT (kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded')"
 
-  /// A session row with what lists show of its transcript, from its newest
-  /// shown item and its newest message, in one query.
+  /// A session row with what lists show of its transcript, in one query:
+  /// when a message was last sent to it or a turn of it last ended or was
+  /// cut short (`Session.lastActivityAt`), its newest shown item and its
+  /// newest message. A bot chat, whose turns save no end, is active at its
+  /// newest shown item.
   private static let sessionSelect = """
-    SELECT s.*, COALESCE(last.created_at, s.created_at) AS last_at, last.kind AS last_kind,
+    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.bots.rawValue)' THEN COALESCE(last.created_at, s.created_at)
+      ELSE COALESCE((
+        SELECT created_at FROM session_items WHERE session_id = s.id AND deleted = 0 AND (kind = 'userMessage'
+          OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
+          ORDER BY sequence DESC LIMIT 1), s.created_at) END AS active_at,
+      COALESCE(last.created_at, s.created_at) AS shown_at, last.kind AS last_kind,
       substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text
     FROM sessions s
     LEFT JOIN session_items last ON last.id = (
@@ -530,14 +538,14 @@ extension Library {
 
   /// Maps a row of `sessionSelect`.
   private static func session(_ row: Row) -> Session {
-    let lastAt = row.integer("last_at") ?? 0
-    let unread = row.text("last_kind").map { $0 != "userMessage" } == true && lastAt > (row.integer("read_at") ?? 0)
+    let shownAt = row.integer("shown_at") ?? 0
+    let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
                    pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
-                   lastActivityAt: row.date("last_at"), preview: row.text("preview_text").flatMap(Self.preview),
+                   lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }
