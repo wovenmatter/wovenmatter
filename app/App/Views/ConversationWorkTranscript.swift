@@ -146,11 +146,9 @@ struct ConversationWorkTranscript: View {
         // row holds the place, with the dots under it.
         let showsThinking = isRunning && !hasFollowingResponse && !folded && Self.needsThinking(entries)
         let showsWork = !entries.isEmpty || showsThinking
-        // Open work whose tool calls came abridged waits for them whole.
-        let abridged = folded ? nil : entries.lazy.compactMap { entry -> String? in
-            guard case .group(let group) = entry.content else { return nil }
-            return group.activities.first { $0.detailsAvailable == true }?.id
-        }.first
+        // Open work whose tool calls came abridged waits for them all whole,
+        // those no row draws too: they decide what the rows' paths read from.
+        let abridged = folded ? nil : records.first { $0.activity.detailsAvailable == true }?.activity.id
         // The rule sits over work the header folds; what stays outside the
         // fold (a visual reply, a plan) needs none.
         let showsRule = foldable && !folded
@@ -397,18 +395,19 @@ struct ConversationWorkTranscript: View {
                 )
                 .padding(.leading, ConversationMetrics.textInset)
             }
-        case .group(let group) where group.activities.contains { $0.detailsAvailable == true }:
-            // Its row's words come from the calls whole: until then, a line in its place.
-            ConversationWorkDetailsPlaceholder(error: detailsError) {
-                detailsError = nil
-                detailsAttempt += 1
-            }
+        case .group(let group) where !(isRunning && entry.id == tailID && !hasFollowingResponse)
+            && group.activities.contains { $0.detailsAvailable == true }:
+            // Its row's words come from the calls whole: until then, a line in
+            // its place. The live list draws a line for each such call instead.
+            ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
         case .group(let group):
             ConversationWorkGroupRow(
                 group: group,
                 runID: run.id,
                 runStatus: run.status,
-                isTail: entry.id == tailID && !hasFollowingResponse
+                isTail: entry.id == tailID && !hasFollowingResponse,
+                detailsError: detailsError,
+                retryDetails: retryDetails
             )
         case .activity(let activity):
             if activity.kind == .thought, !activity.workTimelineThoughtHasText {
@@ -434,6 +433,12 @@ struct ConversationWorkTranscript: View {
                 )
             }
         }
+    }
+
+    /// Asks again for the run's tool calls whole, after they did not come.
+    private func retryDetails() {
+        detailsError = nil
+        detailsAttempt += 1
     }
 
     /// Asks for the run's tool calls whole, which then take the place of
@@ -878,6 +883,9 @@ private struct ConversationWorkGroupRow: View {
     let runID: String
     let runStatus: RunStatus
     let isTail: Bool
+    /// Why the run's whole calls did not come, for a live list's abridged calls.
+    var detailsError: String? = nil
+    var retryDetails: () -> Void = {}
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @State private var localExpanded = false
@@ -889,8 +897,13 @@ private struct ConversationWorkGroupRow: View {
         if runIsActive && isTail {
             VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
                 ForEach(group.activities) { activity in
-                    ConversationActivityRow(activity: activity, runID: runID, runStatus: runStatus,
-                        showsProgress: group.showsProgress(activity))
+                    // A call that came abridged holds its row's place until it comes whole.
+                    if activity.detailsAvailable == true {
+                        ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
+                    } else {
+                        ConversationActivityRow(activity: activity, runID: runID, runStatus: runStatus,
+                            showsProgress: group.showsProgress(activity))
+                    }
                 }
             }
             .accessibilityElement(children: .contain)

@@ -309,8 +309,10 @@ public struct ToolCall: Codable, Sendable, Hashable {
   /// True when its `input`, `output` and `calls` were left out, as a
   /// subscriber's snapshot and a page by messages carry a call (`input` is
   /// then empty), so a chat shows its messages without its work log.
-  /// `SessionItems` with `ids` gives it whole. A `.thinking` call is never
-  /// abridged: its text is what a folded turn shows of it.
+  /// `SessionItems` with `ids` gives it whole. A thought is never abridged:
+  /// its text is what a folded turn shows of it. A task handed to a
+  /// subagent that its runtime reports as thinking (a `think` call given a
+  /// `prompt` and a `description`) is.
   public var abridged: Bool?
 
   public init(name: String, input: String, output: String? = nil, failed: Bool = false, title: String? = nil,

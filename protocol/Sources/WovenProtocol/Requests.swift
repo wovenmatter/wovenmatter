@@ -126,8 +126,9 @@ public struct DeleteSession: Request {
 ///
 /// With `messages`, a page is sized by what a reader sees rather than by
 /// items: the newest that many items before `beforeSequence` (or of all)
-/// other than tool calls and a turn's end, and every item after the oldest
-/// of them, each tool call abridged (`ToolCall.abridged`). With `ids`, those
+/// other than tool calls and a turn's end, and every item from the start of
+/// the oldest one's turn on (the person's message, or the item after the
+/// turn before it ended), each tool call abridged (`ToolCall.abridged`). With `ids`, those
 /// items whole, in order, and nothing else; a reply that stops at its size
 /// leaves the rest to ask for again.
 public struct SessionItems: Request {

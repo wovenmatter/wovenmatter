@@ -245,13 +245,7 @@ extension Library {
         values.append(.integer(Int64(limit)))
       }
       guard limit != nil || beforeSequence != nil else { return try db.query(sql, values).map(Self.item) }
-      var rows: [Row] = []
-      var bytes = 0
-      for row in try db.query(sql, values) {
-        if !rows.isEmpty && bytes >= byteBudget { break }
-        rows.append(row)
-        bytes += Writer.size(of: row.values(excluding: []))
-      }
+      var rows = try Self.rows(db, sql, values, byteBudget: byteBudget)
       if beforeSequence != nil { rows.reverse() }
       return try rows.map(Self.item)
     }
@@ -260,61 +254,93 @@ extension Library {
   /// A page of a session's items sized by what a reader sees: the newest
   /// `messages` items before `beforeSequence` other than tool calls and
   /// turn ends (a chat's messages, notices and visual replies), and every
-  /// item after the oldest of them, so the tool calls between them too,
-  /// each abridged. With fewer such items, the page reaches back to the
-  /// session's first item. It ends once its size reaches `byteBudget` (with
-  /// at least one item), so it always fits in one message.
+  /// item from the start of the oldest one's turn on, so the tool calls
+  /// between them too, each abridged. A turn starts at the person's
+  /// message, or after the turn before it ended. With fewer such items, the
+  /// page reaches back to the session's first item. It ends once its size
+  /// reaches `byteBudget` (with at least one item), so it always fits in
+  /// one message, and only what it holds is read into memory.
   public func page(sessionID: String, beforeSequence: Int = .max, messages: Int,
                    byteBudget: Int = 8 << 20) async throws -> [SessionItem] {
     // One read, so the page is of one moment of the library.
     try await read { db in
+      let session = SQLValue.text(sessionID)
       let before = SQLValue.integer(Int64(beforeSequence))
-      let oldest = try db.query("""
+      let counted = try db.query("""
         SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
         AND kind != 'toolCall' AND \(Self.shownItem) ORDER BY sequence DESC LIMIT 1 OFFSET ?
-        """, [.text(sessionID), before, .integer(Int64(max(1, messages) - 1))]).first?.integer("sequence") ?? 0
-      var rows: [Row] = []
-      var bytes = 0
-      for row in try db.query("""
+        """, [session, before, .integer(Int64(max(1, messages) - 1))]).first?.integer("sequence")
+      var start: Int64 = 0
+      if let counted {
+        let message = try db.query("""
+          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence <= ?
+          AND kind = 'userMessage' ORDER BY sequence DESC LIMIT 1
+          """, [session, .integer(counted)]).first?.integer("sequence") ?? 0
+        let ended = try db.query("""
+          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
+          AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded' ORDER BY sequence DESC LIMIT 1
+          """, [session, .integer(counted)]).first?.integer("sequence").map { $0 + 1 } ?? 0
+        start = max(message, ended)
+      }
+      return try Self.rows(db, """
         SELECT id, session_id, sequence, created_at, author, \(Self.abridgedBody) AS body FROM session_items
         WHERE session_id = ? AND deleted = 0 AND sequence >= ? AND sequence < ? ORDER BY sequence DESC
-        """, [.text(sessionID), .integer(oldest), before]) {
-        if !rows.isEmpty && bytes >= byteBudget { break }
-        rows.append(row)
-        bytes += Writer.size(of: row.values(excluding: []))
-      }
-      return try rows.reversed().map(Self.item)
+        """, [session, .integer(start), before], byteBudget: byteBudget).reversed().map(Self.item)
     }
   }
 
   /// A tool call's body without its input, output and script calls, marked
-  /// abridged (`ToolCall.abridged`); a thought, and every other item, whole.
-  /// Worked out by SQLite, so the text left out never reaches the decoder.
+  /// abridged (`ToolCall.abridged`). A thought, and every other item, stays
+  /// whole; a task handed to a subagent that its runtime reports as
+  /// thinking (Claude Code's, a `think` call given a `prompt` and a
+  /// `description`) is a call like any other. Worked out by SQLite, so the
+  /// text left out never reaches the decoder.
   static let abridgedBody = """
-    CASE WHEN kind = 'toolCall' AND json_extract(body, '$.call.kind') IS NOT 'thinking'
+    CASE WHEN kind = 'toolCall' AND (json_extract(body, '$.call.kind') IS NOT 'thinking'
+      OR json_extract(body, '$.call.name') = 'think' AND CASE WHEN json_valid(json_extract(body, '$.call.input'))
+        THEN json_type(json_extract(body, '$.call.input'), '$.prompt') = 'text'
+          AND json_type(json_extract(body, '$.call.input'), '$.description') = 'text'
+        ELSE 0 END)
       THEN json_set(json_remove(body, '$.call.output', '$.call.calls'), '$.call.input', '', '$.call.abridged', json('true'))
       ELSE body END
     """
 
   /// These items of a session, whole, in its order; ids it does not hold
   /// are passed over. The reply ends once its size reaches `byteBudget`
-  /// (with at least one item), so the caller asks again for the rest.
+  /// (with at least one item), so the caller asks again for the rest. Their
+  /// order is read first and then each item, so only what the reply holds
+  /// is read into memory.
   public func items(sessionID: String, ids: [String], byteBudget: Int = 8 << 20) async throws -> [SessionItem] {
     guard !ids.isEmpty else { return [] }
     let list = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
     return try await read { db in
+      let ordered = try db.query("""
+        SELECT id FROM session_items WHERE session_id = ? AND deleted = 0
+        AND id IN (SELECT value FROM json_each(?)) ORDER BY sequence
+        """, [.text(sessionID), .text(list)]).compactMap { $0.text("id") }
       var rows: [Row] = []
       var bytes = 0
-      for row in try db.query("""
-        SELECT * FROM session_items WHERE session_id = ? AND deleted = 0
-        AND id IN (SELECT value FROM json_each(?)) ORDER BY sequence
-        """, [.text(sessionID), .text(list)]) {
-        if !rows.isEmpty && bytes >= byteBudget { break }
+      for id in ordered where rows.isEmpty || bytes < byteBudget {
+        guard let row = try db.query("SELECT * FROM session_items WHERE id = ? AND session_id = ? AND deleted = 0",
+                                     [.text(id), .text(sessionID)]).first else { continue }
         rows.append(row)
         bytes += Writer.size(of: row.values(excluding: []))
       }
       return try rows.map(Self.item)
     }
+  }
+
+  /// A query's rows in its order, read until their size reaches
+  /// `byteBudget` (with at least one row): only those are ever in memory.
+  private static func rows(_ db: Connection, _ sql: String, _ values: [SQLValue], byteBudget: Int) throws -> [Row] {
+    var rows: [Row] = []
+    var bytes = 0
+    try db.query(sql, values) { row in
+      rows.append(row)
+      bytes += Writer.size(of: row.values(excluding: []))
+      return bytes < byteBudget
+    }
+    return rows
   }
 
   // MARK: Folders

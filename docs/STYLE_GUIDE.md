@@ -445,7 +445,8 @@ when an intentional design change is accepted.
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
   and never add a separate mobile running spinner below the transcript. A turn opened before
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
-  each tool group's place, with its commentary and thoughts around it as they will stay.
+  each tool group's place (in a running turn's live list, in each such call's place beside the
+  calls already whole), with its commentary and thoughts around it as they will stay.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

@@ -138,7 +138,9 @@ final class SessionStore {
         settingsStore = settings
     }
 
-    var hasUserMessage: Bool { messages.contains { $0.role == .user } }
+    /// It holds a message of the person's, or history before what shows:
+    /// a chat that has begun, whose folder stays.
+    var hasUserMessage: Bool { hasOlderMessages || messages.contains { $0.role == .user } }
 
     func setError(_ error: String?) {
         self.error = error
@@ -475,38 +477,65 @@ final class SessionStore {
     /// per run at a time, which every caller waits for; it finishes even
     /// when the view that asked for it goes.
     private func completeCalls(ofRun runID: String) async throws {
-        if let fetching = completing[runID] { return try await fetching.value }
-        guard let ids = abridgedCalls[runID], !ids.isEmpty else { return }
+        // Calls this has asked for, so one that stays abridged is not asked for again and again.
+        var asked: Set<String> = []
+        while true {
+            // A fetch for the run is out: wait for it, then look again, since
+            // more of the run's calls may have come abridged meanwhile.
+            if let fetching = completing[runID]?.task {
+                try await fetching.value
+                continue
+            }
+            let abridged = abridgedCalls[runID] ?? []
+            guard !abridged.isEmpty else { return }
+            let ids = abridged.filter { !asked.contains($0) }
+            guard !ids.isEmpty else { throw ProtocolError(.notFound, Self.callsMissing) }
+            asked.formUnion(ids)
+            let token = UUID()
+            let fetching = Task { [weak self] in
+                // Cleared before anyone waiting on it goes on.
+                defer { if self?.completing[runID]?.token == token { self?.completing[runID] = nil } }
+                try await self?.fetchWholeCalls(ids)
+            }
+            completing[runID] = (token, fetching)
+            try await fetching.value
+        }
+    }
+    /// The fetch of each run's whole calls, while it is out.
+    @ObservationIgnored private var completing: [String: (token: UUID, task: Task<Void, any Error>)] = [:]
+    private static let callsMissing = "This work's details could not be loaded."
+
+    /// Fetches these calls whole and puts them in place: from the owner's
+    /// server while it can be reached, then from this Mac's. A source whose
+    /// reply brings none of those still wanted, whole (a server that does not
+    /// know the request answers with something else), gives way to the next.
+    private func fetchWholeCalls(_ ids: [String]) async throws {
         var sources: [ServerConnection] = []
         if isOwnerReachable, let owner { sources.append(owner) }
         if let server, !sources.contains(where: { $0 === server }) { sources.append(server) }
-        let fetching = Task { [weak self, sessionID] in
-            var wanted = ids
-            var failure: (any Error)?
-            for source in sources where !wanted.isEmpty {
-                do {
-                    // A reply stops at its size; the rest is asked for again.
-                    while !wanted.isEmpty {
-                        let whole = try await source.call(SessionItems(sessionID: sessionID, ids: wanted))
-                        guard !whole.isEmpty else { break }
-                        self?.replaceCalls(whole)
-                        let fetched = Set(whole.map(\.id))
-                        wanted.removeAll { fetched.contains($0) }
+        var wanted = ids
+        var failure: (any Error)?
+        for source in sources where !wanted.isEmpty {
+            do {
+                // A reply stops at its size; the rest is asked for again.
+                while !wanted.isEmpty {
+                    let asked = Set(wanted)
+                    let whole = try await source.call(SessionItems(sessionID: sessionID, ids: wanted)).filter { item in
+                        guard asked.contains(item.id) else { return false }
+                        if case .toolCall(let call) = item.content { return call.abridged != true }
+                        return true
                     }
-                } catch {
-                    failure = error
+                    guard !whole.isEmpty else { break }
+                    replaceCalls(whole)
+                    let fetched = Set(whole.map(\.id))
+                    wanted.removeAll { fetched.contains($0) }
                 }
-            }
-            guard wanted.isEmpty else {
-                throw failure ?? ProtocolError(.notFound, "This work's details are not on this Mac yet.")
+            } catch {
+                failure = error
             }
         }
-        completing[runID] = fetching
-        defer { completing[runID] = nil }
-        try await fetching.value
+        guard wanted.isEmpty else { throw failure ?? ProtocolError(.notFound, Self.callsMissing) }
     }
-    /// The fetch of each run's whole calls, while it is out.
-    @ObservationIgnored private var completing: [String: Task<Void, any Error>] = [:]
     /// Each run's tool calls that came abridged, by item, as last drawn.
     @ObservationIgnored private var abridgedCalls: [String: [String]] = [:]
 
