@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Woven Matter's own Docker Engine for the bots on a Linux machine.
 
-Install once, as root, for the account that runs the Woven server:
+The Woven server installs it as root, with sudo, for the account it runs as,
+when the person chooses Install or Update in the app:
 
     sudo python3 bots-engine.py install --user NAME [--pool BYTES|none] [--disk BYTES|none]
 

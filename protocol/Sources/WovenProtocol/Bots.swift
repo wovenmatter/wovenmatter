@@ -135,15 +135,72 @@ public struct BotsStatus: Codable, Sendable, Hashable {
   public var capacity: BotsCapacity?
   /// A transfer to another machine, while one runs.
   public var transfer: BotsTransferProgress?
+  /// What the host's container engine needs: installing before the bots can
+  /// start, or updating while they run.
+  public var engineSetup: BotsEngineSetup?
 
   public init(hostMachineID: String?, state: BotsState, message: String? = nil, engine: String? = nil,
-              capacity: BotsCapacity? = nil, transfer: BotsTransferProgress? = nil) {
+              capacity: BotsCapacity? = nil, transfer: BotsTransferProgress? = nil, engineSetup: BotsEngineSetup? = nil) {
     self.hostMachineID = hostMachineID
     self.state = state
     self.message = message
     self.engine = engine
     self.capacity = capacity
     self.transfer = transfer
+    self.engineSetup = engineSetup
+  }
+}
+
+/// Something a machine's bots container engine needs done as root. Only a
+/// Linux engine is installed or updated, with sudo; a Mac's VM is only removed.
+public struct BotsEngineSetup: Codable, Sendable, Hashable {
+  public enum Action: String, Codable, Sendable, Hashable {
+    /// The host has no engine yet.
+    case install
+    /// The host's engine differs from the one its server carries. The bots
+    /// keep running meanwhile.
+    case update
+    /// The bots moved away from this machine and their engine is still there.
+    case remove
+  }
+
+  public var action: Action
+  /// sudo on that machine asks for the account's password.
+  public var needsPassword: Bool
+  /// The server is doing it now.
+  public var running: Bool
+
+  public init(action: Action, needsPassword: Bool, running: Bool = false) {
+    self.action = action
+    self.needsPassword = needsPassword
+    self.running = running
+  }
+}
+
+/// What this machine's bots engine needs done, if anything: on the host what
+/// `BotsStatus.engineSetup` says, on another machine `remove` when the bots
+/// left their engine there. Sent to that machine's server.
+public struct ReadBotsEngine: Request {
+  public static let method = "bots.engine"
+  public typealias Reply = BotsEngineSetup?
+  public init() {}
+}
+
+/// Installs, updates or removes this machine's bots container engine, and
+/// replies once that is done, which for an install can take minutes. Sent to
+/// that machine's server. Without `password` the server uses sudo only where
+/// it asks for none, and fails with `passwordNeeded` otherwise; a password
+/// sudo refuses fails with `wrongPassword`. The password is used for this
+/// request only and never kept. Removing the engine also removes everything
+/// the bots stored in it; on a Mac it deletes the bots' VM.
+public struct SetUpBotsEngine: Request {
+  public static let method = "bots.engine.setUp"
+  public typealias Reply = Done
+  public var action: BotsEngineSetup.Action
+  public var password: String?
+  public init(action: BotsEngineSetup.Action, password: String? = nil) {
+    self.action = action
+    self.password = password
   }
 }
 

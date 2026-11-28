@@ -95,6 +95,22 @@ struct WovenVMController: Sendable {
     }
   }
 
+  /// The VM's folder or its job file is on this Mac.
+  var isInstalled: Bool {
+    FileManager.default.fileExists(atPath: paths.root.path) || FileManager.default.fileExists(atPath: jobFile.path)
+  }
+
+  /// Stops the VM and deletes it: its folder (disks, logs, downloads), its
+  /// job file and its sockets.
+  func remove() async {
+    await stop()
+    try? await Self.background { [self] in
+      for url in [paths.root, jobFile, paths.engineSocket, paths.controlSocket] {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+  }
+
   // MARK: Transport
 
   private func call<Reply: Decodable>(_ method: String, _ path: String, body: Data? = nil,

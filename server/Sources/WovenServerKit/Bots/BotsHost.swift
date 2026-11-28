@@ -77,11 +77,16 @@ actor BotsHost {
   private var wovenTools: BotsWovenTools?
   private(set) var status = BotsStatus(hostMachineID: nil, state: .off)
   private var watcher: Task<Void, Never>?
-  private var supervisor: Task<Void, Never>?
+  var supervisor: Task<Void, Never>?
   private var relay: Task<Void, Never>?
   private var capacity: BotsCapacity?
   /// The container engine was started here and not stopped since.
   var engineStarted = false
+  /// What the engine needs here, as last read, and whether sudo then asked for a password.
+  var engineNeed: BotsEngineSetup.Action?
+  var engineNeedsPassword = false
+  /// What is being done to the engine now (`BotsEngineSetup.swift`).
+  var engineWork: BotsEngineSetup.Action?
   // A transfer this server runs, sends or receives (`BotsTransfer.swift`).
   var outgoing: Task<Void, any Error>?
   /// When the old host last asked the target anything but to give back.
@@ -204,7 +209,7 @@ actor BotsHost {
     attachToHost()
   }
 
-  private func attachToHost() {
+  func attachToHost() {
     guard let hostID else {
       setStatus(BotsStatus(hostMachineID: nil, state: .off))
       return
@@ -241,8 +246,14 @@ actor BotsHost {
   /// Starts the engine (or finds it running) and writes the runtime's config, for a transfer.
   func prepareEngine() async throws {
     let socket = try await engine.prepare(resources)
-    engineStarted = true
+    engineReady()
     _ = try prepareConfig(engineSocket: socket)
+  }
+
+  /// The engine runs here: the bots use it, so it is not left for removal.
+  private func engineReady() {
+    engineStarted = true
+    try? FileManager.default.removeItem(at: engineLeftFile)
   }
 
   func releaseEngine() async {
@@ -269,8 +280,9 @@ actor BotsHost {
       let message: String
       do {
         setStatus(localStatus(.starting))
+        await checkEngine()
         let engineSocket = try await engine.prepare(resources)
-        engineStarted = true
+        engineReady()
         try Task.checkCancellation()
         let config = try prepareConfig(engineSocket: engineSocket)
         unlink(config.socket)
@@ -383,7 +395,8 @@ actor BotsHost {
 
   func localStatus(_ state: BotsState, message: String? = nil, transfer: BotsTransferProgress? = nil) -> BotsStatus {
     BotsStatus(hostMachineID: thisMachine, state: state, message: message, engine: engine.kind,
-               capacity: state == .ready ? capacity : nil, transfer: transfer)
+               capacity: state == .ready ? capacity : nil, transfer: transfer,
+               engineSetup: state == .transferring ? nil : engineSetup)
   }
 
   func setStatus(_ new: BotsStatus) {

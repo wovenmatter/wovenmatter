@@ -37,6 +37,30 @@ protocol BotsEngine: Sendable {
   func capacity() async -> BotsCapacity?
   /// The bots moved away or the server stops: release what `prepare` started.
   func stop() async
+
+  /// What installing or updating needs before or besides running the bots
+  /// here: nil when nothing does, and for an engine that is never installed.
+  func needs() async -> BotsEngineSetup.Action?
+  /// Whether anything of this engine is on this machine for `remove` to take away.
+  func isInstalled() async -> Bool
+  /// Whether doing anything as root here asks for the account's password.
+  func needsPassword() async -> Bool
+  /// Fails with `passwordNeeded` or `wrongPassword` unless sudo here accepts
+  /// `password`, or needs none when it is nil.
+  func authorize(_ password: String?) async throws
+  /// Installs or updates the engine, with `resources` as its limits, or
+  /// removes it with everything the bots stored in it. Removing an engine
+  /// that is not there does nothing.
+  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws
+}
+
+/// An engine that is never installed and has nothing to remove.
+extension BotsEngine {
+  func needs() async -> BotsEngineSetup.Action? { nil }
+  func isInstalled() async -> Bool { false }
+  func needsPassword() async -> Bool { false }
+  func authorize(_ password: String?) async throws {}
+  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {}
 }
 
 /// `WOVEN_BOTS_ENGINE_SOCKET` names a Docker socket to use as it is, for

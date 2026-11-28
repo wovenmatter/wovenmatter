@@ -23,7 +23,8 @@ import WovenProtocol
 //              waits for it however long that takes.
 //  removing    The target is the host. The old host removes every container
 //              and volume of the bots in its engine, the bots folder, and the
-//              bot chats it owned, retrying until it has.
+//              bot chats it owned, retrying until it has; then the engine
+//              itself (`BotsEngineSetup.swift`).
 //
 // The target (`IncomingTransfer.Phase`):
 //  receiving   Files arrive in `D/bots-incoming`.
@@ -421,6 +422,8 @@ extension BotsHost {
     remove(outgoingMarker)
     hold = nil
     await reconcileHost()
+    // Last, once nothing would start it again: the engine they ran in.
+    await removeEngineLeftBehind()
   }
 
   // MARK: The target

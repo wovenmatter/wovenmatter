@@ -136,6 +136,7 @@ public final class WovenServer: Sendable {
                         instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)
+    registerBotsEngine(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
     registerTools(&routes, tools: tools)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
@@ -288,6 +289,9 @@ public final class WovenServer: Sendable {
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
+      // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
+      // where sudo asks for no password.
+      await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true
         defer { state.waiters.removeAll() }

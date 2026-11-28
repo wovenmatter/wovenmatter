@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Darwin)
@@ -6,28 +7,46 @@ import Darwin
 #endif
 import WovenProtocol
 
-/// Bots on Linux run in a dockerd of Woven's own, installed once with sudo by
+/// Bots on Linux run in a dockerd of Woven's own, installed as root by
 /// `bots/engine/bots-engine.py`: its own socket, data root, bridge, nftables
 /// table and systemd units, apart from any Docker the person runs. The server
-/// never needs root afterwards: the socket belongs to the person's group, and
-/// a changed pool or disk cap is a request file that a root path unit applies.
+/// runs the installer itself with sudo when the person asks (Install, Update
+/// or Remove in Settings, or removing the machine) and when the bots move
+/// away, and needs no root otherwise: the socket belongs to the person's
+/// group, and a changed pool or disk cap is a request file that a root path
+/// unit applies.
 struct LinuxDockerdBotsEngine: BotsEngine {
   /// The name `bots-engine.py` gives every path and unit: `woven-bots-engine`,
   /// or `woven-bots-engine-<instance>` for a development instance
   /// (`--instance`).
   let name: String
+  let instance: String?
+  /// Where the machine's file system starts: "" except in tests.
+  let root: String
+  let sudo: BotsEngineSudo
+  /// The installer this server carries.
+  let installer: URL
   var kind: String { "linux-dockerd" }
 
-  init(instance: String?) {
-    name = "woven-bots-engine" + (instance.flatMap { $0.isEmpty ? nil : "-" + $0 } ?? "")
+  init(instance: String?, root: String = "", sudo: BotsEngineSudo = .standard,
+       installer: URL = Resources.root.appending(path: "bots/engine/bots-engine.py")) {
+    let instance = instance.flatMap { $0.isEmpty ? nil : $0 }
+    self.instance = instance
+    name = "woven-bots-engine" + (instance.map { "-" + $0 } ?? "")
+    self.root = root
+    self.sudo = sudo
+    self.installer = installer
   }
 
-  var socket: String { "/run/\(name)/docker.sock" }
-  private var config: String { "/etc/\(name)/instance.json" }
-  private var root: String { "/var/lib/\(name)" }
-  private var requests: String { root + "/requests" }
-  private var state: String { root + "/state/state.json" }
-  private var data: String { root + "/docker" }
+  var socket: String { root + "/run/\(name)/docker.sock" }
+  private var config: String { root + "/etc/\(name)/instance.json" }
+  private var lib: String { root + "/usr/local/lib/\(name)" }
+  /// The root-owned copy of the installer that the engine's units run.
+  private var helper: String { lib + "/bots-engine" }
+  private var varRoot: String { root + "/var/lib/\(name)" }
+  private var requests: String { varRoot + "/requests" }
+  private var state: String { varRoot + "/state/state.json" }
+  private var data: String { varRoot + "/docker" }
 
   /// What the installer stored: the account, pool and disk cap in effect.
   private struct Installed: Decodable {
@@ -46,12 +65,7 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     // The instance name is part of the engine's socket path.
     try SocketFolder.check(socket)
     guard let installed = read(Installed.self, config) else {
-      let installer = Resources.root.appending(path: "bots/engine/bots-engine.py").path
-      throw RuntimeError.failed("""
-        The bots' container engine is not installed on this machine. Install it once with: \
-        sudo python3 \(Self.quoted(installer))\(name == "woven-bots-engine" ? "" : " --instance " + name.dropFirst(18)) \
-        install --user \(Self.quoted(NSUserName()))
-        """)
+      throw RuntimeError.failed("The bots' container engine is not installed on this machine.")
     }
     guard installed.user == NSUserName() else {
       throw RuntimeError.failed("The bots' container engine on this machine belongs to the account \(installed.user).")
@@ -100,7 +114,7 @@ struct LinuxDockerdBotsEngine: BotsEngine {
   }
 
   func capacity() async -> BotsCapacity? {
-    guard let memory = Self.memoryTotal(), let host = Self.filesystem(root) else { return nil }
+    guard let memory = Self.memoryTotal(), let host = Self.filesystem(varRoot) else { return nil }
     var used: Int64?
     // The bots' storage is its own mounted image: what it holds is theirs.
     if let disk = Self.filesystem(data), disk.device != host.device { used = disk.used }
@@ -109,6 +123,89 @@ struct LinuxDockerdBotsEngine: BotsEngine {
 
   /// The engine is the machine's own service; the runtime stops its containers.
   func stop() async {}
+
+  // MARK: Installing, updating and removing
+
+  /// Missing, or installed by another installer than the one this server
+  /// carries: a changed pinned Docker Engine or any other change to it. One
+  /// that belongs to another account is not this server's to change.
+  func needs() async -> BotsEngineSetup.Action? {
+    guard let installed = read(Installed.self, config) else { return .install }
+    guard installed.user == NSUserName(), let carried = FileManager.default.contents(atPath: installer.path) else { return nil }
+    return FileManager.default.contents(atPath: helper) == carried ? nil : .update
+  }
+
+  func isInstalled() async -> Bool {
+    FileManager.default.fileExists(atPath: config) || FileManager.default.fileExists(atPath: lib)
+  }
+
+  func needsPassword() async -> Bool {
+    (try? await sudo.run(["true"], nil))?.status != 0
+  }
+
+  func authorize(_ password: String?) async throws {
+    _ = try await sudoPassword(password)
+  }
+
+  /// The password to give sudo: nil when it asks for none, so a password
+  /// never waits on the standard input of what runs as root.
+  private func sudoPassword(_ password: String?) async throws -> String? {
+    if try await sudo.run(["true"], nil).status == 0 { return nil }
+    guard let password, !password.isEmpty else {
+      throw ProtocolError(.passwordNeeded, "sudo on this machine asks for the password of \(NSUserName()).")
+    }
+    let checked = try await sudo.run(["true"], password)
+    guard checked.status == 0 else {
+      if checked.errors.contains("sudoers") || checked.errors.contains("not allowed") {
+        throw ProtocolError(.failed, "The account \(NSUserName()) may not use sudo on this machine.")
+      }
+      throw ProtocolError(.wrongPassword, "sudo did not accept that password.")
+    }
+    return password
+  }
+
+  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
+    if action == .remove, !(await isInstalled()) { return }
+    let given = try await sudoPassword(password)
+    guard let python = sudo.python() else {
+      throw ProtocolError(.failed, "The bots' container engine needs Python 3 installed for the whole machine.")
+    }
+    let instance = instance.map { ["--instance", $0] } ?? []
+    let arguments: [String]
+    switch action {
+    case .install, .update:
+      func bytes(_ value: Int64?) -> String { value.map(String.init) ?? "none" }
+      arguments = [python, "-I", installer.path] + instance
+        + ["install", "--user", NSUserName(), "--pool", bytes(resources.poolBytes), "--disk", bytes(resources.diskBytes)]
+    case .remove:
+      // The installed copy removes exactly what it installed.
+      let script = FileManager.default.fileExists(atPath: helper) ? helper : installer.path
+      arguments = [python, "-I", script] + instance + ["uninstall"]
+    }
+    let result = try await sudo.run(arguments, given)
+    guard result.status == 0 else {
+      let done = switch action {
+      case .install: "installed"
+      case .update: "updated"
+      case .remove: "removed"
+      }
+      throw ProtocolError(.failed, Self.installerDetail(result.errors)
+        ?? "The bots' container engine could not be \(done) (exit \(result.status)).")
+    }
+  }
+
+  /// The installer's own account of a failure: the `{"error", "detail"}` it
+  /// writes last to standard error. Nothing else that it or sudo wrote is
+  /// passed on.
+  static func installerDetail(_ errors: String) -> String? {
+    struct Failure: Decodable { var detail: String }
+    for line in errors.split(whereSeparator: \.isNewline).reversed() {
+      if let failure = try? JSONDecoder().decode(Failure.self, from: Data(line.utf8)), !failure.detail.isEmpty {
+        return failure.detail
+      }
+    }
+    return nil
+  }
 
   // MARK: -
 
@@ -134,8 +231,68 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     let total = Int64(info.f_blocks) * unit
     return (total, Int64(info.f_bavail) * unit, total - Int64(info.f_bfree) * unit, UInt64(file.st_dev))
   }
+}
 
-  private static func quoted(_ text: String) -> String {
-    text.allSatisfy { $0.isLetter || $0.isNumber || "/._-".contains($0) } ? text : "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+/// sudo, for the bots' engine on Linux: the only thing the server runs as
+/// root. Tests give a stand-in; nothing in a test runs sudo.
+struct BotsEngineSudo: Sendable {
+  struct Result: Sendable {
+    var status: Int32
+    /// What sudo and the command wrote to standard error, its last 16 KB.
+    var errors: String
   }
+
+  /// A python3 for the engine's units: owned by root and writable by no one
+  /// else, as the installer requires. `/usr/bin/python3`, else the first in
+  /// the standard system folders.
+  var python: @Sendable () -> String?
+  /// Runs `arguments` with sudo. Without a password `sudo -n`, which never
+  /// asks; with one `sudo -k -S -p ''`, given the password and then nothing
+  /// else on standard input, so sudo neither prompts nor keeps the credential.
+  var run: @Sendable (_ arguments: [String], _ password: String?) async throws -> Result
+
+  static let folders = ["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin", "/usr/local/sbin"]
+
+  static let standard = BotsEngineSudo(python: {
+    for folder in folders {
+      let path = folder + "/python3"
+      let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+      var info = stat()
+      guard stat(resolved, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0, access(resolved, X_OK) == 0 else { continue }
+      return path
+    }
+    return nil
+  }, run: { arguments, password in
+    guard let sudo = folders.map({ $0 + "/sudo" }).first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+      throw ProtocolError(.failed, "This machine has no sudo, which the bots' container engine needs.")
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: sudo)
+    process.arguments = (password == nil ? ["-n"] : ["-k", "-S", "-p", ""]) + ["--"] + arguments
+    // English messages, and nothing of the server's own environment.
+    process.environment = ["PATH": folders.joined(separator: ":"), "LANG": "C", "LC_ALL": "C"]
+    let input = Pipe(), errors = Pipe()
+    process.standardInput = password == nil ? FileHandle.nullDevice : input
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = errors
+    let collected = Mutex(Data())
+    errors.fileHandleForReading.readabilityHandler = { handle in
+      let data = handle.availableData
+      collected.withLock { $0 = ($0 + data).suffix(16384) }
+    }
+    let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+      process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+      do {
+        try process.run()
+      } catch {
+        continuation.resume(throwing: ProtocolError(.failed, "sudo could not be started on this machine."))
+        return
+      }
+      if let password { try? input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
+      try? input.fileHandleForWriting.close()
+    }
+    try? await Task.sleep(for: .milliseconds(50))
+    errors.fileHandleForReading.readabilityHandler = nil
+    return Result(status: status, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self))
+  })
 }
