@@ -6,18 +6,23 @@ import WovenProtocol
 ///
 /// Each is the synced setting `agentDefaults.<runtime>` (every machine) or
 /// `agentDefaults.<runtime>.<machineID>` (one machine), a JSON object with
-/// `model`, `thinking`, `permission` and `tools`, any of them missing. A machine
-/// with its own key uses it alone; one without follows the key for every machine.
+/// `model`, `thinking`, `permission` and `tools`, any of them missing. In
+/// Settings, a machine with its own key shows it alone; one without follows
+/// the key for every machine.
 ///
-/// A new chat takes each default that is set, and the rest from
-/// `lastChoices.<runtime>`: the `model`, `thinking` and `permission` the
-/// runtime was last used with on any machine, which the owning server writes
-/// when the person starts a chat or changes a choice. Its thinking level is
-/// taken only with its own model. `runtimeOptions.<runtime>` holds what the
-/// runtime last reported on any machine (`RuntimeOptions`: its models, thinking
-/// levels by model and permission modes), written by the server it reported to.
-/// A chat's composer draws its choices with those before its owner says what
-/// is in effect. Only servers write these two.
+/// A new chat takes, for each of `model`, `thinking` and `permission`, its
+/// machine's default, else the default for every machine, else
+/// `lastChoices.<runtime>`: what the runtime was last used with on any
+/// machine, written by the owning server when the person starts a chat or
+/// changes a choice (`RuntimeChoices.newSession`). A last thinking level is
+/// taken only with its own model, and only when that model offers it. For
+/// Pi Durable and OpenCode, whose models are each machine's own, the owner
+/// takes a last model only when it has offered it there, so the first frame
+/// can show one it then leaves to the runtime. `runtimeOptions.<runtime>`
+/// holds what the runtime last reported on any machine (`RuntimeOptions`:
+/// its models, thinking levels by model and permission modes), written by
+/// the server it reported to. A chat's composer draws its choices with those
+/// before its owner says what is in effect. Only servers write these two.
 extension SettingsStore {
     static func agentDefaultsKey(_ runtime: AgentRuntimeKind, machineID: String?) -> String {
         RuntimeChoices.defaultsSetting(runtime.runtime, machineID: machineID)
@@ -26,10 +31,16 @@ extension SettingsStore {
     /// What a new chat with `runtime` on `machineID` starts with, as its owner
     /// will choose it, with the options the runtime last reported on any machine.
     func newSessionSettings(runtime: RuntimeKind, machineID: String) -> SessionSettings? {
-        let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
-            ?? values[RuntimeChoices.defaultsSetting(runtime)]
-        let last = RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)])
-        return sessionSettings(runtime: runtime, choices: RuntimeChoices(defaults).filled(from: last))
+        let machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
+        let defaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)])
+        var choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
+                                                last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]))
+        // A last level the model does not offer is left to the runtime.
+        if machineDefaults.over(defaults).thinking == nil, let thinking = choices.thinking, let model = choices.model,
+           let levels = runtimeOptions[runtime]?.modelThinkingLevels[model], !levels.contains(where: { $0.id == thinking }) {
+            choices.thinking = nil
+        }
+        return sessionSettings(runtime: runtime, choices: choices)
     }
 
     /// A chat's choices with the options its runtime last reported on any
@@ -42,11 +53,14 @@ extension SettingsStore {
                                permissionModes: options?.permissionModes ?? [])
     }
 
-    /// Each runtime's `runtimeOptions` setting in `values`.
-    static func runtimeOptions(in values: [String: WovenProtocol.JSONValue]) -> [RuntimeKind: RuntimeOptions] {
+    /// Each runtime's `runtimeOptions` setting in `values`. One that cannot be
+    /// read keeps what was read before.
+    static func runtimeOptions(in values: [String: WovenProtocol.JSONValue],
+                               keeping earlier: [RuntimeKind: RuntimeOptions]) -> [RuntimeKind: RuntimeOptions] {
         var options: [RuntimeKind: RuntimeOptions] = [:]
         for runtime in AgentRuntimeKind.allCases.map(\.runtime) {
-            options[runtime] = values[RuntimeOptions.setting(runtime)].flatMap { try? $0.decode(RuntimeOptions.self) }
+            guard let value = values[RuntimeOptions.setting(runtime)] else { continue }
+            options[runtime] = (try? value.decode(RuntimeOptions.self)) ?? earlier[runtime]
         }
         return options
     }

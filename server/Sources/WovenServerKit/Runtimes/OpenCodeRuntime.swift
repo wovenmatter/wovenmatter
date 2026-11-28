@@ -57,7 +57,8 @@ public final class OpenCodeRuntime: Runtime {
                                     generation: generation)
       await host.register(session, generation: generation)
       if start.nativeHandle != nil && !start.choices.isEmpty {
-        _ = try await session.configure(start.choices)
+        // A saved choice it refuses leaves it as it is; the session still opens.
+        if (try? await session.configure(start.choices)) == nil { try await session.reloadConfiguration() }
       } else {
         try await session.reloadConfiguration()
       }
@@ -444,23 +445,35 @@ final class OpenCodeSession: RuntimeSession {
     }
   }
 
+  /// Applies the permission mode and the model on their own, so one OpenCode
+  /// refuses leaves the other applied; the first refusal is then thrown.
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    var refusal: (any Error)?
     if let agent = choices.permission {
-      try await client.call("POST", path + "/agent", body: .object(["agent": .string(agent)]))
+      do {
+        try await client.call("POST", path + "/agent", body: .object(["agent": .string(agent)]))
+      } catch {
+        refusal = error
+      }
     }
     if choices.model != nil || choices.thinking != nil {
-      if state.withLock({ $0.variants.isEmpty }) { try await reloadConfiguration() }
-      let (current, variants) = state.withLock { ($0.configuration, $0.variants) }
-      if let model = choices.model ?? current.model {
-        let offered = variants[model] ?? []
-        var variant = choices.thinking ?? (model == current.model ? current.thinking : nil)
-        if let chosen = variant, !offered.contains(chosen) { variant = nil }
-        if let reference = Self.modelReference(model, variant: variant) {
-          try await client.call("POST", path + "/model", body: .object(["model": reference]))
+      do {
+        if state.withLock({ $0.variants.isEmpty }) { try await reloadConfiguration() }
+        let (current, variants) = state.withLock { ($0.configuration, $0.variants) }
+        if let model = choices.model ?? current.model {
+          let offered = variants[model] ?? []
+          var variant = choices.thinking ?? (model == current.model ? current.thinking : nil)
+          if let chosen = variant, !offered.contains(chosen) { variant = nil }
+          if let reference = Self.modelReference(model, variant: variant) {
+            try await client.call("POST", path + "/model", body: .object(["model": reference]))
+          }
         }
+      } catch {
+        refusal = refusal ?? error
       }
     }
     try await reloadConfiguration()
+    if let refusal { throw refusal }
     return await configuration
   }
 

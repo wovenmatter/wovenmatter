@@ -428,8 +428,11 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     return Done()
   }
   router.on(ConfigureSession.self) { request, _ in
-    try await sessions.host(for: request.sessionID).configure(
-      SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission), byPerson: true)
+    let host = try await sessions.host(for: request.sessionID)
+    let shown = try await host.configure(SessionChoices(model: request.model, thinking: request.thinking,
+                                                        permission: request.permission))
+    await host.chosenByPerson()
+    return shown
   }
   router.on(AnswerPrompt.self) { request, _ in
     try await sessions.host(for: request.sessionID).answer(promptID: request.promptID, with: request.answer)
@@ -451,6 +454,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // Only `ChooseBotsHost` and a transfer write where the bots live.
     guard request.key != botsHostSetting else {
       throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")
+    }
+    // What runtimes were last used with and offer is written by the servers they ran on.
+    guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
+      throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
     }
     return try await library.setSetting(request.key, to: request.value)
   }

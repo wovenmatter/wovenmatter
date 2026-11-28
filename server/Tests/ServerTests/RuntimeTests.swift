@@ -435,17 +435,53 @@ func aNewSessionStartsWithItsDefaultsAndOtherwiseWhatItsRuntimeWasLastUsedWith()
   let second = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Second"))
   #expect(choices(second) == RuntimeChoices(model: "large", thinking: "high", permission: "auto"))
 
-  // A default for new chats comes first, field by field.
-  let defaults = RuntimeChoices.defaultsSetting(PickyRuntime.kind)
-  _ = try await client.call(SetSetting(key: defaults, value: .object(["permission": .string("ask")])))
+  // Field by field: this machine's default, then every machine's, then the
+  // last used, whose thinking level belongs to its own model only.
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(PickyRuntime.kind),
+                                       value: .object(["permission": .string("ask")])))
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(PickyRuntime.kind, machineID: machine.server.machineID),
+                                       value: .object(["model": .string("small")])))
   let third = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Third"))
-  #expect(choices(third) == RuntimeChoices(model: "large", thinking: "high", permission: "ask"))
+  #expect(choices(third) == RuntimeChoices(model: "small", permission: "ask"))
+  // Only servers say what a runtime was last used with.
+  await #expect(throws: (any Error).self) {
+    try await client.call(SetSetting(key: RuntimeChoices.lastUsedSetting(PickyRuntime.kind), value: .object([:])))
+  }
+}
 
-  // A last thinking level belongs to its own model only.
-  _ = try await client.call(SetSetting(key: defaults, value: .object(["model": .string("small"), "permission": .string("ask")])))
-  let fourth = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Fourth"))
-  #expect(choices(fourth) == RuntimeChoices(model: "small", permission: "ask"))
-  #expect(choices(try #require(try await machine.server.library.session(fourth.id))) == choices(fourth))
+@Test(.timeLimit(.minutes(1)))
+func aModelUsedElsewhereCarriesOverOnlyWhereTheMachinesOwnCatalogHasIt() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .piDurable))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  _ = try await machine.server.library.setSetting(RuntimeChoices.lastUsedSetting(.piDurable),
+                                                  to: RuntimeChoices(model: "fake-large", permission: "auto").json)
+  // Pi Durable's models are the machine's own: one it has not offered here is left to it.
+  let first = try await client.call(CreateSession(runtime: .piDurable, title: "First"))
+  #expect(choices(first) == RuntimeChoices(permission: "auto"))
+  while machine.server.sessions.configurations.own(.piDurable) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  let second = try await client.call(CreateSession(runtime: .piDurable, title: "Second"))
+  #expect(choices(second) == RuntimeChoices(model: "fake-large", permission: "auto"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChoiceTheRuntimeRefusesLeavesTheOthersApplied() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
+  // The fake agent has no thinking levels, so the level is refused; the mode after it still takes.
+  await #expect(throws: (any Error).self) {
+    try await client.call(ConfigureSession(sessionID: session.id, thinking: "high", permission: "auto"))
+  }
+  for _ in 0..<200 where try await machine.server.library.session(session.id)?.permission != "auto" {
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(try await machine.server.library.session(session.id)?.permission == "auto")
 }
 
 @Test(.timeLimit(.minutes(1)))

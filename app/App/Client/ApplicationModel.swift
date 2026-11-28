@@ -141,12 +141,14 @@ final class ApplicationModel {
         // The machines and the folders and chats under them are read together.
         let readsMachines = any("machines")
         let readsWorkspace = any("machines", "sessions", "folders", "session_items", "artifacts")
+        // Read with them, so a chat opened as soon as they show draws its saved choices.
+        let readsSettings = any("settings", "sealed_secrets")
         async let machinesRead: Void = readsMachines ? machines.reload() : ()
         async let workspaceRead: Void = readsWorkspace ? workspace.refresh() : ()
-        _ = await (machinesRead, workspaceRead)
+        async let settingsRead: Void = readsSettings ? settings.reload() : ()
+        _ = await (machinesRead, workspaceRead, settingsRead)
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("settings", "sealed_secrets") { await settings.reload() }
         if any("schedules", "sessions") { await calendar.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }

@@ -29,7 +29,7 @@ final class SettingsStore {
         do {
             values = Dictionary(try await server.call(ListSettings()).map { ($0.key, $0.value) },
                                 uniquingKeysWith: { _, newest in newest })
-            let options = Self.runtimeOptions(in: values)
+            let options = Self.runtimeOptions(in: values, keeping: runtimeOptions)
             if options != runtimeOptions { runtimeOptions = options }
             isLoaded = true
             error = nil

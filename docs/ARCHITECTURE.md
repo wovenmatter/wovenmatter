@@ -266,21 +266,27 @@ behind one adapter interface in the server and are treated alike:
   place as the pages.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
-  choices, and its runtime starts in the background with them. A new
-  session's model, thinking level and permission mode are the runtime's
-  defaults for new chats where they are set, and otherwise what it was
-  last used with on any machine: a synced setting the owner writes when
-  the person starts a chat or changes a choice. A last thinking level
-  comes only with its own model, and a last model or mode the runtime on
-  that machine has said it lacks is left to the runtime. While a runtime
-  starts for a new session or resumes for a message, a client that
-  subscribes gets its snapshot at once, with the saved choices and the
-  options the runtime last reported on its machine, or, where it has not
-  run there, on any machine (a synced setting, written by the server it
-  reported to), and hears the runtime's own when it is in; a message sent
-  meanwhile goes once it has opened. A UI draws a chat's choices from the
-  session's saved ones and those settings before the owner's snapshot
-  comes, and a new chat's before its owner has replied.
+  choices, in the same write, and its runtime starts in the background
+  with them, each applied on its own, so one it refuses leaves the others.
+  A new session's model, thinking level and permission mode are, each on
+  its own, the runtime's default for new chats on that machine, else for
+  every machine, else what it was last used with on any machine: a synced
+  setting the owner writes when the person starts a chat or a change they
+  make takes, and after a runtime opens only while it has none. A last
+  thinking level comes only with its own model and when that model offers
+  it. A last model or mode the runtime on that machine has said it lacks
+  is left to the runtime, and so is a last model of Pi Durable or OpenCode,
+  whose models are each machine's own, until that machine has offered it.
+  While a runtime starts for a new session or resumes for a message, a
+  client that subscribes gets its snapshot at once, with the saved choices
+  and the options the runtime last reported on its machine, or, where it
+  has not run there, on any machine (a synced setting, which a server
+  writes when its own runtime's lists change, adding each model's levels
+  to those other machines reported), and hears the runtime's own when it
+  is in; a message sent meanwhile goes once it has opened. Only servers
+  write these two settings. A UI draws a chat's choices from the session's
+  saved ones and those settings before the owner's snapshot comes, and a
+  new chat's before its owner has replied.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

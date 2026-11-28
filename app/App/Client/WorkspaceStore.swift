@@ -173,6 +173,15 @@ final class WorkspaceStore {
             guard number > shownRefresh else { return }
             shownRefresh = number
             let listed = Set(sessions.map(\.id))
+            // A chat listed without choices keeps those its owner replied with.
+            let replied = Dictionary(unlistedSessions.map { ($0.session.id, $0.session) }, uniquingKeysWith: { first, _ in first })
+            let rows = sessions.map { session in
+                guard session.model == nil, session.thinking == nil, session.permission == nil,
+                      let reply = replied[session.id] else { return session }
+                var session = session
+                (session.model, session.thinking, session.permission) = (reply.model, reply.thinking, reply.permission)
+                return session
+            }
             // Kept until listed, or for a minute while its machine syncs with
             // this one: one trashed or deleted on its machine before it reached
             // this Mac is never listed. One whose machine can't sync right now
@@ -188,7 +197,7 @@ final class WorkspaceStore {
                                           isPinned: folder.pinned, machineID: folder.machineID, rootPath: folder.path,
                                           managedRoot: folder.managed, referencePaths: folder.references)
                 },
-                conversations: (unlistedSessions.map(\.session) + sessions).map(record),
+                conversations: (unlistedSessions.map(\.session) + rows).map(record),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [])
             if overview != workspaceOverview { workspaceOverview = overview }
         } catch {

@@ -531,8 +531,8 @@ struct CloudConversation: View {
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
             agentTools: hasRuntime ? model.agentTools : nil,
-            // A chat still on its way to this Mac's library has no tools to set yet.
-            toolsDisabled: arriving,
+            // A chat whose own tool choice this Mac has not read yet has none to change.
+            toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
             sessionID: conversation?.id,
             supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind ?? starting?.runtimeKind),
             showsSessionControls: hasRuntime,

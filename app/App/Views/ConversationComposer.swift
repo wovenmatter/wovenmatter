@@ -787,8 +787,9 @@ struct ConversationComposer: View {
     }
 
     /// A model without thinking levels has no thinking control.
+    /// A saved level shows by its name while the model's levels are not known yet.
     private var showsThinkingControl: Bool {
-        sessionMetadataLoading || sessionMetadata?.selectableThinkingLevels.isEmpty == false
+        sessionMetadataLoading || sessionMetadata?.selectableThinkingLevels.isEmpty == false || sessionMetadata?.thinking != nil
     }
 
     private func compactSessionMenu(

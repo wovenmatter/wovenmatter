@@ -124,7 +124,17 @@ public struct RuntimeOptions: Codable, Sendable, Hashable {
     self.permissionModes = permissionModes
   }
 
-  public static func setting(_ runtime: RuntimeKind) -> String { "runtimeOptions.\(runtime.rawValue)" }
+  /// A field that cannot be read is empty, so one bad field never loses the rest.
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    models = (try? container.decode([SessionOption].self, forKey: .models)) ?? []
+    thinkingLevels = (try? container.decode([SessionOption].self, forKey: .thinkingLevels)) ?? []
+    modelThinkingLevels = (try? container.decode([String: [SessionOption]].self, forKey: .modelThinkingLevels)) ?? [:]
+    permissionModes = (try? container.decode([SessionOption].self, forKey: .permissionModes)) ?? []
+  }
+
+  public static let settingPrefix = "runtimeOptions."
+  public static func setting(_ runtime: RuntimeKind) -> String { settingPrefix + runtime.rawValue }
 
   /// The thinking levels `model` offers, as far as they are known.
   public func thinkingLevels(for model: String?) -> [SessionOption] {
@@ -135,9 +145,9 @@ public struct RuntimeOptions: Codable, Sendable, Hashable {
 /// A model, thinking level and permission mode by the runtime's own
 /// identifiers, any of them missing. Two kinds of synced setting hold them:
 /// a runtime's defaults for new chats, `agentDefaults.<runtime>` (every
-/// machine) or `agentDefaults.<runtime>.<machineID>` (one machine, which then
-/// uses it alone), with the chats' `tools` beside them; and the choices it
-/// was last used with on any machine, `lastChoices.<runtime>`.
+/// machine) and `agentDefaults.<runtime>.<machineID>` (one machine), with
+/// the chats' `tools` beside them; and the choices it was last used with on
+/// any machine, `lastChoices.<runtime>`, which only servers write.
 public struct RuntimeChoices: Codable, Sendable, Hashable {
   public var model: String?
   public var thinking: String?
@@ -170,16 +180,36 @@ public struct RuntimeChoices: Codable, Sendable, Hashable {
     "agentDefaults.\(runtime.rawValue)" + (machineID.map { ".\($0)" } ?? "")
   }
 
-  public static func lastUsedSetting(_ runtime: RuntimeKind) -> String { "lastChoices.\(runtime.rawValue)" }
+  public static let lastUsedPrefix = "lastChoices."
+  public static func lastUsedSetting(_ runtime: RuntimeKind) -> String { lastUsedPrefix + runtime.rawValue }
 
-  /// What a new session starts with, with these as its defaults: each
-  /// default that is set, and the rest as `last` had them, whose thinking
-  /// level belongs to its own model only.
-  public func filled(from last: RuntimeChoices) -> RuntimeChoices {
-    let model = model ?? last.model
-    return RuntimeChoices(model: model, thinking: thinking ?? (model == last.model ? last.thinking : nil),
-                          permission: permission ?? last.permission)
+  /// These where set, else `other`'s, field by field.
+  public func over(_ other: RuntimeChoices) -> RuntimeChoices {
+    RuntimeChoices(model: model ?? other.model, thinking: thinking ?? other.thinking, permission: permission ?? other.permission)
   }
+
+  /// What a new session with `runtime` starts with: for each field this
+  /// machine's default for new chats, else the default for every machine,
+  /// else what the runtime was last used with, whose thinking level comes
+  /// only with its own model. A runtime that takes a level only with a
+  /// model (`thinkingNeedsModel`) has none while the model is its own.
+  public static func newSession(_ runtime: RuntimeKind, machineDefaults: RuntimeChoices, defaults: RuntimeChoices,
+                                last: RuntimeChoices) -> RuntimeChoices {
+    let chosen = machineDefaults.over(defaults)
+    let model = chosen.model ?? last.model
+    var thinking = chosen.thinking ?? (model == last.model ? last.thinking : nil)
+    if model == nil, runtime.thinkingNeedsModel { thinking = nil }
+    return RuntimeChoices(model: model, thinking: thinking, permission: chosen.permission ?? last.permission)
+  }
+}
+
+extension RuntimeKind {
+  /// Its models depend on the providers and sign-ins of the machine it runs
+  /// on, so a model used on another machine may not be there.
+  public var modelsDependOnMachine: Bool { self == .piDurable || self == .openCode }
+
+  /// It takes a thinking level only as part of a chosen model (OpenCode's variants).
+  public var thinkingNeedsModel: Bool { self == .openCode }
 }
 
 /// Installs a runtime, or updates it to the latest release: its CLI with the

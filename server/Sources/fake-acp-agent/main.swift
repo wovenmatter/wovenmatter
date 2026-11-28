@@ -25,9 +25,12 @@ func update(_ session: String, _ update: [String: Any]) {
   send(["method": "session/update", "params": ["sessionId": session, "update": update]])
 }
 
-let configOptions: [[String: Any]] = [
+/// A model and a permission mode, and no thinking levels.
+var configOptions: [[String: Any]] = [
   ["id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-small",
    "options": [["value": "fake-small", "name": "Fake small"], ["value": "fake-large", "name": "Fake large"]]],
+  ["id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
+   "options": [["value": "ask", "name": "Ask"], ["value": "auto", "name": "Auto"]]],
 ]
 
 func file(_ session: String) -> URL { store.appendingPathComponent(session) }
@@ -106,9 +109,10 @@ while let line = readLine() {
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
     prompt(id!, session, text)
   case "session/set_config_option":
-    var options = configOptions
-    options[0]["currentValue"] = params["value"]
-    send(["id": id!, "result": ["configOptions": options]])
+    if let index = configOptions.firstIndex(where: { $0["id"] as? String == params["configId"] as? String }) {
+      configOptions[index]["currentValue"] = params["value"]
+    }
+    send(["id": id!, "result": ["configOptions": configOptions]])
   case "session/cancel":
     break
   default:

@@ -63,13 +63,11 @@ final class AgentToolsStore {
     /// on its machine or every machine, else the defaults for every new chat. The server decides
     /// the same way.
     func policy(for sessionID: String) -> WorkspaceSessionTools {
-        if let session = sessions[sessionID] { return policy(session) }
-        // A chat this store has not read yet has chosen none of its own.
-        if let conversation = workspace?.conversation(id: sessionID) {
-            return defaults(runtime: conversation.runtime, machineID: conversation.machineID)
-        }
-        return WorkspaceSessionTools(enabled: settings.enabledByDefault)
+        sessions[sessionID].map(policy) ?? WorkspaceSessionTools(enabled: settings.enabledByDefault)
     }
+
+    /// This store has read the session's own choice, so a change to it keeps the rest of it.
+    func hasPolicy(for sessionID: String) -> Bool { sessions[sessionID] != nil }
 
     private func policy(_ session: Session) -> WorkspaceSessionTools {
         if let tools = session.tools { return WorkspaceSessionTools(enabled: tools) }
@@ -107,6 +105,10 @@ final class AgentToolsStore {
     func setEnabledFromUI(_ group: WorkspaceToolGroup, enabled: Bool, sessionID: String,
                           confirmedPausingTimers: Bool = false) async throws {
         guard let workspace else { throw ClientError.notConnected }
+        // Written whole, so never from a guess at what the session allows.
+        guard hasPolicy(for: sessionID) else {
+            throw ProtocolError(.busy, "This chat's tools are still being read. Try again in a moment.")
+        }
         let active = timers.filter { $0.sessionID == sessionID && !$0.isPaused }
         if group == .timers, !enabled, !active.isEmpty {
             guard confirmedPausingTimers else { throw WorkspaceToolError.timerPauseConfirmation }
