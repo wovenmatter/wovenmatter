@@ -212,14 +212,14 @@ struct CloudConversation: View {
                     scrollToEnd()
                 }
                 // `work:open` and `work:fold` open or fold the work of every turn, as
-                // its header does; a running turn's fold is flipped from open.
+                // its header does.
                 .debugCommand("work:") { action in
                     guard let session else { return }
                     for run in session.runs {
                         let running = run.status == .running
                         session.transcriptState.setExpanded(
                             ConversationTranscriptState.disclosureKey(runID: run.id, itemID: running ? "turn:running" : "turn"),
-                            running ? action != "open" : action == "open")
+                            action == "open")
                     }
                 }
                 // `send:TEXT` sends TEXT from this chat's composer.

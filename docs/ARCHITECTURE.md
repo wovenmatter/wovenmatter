@@ -252,7 +252,8 @@ behind one adapter interface in the server and are treated alike:
   narrower width the agent asked for.
 - A client that subscribes gets the newest 200 finished items, the item in
   progress if there is one, then live events. Older items are fetched a page
-  at a time as the person scrolls back.
+  at a time as the person scrolls back, from the owning machine's server
+  while it can be reached and from this machine's library while it cannot.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved, and its
   runtime starts in the background. While a runtime starts for a new
@@ -389,6 +390,7 @@ release run stay in a local table. Only a release server sends. See
 ## Folders and the sidebar
 
 A folder is a name plus a directory on one machine. It belongs to that machine.
+A chat's folder is chosen before its first message and stays after that.
 
 The sidebar shows this machine first, then one section for each other machine,
 online or offline, titled by the machine's name. Each section lists that

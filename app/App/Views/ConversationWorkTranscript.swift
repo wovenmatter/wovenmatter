@@ -68,7 +68,7 @@ struct ConversationWorkTranscript: View {
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.conversationFolder) private var folder
     @State private var localWorkExpanded = false
-    @State private var localRunningFolded = false
+    @State private var localRunningOpened = false
 
     init(
         run: ConversationWorkRun,
@@ -418,22 +418,15 @@ struct ConversationWorkTranscript: View {
         }
     }
 
-    /// Whether the turn's work shows: open while it runs, folded once it ends,
-    /// and flipped by the header. A fold made while it runs is its own choice,
-    /// so the end of the turn folds it whether or not it was open.
+    /// Whether the turn's work shows: folded while it runs and once it ends,
+    /// so the chat reads as its messages, and opened by the header. One opened
+    /// while it runs is its own choice, so the end of the turn folds it.
     private var workDisclosure: Binding<Bool> {
         let running = run.status == .running
-        let flipped = conversationDisclosure(transcriptState, runID: run.id,
+        return conversationDisclosure(transcriptState, runID: run.id,
             itemID: running ? "turn:running" : "turn",
-            local: running ? $localRunningFolded : $localWorkExpanded,
+            local: running ? $localRunningOpened : $localWorkExpanded,
             interaction: transcriptInteraction)
-        return Binding(get: { flipped.wrappedValue != running }, set: { expanded in
-            flipped.wrappedValue = expanded != running
-            // Folding a running turn also lets it fold when it ends.
-            if running, !expanded {
-                transcriptState?.setExpanded(ConversationTranscriptState.disclosureKey(runID: run.id, itemID: "turn"), false)
-            }
-        })
     }
 
     /// The elapsed label, after an alert icon when the turn failed.
