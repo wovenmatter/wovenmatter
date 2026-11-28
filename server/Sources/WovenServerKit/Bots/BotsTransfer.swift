@@ -208,7 +208,7 @@ extension BotsHost {
       throw ProtocolError(.ownerUnreachable, "\(machine.name) is not reachable.", machineID: target)
     }
     // Checked again with nothing waited on until `outgoing` is set.
-    guard engineWork == nil, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
+    guard engineWork == nil, !machineGone, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
       throw ProtocolError(.busy, "The bots or their container engine are being changed. Try again shortly.")
     }
     let id = UUID().uuidString.lowercased()

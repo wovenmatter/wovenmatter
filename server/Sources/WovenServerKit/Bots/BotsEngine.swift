@@ -49,12 +49,23 @@ protocol BotsEngine: Sendable {
   /// asks for a password and none was given, and `wrongPassword` when it
   /// refuses the one given.
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws
+  /// On a machine that is not the host: fails with why the bots could not
+  /// run here although nothing needs installing (another account's engine,
+  /// or one that does not answer).
+  func checkReady() async throws
+  /// A command `perform` started still runs past its reply (it took too long).
+  func busy() async -> Bool
+  /// Returns once nothing `perform` started still runs.
+  func settled() async
 }
 
 /// An engine that is never installed and has nothing to remove.
 extension BotsEngine {
   func needs() async -> BotsEngineSetup.Action? { nil }
   func isInstalled() async -> Bool { false }
+  func checkReady() async throws {}
+  func busy() async -> Bool { false }
+  func settled() async {}
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {}
 }
 

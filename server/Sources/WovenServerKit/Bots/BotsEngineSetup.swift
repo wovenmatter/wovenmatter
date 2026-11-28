@@ -50,13 +50,18 @@ extension BotsHost {
   }
 
   /// `ReadBotsEngine`: on the host what its status says; elsewhere `remove`
-  /// for an engine the bots left, or what installing this machine's engine needs.
-  func readEngine() async -> BotsEngineSetup? {
+  /// for an engine the bots left, or what installing this machine's engine
+  /// needs. Nothing needed there means ready for the bots: an engine that
+  /// cannot take them fails, with why.
+  func readEngine() async throws -> BotsEngineSetup? {
     if let engineWork { return BotsEngineSetup(action: engineWork, running: true) }
     if hostID == thisMachine { return engineSetup }
-    var action = await engine.needs()
-    if FileManager.default.fileExists(atPath: engineLeftFile.path), await engine.isInstalled() { action = .remove }
-    return action.map { BotsEngineSetup(action: $0) }
+    if FileManager.default.fileExists(atPath: engineLeftFile.path), await engine.isInstalled() {
+      return BotsEngineSetup(action: .remove)
+    }
+    if let action = await engine.needs() { return BotsEngineSetup(action: action) }
+    try await engine.checkReady()
+    return nil
   }
 
   /// `SetUpBotsEngine`. The host's own engine is removed only with the
@@ -118,10 +123,26 @@ extension BotsHost {
     } catch {
       failure = error
     }
+    // The command outlived its reply: the caller hears so now, and the work
+    // stays reserved until the command has exited.
+    if let failure, await engine.busy() {
+      Task {
+        await engine.settled()
+        await finishEngineWork(action, failure: nil, here: here, stopped: stopped)
+      }
+      throw ProtocolError(failure)
+    }
+    await finishEngineWork(action, failure: failure, here: here, stopped: stopped)
+    if let failure { throw ProtocolError(failure) }
+  }
+
+  /// Settles the status and supervision after `action`, then ends the work.
+  private func finishEngineWork(_ action: BotsEngineSetup.Action, failure: (any Error)?, here: Bool, stopped: Bool) async {
     // Removed and verified gone: nothing is left to offer.
-    if action == .remove, failure == nil { engineInUse() }
+    let removed = action == .remove && failure == nil ? !(await engine.isInstalled()) : false
+    if removed { engineInUse() }
     await checkEngine()
-    if action == .remove, here, failure == nil {
+    if removed, here {
       engineWork = nil
       setStatus(localStatus(.failed, message: engine.kind == "mac-vm"
         ? "The bots' VM was removed from this machine." : "The bots' container engine was removed from this machine."))
@@ -135,7 +156,6 @@ extension BotsHost {
       }
     }
     publishEngine()
-    if let failure { throw ProtocolError(failure) }
   }
 
   /// After the bots moved away, before the transfer's record goes: the engine
@@ -167,12 +187,14 @@ extension BotsHost {
   func machineRemoved() async {
     machineGone = true
     let deadline = ContinuousClock.now + .seconds(120)
-    while engineWork != nil || outgoing != nil || incoming != nil || ending != nil, ContinuousClock.now < deadline {
+    // A transfer recovered after a restart holds the bots without a task of its own.
+    var moving: Bool { outgoing != nil || incoming != nil || ending != nil || hold != nil }
+    while engineWork != nil || moving, ContinuousClock.now < deadline {
       try? await Task.sleep(for: .milliseconds(200))
     }
-    let moving = outgoing != nil || incoming != nil || ending != nil
+    let stillMoving = moving
     await stop()
-    guard engineWork == nil, !moving else { return }
+    guard engineWork == nil, !stillMoving else { return }
     engineWork = .remove
     if await engine.isInstalled() {
       try? await engine.perform(.remove, password: nil, resources: resources)
@@ -183,7 +205,7 @@ extension BotsHost {
 
 func registerBotsEngine(_ router: inout Router, bots: BotsHost) {
   router.on(ReadBotsEngine.self) { _, _ in
-    await bots.readEngine()
+    try await bots.readEngine()
   }
   router.on(SetUpBotsEngine.self) { request, _ in
     try await bots.setUpEngine(request.action, password: request.password, removingMachine: request.removingMachine)

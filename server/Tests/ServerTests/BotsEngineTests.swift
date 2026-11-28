@@ -20,10 +20,11 @@ private enum Sudo: CaseIterable {
     self == .sudo ? "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt\n"
       : "Authentication failed, try again.\nsudo: maximum 3 incorrect authentication attempts\n"
   }
-  /// The right password, for a command the rules do not allow.
+  /// Running a command the rules do not allow: sudo's denial, and sudo-rs's
+  /// `Error::Authorization`.
   var notAllowed: String {
-    self == .sudo ? "Sorry, user \(NSUserName()) is not allowed to execute '/usr/bin/python3 -I x' as root on box.\n"
-      : "sudo: Sorry, user \(NSUserName()) may not run /usr/bin/python3 on box.\n"
+    self == .sudo ? "Sorry, user \(NSUserName()) is not allowed to execute '/usr/bin/python3 -I x install' as root on box.\n"
+      : "sudo: I'm sorry \(NSUserName()). I'm afraid I can't do that\n"
   }
 }
 
@@ -101,6 +102,10 @@ private struct EngineFolder {
   try folder.install(user: "someone-else", helper: Data("an earlier installer".utf8))
   #expect(await engine.needs() == nil)
   #expect(await engine.isInstalled() == false)
+  // Nothing to install there, yet not ready for the bots: it says why.
+  await #expect(throws: ProtocolError.self) { try await engine.checkReady() }
+  try folder.install(helper: carried, finished: Library.digest(of: carried))
+  await #expect(throws: ProtocolError.self) { try await engine.checkReady() }
 }
 
 @Test func sudoIsGivenThePasswordOnlyForTheCommandThatAskedForIt() async throws {
@@ -153,6 +158,9 @@ private struct EngineFolder {
     .message == detail)
   let refused = "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine."
   #expect(await failure(.init(status: 1, errors: "\(NSUserName()) is not in the sudoers file.\n"))?.message == refused)
+  // sudo's host policy.
+  #expect(await failure(.init(status: 1, errors: "\(NSUserName()) is not allowed to run sudo on box.  This incident has been reported to the administrator.\n"))?
+    .message == refused)
   for flavour in Sudo.allCases {
     #expect(await failure(.init(status: 1, errors: flavour.notAllowed))?.message == refused, "\(flavour)")
   }

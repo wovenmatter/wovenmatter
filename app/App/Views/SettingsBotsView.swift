@@ -136,6 +136,9 @@ struct SettingsBotsView: View {
             let setup: BotsEngineSetup?
             do {
                 setup = try await bots.engineSetup(on: target)
+            } catch let error as ProtocolError {
+                // Its engine is another account's or does not answer: it says why.
+                return engineError = "\(machine.name) can't run your bots yet, so they stay here. \(error.message)"
             } catch {
                 return engineError = "\(machine.name) couldn't say whether it is ready for your bots, so they stay here. Try again."
             }

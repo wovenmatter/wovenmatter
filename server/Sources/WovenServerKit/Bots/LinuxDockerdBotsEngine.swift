@@ -165,10 +165,29 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     }
     /// Its rules do not let this account run the command.
     static func refusesCommand(_ errors: String) -> Bool {
-      // sudo: "is not in the sudoers file", "is not allowed to execute"; sudo-rs: "may not run".
-      ["is not in the sudoers file", "is not allowed to execute", "may not run"].contains { errors.contains($0) }
+      // sudo: "is not in the sudoers file", "is not allowed to execute '…'",
+      // "is not allowed to run sudo on <host>"; sudo-rs: "I'm sorry <user>.
+      // I'm afraid I can't do that", or "may not run".
+      ["is not in the sudoers file", "is not allowed to execute", "is not allowed to run sudo",
+       "I'm afraid I can't do that", "may not run"].contains { errors.contains($0) }
     }
   }
+
+  /// A machine that is not the host can take the bots only with an engine
+  /// of this account that answers. Missing or outdated is `needs()`.
+  func checkReady() async throws {
+    guard let installed = read(Installed.self, config) else { return }
+    guard installed.user == NSUserName() else {
+      throw ProtocolError(.failed, "The bots' container engine on this machine belongs to the account \(installed.user).")
+    }
+    guard await needs() == nil else { return }
+    guard await UnixHTTP.dockerAnswers(socket) else {
+      throw ProtocolError(.failed, "The bots' container engine on this machine is installed but not running. Start it with: sudo systemctl start \(name).service")
+    }
+  }
+
+  func busy() async -> Bool { sudo.stillRunning() }
+  func settled() async { await sudo.settled() }
 
   /// Runs the command itself with `sudo -n`: sudo's rules are per command, so
   /// only it says whether a password is needed. Only then, and only when one
@@ -288,6 +307,13 @@ struct BotsEngineSudo: Sendable {
   /// asks; with one `sudo -k -S -p ''`, given the password and then nothing
   /// else on standard input, so sudo neither prompts nor keeps the credential.
   var run: @Sendable (_ arguments: [String], _ password: String?) async throws -> Result
+  /// A command `run` started is still running, past its reply.
+  var stillRunning: @Sendable () -> Bool = { false }
+  /// Returns once no command `run` started is running.
+  var settled: @Sendable () async -> Void = {}
+
+  /// The commands the standard runner has started and not seen exit.
+  static let running = RootCommands()
 
   static let folders = ["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin", "/usr/local/sbin"]
 
@@ -323,10 +349,15 @@ struct BotsEngineSudo: Sendable {
     // and this only stops waiting.
     let status: Int32? = try await withCheckedThrowingContinuation { continuation in
       let once = Mutex<CheckedContinuation<Int32?, any Error>?>(continuation)
-      process.terminationHandler = { ended in once.withLock { $0.take() }?.resume(returning: ended.terminationStatus) }
+      process.terminationHandler = { ended in
+        running.ended()
+        once.withLock { $0.take() }?.resume(returning: ended.terminationStatus)
+      }
+      running.began()
       do {
         try process.run()
       } catch {
+        running.ended()
         once.withLock { $0.take() }?.resume(throwing: ProtocolError(.failed, "sudo could not be started on this machine."))
         return
       }
@@ -345,5 +376,36 @@ struct BotsEngineSudo: Sendable {
     if status != nil { errors.fileHandleForReading.readabilityHandler = nil }
     return Result(status: status ?? -1, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self),
                   timedOut: status == nil)
-  })
+  }, stillRunning: { running.busy }, settled: { await running.settled() })
+}
+
+/// Counts the commands run as root that have not exited, so a change to the
+/// engine stays reserved until the last one has, even past its reply.
+final class RootCommands: Sendable {
+  private let state = Mutex<(count: Int, waiters: [CheckedContinuation<Void, Never>])>((0, []))
+
+  func began() { state.withLock { $0.count += 1 } }
+
+  func ended() {
+    let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+      state.count -= 1
+      guard state.count == 0 else { return [] }
+      defer { state.waiters = [] }
+      return state.waiters
+    }
+    for waiter in waiters { waiter.resume() }
+  }
+
+  var busy: Bool { state.withLock { $0.count > 0 } }
+
+  func settled() async {
+    await withCheckedContinuation { continuation in
+      let done = state.withLock { state in
+        if state.count == 0 { return true }
+        state.waiters.append(continuation)
+        return false
+      }
+      if done { continuation.resume() }
+    }
+  }
 }

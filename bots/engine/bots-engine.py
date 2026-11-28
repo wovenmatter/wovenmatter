@@ -93,7 +93,7 @@ class Layout:
         self.request = self.requests/'settings.json'
         self.state = self.var/'state/state.json'
         self.run = r/'run'/name
-        # Held by an install or uninstall, so two never run at once.
+        # Held by an install, uninstall or apply, so two never run at once.
         self.lock = r/'run'/(name+'.lock')
         self.socket = self.run/'docker.sock'
         self.containerd_socket = self.run/'containerd/containerd.sock'
@@ -470,16 +470,20 @@ class Engine:
     def owned_config(self, user):
         """The engine's record when it is this account's, or None when there is
         none. Another account's, or one that cannot be read, is refused."""
-        if not os.path.lexists(self.layout.config): return None
-        value = read_json(self.layout.config)
+        unknown = 'This machine\'s bots\' engine record cannot be read, so the engine is left as it is.'
+        try: os.lstat(self.layout.config)
+        except FileNotFoundError: return None
+        except OSError: fail('engine_owner_unknown', unknown, 73)
+        try: value = json.loads(self.layout.config.read_text())
+        except (OSError, ValueError): fail('engine_owner_unknown', unknown, 73)
         if not isinstance(value, dict) or not isinstance(value.get('user'), str):
-            fail('engine_owner_unknown', 'This machine\'s bots\' engine record cannot be read, so the engine is left as it is.', 73)
+            fail('engine_owner_unknown', unknown, 73)
         if value['user'] != user: fail('engine_owner_conflict', 'This bots\' engine belongs to the account '+value['user']+'.', 73)
         return value
 
     @contextlib.contextmanager
     def exclusive(self):
-        """One install or uninstall at a time, across processes. Without root
+        """One install, uninstall or apply at a time, across processes. Without root
         the command refuses by itself."""
         if os.geteuid() != 0:
             yield; return
@@ -514,7 +518,8 @@ class Engine:
                 started = time.monotonic()
                 try:
                     with urllib.request.urlopen(url, timeout=120) as response, local.open('wb') as stream:
-                        while chunk := response.read(1 << 20):
+                        # Small reads return as data arrives, so the check runs even when it trickles.
+                        while chunk := response.read1(65536):
                             stream.write(chunk)
                             if time.monotonic()-started > DOWNLOAD_DEADLINE:
                                 fail('docker_download_timed_out', 'Docker Engine '+version+' took over '+str(DOWNLOAD_DEADLINE//60)+' minutes to download. Try again.', 69)
@@ -807,7 +812,9 @@ def main(argv):
     if options: fail('invalid_command', 'Invalid arguments.', 64)
     if command == 'status': return engine.status()
     if os.geteuid() != 0: fail('root_required', 'This command runs from the engine\'s systemd units.', 77)
-    if command == 'apply': return engine.apply_request()
+    # Under the same lock as install and uninstall; it reads the latest request once it holds it.
+    if command == 'apply':
+        with engine.exclusive(): return engine.apply_request()
     if command == 'firewall': engine.firewall(); return {'firewall': True}
     if command == 'prestart': engine.prestart(); return {'ready': True}
     fail('invalid_command', 'Unknown command '+command+'.', 64)

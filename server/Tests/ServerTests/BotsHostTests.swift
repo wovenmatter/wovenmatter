@@ -1036,23 +1036,30 @@ func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
   #expect(try await setup.onB.call(ReadBotsEngine()) == nil)
 }
 
-/// A machine removed from Woven removes its engine where sudo asks for no password.
+/// The bots' host removed from Woven removes its engine where sudo asks for
+/// no password, and leaves no host, so a new one can be chosen.
 @Test(.timeLimit(.minutes(1)))
-func aRemovedMachineRemovesItsEngine() async throws {
+func aRemovedHostRemovesItsEngineAndLeavesNoHost() async throws {
   let engine = StandInRootEngine(installed: true, needsPassword: false)
+  let runtimeA = StandInBotsRuntime()
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-  let a = try await TestServer.start(name: "Studio", runtime: StandInBotsRuntime(), tailnet: tailnetA, listen: true, engine: engine)
+  let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, engine: engine)
   let b = try await TestServer.start(name: "Laptop", runtime: StandInBotsRuntime(), tailnet: tailnetB, listen: true)
   defer { a.finishLater(); b.finishLater() }
   tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
   tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
   await a.server.discoverMachines()
   await b.server.discoverMachines()
+  try await a.makeHost(try await a.connect(), runtimeA)
   let onB = try await b.connect()
+  while try await hostSetting(onB) != a.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
   while try await b.server.library.machine(a.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
   _ = try await onB.call(RemoveMachine(machineID: a.server.machineID))
   await a.server.waitUntilRemoved()
   #expect(engine.performed == [.remove])
+  #expect(try await hostSetting(onB) == nil)
+  _ = try await onB.call(ChooseBotsHost(machineID: b.server.machineID))
+  #expect(try await hostSetting(onB) == b.server.machineID)
 }
 
 /// The bots' VM on a Mac: removing it deletes its folder and job file.

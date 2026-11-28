@@ -67,7 +67,10 @@ final class BotsStore {
     private var status: BotsStatus?
 
     /// The machine the bots live on; nil until one is chosen.
-    var hostMachineID: String? { status?.hostMachineID ?? settings?.values[botsHostSetting]?.string }
+    var hostMachineID: String? {
+        // An empty or unset setting is no host.
+        (status?.hostMachineID ?? settings?.values[botsHostSetting]?.string).flatMap { $0.isEmpty ? nil : $0 }
+    }
     var hostMachine: Machine? { hostMachineID.flatMap { id in machines?.machines.first { $0.id == id } } }
 
     /// The bots runtime on the host.
