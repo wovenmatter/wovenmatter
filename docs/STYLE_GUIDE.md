@@ -154,12 +154,16 @@ when an intentional design change is accepted.
   composer, and Settings sections and rows. A thread sits beside its bot's main channel
   at 760 points and wider. Message actions appear on hover. Bots run on one machine.
   **Settings → Bots** holds one "Run bots on" choice (Off, This Mac, or another Mac or
-  Linux machine), the chosen machine's row, Install on another machine, and a
+  Linux machine), the chosen machine's row, Install on another machine, a
+  "Bots' engine on …" row with **Remove** for each machine the bots left their
+  container engine on, and a
   "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns bots off
   everywhere else; bots and their files stay where they were made. Below it, for the
   chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
   "Bots in the Forum" summary row that opens one switch per bot. The machine opens
-  its own page: a status row with a Manage menu, then summary links to Profiles, Bots
+  its own page: a status row with a Manage menu (and **Install**, the page's one
+  primary button, or a quiet **Update** when its container engine needs it, with
+  one note under the row saying what that does), then summary links to Profiles, Bots
   and teams, Resources, and that machine's Subscriptions & API Keys. Profiles and bots
   are summary rows that open for editing. Bots' Woven MCP access lives in Settings →
   Woven MCP, with no pause switch; Bots shows it as one summary link. Apple Devices

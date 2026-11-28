@@ -100,8 +100,16 @@ the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. The bots' container engine is a system unit, `woven-bots-engine`,
-installed once with sudo. A development instance appends its instance name to
-both unit names. It stays off the tailnet unless it is given a port of its own
+which the server installs, updates and removes itself by running the
+installer it carries, `bots/engine/bots-engine.py`, with sudo: `sudo -n`
+when sudo asks for no password, otherwise with the password the person types
+in the app, given to sudo on standard input for that one request and never
+kept. The host's status says when its engine is missing or differs from the
+installer the server carries. After the bots move away, the old host removes
+its engine (a Mac deletes the bots' VM); when sudo there asks for a password,
+it keeps a record and offers the removal in the app. Removing a machine asks
+its server to remove its engine first. A development instance appends its
+instance name to both unit names. It stays off the tailnet unless it is given a port of its own
 (for example 47338); it then listens on that port, finds only servers on that
 port, and installs servers that use it.
 
@@ -552,7 +560,8 @@ transfer.
   as archives and sends them with the bots folder in pieces, each checked by
   digest; the target reads them in, starts the bots and confirms its library
   holds every bot and chat; the target sets the host to itself; the old host
-  removes its copy. Any failure before the switch leaves the bots on the old
+  removes its copy, then the engine the bots ran in. Any failure before the
+  switch leaves the bots on the old
   host: the target removes what it received and the old host starts them
   again. Each side records its step, so a restart ends in one of those two
   states. Sign-ins that are per machine are made again on the new one.

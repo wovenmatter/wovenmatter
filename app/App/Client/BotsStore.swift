@@ -97,6 +97,8 @@ final class BotsStore {
         } catch {
             transferError = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
+        // The old host removes its engine last, by itself unless sudo there asks for a password.
+        await loadLeftEngines()
     }
 
     /// Why the runtime is in its state, when the server says.
@@ -126,6 +128,55 @@ final class BotsStore {
         } catch {
             loadError = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
+    }
+
+    // MARK: Container engine
+
+    /// What the host's container engine needs: installing before the bots can start, or
+    /// updating while they run.
+    var engineSetup: BotsEngineSetup? { hostMachineID == nil ? nil : status?.engineSetup }
+    /// Why the last install, update or removal failed.
+    private(set) var engineError: String?
+    /// Machines the bots moved away from whose engine is still there, with what removing it needs.
+    private(set) var leftEngines: [String: BotsEngineSetup] = [:]
+    /// Machines whose engine is being removed from here.
+    private(set) var removingEngines: Set<String> = []
+
+    /// Installs or updates the host's engine with its server, which replies once that is done.
+    /// A password sudo asks for or refuses is thrown for the password sheet; any other
+    /// failure is also kept to show on the host's page.
+    func setUpEngine(_ action: BotsEngineSetup.Action, password: String?) async throws {
+        engineError = nil
+        do {
+            guard let server = connections?.connection(for: hostMachineID) else { throw ClientError.notConnected }
+            _ = try await server.call(SetUpBotsEngine(action: action, password: password))
+        } catch let error as ProtocolError where error.code == .passwordNeeded || error.code == .wrongPassword {
+            throw error
+        } catch {
+            engineError = (error as? ProtocolError)?.message ?? error.localizedDescription
+            throw error
+        }
+    }
+
+    /// Asks every other connected machine whether the bots left their engine there.
+    func loadLeftEngines() async {
+        guard let machines else { return }
+        var found: [String: BotsEngineSetup] = [:]
+        for machine in machines.machines where machine.id != hostMachineID {
+            guard let connection = machines.connection(for: machine.id),
+                  let setup = (try? await connection.call(ReadBotsEngine())) ?? nil, setup.action == .remove else { continue }
+            found[machine.id] = setup
+        }
+        leftEngines = found
+    }
+
+    /// Removes the engine the bots left on `machineID`, with its server.
+    func removeLeftEngine(on machineID: String, password: String?) async throws {
+        removingEngines.insert(machineID)
+        defer { removingEngines.remove(machineID) }
+        guard let connection = machines?.connection(for: machineID) else { throw ClientError.notConnected }
+        _ = try await connection.call(SetUpBotsEngine(action: .remove, password: password))
+        leftEngines[machineID] = nil
     }
 
     // MARK: Resources

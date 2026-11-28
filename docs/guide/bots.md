@@ -30,8 +30,19 @@ Each kind of machine runs bots its own way:
   Virtualization framework. The first start sets it up, which takes a while.
 - **On Linux**, bots run in a container engine of Woven Matter's own,
   `woven-bots-engine`, separate from any Docker you already use. The first
-  time, Settings → Bots shows a command to install it with `sudo` on that
-  machine; run it there once.
+  time, the machine's page in Settings → Bots shows **Install**. Woven Matter
+  installs it there with `sudo`, which downloads Docker Engine and can take a
+  few minutes. If `sudo` on that machine asks for a password, Woven Matter
+  asks you for it; it is used once and never saved. When a release comes with
+  a newer engine, the same place shows **Update**; bots keep running until you
+  choose it.
+
+When bots move to another machine, the machine they left removes their engine
+or VM afterwards, with everything the bots stored in it. If `sudo` there needs
+a password, Settings → Bots shows **Remove** for that machine's engine until
+you give it. Removing a machine from Woven Matter removes its bots' engine
+first, asking for the password if needed. Any other Docker on the machine is
+never touched.
 
 Bots use the subscriptions and API keys of the machine they run on. Every
 machine talks to the bots directly on that machine.

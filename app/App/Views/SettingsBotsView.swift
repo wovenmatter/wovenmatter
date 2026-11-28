@@ -17,6 +17,9 @@ struct SettingsBotsView: View {
     /// A chosen machine, waiting for confirmation.
     @State private var pendingHost: String?
     @State private var choosing = false
+    /// The password sheet, while sudo on a machine the bots left asks for one.
+    @State private var enginePassword: BotsEnginePasswordRequest?
+    @State private var engineError: String?
 
     var body: some View {
         SettingsPage(
@@ -35,7 +38,15 @@ struct SettingsBotsView: View {
                 }
             }
         }
-        .task { await bots.refresh() }
+        .task {
+            await bots.refresh()
+            await bots.loadLeftEngines()
+        }
+        .sheet(item: $enginePassword) { request in
+            BotsEnginePasswordSheet(request: request, perform: { password in
+                try await bots.removeLeftEngine(on: request.machineID, password: password)
+            }, onClose: { enginePassword = nil })
+        }
         .confirmationDialog(confirmationTitle, isPresented: Binding(
             get: { pendingHost != nil }, set: { if !$0 { pendingHost = nil } }
         ), titleVisibility: .visible) {
@@ -90,6 +101,33 @@ struct SettingsBotsView: View {
                 )
             }
             if let error = bots.transferError ?? bots.loadError { SettingsError(error) }
+            // The bots moved away and their engine stayed: sudo there asked for a password, or removing it failed.
+            ForEach(model.machines.machines.filter { bots.leftEngines[$0.id] != nil }) { machine in
+                SettingsRow(title: "Bots' engine on \(machine.name)",
+                            detail: "Bots no longer run there. Removing their container engine frees its disk space.") {
+                    if bots.removingEngines.contains(machine.id) { ProgressView().controlSize(.small) }
+                    Button("Remove") { removeLeftEngine(machine) }
+                        .buttonStyle(SettingsQuietButtonStyle())
+                        .disabled(bots.removingEngines.contains(machine.id))
+                }
+            }
+            if let engineError { SettingsError(engineError) }
+        }
+    }
+
+    /// At once where sudo asks for no password, else through the sheet.
+    private func removeLeftEngine(_ machine: Machine) {
+        engineError = nil
+        let request = BotsEnginePasswordRequest(machineID: machine.id, machineName: machine.name, action: .remove)
+        if bots.leftEngines[machine.id]?.needsPassword == true { return enginePassword = request }
+        Task {
+            do {
+                try await bots.removeLeftEngine(on: machine.id, password: nil)
+            } catch let error as ProtocolError where error.code == .passwordNeeded {
+                enginePassword = request
+            } catch {
+                engineError = (error as? ProtocolError)?.message ?? error.localizedDescription
+            }
         }
     }
 
@@ -116,6 +154,10 @@ struct SettingsBotsMachineView: View {
     let onOpenResources: () -> Void
     var onOpenAccounts: (String) -> Void = { _ in }
     @State private var confirmingImageMove = false
+    /// The password sheet, while sudo there asks for one.
+    @State private var enginePassword: BotsEnginePasswordRequest?
+    /// Install or Update was chosen and the server has not said it is under way yet.
+    @State private var startingEngine = false
 
     private var machine: Machine? { bots.hostMachine.flatMap { $0.id == machineID ? $0 : nil } }
 
@@ -143,13 +185,51 @@ struct SettingsBotsMachineView: View {
             let count = bots.botsOnOlderImage
             Text("\(count == 1 ? "1 bot moves" : "\(count) bots move") to a new container image with new tools. Their files, home folders, browser sign-ins, and the packages they installed come along, and each bot gets a report of anything that didn't. Each bot is snapshotted first and rolled back if the update fails.")
         }
+        .sheet(item: $enginePassword) { request in
+            BotsEnginePasswordSheet(request: request, perform: { password in
+                try await bots.setUpEngine(request.action, password: password)
+            }, onClose: { enginePassword = nil })
+        }
+        // Once the server has taken the password and begun, the status row shows the work.
+        .onChange(of: bots.engineSetup?.running) { _, running in
+            if running == true { enginePassword = nil }
+        }
+    }
+
+    /// Install or Update: at once where sudo asks for no password, else through the sheet.
+    private func setUpEngine(_ setup: BotsEngineSetup, on machine: Machine) {
+        let request = BotsEnginePasswordRequest(machineID: machine.id, machineName: bots.displayName, action: setup.action)
+        if setup.needsPassword { return enginePassword = request }
+        startingEngine = true
+        Task {
+            defer { startingEngine = false }
+            do {
+                try await bots.setUpEngine(setup.action, password: nil)
+            } catch let error as ProtocolError where error.code == .passwordNeeded {
+                enginePassword = request
+            } catch {}
+        }
     }
 
     private func statusSection(_ machine: Machine) -> some View {
-        SettingsSection {
+        let setup = bots.engineSetup
+        return SettingsSection {
             SettingsRow(title: "Status") {
-                if bots.state == .starting || bots.updating { ProgressView().controlSize(.small) }
+                if bots.state == .starting || bots.updating || setup?.running == true || startingEngine {
+                    ProgressView().controlSize(.small)
+                }
                 SettingsStatus(BotMachineText.state(bots), tone: BotMachineText.tone(bots))
+                if let setup, !setup.running, setup.action != .remove {
+                    if setup.action == .install {
+                        Button("Install") { setUpEngine(setup, on: machine) }
+                            .buttonStyle(WovenPrimaryButtonStyle())
+                            .disabled(startingEngine)
+                    } else {
+                        Button("Update") { setUpEngine(setup, on: machine) }
+                            .buttonStyle(SettingsQuietButtonStyle())
+                            .disabled(startingEngine)
+                    }
+                }
                 if bots.isConnected {
                     Menu("Manage") {
                         Button(bots.updating ? "Updating bots…" : "Update bots") {
@@ -164,9 +244,12 @@ struct SettingsBotsMachineView: View {
                     .buttonStyle(SettingsQuietButtonStyle())
                 }
             }
-            if let message = bots.message {
+            if let setup { SettingsNote(BotMachineText.engine(setup)) }
+            // The engine's note says what a missing or changing engine means.
+            if let message = bots.message, setup?.running != true, setup?.action != .install {
                 if bots.state == .failed { SettingsError(message) } else { SettingsNote(message) }
             }
+            if let error = bots.engineError { SettingsError(error) }
             if let progress = bots.progress {
                 let bot = progress.botID.flatMap { id in bots.bots.first { $0.id == id }?.name }
                 SettingsNote([bot, progress.text].compactMap { $0 }.joined(separator: ": "))
@@ -206,13 +289,40 @@ struct SettingsBotsMachineView: View {
 @MainActor
 enum BotMachineText {
     static func state(_ bots: BotsStore) -> String {
-        switch bots.state {
+        if let setup = bots.engineSetup {
+            if setup.running {
+                switch setup.action {
+                case .install: return "Installing"
+                case .update: return "Updating"
+                case .remove: return "Removing"
+                }
+            }
+            if setup.action == .install, bots.state == .failed { return "Not installed" }
+        }
+        return switch bots.state {
         case .off: "Off"
         case .starting: "Starting"
         case .ready: "Running"
         case .unreachable: "Unavailable"
         case .failed: "Failed"
         case .transferring: "Moving"
+        }
+    }
+
+    /// What a missing or changing container engine means, under the host's status.
+    static func engine(_ setup: BotsEngineSetup) -> String {
+        let sudo = setup.needsPassword ? " You'll be asked for the password you use with sudo there." : ""
+        switch (setup.action, setup.running) {
+        case (.install, false):
+            return "Bots on Linux run in a container engine of Woven Matter's own, separate from any Docker you use. Installing it downloads Docker Engine (about 100 MB) and can take a few minutes." + sudo
+        case (.install, true):
+            return "Installing the bots' container engine. This downloads Docker Engine and can take a few minutes."
+        case (.update, false):
+            return "This release comes with a newer container engine. Bots keep running until you update it; updating can restart the engine, which stops running bot work." + sudo
+        case (.update, true):
+            return "Updating the bots' container engine."
+        case (.remove, _):
+            return "Removing the bots' container engine."
         }
     }
 
