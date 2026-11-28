@@ -19,16 +19,21 @@ struct AssistantTurnDisplay {
   let hasResponseText: Bool
   /// The reply opens with a box: fenced code or a table.
   let replyStartsWithBox: Bool
+  /// The reply is the turn's latest note, kept in view while the turn runs
+  /// although work follows it (`displayPartition`), not an answer.
+  let holdsNote: Bool
 
   /// `earlier`, worked out for the same records, lends its timeline when the
   /// commentary is the same, as it is while the reply streams on.
-  init(messageID: String, content: String, isStreaming: Bool, records: [WorkspaceRunActivityRecord],
+  init(messageID: String, content: String, isStreaming: Bool, running: Bool, records: [WorkspaceRunActivityRecord],
        earlier: AssistantTurnDisplay? = nil) {
     let work = records.map(\.activity)
     let partition = ConversationWorkTimeline.displayPartition(
-      AssistantTranscriptProjection(messageID: messageID, content: content, activities: work), activities: work)
+      AssistantTranscriptProjection(messageID: messageID, content: content, activities: work), activities: work,
+      keepsLatestSegment: running)
     body = partition.body
     commentaryIDs = partition.commentaryIDs
+    holdsNote = partition.holdsNote
     if let earlier, earlier.commentaryIDs == partition.commentaryIDs {
       timeline = earlier.timeline
       orderedActivities = earlier.orderedActivities
@@ -61,12 +66,14 @@ enum AssistantTurnDisplays {
   private final class Entry {
     var content: String
     var isStreaming: Bool
+    var running: Bool
     var records: [WorkspaceRunActivityRecord]
     var display: AssistantTurnDisplay
 
-    init(content: String, isStreaming: Bool, records: [WorkspaceRunActivityRecord], display: AssistantTurnDisplay) {
+    init(content: String, isStreaming: Bool, running: Bool, records: [WorkspaceRunActivityRecord], display: AssistantTurnDisplay) {
       self.content = content
       self.isStreaming = isStreaming
+      self.running = running
       self.records = records
       self.display = display
     }
@@ -91,7 +98,7 @@ enum AssistantTurnDisplays {
   /// The kept chats, the one shown last at the end.
   private static var recent: [String] = []
 
-  static func display(sessionID: String, messageID: String, content: String, isStreaming: Bool,
+  static func display(sessionID: String, messageID: String, content: String, isStreaming: Bool, running: Bool,
                       records: [WorkspaceRunActivityRecord]) -> AssistantTurnDisplay {
     let session = self.session(sessionID)
     if let entry = session.turns.value(messageID),
@@ -100,19 +107,23 @@ enum AssistantTurnDisplays {
       entry.records = records
       // The same bytes, not only text that reads the same: the reply's file
       // links name library entries by their exact bytes.
-      if WorkTimelineExactText(entry.content) == WorkTimelineExactText(content), entry.isStreaming == isStreaming {
+      if WorkTimelineExactText(entry.content) == WorkTimelineExactText(content), entry.isStreaming == isStreaming,
+         entry.running == running {
         return entry.display
       }
       entry.display = AssistantTurnDisplay(messageID: messageID, content: content, isStreaming: isStreaming,
-                                           records: records, earlier: entry.display)
+                                           running: running, records: records, earlier: entry.display)
       entry.content = content
       entry.isStreaming = isStreaming
+      entry.running = running
       session.turns.insert(messageID, entry, cost: cost(content: content, records: records))
       trim(keeping: sessionID)
       return entry.display
     }
-    let display = AssistantTurnDisplay(messageID: messageID, content: content, isStreaming: isStreaming, records: records)
-    session.turns.insert(messageID, Entry(content: content, isStreaming: isStreaming, records: records, display: display),
+    let display = AssistantTurnDisplay(messageID: messageID, content: content, isStreaming: isStreaming, running: running,
+                                       records: records)
+    session.turns.insert(messageID, Entry(content: content, isStreaming: isStreaming, running: running, records: records,
+                                          display: display),
                          cost: cost(content: content, records: records))
     trim(keeping: sessionID)
     return display

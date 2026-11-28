@@ -139,11 +139,16 @@ public struct ConversationWorkTimeline: Equatable, Sendable {
   /// `AssistantTranscriptProjection` keeps the latest segment as the reply,
   /// since the last segment may be its final answer. A segment followed by
   /// visible work stays commentary, including after interruption; hidden
-  /// checklist mutations never displace the response.
+  /// checklist mutations never displace the response. While the turn runs
+  /// (`keepsLatestSegment`), the latest segment stays the reply although work
+  /// follows it, until a newer segment takes its place, so a note the agent
+  /// wrote does not vanish the moment its next tool starts; `holdsNote` says
+  /// that happened.
   public static func displayPartition(
     _ transcript: AssistantTranscriptProjection,
-    activities: [AgentRunActivity]
-  ) -> (body: String, commentaryIDs: Set<String>) {
+    activities: [AgentRunActivity],
+    keepsLatestSegment: Bool = false
+  ) -> (body: String, commentaryIDs: Set<String>, holdsNote: Bool) {
     var commentaryIDs = Set(transcript.commentary.map(\.id))
     guard let index = activities.lastIndex(where: { activity in
       guard activity.kind == .assistant, !commentaryIDs.contains(activity.id),
@@ -151,15 +156,16 @@ public struct ConversationWorkTimeline: Equatable, Sendable {
       return transcript.body.hasPrefix(segment)
         && transcript.body.dropFirst(segment.count).allSatisfy(\.isWhitespace)
     }), let segment = activities[index].content else {
-      return (transcript.body, commentaryIDs)
+      return (transcript.body, commentaryIDs, false)
     }
     let hasChecklist = activities.contains { $0.kind == .plan && $0.planKind != "proposal" }
     let followedByWork = activities[(index + 1)...].contains { activity in
       isVisibleWork(activity, hasChecklist: hasChecklist)
     }
-    guard followedByWork else { return (transcript.body, commentaryIDs) }
+    guard followedByWork else { return (transcript.body, commentaryIDs, false) }
+    if keepsLatestSegment { return (transcript.body, commentaryIDs, true) }
     commentaryIDs.insert(activities[index].id)
-    return (String(transcript.body.dropFirst(segment.count)), commentaryIDs)
+    return (String(transcript.body.dropFirst(segment.count)), commentaryIDs, false)
   }
 
   /// The same visibility rule governs text placement on desktop and mobile.

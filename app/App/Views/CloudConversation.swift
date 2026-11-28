@@ -1069,7 +1069,7 @@ struct MessageRow: View, Equatable {
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
-                isStreaming: isStreaming, records: activities))
+                isStreaming: isStreaming, running: run?.status == .running, records: activities))
         }
     }
 
@@ -1097,7 +1097,9 @@ struct MessageRow: View, Equatable {
                         run: run,
                         records: activities,
                         commentaryIDs: display.commentaryIDs,
-                        hasFollowingResponse: hasResponseText && showsReply,
+                        // A note kept in view while the turn runs is not an answer
+                        // after the work: the work's live rows stay live.
+                        hasFollowingResponse: hasResponseText && showsReply && !display.holdsNote,
                         replyStartsWithBox: display.replyStartsWithBox,
                         timeline: display.timeline,
                         orderedActivities: display.orderedActivities

@@ -423,7 +423,10 @@ when an intentional design change is accepted.
   thinking, commentary and tool calls start folded behind its elapsed header
   (with a chevron), while it runs and once it ends, leaving the reply, an
   error, a proposed plan or an inline page in view; the header opens them, and
-  open they stream in chronological order. A failed turn's
+  open they stream in chronological order. While a turn runs, the newest note
+  the agent wrote stays where the reply goes, with the running dots under it,
+  until its next note or its answer takes that place; the earlier notes go
+  into the fold. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
   saved time, the same in every view. A turn in which the
