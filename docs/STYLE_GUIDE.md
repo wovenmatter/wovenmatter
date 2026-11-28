@@ -40,7 +40,10 @@ when an intentional design change is accepted.
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
-  area above this row.
+  area above this row. A chat's composer draws its model, thinking level,
+  permission, Tools and folder controls in its first frame, with the values
+  it starts with; a control that cannot be used yet shows disabled, never
+  appears later.
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
   and open Pi Durable settings in the relevant workspace scope.

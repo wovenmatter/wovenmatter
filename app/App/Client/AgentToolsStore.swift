@@ -63,14 +63,24 @@ final class AgentToolsStore {
     /// on its machine or every machine, else the defaults for every new chat. The server decides
     /// the same way.
     func policy(for sessionID: String) -> WorkspaceSessionTools {
-        sessions[sessionID].map(policy) ?? WorkspaceSessionTools(enabled: settings.enabledByDefault)
+        if let session = sessions[sessionID] { return policy(session) }
+        // A chat this store has not read yet has chosen none of its own.
+        if let conversation = workspace?.conversation(id: sessionID) {
+            return defaults(runtime: conversation.runtime, machineID: conversation.machineID)
+        }
+        return WorkspaceSessionTools(enabled: settings.enabledByDefault)
     }
 
     private func policy(_ session: Session) -> WorkspaceSessionTools {
         if let tools = session.tools { return WorkspaceSessionTools(enabled: tools) }
+        return defaults(runtime: session.runtime, machineID: session.machineID)
+    }
+
+    /// The tools a new chat with `runtime` on `machineID` may use.
+    private func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
         let values = settingsStore?.values ?? [:]
-        let runtime = session.runtime.rawValue
-        let defaults = values["agentDefaults.\(runtime).\(session.machineID)"] ?? values["agentDefaults.\(runtime)"]
+        let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
+            ?? values[RuntimeChoices.defaultsSetting(runtime)]
         if let names = defaults?["tools"]?.array { return WorkspaceSessionTools(enabled: Self.groups(names)) }
         return WorkspaceSessionTools(enabled: settings.enabledByDefault)
     }

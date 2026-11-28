@@ -66,9 +66,10 @@ struct WorkspaceView: View {
     @AppStorage("wovenmatter.layout.note-on-left") private var noteOnLeft = false
     @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     @State private var selectedAgentID: String?
-    /// Chats being started, by the id their panel holds, with the agent each
-    /// is started with, so a new chat shows at once instead of after its start.
-    @State private var startingChats: [String: WorkspaceAgent] = [:]
+    /// Chats being started, by the id their panel holds, with the agent and
+    /// folder each is started with, so a new chat shows at once instead of
+    /// after its start.
+    @State private var startingChats: [String: StartingChat] = [:]
     @State private var chatPanels = ChatPanelState()
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
@@ -1001,21 +1002,22 @@ struct WorkspaceView: View {
         var conversationID: String { id.uuidString.lowercased() }
     }
 
-    private func beginChatCreation(agentID: String?) -> ChatCreationSelection {
+    private func beginChatCreation(agentID: String?, folderID: String?) -> ChatCreationSelection {
         let selection = ChatCreationSelection(previousConversationID: selectedConversationID, previousAgentID: selectedAgentID)
         selectedAgentID = agentID
         startingChats[selection.conversationID] = agentID.flatMap { id in model.workspace.agents.first { $0.id == id } }
+            .map { StartingChat(agent: $0, folderID: folderID) }
         closeNewChatChooser()
         presentCreatedConversation(selection.conversationID)
         return selection
     }
 
     private func finishChatCreation(_ selection: ChatCreationSelection, conversationID: String?) {
-        let agent = startingChats.removeValue(forKey: selection.conversationID)
+        let starting = startingChats.removeValue(forKey: selection.conversationID)
         // A late setup response must not take focus from a newer navigation action.
         guard selectedConversationID == selection.conversationID else { return }
         if let conversationID {
-            startingChats[conversationID] = agent
+            startingChats[conversationID] = starting
             presentCreatedConversation(conversationID)
         }
         else {
@@ -1028,7 +1030,7 @@ struct WorkspaceView: View {
     /// folder. The new chat is shown at once and replaced if the start fails.
     private func startChat(with agent: WorkspaceAgent) {
         let requestedFolderID = selectedFolderID
-        let selection = beginChatCreation(agentID: agent.id)
+        let selection = beginChatCreation(agentID: agent.id, folderID: requestedFolderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(agent: agent, folderID: requestedFolderID)
@@ -1045,7 +1047,7 @@ struct WorkspaceView: View {
     private func startDebugChat(_ runtime: String) {
         let parts = runtime.split(separator: "@", maxSplits: 1).map(String.init)
         if parts.count == 2 {
-            let selection = beginChatCreation(agentID: nil)
+            let selection = beginChatCreation(agentID: nil, folderID: nil)
             Task {
                 let id = try? await model.workspace.startSession(runtime: RuntimeKind(rawValue: parts[0]), on: parts[1], folderID: nil)
                 finishChatCreation(selection, conversationID: id)
@@ -1060,7 +1062,7 @@ struct WorkspaceView: View {
     /// Starts a chat with the same runtime, machine and folder as one whose
     /// native session is gone.
     private func startChat(replacing conversation: WorkspaceConversationRecord) {
-        let selection = beginChatCreation(agentID: conversation.agentID)
+        let selection = beginChatCreation(agentID: conversation.agentID, folderID: conversation.folderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(
@@ -1294,6 +1296,12 @@ struct WorkspaceView: View {
 
 }
 
+/// A chat being started: the agent it is started with and the folder it is started in.
+struct StartingChat {
+    let agent: WorkspaceAgent
+    let folderID: String?
+}
+
 enum WindowDestination: String, Equatable {
     case workspace
     case calendar
@@ -1333,8 +1341,8 @@ struct WorkspaceSurface: View {
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Starts a new chat in place of one whose native session is gone.
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
-    /// Chats being started, with their agents, until their first view arrives.
-    @Binding var startingChats: [String: WorkspaceAgent]
+    /// Chats being started, with their agents and folders, until their first view arrives.
+    @Binding var startingChats: [String: StartingChat]
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenBotLink: (URL, ChatPanelID) -> Void
     let onOpenBotSettings: () -> Void
@@ -1504,7 +1512,8 @@ struct WorkspaceSurface: View {
         showNoteButton: Bool
     ) -> some View {
         let chosenID = chatPanels.panel(id: panelID)?.conversationID
-        let startingAgent = chosenID.flatMap { startingChats[$0] }
+        let starting = chosenID.flatMap { startingChats[$0] }
+        let startingAgent = starting?.agent
         // A chat being started shows at once, as the new chat it is.
         let conversation = startingAgent == nil
             ? conversation(for: panelID)
@@ -1518,6 +1527,7 @@ struct WorkspaceSurface: View {
                 agent: agent(for: conversation) ?? startingAgent,
                 conversation: conversation,
                 startingAgent: startingAgent,
+                startingFolderID: starting?.folderID,
                 attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
                     ? workspaceContextLabel : nil,
                 draft: draftBinding(for: conversation?.id),

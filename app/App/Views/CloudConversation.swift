@@ -16,6 +16,8 @@ struct CloudConversation: View {
     let conversation: WorkspaceConversationRecord?
     /// The agent of a chat being started: it shows as a new chat until its first view arrives.
     var startingAgent: WorkspaceAgent? = nil
+    /// The folder a chat being started is started in, which its composer shows until it exists.
+    var startingFolderID: String? = nil
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -515,21 +517,30 @@ struct CloudConversation: View {
     }
 
     private var composer: some View {
-        let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? false
+        // A chat being started shows its controls from the start, with what
+        // its owner will start it with, until it exists.
+        let starting = conversation == nil ? startingAgent : nil
+        let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? (starting != nil)
+        let settings = session?.settings ?? starting.flatMap {
+            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
+        }
+        let arriving = model.workspace.isArriving(conversation?.id)
         return ConversationComposer(
             placeholder: composerPlaceholder(agent: agent, runtimeKind: conversation?.runtimeKind),
             draft: $draft,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
+            agentTools: hasRuntime ? model.agentTools : nil,
             // A chat still on its way to this Mac's library has no tools to set yet.
-            agentTools: conversation == nil || model.workspace.isArriving(conversation?.id) ? nil : model.agentTools,
+            toolsDisabled: arriving,
             sessionID: conversation?.id,
-            supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind),
+            supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind ?? starting?.runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime,
-            sessionMetadataLoading: hasRuntime && (session?.settings == nil || session?.optionsLoading == true),
-            sessionMetadata: hasRuntime ? session?.settings : nil,
-            sessionControlsDisabled: !hasRuntime || isReadOnly,
+            sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
+            sessionMetadata: hasRuntime ? settings : nil,
+            sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
+            sessionControlsPending: starting != nil,
             sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)),
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
@@ -555,13 +566,13 @@ struct CloudConversation: View {
             },
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All Workspaces"
-            },
+            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All Workspaces" },
             availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
             selectedFolderID: conversation?.folderID,
             folderMachineID: conversation?.machineID,
             // This Mac's server moves it, once its library holds the chat.
             folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
-                || model.workspace.isArriving(conversation?.id),
+                || arriving,
             onSelectFolder: { folderID in
                 guard let session, !isReadOnly, !choosingFolder else { return }
                 choosingFolder = true
@@ -582,8 +593,14 @@ struct CloudConversation: View {
         }
     }
 
+    /// The chat's choices can be changed: it is not in Trash or gone, and
+    /// its owner is connected, though its live view may still be on its way.
+    private var canChangeChoices: Bool {
+        conversation?.isArchived == false && session?.isNativeSessionGone != true && session?.canChangeChoices == true
+    }
+
     private func updateSettings(_ change: SessionSettingsChange) {
-        guard let session, !isReadOnly else { return }
+        guard let session, canChangeChoices else { return }
         Task { await session.updateSettings(change) }
     }
 

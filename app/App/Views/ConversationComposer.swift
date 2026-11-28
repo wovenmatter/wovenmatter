@@ -86,6 +86,8 @@ struct ConversationComposer: View {
     let attachedNoteTitle: String?
     let attachments: [AgentMessageAttachmentDraft]
     let agentTools: AgentToolsStore?
+    /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
+    var toolsDisabled = false
     let sessionID: String?
     let supportsGoals: Bool
     let showsSessionControls: Bool
@@ -93,6 +95,9 @@ struct ConversationComposer: View {
     let sessionMetadataLoading: Bool
     let sessionMetadata: SessionSettings?
     let sessionControlsDisabled: Bool
+    /// The chat is still being started: its controls show what it will
+    /// start with, as they will look, and take no clicks until it exists.
+    var sessionControlsPending = false
     let sendDisabled: Bool
     let startsCollapsed: Bool
     @Binding var collapseOverride: Bool?
@@ -503,10 +508,13 @@ struct ConversationComposer: View {
         .help(accessibilityLabel)
     }
 
+    /// Shown for every chat with tools, and opens once the chat can be changed.
     @ViewBuilder
     private var toolsControl: some View {
-        if let agentTools, let sessionID {
+        if let agentTools {
+            let unavailable = toolsDisabled || sessionControlsPending || sessionID == nil
             Button {
+                guard !unavailable else { return }
                 onActivate()
                 focused = false
                 openMenu = openMenu == .tools ? nil : .tools
@@ -517,12 +525,14 @@ struct ConversationComposer: View {
                 }.padding(.horizontal, 6).frame(height: 36)
             }
             .buttonStyle(ComposerControlButtonStyle())
+            .disabled(unavailable)
             .accessibilityLabel("Session tools")
             .accessibilityValue(openMenu == .tools ? "Expanded" : "Collapsed")
-            .popover(isPresented: Binding(get: { openMenu == .tools }, set: { if !$0, openMenu == .tools { openMenu = nil } })) {
-                WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID)
+            .popover(isPresented: Binding(get: { openMenu == .tools && sessionID != nil },
+                                          set: { if !$0, openMenu == .tools { openMenu = nil } })) {
+                if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
             }
-            .debugRequest("tools-menu") { openMenu = .tools }
+            .debugRequest("tools-menu") { if !unavailable { openMenu = .tools } }
         }
     }
 
@@ -856,8 +866,9 @@ struct ConversationComposer: View {
             kind: kind, options: options, selection: selection, action: action
         )
         let menuLabel = label()
+        let pending = sessionControlsPending
         return Button {
-            guard !unavailable else { return }
+            guard !unavailable, !pending else { return }
             onActivate()
             focused = false
             openMenu = openMenu == kind ? nil : kind
@@ -865,7 +876,7 @@ struct ConversationComposer: View {
             menuLabel
         }
         .buttonStyle(ComposerControlButtonStyle())
-        .disabled(unavailable)
+        .disabled(unavailable || pending)
         .opacity(unavailable ? 0.4 : 1)
     }
 

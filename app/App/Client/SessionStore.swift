@@ -39,19 +39,48 @@ final class SessionStore {
     private(set) var goneNoticeID: String?
     /// Questions, approvals and forms the running turn waits on.
     private(set) var interactions: [SessionInteraction] = []
-    /// The runtime's settings, once the owner has reported them, with the
-    /// choices the owner has not answered yet over them.
+    /// The runtime's settings, with the choices the owner has not answered
+    /// yet over them: what the owner reported, and until it has, the
+    /// session's saved choices with the options its runtime last reported on
+    /// any machine (`seeded`), so the composer shows them from the first frame.
     var settings: SessionSettings? {
-        guard var settings = reported else { return nil }
+        guard var settings = shownSettings else { return nil }
         settings.model = requested.model ?? settings.model
         settings.thinking = requested.thinking ?? settings.thinking
         settings.permission = requested.permission ?? settings.permission
         return settings
     }
+    /// A first open with no options known to its owner keeps the seeded lists.
+    private var shownSettings: SessionSettings? {
+        guard var reported else { return seeded }
+        if awaitingOptions, let seeded, reported.modelOptions.isEmpty, reported.permissionOptions.isEmpty {
+            reported.modelOptions = seeded.modelOptions
+            reported.modelOptionMetadata = seeded.modelOptionMetadata
+            reported.thinkingLevels = reported.thinkingLevels.isEmpty ? seeded.thinkingLevels : reported.thinkingLevels
+            reported.thinkingOptionMetadata.merge(seeded.thinkingOptionMetadata) { own, _ in own }
+            reported.permissionOptions = seeded.permissionOptions
+            reported.permissionOptionMetadata = seeded.permissionOptionMetadata
+        }
+        return reported
+    }
+    /// The workspace's record of the session's saved choices, with the
+    /// options its runtime last reported on any machine (a synced setting).
+    private var seeded: SessionSettings? {
+        guard let conversation = workspace?.conversation(id: sessionID) else { return nil }
+        return settingsStore?.sessionSettings(runtime: conversation.runtime, choices: RuntimeChoices(
+            model: conversation.model, thinking: conversation.thinking, permission: conversation.permission))
+    }
     private var reported: SessionSettings?
-    /// The runtime is opening for the first time on its machine, so its
-    /// options are still to come (`SessionConfiguration.awaitingOptions`).
-    private(set) var optionsLoading = false
+    /// The runtime is opening for the first time on its machine, which knows
+    /// none of its options yet (`SessionConfiguration.awaitingOptions`).
+    private var awaitingOptions = false
+    /// Its options are still to come: they are awaited and no machine has reported them.
+    var optionsLoading: Bool {
+        awaitingOptions && seeded.map { $0.modelOptions.isEmpty && $0.permissionOptions.isEmpty } != false
+    }
+    /// Its choices can be changed: its owner is connected, though its live
+    /// view may still be on its way.
+    var canChangeChoices: Bool { (owner ?? ownerConnection())?.isConnected == true }
     /// Choices sent to the owner that it has not answered yet.
     private var requested = SessionSettingsChange()
     /// The last change sent; each waits for the one before, and a send waits for all.
@@ -96,14 +125,17 @@ final class SessionStore {
     /// or from the owner's snapshot. A session never moves, so it is kept.
     @ObservationIgnored private var ownerID: String?
     @ObservationIgnored private weak var workspace: WorkspaceStore?
+    /// The synced settings, for what its runtime last reported on any machine.
+    @ObservationIgnored private weak var settingsStore: SettingsStore?
 
     init(sessionID: String) {
         self.sessionID = sessionID
     }
 
-    func attach(_ server: ServerConnection?, workspace: WorkspaceStore) {
+    func attach(_ server: ServerConnection?, workspace: WorkspaceStore, settings: SettingsStore?) {
         self.server = server
         self.workspace = workspace
+        settingsStore = settings
     }
 
     var hasUserMessage: Bool { messages.contains { $0.role == .user } }
@@ -495,7 +527,8 @@ final class SessionStore {
     /// Runs `body` on the owner's connection. Returns why it failed, if it did.
     @discardableResult
     private func command(_ body: (ServerConnection) async throws -> Void) async -> (any Error)? {
-        guard let owner, owner.isConnected else {
+        // Its owner's connection serves a command before its live view has come.
+        guard let owner = owner ?? ownerConnection(), owner.isConnected else {
             error = ClientError.notConnected.localizedDescription
             return ClientError.notConnected
         }
@@ -723,19 +756,8 @@ final class SessionStore {
         // A runtime opening for the first time on its machine has no options
         // to show yet: they load, rather than read as none, beside the choices
         // already saved.
-        optionsLoading = configuration.awaitingOptions == true
-        func metadata(_ options: [SessionOption]) -> [String: SessionOptionMetadata] {
-            Dictionary(options.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },
-                       uniquingKeysWith: { first, _ in first })
-        }
-        reported = SessionSettings(
-            model: configuration.model, thinking: configuration.thinking, permission: configuration.permission,
-            modelOptions: configuration.models.map(\.id), thinkingLevels: configuration.thinkingLevels.map(\.id),
-            permissionOptions: configuration.permissionModes.map(\.id),
-            modelOptionMetadata: metadata(configuration.models),
-            thinkingOptionMetadata: metadata(configuration.thinkingLevels),
-            permissionOptionMetadata: metadata(configuration.permissionModes),
-            slashCommands: configuration.commands.map { SessionSlashCommand(name: $0.name, detail: $0.detail, argumentHint: $0.hint) })
+        awaitingOptions = configuration.awaitingOptions == true
+        reported = SessionSettings(configuration)
     }
 
     /// Rebuilds what the transcript draws: each user message starts a run, and

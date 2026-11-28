@@ -220,7 +220,8 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)))
+            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
+            model: session.model, thinking: session.thinking, permission: session.permission)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the
