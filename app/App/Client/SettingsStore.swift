@@ -10,6 +10,8 @@ import WovenProtocol
 final class SettingsStore {
     /// Every synced setting by key, as the server last reported them.
     private(set) var values: [String: WovenProtocol.JSONValue] = [:]
+    /// What each runtime last reported on any machine, read from `values` once per read.
+    private(set) var runtimeOptions: [RuntimeKind: RuntimeOptions] = [:]
     private(set) var error: String?
     /// The server has answered at least once.
     private(set) var isLoaded = false
@@ -27,6 +29,8 @@ final class SettingsStore {
         do {
             values = Dictionary(try await server.call(ListSettings()).map { ($0.key, $0.value) },
                                 uniquingKeysWith: { _, newest in newest })
+            let options = Self.runtimeOptions(in: values, keeping: runtimeOptions)
+            if options != runtimeOptions { runtimeOptions = options }
             isLoaded = true
             error = nil
             applyDictationLanguage()

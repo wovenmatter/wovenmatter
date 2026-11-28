@@ -388,7 +388,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived)
   }
   router.on(CreateSession.self) { request, _ in
-    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID)
+    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
   }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
@@ -401,9 +401,14 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     return Done()
   }
   router.on(SessionItems.self) { request, _ in
+    if let ids = request.ids { return try await library.items(sessionID: request.sessionID, ids: ids) }
+    if let messages = request.messages {
+      return try await library.page(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
+                                    messages: messages)
+    }
     // Every page stops once its size is large, with or without a limit.
-    try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
-                            beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
+    return try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
+                                   beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
   }
   router.subscription(SubscribeSession.self) { request, _ in
     try await sessions.host(for: request.sessionID).subscribe()
@@ -423,8 +428,11 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     return Done()
   }
   router.on(ConfigureSession.self) { request, _ in
-    try await sessions.host(for: request.sessionID).configure(
-      SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission))
+    let host = try await sessions.host(for: request.sessionID)
+    let shown = try await host.configure(SessionChoices(model: request.model, thinking: request.thinking,
+                                                        permission: request.permission))
+    await host.chosenByPerson()
+    return shown
   }
   router.on(AnswerPrompt.self) { request, _ in
     try await sessions.host(for: request.sessionID).answer(promptID: request.promptID, with: request.answer)
@@ -446,6 +454,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // Only `ChooseBotsHost` and a transfer write where the bots live.
     guard request.key != botsHostSetting else {
       throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")
+    }
+    // What runtimes were last used with and offer is written by the servers they ran on.
+    guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
+      throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
     }
     return try await library.setSetting(request.key, to: request.value)
   }

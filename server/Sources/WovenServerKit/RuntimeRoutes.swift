@@ -36,7 +36,8 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     }
   }
   router.on(GetRuntimeConfiguration.self) { request, _ in
-    sessions.configurations.configuration(request.runtime)
+    await sessions.configurations.refresh(request.runtime)
+    return sessions.configurations.configuration(request.runtime)
   }
   router.on(InstallRuntime.self) { request, _ in
     guard let runtime = await sessions.runtime(request.runtime) else {

@@ -51,6 +51,11 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var isPinned: Bool
     var isArchived: Bool
     var activity: SessionActivity
+    /// The model, thinking level and permission mode it last saved, which
+    /// its composer shows until its owner's live view says what is in effect.
+    var model: String? = nil
+    var thinking: String? = nil
+    var permission: String? = nil
 }
 
 /// A note, page or app as the sidebar lists it. The document itself is opened

@@ -251,9 +251,43 @@ behind one adapter interface in the server and are treated alike:
   takes the height of the visual reply's content as it changes, so one sized by
   the viewport (vh, vmin, vmax) is refused. It is the chat's width, or the
   narrower width the agent asked for.
-- A client that subscribes gets the newest 200 finished items, the item in
-  progress if there is one, then live events. Older items are fetched a page
-  at a time as the person scrolls back.
+- A client that subscribes gets the newest finished items, back to the start
+  of the turn of the 40th newest message, notice or visual reply (a turn's
+  end not counted), the item in progress if there is one, then live events.
+  A turn starts at the person's message, or after the turn before it ended.
+  Older items are fetched
+  a page of the same size at a time as the person scrolls back, from the
+  owning machine's server while it can be reached and from this machine's
+  library while it cannot. In those pages a tool call comes abridged: its
+  name, title, kind, plan, questions, how it ended and where it started,
+  without its input, output or a script's calls; a thought comes whole (a
+  task handed to a subagent is a call, even where its runtime reports it as
+  thinking), and live events carry every call whole. A turn's work shows
+  folded, and opening it fetches all its calls whole by id, from the same
+  place as the pages.
+- Starting a runtime's process can take seconds, and nothing waits for it
+  that need not. Creating a session replies once it is saved with its
+  choices, in the same write, and its runtime starts in the background
+  with them, each applied on its own, so one it refuses leaves the others.
+  A new session's model, thinking level and permission mode are, each on
+  its own, the runtime's default for new chats on that machine, else for
+  every machine, else what it was last used with on any machine: a synced
+  setting the owner writes when the person starts a chat or a change they
+  make takes, and after a runtime opens only while it has none. A last
+  thinking level comes only with its own model and when that model offers
+  it. A last model or mode the runtime on that machine has said it lacks
+  is left to the runtime, and so is a last model of Pi Durable or OpenCode,
+  whose models are each machine's own, until that machine has offered it.
+  While a runtime starts for a new session or resumes for a message, a
+  client that subscribes gets its snapshot at once, with the saved choices
+  and the options the runtime last reported on its machine, or, where it
+  has not run there, on any machine (a synced setting, which a server
+  writes when its own runtime's lists change, adding each model's levels
+  to those other machines reported), and hears the runtime's own when it
+  is in; a message sent meanwhile goes once it has opened. Only servers
+  write these two settings. A UI draws a chat's choices from the session's
+  saved ones and those settings before the owner's snapshot comes, and a
+  new chat's before its owner has replied.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.
@@ -381,6 +415,7 @@ release run stay in a local table. Only a release server sends. See
 ## Folders and the sidebar
 
 A folder is a name plus a directory on one machine. It belongs to that machine.
+A chat's folder is chosen before its first message and stays after that.
 
 The sidebar shows this machine first, then one section for each other machine,
 online or offline, titled by the machine's name. Each section lists that

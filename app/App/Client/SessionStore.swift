@@ -15,12 +15,22 @@ final class SessionStore {
     private(set) var messages: [WorkspaceMessageRecord] = []
     private(set) var runs: [WorkspaceRunRecord] = []
     private(set) var runActivities: [WorkspaceRunActivityRecord] = []
+    /// `runActivities` by run, and each reply's run, grouped once for each
+    /// change of them: the transcript reads them on every pass, and a row
+    /// whose run's records are the same array draws nothing again.
+    private(set) var activitiesByRunID: [String: [WorkspaceRunActivityRecord]] = [:]
+    private(set) var runsByAssistantMessageID: [String: WorkspaceRunRecord] = [:]
     private(set) var taskProgress: ConversationTaskProgress?
     private(set) var hasOlderMessages = false
     private(set) var isLoadingOlderMessages = false
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     var isOwnerReachable: Bool { isFollowing && owner?.isConnected == true }
+    /// The owning machine's server is not connected, once the chat shows
+    /// anything. Unlike `isOwnerReachable`, a live view still on its way from
+    /// a connected owner does not count, so a chat being opened never reads
+    /// as offline.
+    var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true }
     /// A turn is running on the owner.
     var isRunning: Bool { run == .running }
     /// The runtime no longer has this chat's native session: it can only be read.
@@ -29,16 +39,48 @@ final class SessionStore {
     private(set) var goneNoticeID: String?
     /// Questions, approvals and forms the running turn waits on.
     private(set) var interactions: [SessionInteraction] = []
-    /// The runtime's settings, once the owner has reported them, with the
-    /// choices the owner has not answered yet over them.
+    /// The runtime's settings, with the choices the owner has not answered
+    /// yet over them: what the owner reported, and until it has, the
+    /// session's saved choices with the options its runtime last reported on
+    /// any machine (`seeded`), so the composer shows them from the first frame.
     var settings: SessionSettings? {
-        guard var settings = reported else { return nil }
+        guard var settings = shownSettings else { return nil }
         settings.model = requested.model ?? settings.model
         settings.thinking = requested.thinking ?? settings.thinking
         settings.permission = requested.permission ?? settings.permission
         return settings
     }
+    /// A first open with no options known to its owner keeps the seeded lists.
+    private var shownSettings: SessionSettings? {
+        guard var reported else { return seeded }
+        if awaitingOptions, let seeded, reported.modelOptions.isEmpty, reported.permissionOptions.isEmpty {
+            reported.modelOptions = seeded.modelOptions
+            reported.modelOptionMetadata = seeded.modelOptionMetadata
+            reported.thinkingLevels = reported.thinkingLevels.isEmpty ? seeded.thinkingLevels : reported.thinkingLevels
+            reported.thinkingOptionMetadata.merge(seeded.thinkingOptionMetadata) { own, _ in own }
+            reported.permissionOptions = seeded.permissionOptions
+            reported.permissionOptionMetadata = seeded.permissionOptionMetadata
+        }
+        return reported
+    }
+    /// The workspace's record of the session's saved choices, with the
+    /// options its runtime last reported on any machine (a synced setting).
+    private var seeded: SessionSettings? {
+        guard let conversation = workspace?.conversation(id: sessionID) else { return nil }
+        return settingsStore?.sessionSettings(runtime: conversation.runtime, choices: RuntimeChoices(
+            model: conversation.model, thinking: conversation.thinking, permission: conversation.permission))
+    }
     private var reported: SessionSettings?
+    /// The runtime is opening for the first time on its machine, which knows
+    /// none of its options yet (`SessionConfiguration.awaitingOptions`).
+    private var awaitingOptions = false
+    /// Its options are still to come: they are awaited and no machine has reported them.
+    var optionsLoading: Bool {
+        awaitingOptions && seeded.map { $0.modelOptions.isEmpty && $0.permissionOptions.isEmpty } != false
+    }
+    /// Its choices can be changed: its owner is connected, though its live
+    /// view may still be on its way.
+    var canChangeChoices: Bool { (owner ?? ownerConnection())?.isConnected == true }
     /// Choices sent to the owner that it has not answered yet.
     private var requested = SessionSettingsChange()
     /// The last change sent; each waits for the one before, and a send waits for all.
@@ -78,18 +120,27 @@ final class SessionStore {
     private var owner: ServerConnection?
     /// The owner a `notOwner` refusal named, when the library said otherwise.
     @ObservationIgnored private var namedOwnerID: String?
+    /// The machine that owns the session, once known: from the workspace's
+    /// record of it, which a chat started here has from its owner's reply,
+    /// or from the owner's snapshot. A session never moves, so it is kept.
+    @ObservationIgnored private var ownerID: String?
     @ObservationIgnored private weak var workspace: WorkspaceStore?
+    /// The synced settings, for what its runtime last reported on any machine.
+    @ObservationIgnored private weak var settingsStore: SettingsStore?
 
     init(sessionID: String) {
         self.sessionID = sessionID
     }
 
-    func attach(_ server: ServerConnection?, workspace: WorkspaceStore) {
+    func attach(_ server: ServerConnection?, workspace: WorkspaceStore, settings: SettingsStore?) {
         self.server = server
         self.workspace = workspace
+        settingsStore = settings
     }
 
-    var hasUserMessage: Bool { messages.contains { $0.role == .user } }
+    /// It holds a message of the person's, or history before what shows:
+    /// a chat that has begun, whose folder stays.
+    var hasUserMessage: Bool { hasOlderMessages || messages.contains { $0.role == .user } }
 
     func setError(_ error: String?) {
         self.error = error
@@ -141,9 +192,11 @@ final class SessionStore {
         isFollowing = false
     }
 
-    /// The owner's connection: the machine the library names, or the one a refusal named.
+    /// The owner's connection: the machine the session is known to run on, or
+    /// the one a refusal named.
     private func ownerConnection() -> ServerConnection? {
-        workspace?.ownerConnection(ofSession: sessionID, ownerID: namedOwnerID)
+        if ownerID == nil { ownerID = workspace?.conversation(id: sessionID)?.machineID }
+        return workspace?.ownerConnection(ofSession: sessionID, ownerID: namedOwnerID ?? ownerID)
     }
 
     /// Leaves the live view for the saved items, once each time the owner is lost.
@@ -162,7 +215,7 @@ final class SessionStore {
     /// come by then. They are read meanwhile, so they show at that moment.
     private func showSavedUnlessLive() async {
         let deadline = ContinuousClock.now + .seconds(1)
-        let saved = try? await server?.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: Self.pageSize))
+        let saved = try? await server?.call(Self.newestPage(sessionID))
         try? await Task.sleep(until: deadline)
         guard !hasLoaded else { return }
         if !isFollowing, let saved {
@@ -172,14 +225,17 @@ final class SessionStore {
         hasLoaded = true
     }
 
-    /// The most finished items read in one page.
-    private static let pageSize = 200
+    /// The newest page, sized by messages as the owner's snapshot is, its
+    /// tool calls abridged until a turn's work is opened.
+    private static func newestPage(_ sessionID: String) -> SessionItems {
+        SessionItems(sessionID: sessionID, beforeSequence: .max, messages: SessionItems.pageMessages)
+    }
 
     /// Reads the newest finished items again.
     func refresh() async {
         guard let server else { return }
         do {
-            let saved = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: Self.pageSize))
+            let saved = try await server.call(Self.newestPage(sessionID))
             // The owner's live snapshot, if it arrived meanwhile, is newer than the library's copy.
             guard !isFollowing else { return }
             items = items.joined(withNewer: saved)
@@ -190,17 +246,28 @@ final class SessionStore {
         hasLoaded = true
     }
 
-    /// Pages in older messages from this Mac's server. Returns whether any arrived.
+    /// Pages in older messages from the owner's server while it can be
+    /// reached, else from this Mac's, whose library has what has synced.
+    /// Returns whether there may be more to page in: some arrived, or the
+    /// items were replaced meanwhile.
     @discardableResult
     func loadOlderMessages() async -> Bool {
-        guard let server, let oldest = items.map(\.sequence).min(), oldest > 1, !isLoadingOlderMessages else { return false }
+        let fromOwner = isOwnerReachable
+        guard let source = fromOwner ? owner : server, let oldest = items.map(\.sequence).min(), oldest > 1,
+              !isLoadingOlderMessages else { return false }
         isLoadingOlderMessages = true
         defer { isLoadingOlderMessages = false }
         do {
-            let older = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: oldest, limit: Self.pageSize))
+            let older = try await source.call(SessionItems(sessionID: sessionID, beforeSequence: oldest,
+                                                           messages: SessionItems.pageMessages))
+            // A snapshot that replaced the items meanwhile starts elsewhere: this
+            // page would leave a gap above it, so it is dropped and the caller
+            // pages on from where the items start now.
+            guard items.map(\.sequence).min() == oldest else { return true }
             let known = Set(items.map(\.id))
             items = older.filter { !known.contains($0.id) } + items
-            if older.isEmpty { noOlderItems = true }
+            // Only the owner has them all; this Mac's library may not have them yet.
+            if older.isEmpty && fromOwner { noOlderItems = true }
             project()
             return !older.isEmpty
         } catch {
@@ -396,16 +463,101 @@ final class SessionStore {
         try await workspace.mutateConversation(id: sessionID, mutation: .moveToFolder(folderID))
     }
 
-    /// One activity's complete record, when the transcript's copy omits its details.
+    /// One activity's complete record, when the transcript's copy omits its
+    /// details. A run whose tool calls came abridged has them all fetched
+    /// whole first and shown in their place (`completeCalls`).
     func activityDetails(runID: String, activityID: String) async throws -> AgentRunActivity? {
-        runActivities.first { $0.runID == runID && $0.activity.id == activityID }?.activity
+        try await completeCalls(ofRun: runID)
+        return runActivities.first { $0.runID == runID && $0.activity.id == activityID }?.activity
+    }
+
+    /// Fetches a run's abridged tool calls whole, from the owner's server
+    /// while it can be reached, else from this Mac's, whose library has what
+    /// has synced, and puts them in place of the abridged ones. One fetch
+    /// per run at a time, which every caller waits for; it finishes even
+    /// when the view that asked for it goes.
+    private func completeCalls(ofRun runID: String) async throws {
+        // Calls this has asked for, so one that stays abridged is not asked for again and again.
+        var asked: Set<String> = []
+        while true {
+            // A fetch for the run is out: wait for it, then look again, since
+            // more of the run's calls may have come abridged meanwhile.
+            if let fetching = completing[runID]?.task {
+                try await fetching.value
+                continue
+            }
+            let abridged = abridgedCalls[runID] ?? []
+            guard !abridged.isEmpty else { return }
+            let ids = abridged.filter { !asked.contains($0) }
+            guard !ids.isEmpty else { throw ProtocolError(.notFound, Self.callsMissing) }
+            asked.formUnion(ids)
+            let token = UUID()
+            let fetching = Task { [weak self] in
+                // Cleared before anyone waiting on it goes on.
+                defer { if self?.completing[runID]?.token == token { self?.completing[runID] = nil } }
+                try await self?.fetchWholeCalls(ids)
+            }
+            completing[runID] = (token, fetching)
+            try await fetching.value
+        }
+    }
+    /// The fetch of each run's whole calls, while it is out.
+    @ObservationIgnored private var completing: [String: (token: UUID, task: Task<Void, any Error>)] = [:]
+    private static let callsMissing = "This work's details could not be loaded."
+
+    /// Fetches these calls whole and puts them in place: from the owner's
+    /// server while it can be reached, then from this Mac's. A source whose
+    /// reply brings none of those still wanted, whole, gives way to the next,
+    /// so a round that makes no progress never repeats.
+    private func fetchWholeCalls(_ ids: [String]) async throws {
+        var sources: [ServerConnection] = []
+        if isOwnerReachable, let owner { sources.append(owner) }
+        if let server, !sources.contains(where: { $0 === server }) { sources.append(server) }
+        var wanted = ids
+        var failure: (any Error)?
+        for source in sources where !wanted.isEmpty {
+            do {
+                // A reply stops at its size; the rest is asked for again.
+                while !wanted.isEmpty {
+                    let asked = Set(wanted)
+                    let whole = try await source.call(SessionItems(sessionID: sessionID, ids: wanted)).filter { item in
+                        guard asked.contains(item.id) else { return false }
+                        if case .toolCall(let call) = item.content { return call.abridged != true }
+                        return true
+                    }
+                    guard !whole.isEmpty else { break }
+                    replaceCalls(whole)
+                    let fetched = Set(whole.map(\.id))
+                    wanted.removeAll { fetched.contains($0) }
+                }
+            } catch {
+                failure = error
+            }
+        }
+        guard wanted.isEmpty else { throw failure ?? ProtocolError(.notFound, Self.callsMissing) }
+    }
+    /// Each run's tool calls that came abridged, by item, as last drawn.
+    @ObservationIgnored private var abridgedCalls: [String: [String]] = [:]
+
+    /// Puts whole calls in place of their abridged copies and draws them.
+    private func replaceCalls(_ whole: [SessionItem]) {
+        let byID = Dictionary(whole.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for index in items.indices {
+            if let item = byID[items[index].id], item != items[index] {
+                items[index] = item
+                changed = true
+            }
+        }
+        if changed { project() }
     }
 
     /// Runs `body` on the owner's connection.
     /// Runs `body` on the owner's connection. Returns why it failed, if it did.
     @discardableResult
     private func command(_ body: (ServerConnection) async throws -> Void) async -> (any Error)? {
-        guard let owner, owner.isConnected else {
+        // Its owner's connection serves a command before its live view has come.
+        guard let owner = owner ?? ownerConnection(), owner.isConnected else {
             error = ClientError.notConnected.localizedDescription
             return ClientError.notConnected
         }
@@ -430,6 +582,7 @@ final class SessionStore {
         readyEnds = [:]
         prompts = snapshot.prompts
         runtime = snapshot.session.runtime
+        if namedOwnerID == nil { ownerID = snapshot.session.machineID }
         run = snapshot.run
         applyGoal(snapshot.session.goal)
         apply(snapshot.configuration)
@@ -509,10 +662,15 @@ final class SessionStore {
             let drawn = record.activity.kind == .thought ? record.activity.content : record.activity.rawOutputJSON
             let grew = call.kind == .thinking ? readyGrew(itemID, in: call.output ?? "") : delta.contains(where: \.isNewline)
             guard grew || drawn?.isEmpty != false else { return true }
-            runActivities[shown] = WorkspaceRunActivityRecord(
+            let updated = WorkspaceRunActivityRecord(
                 id: record.id, runID: record.runID, conversationID: record.conversationID,
                 activity: Self.activity(call, id: itemID, live: true, position: record.activity.position ?? 0, claudeCode: runsClaudeCode),
                 createdAt: record.createdAt, sequence: record.sequence)
+            runActivities[shown] = updated
+            // The same record in its run's group, as grouping again would place it.
+            if let grouped = activitiesByRunID[record.runID]?.lastIndex(where: { $0.id == itemID }) {
+                activitiesByRunID[record.runID]?[grouped] = updated
+            }
             return true
         default:
             return false
@@ -540,11 +698,13 @@ final class SessionStore {
         // not a thought: a call of ACP's kind `think` from its first report,
         // whose input streams in as `{}`, then `{description}`, then the
         // rest, the prompt last; and any call with a prompt and a
-        // description. Another runtime's tool of that name is its own.
-        let input = (try? JSONSerialization.jsonObject(with: Data(call.input.utf8))) as? [String: Any]
-        let delegation = claudeCode
-            && (call.name == "think" && (input?.isEmpty ?? call.input.isEmpty || input?["description"] is String)
-                || input?["prompt"] is String && input?["description"] is String)
+        // description. Another runtime's tool of that name is its own, so
+        // only a Claude Code call's input is read.
+        let delegation = claudeCode && {
+            let input = (try? JSONSerialization.jsonObject(with: Data(call.input.utf8))) as? [String: Any]
+            return call.name == "think" && (input?.isEmpty ?? call.input.isEmpty || input?["description"] is String)
+                || input?["prompt"] is String && input?["description"] is String
+        }()
         let thought = call.kind == .thinking && !delegation
         return AgentRunActivity(
             id: id, kind: thought ? .thought : call.kind == .plan ? .plan : .tool,
@@ -565,6 +725,8 @@ final class SessionStore {
             planEntries: (call.plan ?? []).map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) },
             rawInputJSON: call.input, rawOutputJSON: call.output,
             subagents: call.kind == .task ? [child(call, id: id, live: live)] : nil,
+            // An abridged call's words wait for it whole (`completeCalls`).
+            detailsAvailable: call.abridged == true ? true : nil,
             codeCalls: calls, questions: questions, delegates: delegation ? true : nil)
     }
 
@@ -604,23 +766,27 @@ final class SessionStore {
     }
 
     private static let timestamps = ISO8601DateFormatter()
+    /// Each finished item's time as its records carry it, formatted once.
+    @ObservationIgnored private var savedTimes: [String: (date: Date, text: String)] = [:]
+
+    /// An item's time as its records carry it. An item in progress is timed
+    /// anew on each projection, so only a finished one's is kept.
+    private func timestamp(id: String, date: Date, live: Bool) -> String {
+        if !live, let kept = savedTimes[id], kept.date == date { return kept.text }
+        let text = Self.timestamps.string(from: date)
+        if !live { savedTimes[id] = (date, text) }
+        return text
+    }
 
     /// The one reply of a run.
     private static func replyID(_ runID: String) -> String { "reply-" + runID }
 
     private func apply(_ configuration: SessionConfiguration) {
-        func metadata(_ options: [SessionOption]) -> [String: SessionOptionMetadata] {
-            Dictionary(options.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },
-                       uniquingKeysWith: { first, _ in first })
-        }
-        reported = SessionSettings(
-            model: configuration.model, thinking: configuration.thinking, permission: configuration.permission,
-            modelOptions: configuration.models.map(\.id), thinkingLevels: configuration.thinkingLevels.map(\.id),
-            permissionOptions: configuration.permissionModes.map(\.id),
-            modelOptionMetadata: metadata(configuration.models),
-            thinkingOptionMetadata: metadata(configuration.thinkingLevels),
-            permissionOptionMetadata: metadata(configuration.permissionModes),
-            slashCommands: configuration.commands.map { SessionSlashCommand(name: $0.name, detail: $0.detail, argumentHint: $0.hint) })
+        // A runtime opening for the first time on its machine has no options
+        // to show yet: they load, rather than read as none, beside the choices
+        // already saved.
+        awaitingOptions = configuration.awaitingOptions == true
+        reported = SessionSettings(configuration)
     }
 
     /// Rebuilds what the transcript draws: each user message starts a run, and
@@ -631,6 +797,12 @@ final class SessionStore {
     /// So text, tools and more text add to what is drawn and never move it.
     private func project() {
         var messages: [WorkspaceMessageRecord] = []
+        /// The last of `messages` with each ID, as every message is added through `append`.
+        var messageIndex: [String: Int] = [:]
+        func append(_ message: WorkspaceMessageRecord) {
+            messageIndex[message.id] = messages.count
+            messages.append(message)
+        }
         var liveReplies: [String: (messageID: String, before: String)] = [:]
         var runs: [WorkspaceRunRecord] = []
         var activities: [WorkspaceRunActivityRecord] = []
@@ -646,6 +818,8 @@ final class SessionStore {
         var goneNotice: String?
         /// The runs holding an item in progress.
         var liveRuns: Set<Int> = []
+        /// Each run's tool calls that came abridged, by item.
+        var abridgedCalls: [String: [String]] = [:]
 
         /// A run ends when the last of its items finished, whatever order
         /// they show in; one with an item in progress is still running.
@@ -661,8 +835,8 @@ final class SessionStore {
                   runs[last].status == .failed || runs[last].status == .cancelled
                     || activities.last?.runID == runs[last].id else { return }
             let id = Self.replyID(runs[last].id)
-            messages.append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
-                                                   status: .complete, createdAt: runs[last].completedAt ?? runs[last].startedAt ?? Date()))
+            append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
+                                          status: .complete, createdAt: runs[last].completedAt ?? runs[last].startedAt ?? Date()))
             runs[last].assistantMessageID = id
         }
 
@@ -699,7 +873,7 @@ final class SessionStore {
                 }
                 closeRun()
                 ended = false
-                messages.append(WorkspaceMessageRecord(
+                append(WorkspaceMessageRecord(
                     id: entry.id, conversationID: sessionID, role: .user, content: text, status: .complete, createdAt: entry.date,
                     attachments: attachments.map {
                         SessionMessageAttachment(id: $0.digest, kind: $0.mimeType.hasPrefix("image/") ? .image : .file,
@@ -711,11 +885,11 @@ final class SessionStore {
                 let run = currentRun(at: entry.date, id: entry.id, live: entry.live)
                 let id = Self.replyID(runs[run].id)
                 let shown: Int
-                if let index = messages.lastIndex(where: { $0.id == id }) {
+                if let index = messageIndex[id] {
                     shown = index
                 } else {
-                    messages.append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
-                                                           status: .complete, createdAt: entry.date))
+                    append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
+                                                  status: .complete, createdAt: entry.date))
                     shown = messages.count - 1
                 }
                 if entry.live { liveReplies[entry.id] = (id, messages[shown].content) }
@@ -727,7 +901,7 @@ final class SessionStore {
                         id: entry.id, runID: runs[run].id, conversationID: sessionID,
                         activity: AgentRunActivity(id: entry.id, kind: .assistant, content: text, assistantMessageID: id,
                                                    position: position),
-                        createdAt: Self.timestamps.string(from: entry.date), sequence: Int64(position)))
+                        createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
                 }
                 runs[run].assistantMessageID = id
                 extend(run, to: entry.date, live: entry.live)
@@ -736,18 +910,19 @@ final class SessionStore {
                 extend(run, to: entry.date, live: entry.live)
                 // A published visual reply shows as its own item; only a call that failed shows as a call.
                 if call.kind == .visualReply && !call.failed { continue }
+                if call.abridged == true { abridgedCalls[runs[run].id, default: []].append(entry.id) }
                 activities.append(WorkspaceRunActivityRecord(
                     id: entry.id, runID: runs[run].id, conversationID: sessionID,
                     activity: Self.activity(call, id: entry.id, live: entry.live, position: position, claudeCode: runsClaudeCode),
-                    createdAt: Self.timestamps.string(from: entry.date), sequence: Int64(position)))
+                    createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
             case .visualReply(let reply):
                 let run = currentRun(at: entry.date, id: entry.id, live: entry.live)
                 extend(run, to: entry.date, live: entry.live)
                 // A visual reply is a reply even before any words, so its run is drawn.
                 if runs[run].assistantMessageID == nil {
                     let id = Self.replyID(runs[run].id)
-                    messages.append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
-                                                           status: .complete, createdAt: entry.date))
+                    append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
+                                                  status: .complete, createdAt: entry.date))
                     runs[run].assistantMessageID = id
                 }
                 activities.append(WorkspaceRunActivityRecord(
@@ -756,7 +931,7 @@ final class SessionStore {
                         id: entry.id, kind: .activity, title: reply.title, status: "completed", position: position,
                         htmlRender: ConversationHTMLRenderReference(id: entry.id, title: reply.title, height: reply.height, width: reply.width,
                                                                     digest: reply.digest, opensWithTitle: reply.opensWithTitle)),
-                    createdAt: Self.timestamps.string(from: entry.date), sequence: Int64(position)))
+                    createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
             case .notice(let notice):
                 if notice.kind == .nativeSessionGone { goneNotice = entry.id }
                 // When the turn ended, as its server saved it: it times the
@@ -781,8 +956,8 @@ final class SessionStore {
                 } else {
                     // A stopped turn's work shows before the notice that says it stopped.
                     if notice.kind == .interrupted { closeRun() }
-                    messages.append(WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
-                                                           content: notice.text, status: .complete, createdAt: entry.date))
+                    append(WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
+                                                  content: notice.text, status: .complete, createdAt: entry.date))
                 }
             }
         }
@@ -798,18 +973,28 @@ final class SessionStore {
             // Work before the first words of the reply shows under a reply that is still arriving.
             if runs[last].assistantMessageID == nil || messages.last?.role == .user {
                 let id = Self.replyID(runs[last].id)
-                messages.append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
-                                                       status: .streaming, createdAt: Date()))
+                append(WorkspaceMessageRecord(id: id, conversationID: sessionID, role: .assistant, content: "",
+                                              status: .streaming, createdAt: Date()))
                 runs[last].assistantMessageID = id
             }
         }
         self.liveReplies = liveReplies
+        self.abridgedCalls = abridgedCalls
+        // Items let go of (a reconnect's newer items replacing what was shown) take their times with them.
+        if savedTimes.count > items.count {
+            let kept = Set(items.map(\.id))
+            savedTimes = savedTimes.filter { kept.contains($0.key) }
+        }
         if goneNotice != goneNoticeID { goneNoticeID = goneNotice }
         let older = !noOlderItems && (items.map(\.sequence).min() ?? 1) > 1
         if older != hasOlderMessages { hasOlderMessages = older }
         self.messages = messages
         self.runs = runs
         runActivities = activities
+        activitiesByRunID = Dictionary(grouping: activities, by: \.runID)
+        runsByAssistantMessageID = runs.reduce(into: [:]) {
+            if let assistantMessageID = $1.assistantMessageID { $0[assistantMessageID] = $1 }
+        }
         // The running turn's latest checklist, from its plan tool calls.
         let progress = run == .running ? runs.last.flatMap { ConversationTaskProgress.latest(in: activities, activeRunID: $0.id) } : nil
         if progress != taskProgress { taskProgress = progress }

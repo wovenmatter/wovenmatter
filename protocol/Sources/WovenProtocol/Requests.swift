@@ -123,18 +123,35 @@ public struct DeleteSession: Request {
 /// for any machine's session. With `beforeSequence`, the newest items before
 /// it instead, for paging back. A page also stops once its size is large, so
 /// it may hold fewer than `limit`.
+///
+/// With `messages`, a page is sized by what a reader sees rather than by
+/// items: the newest that many items before `beforeSequence` (or of all)
+/// other than tool calls and a turn's end, and every item from the start of
+/// the oldest one's turn on (the person's message, or the item after the
+/// turn before it ended), each tool call abridged (`ToolCall.abridged`). With `ids`, those
+/// items whole, in order, and nothing else; a reply that stops at its size
+/// leaves the rest to ask for again.
 public struct SessionItems: Request {
   public static let method = "sessions.items"
   public typealias Reply = [SessionItem]
+  /// The messages a subscriber's snapshot holds, and each page back a chat
+  /// asks for. Every reply is a native text view drawn at once, and work
+  /// is folded, so this bounds what opening a chat draws.
+  public static let pageMessages = 40
   public var sessionID: String
   public var afterSequence: Int
   public var beforeSequence: Int?
   public var limit: Int?
-  public init(sessionID: String, afterSequence: Int = 0, beforeSequence: Int? = nil, limit: Int? = nil) {
+  public var messages: Int?
+  public var ids: [String]?
+  public init(sessionID: String, afterSequence: Int = 0, beforeSequence: Int? = nil, limit: Int? = nil,
+              messages: Int? = nil, ids: [String]? = nil) {
     self.sessionID = sessionID
     self.afterSequence = afterSequence
     self.beforeSequence = beforeSequence
     self.limit = limit
+    self.messages = messages
+    self.ids = ids
   }
 }
 

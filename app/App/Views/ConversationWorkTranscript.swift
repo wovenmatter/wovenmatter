@@ -60,12 +60,19 @@ struct ConversationWorkTranscript: View {
     /// A projection precomputed from `records` and `commentaryIDs`; built in
     /// `body` when absent.
     let timeline: ConversationWorkTimeline?
+    /// `records`' activities in their order, precomputed; sorted in `body`
+    /// when absent.
+    let orderedActivities: [AgentRunActivity]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.conversationFolder) private var folder
+    @Environment(\.conversationActivityDetails) private var loadDetails
     @State private var localWorkExpanded = false
-    @State private var localRunningFolded = false
+    @State private var localRunningOpened = false
+    /// Why the run's whole tool calls did not come, and the reader's retries.
+    @State private var detailsError: String?
+    @State private var detailsAttempt = 0
 
     init(
         run: ConversationWorkRun,
@@ -74,7 +81,8 @@ struct ConversationWorkTranscript: View {
         commentaryIDs: Set<String> = [],
         hasFollowingResponse: Bool = false,
         replyStartsWithBox: Bool = false,
-        timeline: ConversationWorkTimeline? = nil
+        timeline: ConversationWorkTimeline? = nil,
+        orderedActivities: [AgentRunActivity]? = nil
     ) {
         self.run = run
         self.presentation = presentation
@@ -83,6 +91,7 @@ struct ConversationWorkTranscript: View {
         self.hasFollowingResponse = hasFollowingResponse
         self.replyStartsWithBox = replyStartsWithBox
         self.timeline = timeline
+        self.orderedActivities = orderedActivities
     }
 
     init(
@@ -91,7 +100,8 @@ struct ConversationWorkTranscript: View {
         commentaryIDs: Set<String> = [],
         hasFollowingResponse: Bool = false,
         replyStartsWithBox: Bool = false,
-        timeline: ConversationWorkTimeline? = nil
+        timeline: ConversationWorkTimeline? = nil,
+        orderedActivities: [AgentRunActivity]? = nil
     ) {
         // A run starts with its message and ends with its last saved item.
         let seconds = run.status == .running ? nil : run.startedAt.flatMap { start in
@@ -101,7 +111,8 @@ struct ConversationWorkTranscript: View {
                   presentation: ConversationWorkPresentation(startedAt: run.startedAt, completedDuration: seconds.map(formattedRunDuration),
                                                              completedSeconds: seconds),
                   records: records, commentaryIDs: commentaryIDs,
-                  hasFollowingResponse: hasFollowingResponse, replyStartsWithBox: replyStartsWithBox, timeline: timeline)
+                  hasFollowingResponse: hasFollowingResponse, replyStartsWithBox: replyStartsWithBox, timeline: timeline,
+                  orderedActivities: orderedActivities)
     }
 
 
@@ -135,6 +146,9 @@ struct ConversationWorkTranscript: View {
         // row holds the place, with the dots under it.
         let showsThinking = isRunning && !hasFollowingResponse && !folded && Self.needsThinking(entries)
         let showsWork = !entries.isEmpty || showsThinking
+        // Open work whose tool calls came abridged waits for them all whole,
+        // those no row draws too: they decide what the rows' paths read from.
+        let abridged = folded ? nil : records.first { $0.activity.detailsAvailable == true }?.activity.id
         // The rule sits over work the header folds; what stays outside the
         // fold (a visual reply, a plan) needs none.
         let showsRule = foldable && !folded
@@ -195,6 +209,9 @@ struct ConversationWorkTranscript: View {
                             }
                         }
                         .transition(reduceMotion ? .identity : .opacity)
+                        .task(id: WorkDetailsLoad(activityID: abridged, attempt: detailsAttempt)) {
+                            await loadWholeCalls(activityID: abridged)
+                        }
                     }
                     if showsThinking {
                         // Under a visual reply, a reply's distance, as every work row there keeps.
@@ -238,7 +255,7 @@ struct ConversationWorkTranscript: View {
         // Without a session folder, the folder of the turn's first path, so
         // its rows shorten paths the same way and never change once shown.
         .environment(\.conversationFolder, folder ?? AgentRunActivity.workTimelineAnchorFolder(
-            records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity)))
+            orderedActivities ?? records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity)))
     }
 
     /// Entries sit an entry apart. A visual reply keeps a section's space on
@@ -378,12 +395,19 @@ struct ConversationWorkTranscript: View {
                 )
                 .padding(.leading, ConversationMetrics.textInset)
             }
+        case .group(let group) where !(isRunning && entry.id == tailID && !hasFollowingResponse)
+            && group.activities.contains { $0.detailsAvailable == true }:
+            // Its row's words come from the calls whole: until then, a line in
+            // its place. The live list draws a line for each such call instead.
+            ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
         case .group(let group):
             ConversationWorkGroupRow(
                 group: group,
                 runID: run.id,
                 runStatus: run.status,
-                isTail: entry.id == tailID && !hasFollowingResponse
+                isTail: entry.id == tailID && !hasFollowingResponse,
+                detailsError: detailsError,
+                retryDetails: retryDetails
             )
         case .activity(let activity):
             if activity.kind == .thought, !activity.workTimelineThoughtHasText {
@@ -411,22 +435,35 @@ struct ConversationWorkTranscript: View {
         }
     }
 
-    /// Whether the turn's work shows: open while it runs, folded once it ends,
-    /// and flipped by the header. A fold made while it runs is its own choice,
-    /// so the end of the turn folds it whether or not it was open.
+    /// Asks again for the run's tool calls whole, after they did not come.
+    private func retryDetails() {
+        detailsError = nil
+        detailsAttempt += 1
+    }
+
+    /// Asks for the run's tool calls whole, which then take the place of
+    /// the abridged ones in its records; `activityID` is one of them.
+    private func loadWholeCalls(activityID: String?) async {
+        guard let activityID, let loadDetails else { return }
+        detailsError = nil
+        do {
+            _ = try await loadDetails(run.id, activityID)
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            detailsError = error.localizedDescription
+        }
+    }
+
+    /// Whether the turn's work shows: folded while it runs and once it ends,
+    /// so the chat reads as its messages, and opened by the header. One opened
+    /// while it runs is its own choice, so the end of the turn folds it.
     private var workDisclosure: Binding<Bool> {
         let running = run.status == .running
-        let flipped = conversationDisclosure(transcriptState, runID: run.id,
+        return conversationDisclosure(transcriptState, runID: run.id,
             itemID: running ? "turn:running" : "turn",
-            local: running ? $localRunningFolded : $localWorkExpanded,
+            local: running ? $localRunningOpened : $localWorkExpanded,
             interaction: transcriptInteraction)
-        return Binding(get: { flipped.wrappedValue != running }, set: { expanded in
-            flipped.wrappedValue = expanded != running
-            // Folding a running turn also lets it fold when it ends.
-            if running, !expanded {
-                transcriptState?.setExpanded(ConversationTranscriptState.disclosureKey(runID: run.id, itemID: "turn"), false)
-            }
-        })
     }
 
     /// The elapsed label, after an alert icon when the turn failed.
@@ -481,6 +518,43 @@ struct ConversationWorkTranscript: View {
     /// longer runs use the shared format.
     static func elapsed(_ interval: TimeInterval) -> String {
         interval < 60 ? "\(max(0, Int(interval)))s" : formattedRunDuration(interval.rounded(.down))
+    }
+}
+
+/// One load of a run's whole tool calls: again for each retry.
+private struct WorkDetailsLoad: Hashable {
+    let activityID: String?
+    let attempt: Int
+}
+
+/// A group of tool calls whose words wait for the calls whole: one quiet
+/// line, a row's height, at the rows' text inset, so the row takes its
+/// place without moving what is around it. Static, as every loading line
+/// in the work log is.
+private struct ConversationWorkDetailsPlaceholder: View {
+    let error: String?
+    let retry: () -> Void
+
+    var body: some View {
+        Group {
+            if let error {
+                HStack(alignment: .firstTextBaseline, spacing: ConversationMetrics.rowGap) {
+                    Text(error)
+                        .foregroundStyle(WovenPalette.danger)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    ConversationTextButton("Retry", action: retry)
+                }
+                .font(.system(size: 12.5))
+            } else {
+                Text("Loading details…")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, ConversationMetrics.textInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -809,6 +883,9 @@ private struct ConversationWorkGroupRow: View {
     let runID: String
     let runStatus: RunStatus
     let isTail: Bool
+    /// Why the run's whole calls did not come, for a live list's abridged calls.
+    var detailsError: String? = nil
+    var retryDetails: () -> Void = {}
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @State private var localExpanded = false
@@ -820,8 +897,13 @@ private struct ConversationWorkGroupRow: View {
         if runIsActive && isTail {
             VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
                 ForEach(group.activities) { activity in
-                    ConversationActivityRow(activity: activity, runID: runID, runStatus: runStatus,
-                        showsProgress: group.showsProgress(activity))
+                    // A call that came abridged holds its row's place until it comes whole.
+                    if activity.detailsAvailable == true {
+                        ConversationWorkDetailsPlaceholder(error: detailsError, retry: retryDetails)
+                    } else {
+                        ConversationActivityRow(activity: activity, runID: runID, runStatus: runStatus,
+                            showsProgress: group.showsProgress(activity))
+                    }
                 }
             }
             .accessibilityElement(children: .contain)

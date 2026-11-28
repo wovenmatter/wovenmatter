@@ -40,7 +40,10 @@ when an intentional design change is accepted.
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
-  area above this row.
+  area above this row. A chat's composer draws its model, thinking level,
+  permission, Tools and folder controls in its first frame, with the values
+  it starts with; a control that cannot be used yet shows disabled, never
+  appears later.
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
   and open Pi Durable settings in the relevant workspace scope.
@@ -416,11 +419,15 @@ when an intentional design change is accepted.
   this is not distributed live editing.
 - **Conversation progress:** use the shared elapsed work header and static semantic
   icons with meaningful live text. Do not show busy spinners in tool-call rows,
-  work-group headers, reasoning indicators, or tool-detail loading. While a turn
-  runs, thinking and assistant messages stream visibly in chronological order.
-  The elapsed header (with a chevron) folds its thinking, commentary and tool
-  calls at any time, and the turn folds them itself when it ends, leaving the
-  reply, an error, a proposed plan or an inline page in view. A failed turn's
+  work-group headers, reasoning indicators, or tool-detail loading. A turn's
+  thinking, commentary and tool calls start folded behind its elapsed header
+  (with a chevron), while it runs and once it ends, leaving the reply, an
+  error, a proposed plan or an inline page in view; the header opens them, and
+  open they stream in chronological order. While a turn runs with its work
+  folded, the newest note the agent wrote stays where the reply goes, with the
+  running dots under it, until its next note or its answer takes that place;
+  the earlier notes go into the fold. Opened, the note shows in its place in
+  the work. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
   saved time, the same in every view. A turn in which the
@@ -440,7 +447,10 @@ when an intentional design change is accepted.
   last thing it shows, starting where that thing's text starts, its strong dot
   stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
-  and never add a separate mobile running spinner below the transcript.
+  and never add a separate mobile running spinner below the transcript. A turn opened before
+  its tool calls have come whole shows that line, a row's height at the rows' text inset, in
+  each tool group's place (in a running turn's live list, in each such call's place beside the
+  calls already whole), with its commentary and thoughts around it as they will stay.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

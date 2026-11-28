@@ -533,38 +533,57 @@ actor ACPState {
 
   // MARK: Configuration
 
+  /// Applies each choice on its own, model first, so one the agent refuses
+  /// leaves the others applied, as the saved ones are when a session opens.
+  /// Then the first refusal is thrown; a permission mode it takes only at
+  /// start is said only when nothing else was refused.
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
     guard let sessionID else { throw RuntimeError.failed("The session is not open.") }
+    var refusals: [any Error] = []
     if let model = choices.model, model != configuration.model {
-      if let id = modelOption {
-        capture(try await connection.request("session/set_config_option", .object([
-          "sessionId": .string(sessionID), "configId": .string(id), "value": .string(model)])))
-      } else if usesSetModel {
-        capture(try await connection.request("session/set_model", .object(["sessionId": .string(sessionID), "modelId": .string(model)])))
-        configuration.model = model
-      } else {
-        throw RuntimeError.failed("\(profile.kind.rawValue) does not let the model be chosen.")
-      }
+      do { try await setModel(model, in: sessionID) } catch { refusals.append(error) }
     }
     if let thinking = choices.thinking, thinking != configuration.thinking {
-      guard let id = thinkingOption else { throw RuntimeError.failed("This model has no thinking levels to choose from.") }
-      capture(try await connection.request("session/set_config_option", .object([
-        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(thinking)])))
+      do { try await setThinking(thinking, in: sessionID) } catch { refusals.append(error) }
     }
     if let permission = choices.permission, permission != configuration.permission {
-      if let id = permissionOption {
-        capture(try await connection.request("session/set_config_option", .object([
-          "sessionId": .string(sessionID), "configId": .string(id), "value": .string(permission)])))
-      } else if usesSetMode {
-        capture(try await connection.request("session/set_mode", .object(["sessionId": .string(sessionID), "modeId": .string(permission)])))
-        configuration.permission = permission
-      } else if profile.launchPermissions.contains(where: { $0.id == permission }) {
-        throw RuntimeError.takenAtStart
-      } else {
-        throw RuntimeError.failed("\(profile.kind.rawValue) has no permission modes to choose from.")
-      }
+      do { try await setPermission(permission, in: sessionID) } catch { refusals.append(error) }
     }
+    let takenAtStart = { (error: any Error) in if case RuntimeError.takenAtStart = error { true } else { false } }
+    if let refusal = refusals.first(where: { !takenAtStart($0) }) ?? refusals.first { throw refusal }
     return configuration
+  }
+
+  private func setModel(_ model: String, in sessionID: String) async throws {
+    if let id = modelOption {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(model)])))
+    } else if usesSetModel {
+      capture(try await connection.request("session/set_model", .object(["sessionId": .string(sessionID), "modelId": .string(model)])))
+      configuration.model = model
+    } else {
+      throw RuntimeError.failed("\(profile.kind.rawValue) does not let the model be chosen.")
+    }
+  }
+
+  private func setThinking(_ thinking: String, in sessionID: String) async throws {
+    guard let id = thinkingOption else { throw RuntimeError.failed("This model has no thinking levels to choose from.") }
+    capture(try await connection.request("session/set_config_option", .object([
+      "sessionId": .string(sessionID), "configId": .string(id), "value": .string(thinking)])))
+  }
+
+  private func setPermission(_ permission: String, in sessionID: String) async throws {
+    if let id = permissionOption {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(permission)])))
+    } else if usesSetMode {
+      capture(try await connection.request("session/set_mode", .object(["sessionId": .string(sessionID), "modeId": .string(permission)])))
+      configuration.permission = permission
+    } else if profile.launchPermissions.contains(where: { $0.id == permission }) {
+      throw RuntimeError.takenAtStart
+    } else {
+      throw RuntimeError.failed("\(profile.kind.rawValue) has no permission modes to choose from.")
+    }
   }
 
   /// Takes in whatever configuration a response or update carries.
