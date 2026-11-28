@@ -764,6 +764,9 @@ public extension AgentRunActivity {
   /// path anchors nothing), or nil while no tool has named one.
   private static func workTimelineFirstAnchor(_ activities: [AgentRunActivity]) -> String?? {
     for activity in activities where activity.kind == .tool {
+      // An abridged call may name a path its input holds: nothing is
+      // decided until it comes whole.
+      if activity.detailsAvailable == true { return nil }
       let folder: String?
       switch activity.workTimelineOperation {
       case .list(let path?), .search(_, let path?): folder = path

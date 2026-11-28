@@ -166,8 +166,18 @@ extension Array where Element == SessionItem {
   /// newest page) joined onto older items already held: the page wins for
   /// the range it covers, and the held items before it stay when they reach
   /// up to it. Held items that leave a gap before the page are dropped, so
-  /// what is held is always one unbroken run of the session.
+  /// what is held is always one unbroken run of the session. A tool call
+  /// held whole stays whole where the page has it abridged: an item never
+  /// changes, so it is the same call with what was fetched of it.
   public func joined(withNewer page: [SessionItem]) -> [SessionItem] {
+    var whole: [String: SessionItem] = [:]
+    for item in self {
+      if case .toolCall(let call) = item.content, call.abridged != true { whole[item.id] = item }
+    }
+    let page = whole.isEmpty ? page : page.map { item in
+      guard case .toolCall(let call) = item.content, call.abridged == true, let held = whole[item.id] else { return item }
+      return held
+    }
     guard let first = page.map(\.sequence).min() else { return page }
     let before = filter { $0.sequence < first }.sorted { $0.sequence < $1.sequence }
     guard before.last?.sequence == first - 1 else { return page }
@@ -296,10 +306,16 @@ public struct ToolCall: Codable, Sendable, Hashable {
   /// Where the call started among the session's items, set by the server
   /// that ran it. A call that arrived already finished has none.
   public var start: ToolCallStart?
+  /// True when its `input`, `output` and `calls` were left out, as a
+  /// subscriber's snapshot and a page by messages carry a call (`input` is
+  /// then empty), so a chat shows its messages without its work log.
+  /// `SessionItems` with `ids` gives it whole. A `.thinking` call is never
+  /// abridged: its text is what a folded turn shows of it.
+  public var abridged: Bool?
 
   public init(name: String, input: String, output: String? = nil, failed: Bool = false, title: String? = nil,
               kind: ToolKind? = nil, plan: [PlanEntry]? = nil, calls: [ToolCall]? = nil, questions: [ToolQuestion]? = nil,
-              start: ToolCallStart? = nil) {
+              start: ToolCallStart? = nil, abridged: Bool? = nil) {
     self.name = name
     self.input = input
     self.output = output
@@ -310,6 +326,7 @@ public struct ToolCall: Codable, Sendable, Hashable {
     self.calls = calls
     self.questions = questions
     self.start = start
+    self.abridged = abridged
   }
 }
 
@@ -801,9 +818,10 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
 }
 
 /// Everything a subscriber needs before live events: the newest finished
-/// items (older ones come from `SessionItems` with `beforeSequence`), the
-/// items in progress, run state, open prompts and the configuration, all
-/// taken at one instant.
+/// items, as a page by messages holds them (`SessionItems.pageMessages`,
+/// tool calls abridged; older ones come from `SessionItems` with
+/// `beforeSequence`), the items in progress, whole, run state, open prompts
+/// and the configuration, all taken at one instant.
 public struct SessionSnapshot: Codable, Sendable, Hashable {
   public var session: Session
   public var items: [SessionItem]

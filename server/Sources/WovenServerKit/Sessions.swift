@@ -270,8 +270,6 @@ actor SessionManager {
 actor SessionHost {
   /// Events a subscriber may fall behind by before its subscription ends.
   static let subscriberBuffer = 4096
-  /// The most finished items a snapshot carries; older ones are paged in.
-  static let snapshotItems = 200
   /// Goal turns in a row that do nothing before the goal stops continuing.
   static let idleGoalTurnLimit = 3
 
@@ -364,7 +362,8 @@ actor SessionHost {
     await enter()
     defer { leave() }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
-    let items = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: Self.snapshotItems)
+    // The newest page by messages, its tool calls abridged; older ones are paged in.
+    let items = try await library.page(sessionID: sessionID, messages: SessionItems.pageMessages)
     let (events, continuation) = AsyncThrowingStream<SessionEvent, any Error>.makeStream(
       bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
     let id = UUID()

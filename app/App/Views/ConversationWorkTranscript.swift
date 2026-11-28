@@ -67,8 +67,12 @@ struct ConversationWorkTranscript: View {
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.conversationFolder) private var folder
+    @Environment(\.conversationActivityDetails) private var loadDetails
     @State private var localWorkExpanded = false
     @State private var localRunningOpened = false
+    /// Why the run's whole tool calls did not come, and the reader's retries.
+    @State private var detailsError: String?
+    @State private var detailsAttempt = 0
 
     init(
         run: ConversationWorkRun,
@@ -142,6 +146,11 @@ struct ConversationWorkTranscript: View {
         // row holds the place, with the dots under it.
         let showsThinking = isRunning && !hasFollowingResponse && !folded && Self.needsThinking(entries)
         let showsWork = !entries.isEmpty || showsThinking
+        // Open work whose tool calls came abridged waits for them whole.
+        let abridged = folded ? nil : entries.lazy.compactMap { entry -> String? in
+            guard case .group(let group) = entry.content else { return nil }
+            return group.activities.first { $0.detailsAvailable == true }?.id
+        }.first
         // The rule sits over work the header folds; what stays outside the
         // fold (a visual reply, a plan) needs none.
         let showsRule = foldable && !folded
@@ -202,6 +211,9 @@ struct ConversationWorkTranscript: View {
                             }
                         }
                         .transition(reduceMotion ? .identity : .opacity)
+                        .task(id: WorkDetailsLoad(activityID: abridged, attempt: detailsAttempt)) {
+                            await loadWholeCalls(activityID: abridged)
+                        }
                     }
                     if showsThinking {
                         // Under a visual reply, a reply's distance, as every work row there keeps.
@@ -385,6 +397,12 @@ struct ConversationWorkTranscript: View {
                 )
                 .padding(.leading, ConversationMetrics.textInset)
             }
+        case .group(let group) where group.activities.contains { $0.detailsAvailable == true }:
+            // Its row's words come from the calls whole: until then, a line in its place.
+            ConversationWorkDetailsPlaceholder(error: detailsError) {
+                detailsError = nil
+                detailsAttempt += 1
+            }
         case .group(let group):
             ConversationWorkGroupRow(
                 group: group,
@@ -415,6 +433,20 @@ struct ConversationWorkTranscript: View {
                     showsProgress: activity.workTimelineShowsProgress
                 )
             }
+        }
+    }
+
+    /// Asks for the run's tool calls whole, which then take the place of
+    /// the abridged ones in its records; `activityID` is one of them.
+    private func loadWholeCalls(activityID: String?) async {
+        guard let activityID, let loadDetails else { return }
+        detailsError = nil
+        do {
+            _ = try await loadDetails(run.id, activityID)
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            detailsError = error.localizedDescription
         }
     }
 
@@ -481,6 +513,43 @@ struct ConversationWorkTranscript: View {
     /// longer runs use the shared format.
     static func elapsed(_ interval: TimeInterval) -> String {
         interval < 60 ? "\(max(0, Int(interval)))s" : formattedRunDuration(interval.rounded(.down))
+    }
+}
+
+/// One load of a run's whole tool calls: again for each retry.
+private struct WorkDetailsLoad: Hashable {
+    let activityID: String?
+    let attempt: Int
+}
+
+/// A group of tool calls whose words wait for the calls whole: one quiet
+/// line, a row's height, at the rows' text inset, so the row takes its
+/// place without moving what is around it. Static, as every loading line
+/// in the work log is.
+private struct ConversationWorkDetailsPlaceholder: View {
+    let error: String?
+    let retry: () -> Void
+
+    var body: some View {
+        Group {
+            if let error {
+                HStack(alignment: .firstTextBaseline, spacing: ConversationMetrics.rowGap) {
+                    Text(error)
+                        .foregroundStyle(WovenPalette.danger)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    ConversationTextButton("Retry", action: retry)
+                }
+                .font(.system(size: 12.5))
+            } else {
+                Text("Loading details…")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, ConversationMetrics.textInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

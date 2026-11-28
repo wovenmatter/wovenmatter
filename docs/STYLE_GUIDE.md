@@ -440,7 +440,9 @@ when an intentional design change is accepted.
   last thing it shows, starting where that thing's text starts, its strong dot
   stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
   turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
-  and never add a separate mobile running spinner below the transcript.
+  and never add a separate mobile running spinner below the transcript. A turn opened before
+  its tool calls have come whole shows that line, a row's height at the rows' text inset, in
+  each tool group's place, with its commentary and thoughts around it as they will stay.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

@@ -250,10 +250,16 @@ behind one adapter interface in the server and are treated alike:
   takes the height of the visual reply's content as it changes, so one sized by
   the viewport (vh, vmin, vmax) is refused. It is the chat's width, or the
   narrower width the agent asked for.
-- A client that subscribes gets the newest 200 finished items, the item in
-  progress if there is one, then live events. Older items are fetched a page
-  at a time as the person scrolls back, from the owning machine's server
-  while it can be reached and from this machine's library while it cannot.
+- A client that subscribes gets the newest finished items, back to the 40th
+  newest message, notice or visual reply (a turn's end not counted), the
+  item in progress if there is one, then live events. Older items are fetched
+  a page of the same size at a time as the person scrolls back, from the
+  owning machine's server while it can be reached and from this machine's
+  library while it cannot. In those pages a tool call comes abridged: its
+  name, title, kind, plan, questions, how it ended and where it started,
+  without its input, output or a script's calls; a thought comes whole, and
+  live events carry every call whole. A turn's work shows folded, and opening
+  it fetches its calls whole by id, from the same place as the pages.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved, and its
   runtime starts in the background. While a runtime starts for a new

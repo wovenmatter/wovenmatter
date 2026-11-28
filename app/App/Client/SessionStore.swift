@@ -181,7 +181,7 @@ final class SessionStore {
     /// come by then. They are read meanwhile, so they show at that moment.
     private func showSavedUnlessLive() async {
         let deadline = ContinuousClock.now + .seconds(1)
-        let saved = try? await server?.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: Self.pageSize))
+        let saved = try? await server?.call(Self.newestPage(sessionID))
         try? await Task.sleep(until: deadline)
         guard !hasLoaded else { return }
         if !isFollowing, let saved {
@@ -191,14 +191,17 @@ final class SessionStore {
         hasLoaded = true
     }
 
-    /// The most finished items read in one page.
-    private static let pageSize = 200
+    /// The newest page, sized by messages as the owner's snapshot is, its
+    /// tool calls abridged until a turn's work is opened.
+    private static func newestPage(_ sessionID: String) -> SessionItems {
+        SessionItems(sessionID: sessionID, beforeSequence: .max, messages: SessionItems.pageMessages)
+    }
 
     /// Reads the newest finished items again.
     func refresh() async {
         guard let server else { return }
         do {
-            let saved = try await server.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: Self.pageSize))
+            let saved = try await server.call(Self.newestPage(sessionID))
             // The owner's live snapshot, if it arrived meanwhile, is newer than the library's copy.
             guard !isFollowing else { return }
             items = items.joined(withNewer: saved)
@@ -221,7 +224,8 @@ final class SessionStore {
         isLoadingOlderMessages = true
         defer { isLoadingOlderMessages = false }
         do {
-            let older = try await source.call(SessionItems(sessionID: sessionID, beforeSequence: oldest, limit: Self.pageSize))
+            let older = try await source.call(SessionItems(sessionID: sessionID, beforeSequence: oldest,
+                                                           messages: SessionItems.pageMessages))
             // A snapshot that replaced the items meanwhile starts elsewhere: this
             // page would leave a gap above it, so it is dropped and the caller
             // pages on from where the items start now.
@@ -425,9 +429,66 @@ final class SessionStore {
         try await workspace.mutateConversation(id: sessionID, mutation: .moveToFolder(folderID))
     }
 
-    /// One activity's complete record, when the transcript's copy omits its details.
+    /// One activity's complete record, when the transcript's copy omits its
+    /// details. A run whose tool calls came abridged has them all fetched
+    /// whole first and shown in their place (`completeCalls`).
     func activityDetails(runID: String, activityID: String) async throws -> AgentRunActivity? {
-        runActivities.first { $0.runID == runID && $0.activity.id == activityID }?.activity
+        try await completeCalls(ofRun: runID)
+        return runActivities.first { $0.runID == runID && $0.activity.id == activityID }?.activity
+    }
+
+    /// Fetches a run's abridged tool calls whole, from the owner's server
+    /// while it can be reached, else from this Mac's, whose library has what
+    /// has synced, and puts them in place of the abridged ones. One fetch
+    /// per run at a time, which every caller waits for; it finishes even
+    /// when the view that asked for it goes.
+    private func completeCalls(ofRun runID: String) async throws {
+        if let fetching = completing[runID] { return try await fetching.value }
+        guard let ids = abridgedCalls[runID], !ids.isEmpty else { return }
+        var sources: [ServerConnection] = []
+        if isOwnerReachable, let owner { sources.append(owner) }
+        if let server, !sources.contains(where: { $0 === server }) { sources.append(server) }
+        let fetching = Task { [weak self, sessionID] in
+            var wanted = ids
+            var failure: (any Error)?
+            for source in sources where !wanted.isEmpty {
+                do {
+                    // A reply stops at its size; the rest is asked for again.
+                    while !wanted.isEmpty {
+                        let whole = try await source.call(SessionItems(sessionID: sessionID, ids: wanted))
+                        guard !whole.isEmpty else { break }
+                        self?.replaceCalls(whole)
+                        let fetched = Set(whole.map(\.id))
+                        wanted.removeAll { fetched.contains($0) }
+                    }
+                } catch {
+                    failure = error
+                }
+            }
+            guard wanted.isEmpty else {
+                throw failure ?? ProtocolError(.notFound, "This work's details are not on this Mac yet.")
+            }
+        }
+        completing[runID] = fetching
+        defer { completing[runID] = nil }
+        try await fetching.value
+    }
+    /// The fetch of each run's whole calls, while it is out.
+    @ObservationIgnored private var completing: [String: Task<Void, any Error>] = [:]
+    /// Each run's tool calls that came abridged, by item, as last drawn.
+    @ObservationIgnored private var abridgedCalls: [String: [String]] = [:]
+
+    /// Puts whole calls in place of their abridged copies and draws them.
+    private func replaceCalls(_ whole: [SessionItem]) {
+        let byID = Dictionary(whole.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var changed = false
+        for index in items.indices {
+            if let item = byID[items[index].id], item != items[index] {
+                items[index] = item
+                changed = true
+            }
+        }
+        if changed { project() }
     }
 
     /// Runs `body` on the owner's connection.
@@ -602,6 +663,8 @@ final class SessionStore {
             planEntries: (call.plan ?? []).map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) },
             rawInputJSON: call.input, rawOutputJSON: call.output,
             subagents: call.kind == .task ? [child(call, id: id, live: live)] : nil,
+            // An abridged call's words wait for it whole (`completeCalls`).
+            detailsAvailable: call.abridged == true ? true : nil,
             codeCalls: calls, questions: questions, delegates: delegation ? true : nil)
     }
 
@@ -704,6 +767,8 @@ final class SessionStore {
         var goneNotice: String?
         /// The runs holding an item in progress.
         var liveRuns: Set<Int> = []
+        /// Each run's tool calls that came abridged, by item.
+        var abridgedCalls: [String: [String]] = [:]
 
         /// A run ends when the last of its items finished, whatever order
         /// they show in; one with an item in progress is still running.
@@ -794,6 +859,7 @@ final class SessionStore {
                 extend(run, to: entry.date, live: entry.live)
                 // A published visual reply shows as its own item; only a call that failed shows as a call.
                 if call.kind == .visualReply && !call.failed { continue }
+                if call.abridged == true { abridgedCalls[runs[run].id, default: []].append(entry.id) }
                 activities.append(WorkspaceRunActivityRecord(
                     id: entry.id, runID: runs[run].id, conversationID: sessionID,
                     activity: Self.activity(call, id: entry.id, live: entry.live, position: position, claudeCode: runsClaudeCode),
@@ -862,6 +928,7 @@ final class SessionStore {
             }
         }
         self.liveReplies = liveReplies
+        self.abridgedCalls = abridgedCalls
         // Items let go of (a reconnect's newer items replacing what was shown) take their times with them.
         if savedTimes.count > items.count {
             let kept = Set(items.map(\.id))

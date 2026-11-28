@@ -277,6 +277,87 @@ func streamedSessionIsSavedOnceAndALateSubscriberSeesAConsistentView() async thr
   #expect(lateView.inProgress.isEmpty && earlyView.inProgress.isEmpty)
 }
 
+/// A chat opens with its messages and its work log abridged, a page by
+/// messages at a time; its tool calls come whole by id, and live ones are
+/// whole as they finish.
+@Test(.timeLimit(.minutes(1)))
+func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  // Turns as a runtime saves them: the message, a thought, a call with a
+  // long output, a script that called a tool, the reply and the turn's end.
+  // Two of the six are messages, so a page by messages holds a run of whole turns.
+  let library = machine.server.library
+  let turns = SessionItems.pageMessages * 3 / 4
+  for number in 1...turns {
+    for content: ItemContent in [
+      .userMessage(text: "Question \(number)"),
+      .toolCall(ToolCall(name: "think", input: "{}", output: "**Planning**\n\nStep \(number)", kind: .thinking)),
+      .toolCall(ToolCall(name: "Read", input: #"{"path":"/tmp/\#(number).txt"}"#, output: String(repeating: "x", count: 20_000),
+                         title: "Read \(number).txt", kind: .read)),
+      .toolCall(ToolCall(name: "execute", input: "await tools.read()", output: "done", kind: .code,
+                         calls: [ToolCall(name: "read", input: "{}", output: "")])),
+      .assistantMessage(text: "Answer \(number)"),
+      .notice(Notice(kind: .turnEnded, text: "")),
+    ] {
+      _ = try await library.appendItem(sessionID: session.id, content: content)
+    }
+  }
+  let saved = try await client.call(SessionItems(sessionID: session.id))
+  let whole = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
+  func messages(_ items: [SessionItem]) -> Int {
+    items.filter { if case .userMessage = $0.content { true } else if case .assistantMessage = $0.content { true } else { false } }.count
+  }
+  /// Each item as a page carries it: a tool call other than a thought
+  /// without its input, output and script calls, everything else whole.
+  func expectAbridged(_ page: [SessionItem]) throws {
+    for item in page {
+      let full = try #require(whole[item.id])
+      guard case .toolCall(let call) = full.content, call.kind != .thinking else {
+        #expect(item == full)
+        continue
+      }
+      var abridged = call
+      abridged.input = ""
+      abridged.output = nil
+      abridged.calls = nil
+      abridged.abridged = true
+      #expect(item.content == .toolCall(abridged))
+    }
+  }
+
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  let snapshot = subscription.reply.items
+  // The newest messages, from the first of them on: whole turns, here.
+  #expect(messages(snapshot) == SessionItems.pageMessages)
+  #expect(snapshot.first?.content == .userMessage(text: "Question \(turns - SessionItems.pageMessages / 2 + 1)"))
+  #expect(snapshot.map(\.sequence) == Array((saved.count - snapshot.count + 1)...saved.count))
+  try expectAbridged(snapshot)
+
+  // A page back holds what is left, from the session's first item.
+  let older = try await client.call(SessionItems(sessionID: session.id, beforeSequence: snapshot.first!.sequence,
+                                                 messages: SessionItems.pageMessages))
+  #expect(older.map(\.sequence) == Array(1..<snapshot.first!.sequence))
+  try expectAbridged(older)
+
+  // The calls of the work log, whole by id, in order.
+  let calls = snapshot.filter { if case .toolCall(let call) = $0.content { call.abridged == true } else { false } }
+  let fetched = try await client.call(SessionItems(sessionID: session.id, ids: calls.map(\.id).reversed() + ["no-such-item"]))
+  #expect(fetched == calls.map { whole[$0.id]! })
+
+  // A call that finishes live is whole.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "live"))
+  var finished: [SessionItem] = []
+  for try await event in subscription.events {
+    if case .itemFinished(let item) = event { finished.append(item) }
+    if event == .runState(.idle) { break }
+  }
+  let echo = try #require(finished.lazy.compactMap { if case .toolCall(let call) = $0.content { call } else { nil } }.first)
+  #expect(echo.input == #"{"text":"live"}"# && echo.output == "live" && echo.abridged == nil)
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aStoppedTurnIsSavedAsStopped() async throws {
   let machine = try await TestServer.start(runtime: StandInRuntime(gate: StandInRuntime.Gate()))
