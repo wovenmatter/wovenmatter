@@ -165,14 +165,11 @@ public struct BotsEngineSetup: Codable, Sendable, Hashable {
   }
 
   public var action: Action
-  /// sudo on that machine asks for the account's password.
-  public var needsPassword: Bool
   /// The server is doing it now.
   public var running: Bool
 
-  public init(action: Action, needsPassword: Bool, running: Bool = false) {
+  public init(action: Action, running: Bool = false) {
     self.action = action
-    self.needsPassword = needsPassword
     self.running = running
   }
 }
@@ -191,7 +188,8 @@ public struct ReadBotsEngine: Request {
 /// replies once that is done, which for an install can take minutes. Sent to
 /// that machine's server. The server runs the command with `sudo -n`; when
 /// sudo asks for a password it fails with `passwordNeeded` unless `password`
-/// was given, and a password sudo refuses fails with `wrongPassword`. The
+/// was given, and a password sudo refuses fails with `wrongPassword`. A UI
+/// sends it without a password first and asks for one only then. The
 /// password is used for this request only, given only to a command sudo asked
 /// it for, and never kept. Removing the engine also removes everything the
 /// bots stored in it; on a Mac it deletes the bots' VM. The bots' current

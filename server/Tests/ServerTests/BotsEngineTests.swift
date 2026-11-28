@@ -5,17 +5,40 @@ import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
 
-/// sudo as the Linux engine sees it, with sudo's own messages: asking for
-/// `password` (none when nil), then giving the command's result. Nothing runs
-/// as root.
+/// The two sudo implementations, by what each writes under `LANG=C`: sudo,
+/// and sudo-rs (Ubuntu's default from 26.04), whose messages are those of
+/// its `src/common/error.rs` and `src/sudo/pam.rs`.
+private enum Sudo: CaseIterable {
+  case sudo, sudoRS
+
+  /// `sudo -n` for a command that needs a password.
+  var passwordRequired: String {
+    self == .sudo ? "sudo: a password is required\n" : "sudo: interactive authentication is required\n"
+  }
+  /// `sudo -S` given a wrong password, then nothing more on standard input.
+  var wrongPassword: String {
+    self == .sudo ? "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt\n"
+      : "Authentication failed, try again.\nsudo: maximum 3 incorrect authentication attempts\n"
+  }
+  /// The right password, for a command the rules do not allow.
+  var notAllowed: String {
+    self == .sudo ? "Sorry, user \(NSUserName()) is not allowed to execute '/usr/bin/python3 -I x' as root on box.\n"
+      : "sudo: Sorry, user \(NSUserName()) may not run /usr/bin/python3 on box.\n"
+  }
+}
+
+/// sudo as the Linux engine sees it: asking for `password` (none when nil),
+/// then giving the command's result. Nothing runs as root.
 private final class StandInSudo: Sendable {
   let password: String?
   let command: BotsEngineSudo.Result
+  let flavour: Sudo
   private let recorded = Mutex<[(arguments: [String], password: String?)]>([])
 
-  init(password: String?, command: BotsEngineSudo.Result = .init(status: 0, errors: "")) {
+  init(password: String?, command: BotsEngineSudo.Result = .init(status: 0, errors: ""), flavour: Sudo = .sudo) {
     self.password = password
     self.command = command
+    self.flavour = flavour
   }
 
   var calls: [(arguments: [String], password: String?)] { recorded.withLock { $0 } }
@@ -24,10 +47,9 @@ private final class StandInSudo: Sendable {
     BotsEngineSudo(python: { "/usr/bin/python3" }, run: { arguments, given in
       self.recorded.withLock { $0.append((arguments, given)) }
       if let password = self.password, given != password {
-        return .init(status: 1, errors: given == nil ? "sudo: a password is required\n"
-          : "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt\n")
+        return .init(status: 1, errors: given == nil ? self.flavour.passwordRequired : self.flavour.wrongPassword)
       }
-      return arguments == ["true"] ? .init(status: 0, errors: "") : self.command
+      return self.command
     })
   }
 }
@@ -94,23 +116,24 @@ private struct EngineFolder {
   #expect(open.calls.allSatisfy { $0.password == nil })
 
   let secret = "s3cret pass"
-  let asking = StandInSudo(password: secret)
-  let engine = folder.engine(asking)
-  #expect(await engine.needsPassword())
-  for (given, code) in [(nil, ProtocolError.Code.passwordNeeded), ("nope", .wrongPassword)] {
-    do {
-      try await engine.perform(.install, password: given, resources: .defaults)
-      Issue.record("installed without the password")
-    } catch let error as ProtocolError {
-      #expect(error.code == code)
+  for flavour in Sudo.allCases {
+    let asking = StandInSudo(password: secret, flavour: flavour)
+    let engine = folder.engine(asking)
+    for (given, code) in [(nil, ProtocolError.Code.passwordNeeded), ("nope", .wrongPassword)] {
+      do {
+        try await engine.perform(.install, password: given, resources: .defaults)
+        Issue.record("installed without the password (\(flavour))")
+      } catch let error as ProtocolError {
+        #expect(error.code == code, "\(flavour)")
+      }
     }
+    let before = asking.calls.count
+    try await engine.perform(.install, password: secret, resources: .defaults)
+    // The command itself, once without the password and once with it.
+    #expect(asking.calls.dropFirst(before).map(\.arguments) == [expected, expected])
+    #expect(asking.calls.dropFirst(before).map(\.password) == [nil, secret])
+    #expect(!asking.calls.contains { $0.arguments.contains { $0.contains(secret) } })
   }
-  let before = asking.calls.count
-  try await engine.perform(.install, password: secret, resources: .defaults)
-  // The command itself, once without the password and once with it.
-  #expect(asking.calls.dropFirst(before).map(\.arguments) == [expected, expected])
-  #expect(asking.calls.dropFirst(before).map(\.password) == [nil, secret])
-  #expect(!asking.calls.contains { $0.arguments.contains { $0.contains(secret) } })
 }
 
 @Test func aFailureSaysWhoRefusedAndNothingElse() async throws {
@@ -128,12 +151,15 @@ private struct EngineFolder {
   let detail = "Docker Engine 29.10.1 could not be downloaded: timed out"
   #expect(await failure(.init(status: 69, errors: "Downloading…\n{\"error\": \"docker_download_failed\", \"detail\": \"\(detail)\"}\n"))?
     .message == detail)
-  #expect(await failure(.init(status: 1, errors: "\(NSUserName()) is not in the sudoers file.\n"))?.message
-    == "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine.")
+  let refused = "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine."
+  #expect(await failure(.init(status: 1, errors: "\(NSUserName()) is not in the sudoers file.\n"))?.message == refused)
+  for flavour in Sudo.allCases {
+    #expect(await failure(.init(status: 1, errors: flavour.notAllowed))?.message == refused, "\(flavour)")
+  }
   #expect(await failure(.init(status: 1, errors: "sudo: PAM account management error: Authentication service cannot retrieve authentication info\n"))?
     .message.hasPrefix("sudo refused to install the bots' container engine: PAM account management error") == true)
-  #expect(await failure(.init(status: 143, errors: "", timedOut: true))?.message
-    == "The bots' container engine took too long to install and was stopped. Try again.")
+  #expect(await failure(.init(status: -1, errors: "", timedOut: true))?.message
+    == "The bots' container engine has taken over 30 minutes to install. It may still be finishing; check again later.")
   // Whatever else the command wrote stays out of the message.
   #expect(await failure(.init(status: 1, errors: "Traceback: \(secret)\n"))?.message
     == "The bots' container engine did not install (exit 1).")

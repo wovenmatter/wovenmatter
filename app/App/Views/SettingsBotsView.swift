@@ -128,14 +128,20 @@ struct SettingsBotsView: View {
     }
 
     /// A Linux machine without its container engine, or with an older one, gets it first:
-    /// at once where sudo asks for no password, else through the sheet, which then moves them.
+    /// without a password, else through the sheet when sudo asks, which then moves them. The
+    /// bots stop only once the target has said its engine is ready.
     private func moveBots(to target: String) async {
         engineError = nil
-        if let machine = candidates.first(where: { $0.id == target }), machine.platform == .linux,
-           let setup = await bots.engineSetup(on: target), setup.action != .remove {
+        if let machine = candidates.first(where: { $0.id == target }), machine.platform == .linux {
+            let setup: BotsEngineSetup?
+            do {
+                setup = try await bots.engineSetup(on: target)
+            } catch {
+                return engineError = "\(machine.name) couldn't say whether it is ready for your bots, so they stay here. Try again."
+            }
+            guard let setup, setup.action != .remove else { return await bots.transfer(to: target) }
             let request = BotsEnginePasswordRequest(machineID: target, machineName: machine.name, action: setup.action,
                                                     movingBots: true)
-            if setup.needsPassword { return enginePassword = request }
             do {
                 try await bots.setUpEngine(setup.action, password: nil, on: target)
             } catch let error as ProtocolError where error.code == .passwordNeeded {
@@ -147,11 +153,10 @@ struct SettingsBotsView: View {
         await bots.transfer(to: target)
     }
 
-    /// At once where sudo asks for no password, else through the sheet.
+    /// Without a password first, then through the sheet when sudo asks for one.
     private func removeLeftEngine(_ machine: Machine) {
         engineError = nil
         let request = BotsEnginePasswordRequest(machineID: machine.id, machineName: machine.name, action: .remove)
-        if bots.leftEngines[machine.id]?.needsPassword == true { return enginePassword = request }
         Task {
             do {
                 try await bots.removeLeftEngine(on: machine.id, password: nil)
@@ -222,20 +227,16 @@ struct SettingsBotsMachineView: View {
                 try await bots.setUpEngine(request.action, password: password, on: request.machineID)
             }, onClose: { enginePassword = nil })
         }
-        // Once the server has taken the password and begun, the status row shows the work.
-        .onChange(of: bots.engineSetup?.running) { _, running in
-            if running == true { enginePassword = nil }
-        }
-        // The sheet is for the machine it names: it goes when the bots go elsewhere.
+        // The sheet stays through the reply, so a refused password shows in it. It is for
+        // the machine it names: it goes when the bots go elsewhere.
         .onChange(of: bots.hostMachineID) { _, host in
             if enginePassword?.machineID != host { enginePassword = nil }
         }
     }
 
-    /// Install or Update: at once where sudo asks for no password, else through the sheet.
+    /// Install or Update: without a password first, then through the sheet when sudo asks.
     private func setUpEngine(_ setup: BotsEngineSetup, on machine: Machine) {
         let request = BotsEnginePasswordRequest(machineID: machine.id, machineName: bots.displayName, action: setup.action)
-        if setup.needsPassword { return enginePassword = request }
         startingEngine = true
         Task {
             defer { startingEngine = false }
@@ -347,7 +348,7 @@ enum BotMachineText {
 
     /// What a missing or changing container engine means, under the host's status.
     static func engine(_ setup: BotsEngineSetup) -> String {
-        let sudo = setup.needsPassword ? " You'll be asked for the password you use with sudo there." : ""
+        let sudo = " If sudo there asks for a password, you'll be asked for it."
         switch (setup.action, setup.running) {
         case (.install, false):
             return "Bots on Linux run in a container engine of Woven Matter's own, separate from any Docker you use. Installing it downloads Docker Engine (about 100 MB) and can take a few minutes." + sudo

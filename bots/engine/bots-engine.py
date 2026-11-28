@@ -22,7 +22,7 @@ everything with:
 
 With `--user`, it refuses an engine that belongs to another account.
 """
-import contextlib, grp, hashlib, ipaddress, json, os, platform, pwd, re, shutil, stat, subprocess, sys, tarfile
+import contextlib, fcntl, grp, hashlib, ipaddress, json, os, platform, pwd, re, shutil, stat, subprocess, sys, tarfile
 import tempfile, time, urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -39,6 +39,8 @@ MiB = 1024**2
 MINIMUM_DISK = 2*GiB
 MINIMUM_POOL = 1*GiB
 REQUEST_LIMIT = 4096
+# Seconds the Docker Engine download may take in all.
+DOWNLOAD_DEADLINE = 20*60
 # Outbound destinations a bot may never reach. IPv6 is not routed for bots at
 # all, which covers the tailnet's IPv6 range, ULA and link-local. Ranges are
 # written as (octets, prefix): the public tree keeps literal non-loopback
@@ -91,6 +93,8 @@ class Layout:
         self.request = self.requests/'settings.json'
         self.state = self.var/'state/state.json'
         self.run = r/'run'/name
+        # Held by an install or uninstall, so two never run at once.
+        self.lock = r/'run'/(name+'.lock')
         self.socket = self.run/'docker.sock'
         self.containerd_socket = self.run/'containerd/containerd.sock'
         self.units = r/'etc/systemd/system'
@@ -463,6 +467,27 @@ class Engine:
         if value is None and required: fail('engine_not_installed', 'The bots\' engine is not installed.', 66)
         return value
 
+    def owned_config(self, user):
+        """The engine's record when it is this account's, or None when there is
+        none. Another account's, or one that cannot be read, is refused."""
+        if not os.path.lexists(self.layout.config): return None
+        value = read_json(self.layout.config)
+        if not isinstance(value, dict) or not isinstance(value.get('user'), str):
+            fail('engine_owner_unknown', 'This machine\'s bots\' engine record cannot be read, so the engine is left as it is.', 73)
+        if value['user'] != user: fail('engine_owner_conflict', 'This bots\' engine belongs to the account '+value['user']+'.', 73)
+        return value
+
+    @contextlib.contextmanager
+    def exclusive(self):
+        """One install or uninstall at a time, across processes. Without root
+        the command refuses by itself."""
+        if os.geteuid() != 0:
+            yield; return
+        fd = os.open(self.layout.lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX); yield
+        finally: os.close(fd)
+
     def save_config(self, config): write_root_file(self.layout.config, json.dumps(config, indent=2, sort_keys=True)+'\n')
 
     def systemctl(self, *args, check=True): return self.host.run(['systemctl', *args], check=check, timeout=240)
@@ -485,9 +510,14 @@ class Engine:
             with tempfile.TemporaryDirectory(dir=self.layout.lib) as temp:
                 local = Path(temp)/'docker.tgz'
                 url = 'https://download.docker.com/linux/static/stable/'+machine+'/docker-'+version+'.tgz'
+                # A download that hangs or crawls ends with a clear reason.
+                started = time.monotonic()
                 try:
-                    with urllib.request.urlopen(url, timeout=600) as response, local.open('wb') as stream:
-                        shutil.copyfileobj(response, stream)
+                    with urllib.request.urlopen(url, timeout=120) as response, local.open('wb') as stream:
+                        while chunk := response.read(1 << 20):
+                            stream.write(chunk)
+                            if time.monotonic()-started > DOWNLOAD_DEADLINE:
+                                fail('docker_download_timed_out', 'Docker Engine '+version+' took over '+str(DOWNLOAD_DEADLINE//60)+' minutes to download. Try again.', 69)
                 except OSError as error:
                     fail('docker_download_failed', 'Docker Engine '+version+' could not be downloaded: '+str(error), 69)
                 if hashlib.sha256(local.read_bytes()).hexdigest() != sha256:
@@ -522,8 +552,7 @@ class Engine:
         interpreter = Path(self.python).resolve()
         if interpreter.stat().st_uid != 0 or interpreter.stat().st_mode & 0o022:
             fail('unsafe_interpreter', 'The Python that runs the bots\' engine units must be root-owned.', 78)
-        existing = self.config(required=False)
-        if existing and existing['user'] != user: fail('engine_owner_conflict', 'This bots\' engine belongs to the account '+existing['user']+'.', 73)
+        existing = self.owned_config(user)
         for directory, mode in ((layout.lib, 0o755), (layout.docker_root, 0o755), (layout.etc, 0o755), (layout.var, 0o711), (layout.state.parent, 0o755)):
             directory.mkdir(parents=True, exist_ok=True); os.chown(directory, 0, 0); directory.chmod(mode)
         layout.requests.mkdir(exist_ok=True); os.chown(layout.requests, 0, entry.pw_gid); layout.requests.chmod(0o770)
@@ -538,9 +567,7 @@ class Engine:
             digest.update(os.path.realpath(layout.docker_current).encode())
             return digest.hexdigest()
         was_active = self.active(layout.service)
-        self.install_docker()
-        # The installed helper is a root-owned copy; units never run the account's files.
-        write_root_file(layout.helper, Path(__file__).read_bytes(), 0o755)
+        # The owner is recorded before anything else of the engine is made.
         config = {'user': user, 'uid': entry.pw_uid, 'group': group, 'gid': entry.pw_gid,
             'subnet': existing['subnet'] if existing else choose_subnet(existing_networks(self.host)),
             'socket': str(layout.socket), 'dockerVersion': DOCKER_VERSION,
@@ -549,6 +576,9 @@ class Engine:
         if pool is not None or not existing: config['poolBytes'] = normalize_pool(pool, total_memory())
         if disk is not None or not existing: config['diskBytes'] = normalize_disk(disk, filesystem(layout.var)['totalBytes'])
         self.save_config(config)
+        self.install_docker()
+        # The installed helper is a root-owned copy; units never run the account's files.
+        write_root_file(layout.helper, Path(__file__).read_bytes(), 0o755)
         self.write_units(config)
         self.systemctl('enable', '--now', layout.firewall)
         self.apply_settings({'poolBytes': config['poolBytes'], 'diskBytes': config['diskBytes']}, start=True)
@@ -599,9 +629,14 @@ class Engine:
         want = round_image(disk if disk is not None else filesystem(layout.var)['totalBytes'])
         current = self.image_size()
         if current is None:
-            with layout.image.open('xb') as stream: stream.truncate(want)
-            layout.image.chmod(0o600)
-            self.host.run(['mkfs.ext4', '-q', '-F', '-m', '0', '-L', ('wvbots'+(layout.instance or ''))[:16], str(layout.image)], timeout=600)
+            # Formatted beside it and put in place only once formatted: a
+            # retry formats again, and a disk the bots use is never touched.
+            fresh = layout.image.with_name('.'+layout.image.name+'.new')
+            with contextlib.suppress(FileNotFoundError): fresh.unlink()
+            with fresh.open('xb') as stream: stream.truncate(want)
+            fresh.chmod(0o600)
+            self.host.run(['mkfs.ext4', '-q', '-F', '-m', '0', '-L', ('wvbots'+(layout.instance or ''))[:16], str(fresh)], timeout=600)
+            os.replace(fresh, layout.image)
         elif want > current:
             with layout.image.open('r+b') as stream: stream.truncate(want)
             device = self.loop_device()
@@ -714,9 +749,8 @@ class Engine:
         """Stops the engine and removes it with everything the bots stored in it.
         With `user`, only an engine of that account (or one without a record)."""
         if os.geteuid() != 0: fail('root_required', 'Removing the bots\' engine needs root: run it with sudo.', 77)
-        layout = self.layout; config = self.config(required=False) or {}
-        if user is not None and config and config.get('user') != user:
-            fail('engine_owner_conflict', 'This bots\' engine belongs to the account '+str(config.get('user'))+'.', 73)
+        layout = self.layout
+        config = (self.owned_config(user) if user is not None else self.config(required=False)) or {}
         for unit in (layout.apply_path, layout.apply_service, layout.service, layout.containerd, layout.firewall, layout.mount):
             self.systemctl('disable', '--now', unit, check=False)
         self.systemctl('stop', layout.slice, check=False)
@@ -766,10 +800,10 @@ def main(argv):
     engine = Engine(Layout(instance))
     if command == 'install':
         if 'user' not in options or set(options)-{'user', 'pool', 'disk'}: fail('invalid_command', 'usage: install --user NAME [--pool BYTES|none] [--disk BYTES|none]', 64)
-        return engine.install(options['user'], options.get('pool'), options.get('disk'))
+        with engine.exclusive(): return engine.install(options['user'], options.get('pool'), options.get('disk'))
     if command == 'uninstall':
         if set(options)-{'user'}: fail('invalid_command', 'usage: uninstall [--user NAME]', 64)
-        return engine.uninstall(options.get('user'))
+        with engine.exclusive(): return engine.uninstall(options.get('user'))
     if options: fail('invalid_command', 'Invalid arguments.', 64)
     if command == 'status': return engine.status()
     if os.geteuid() != 0: fail('root_required', 'This command runs from the engine\'s systemd units.', 77)

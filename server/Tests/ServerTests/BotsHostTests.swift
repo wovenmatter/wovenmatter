@@ -886,11 +886,9 @@ private final class StandInRootEngine: BotsEngine, Sendable {
   func stop() async {}
   func needs() async -> BotsEngineSetup.Action? { installed ? nil : .install }
   func isInstalled() async -> Bool { installed }
-  func needsPassword() async -> Bool { state.withLock { $0.needsPassword } }
-
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
     if action == .remove, !installed { return }
-    if await needsPassword() {
+    if state.withLock({ $0.needsPassword }) {
       guard let password else { throw ProtocolError(.passwordNeeded, "sudo asks for a password.") }
       guard password == Self.password else { throw ProtocolError(.wrongPassword, "sudo did not accept that password.") }
     }
@@ -924,8 +922,8 @@ func theHostInstallsItsMissingEngineWithThePassword() async throws {
   let client = try await host.connect()
   _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
   let missing = try await status(client) { $0.state == .failed }
-  #expect(missing.engineSetup == BotsEngineSetup(action: .install, needsPassword: true))
-  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install, needsPassword: true))
+  #expect(missing.engineSetup == BotsEngineSetup(action: .install))
+  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
 
   for (password, code) in [(nil, ProtocolError.Code.passwordNeeded), ("wrong", .wrongPassword)] {
     do {
@@ -948,6 +946,12 @@ func theHostInstallsItsMissingEngineWithThePassword() async throws {
     Issue.record("removed the host's engine")
   } catch let error as ProtocolError {
     #expect(error.code == .refused)
+  }
+  #expect(engine.installed)
+  // Nor while the host is not known yet, as after a restart: the library names it.
+  await host.server.bots.stop()
+  await #expect(throws: ProtocolError.self) {
+    try await host.server.bots.setUpEngine(.remove, password: StandInRootEngine.password, removingMachine: false)
   }
   #expect(engine.installed)
   _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password, removingMachine: true))
@@ -992,7 +996,7 @@ func aMachineThatIsNotTheHostInstallsItsEngineAndRemovesNothingItNeverHad() asyn
   let client = try await other.connect()
   _ = try await client.call(SetUpBotsEngine(action: .remove))
   #expect(engine.performed.isEmpty)
-  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install, needsPassword: true))
+  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
   _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
   #expect(engine.performed == [.install])
   #expect(try await client.call(ReadBotsEngine()) == nil)
@@ -1021,7 +1025,8 @@ func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
   defer { setup.finishLater() }
   _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
   #expect(engine.performed.isEmpty)
-  #expect(try await setup.onA.call(ReadBotsEngine()) == BotsEngineSetup(action: .remove, needsPassword: true))
+  #expect(try await setup.onA.call(ReadBotsEngine()) == BotsEngineSetup(action: .remove))
+  await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove)) }
   await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: "wrong")) }
   _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
   #expect(engine.performed == [.remove])

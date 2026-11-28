@@ -198,7 +198,7 @@ extension BotsHost {
       if setting == thisMachine { throw ProtocolError(.busy, "The bots are already moving.") }
       throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: setting)
     }
-    guard engineWork == nil else {
+    guard engineWork == nil, !machineGone else {
       throw ProtocolError(.busy, "The bots' container engine is being changed. Move the bots once that is done.")
     }
     guard target != thisMachine, let machine = try await library.machine(target) else {
@@ -411,6 +411,8 @@ extension BotsHost {
     do {
       try await prepareEngine()
       try await hosting.files.run(.remove, configURL, nil)
+      // Recorded before the transfer's own record goes, so a restart still offers it.
+      try await markEngineLeft()
     } catch {
       // Tried again in a minute, and at the next start.
       FileHandle.standardError.write(Data("woven-server: the bots' old copy was not removed yet: \(ProtocolError(error).message)\n".utf8))
@@ -426,8 +428,6 @@ extension BotsHost {
     remove(outgoingFolder)
     try? await library.removeBotChats()
     tenure.end()
-    // Recorded before the transfer's own record goes, so a restart still offers it.
-    await markEngineLeft()
     remove(outgoingMarker)
     hold = nil
     await reconcileHost()
@@ -459,7 +459,7 @@ extension BotsHost {
           readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
       throw ProtocolError(.busy, "This machine is still removing its old copy of the bots. Try again shortly.")
     }
-    guard engineWork == nil else {
+    guard engineWork == nil, !machineGone else {
       throw ProtocolError(.busy, "\(await name(of: thisMachine))'s container engine for the bots is being changed. Try again once that is done.")
     }
     for file in request.files {

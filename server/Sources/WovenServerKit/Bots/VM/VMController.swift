@@ -102,20 +102,36 @@ struct WovenVMController: Sendable {
 
   /// Stops the VM and deletes it: its folder (disks, logs, downloads), its
   /// job file and its sockets. Nothing is deleted until launchd no longer
-  /// runs the helper and nothing answers on its control socket; a deletion
-  /// that fails is reported.
+  /// has the job and this server holds the helper's own `helper.lock`, which
+  /// a running helper keeps; it is held through the deletion. A launchctl
+  /// answer it does not expect, or a deletion that fails, is reported.
   func remove() async throws {
     await stop()
     try await Self.background { [self] in
       let deadline = Date() + 60
-      while try launchctl(["print", service]) == 0 {
-        _ = try launchctl(["bootout", service])
+      // launchctl: 113 is no such job; bootout's 3 is no such process.
+      while true {
+        let printed = try launchctl(["print", service])
+        if printed == 113 { break }
+        guard printed == 0 else { throw WovenVMError.failed("launchctl could not say whether the VM helper runs (\(printed))") }
+        let bootout = try launchctl(["bootout", service])
+        guard [0, 3, 113].contains(bootout) else { throw WovenVMError.failed("launchctl could not stop the VM helper (\(bootout))") }
         guard Date() < deadline else { throw WovenVMError.failed("the VM helper did not stop, so the VM was not deleted") }
         Thread.sleep(forTimeInterval: 0.5)
       }
-    }
-    if (try? await status()) != nil { throw WovenVMError.failed("the VM helper still answers, so the VM was not deleted") }
-    try await Self.background { [self] in
+      var lock: Int32 = -1
+      if FileManager.default.fileExists(atPath: paths.root.path) {
+        lock = open(paths.root.appending(path: "helper.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw WovenVMError.failed("the VM helper's lock could not be opened, so the VM was not deleted") }
+        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+          guard Date() < deadline else {
+            close(lock)
+            throw WovenVMError.failed("the VM helper is still running, so the VM was not deleted")
+          }
+          Thread.sleep(forTimeInterval: 0.5)
+        }
+      }
+      defer { if lock >= 0 { close(lock) } }
       for url in [paths.root, jobFile, paths.engineSocket, paths.controlSocket] {
         do {
           try FileManager.default.removeItem(at: url)

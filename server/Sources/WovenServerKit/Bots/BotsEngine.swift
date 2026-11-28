@@ -43,9 +43,6 @@ protocol BotsEngine: Sendable {
   func needs() async -> BotsEngineSetup.Action?
   /// Whether anything of this engine is on this machine for `remove` to take away.
   func isInstalled() async -> Bool
-  /// A hint for the UI: whether doing anything as root here is likely to ask
-  /// for the account's password.
-  func needsPassword() async -> Bool
   /// Installs or updates the engine, with `resources` as its limits, or
   /// removes it with everything the bots stored in it. Removing an engine
   /// that is not there does nothing. Fails with `passwordNeeded` when sudo
@@ -58,7 +55,6 @@ protocol BotsEngine: Sendable {
 extension BotsEngine {
   func needs() async -> BotsEngineSetup.Action? { nil }
   func isInstalled() async -> Bool { false }
-  func needsPassword() async -> Bool { false }
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {}
 }
 

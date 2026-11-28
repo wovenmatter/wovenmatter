@@ -82,13 +82,12 @@ actor BotsHost {
   private var capacity: BotsCapacity?
   /// The container engine was started here and not stopped since.
   var engineStarted = false
-  /// What the engine needs here, as last read, and whether sudo then asked for a password.
+  /// What the engine needs here, as last read.
   var engineNeed: BotsEngineSetup.Action?
-  var engineNeedsPassword = false
-  /// Whether sudo asked for a password, as last read for an action.
-  var engineHint: (action: BotsEngineSetup.Action, needsPassword: Bool)?
   /// What is being done to the engine now (`BotsEngineSetup.swift`).
   var engineWork: BotsEngineSetup.Action?
+  /// This machine is being removed from Woven: no engine work or bots start again.
+  var machineGone = false
   // A transfer this server runs, sends or receives (`BotsTransfer.swift`).
   var outgoing: Task<Void, any Error>?
   /// When the old host last asked the target anything but to give back.
@@ -217,6 +216,10 @@ actor BotsHost {
       return
     }
     if hostID == thisMachine {
+      guard !machineGone else {
+        setStatus(localStatus(.failed, message: "This machine is being removed."))
+        return
+      }
       guard runsHere else {
         setStatus(localStatus(.transferring, transfer: status.transfer))
         return

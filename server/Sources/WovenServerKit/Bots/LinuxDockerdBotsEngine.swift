@@ -136,7 +136,9 @@ struct LinuxDockerdBotsEngine: BotsEngine {
   func needs() async -> BotsEngineSetup.Action? {
     guard let installed = read(Installed.self, config) else { return .install }
     guard installed.user == NSUserName(), let carried = FileManager.default.contents(atPath: installer.path) else { return nil }
-    guard FileManager.default.contents(atPath: helper) == carried else { return .update }
+    // The owner is recorded first, the copy after the download.
+    guard let copy = FileManager.default.contents(atPath: helper) else { return .install }
+    guard copy == carried else { return .update }
     guard let finished = read(State.self, state)?.installedHelper else { return .install }
     return finished == Library.digest(of: carried) ? nil : .update
   }
@@ -148,15 +150,30 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     return FileManager.default.fileExists(atPath: config) || FileManager.default.fileExists(atPath: lib)
   }
 
-  /// A hint for whether to ask before trying: sudo's rules are per command,
-  /// so only running the command itself says for sure.
-  func needsPassword() async -> Bool {
-    (try? await sudo.run(["true"], nil))?.status != 0
+  /// What sudo says, as both sudo and sudo-rs word it under `LANG=C`.
+  enum SudoAnswer {
+    /// It needs a password to run the command (with `-n`, it asked for none).
+    static func asksForPassword(_ errors: String) -> Bool {
+      errors.contains("a password is required") || errors.contains("interactive authentication is required")
+        || refusesPassword(errors)
+    }
+    static func refusesPassword(_ errors: String) -> Bool {
+      // sudo: "Sorry, try again." and "N incorrect password attempt(s)";
+      // sudo-rs: "Authentication failed, try again." and "maximum N incorrect authentication attempts".
+      ["Sorry, try again", "incorrect password attempt", "Authentication failed, try again",
+       "incorrect authentication attempt"].contains { errors.contains($0) }
+    }
+    /// Its rules do not let this account run the command.
+    static func refusesCommand(_ errors: String) -> Bool {
+      // sudo: "is not in the sudoers file", "is not allowed to execute"; sudo-rs: "may not run".
+      ["is not in the sudoers file", "is not allowed to execute", "may not run"].contains { errors.contains($0) }
+    }
   }
 
-  /// Runs the command itself with `sudo -n`. Only when sudo answers that it
-  /// needs a password, and one was given, is it run once more with that
-  /// password: a command sudo lets run without one is never given it.
+  /// Runs the command itself with `sudo -n`: sudo's rules are per command, so
+  /// only it says whether a password is needed. Only then, and only when one
+  /// was given, is it run once more with that password: a command sudo lets
+  /// run without one is never given it.
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
     if action == .remove, !(await isInstalled()) { return }
     guard let python = sudo.python() else {
@@ -175,12 +192,12 @@ struct LinuxDockerdBotsEngine: BotsEngine {
       arguments = [python, "-I", script] + instance + ["uninstall", "--user", NSUserName()]
     }
     var result = try await sudo.run(arguments, nil)
-    if result.status != 0, result.errors.contains("a password is required") {
+    if result.status != 0, !result.timedOut, SudoAnswer.asksForPassword(result.errors) {
       guard let password, !password.isEmpty else {
         throw ProtocolError(.passwordNeeded, "sudo on this machine asks for the password of \(NSUserName()).")
       }
       result = try await sudo.run(arguments, password)
-      if result.status != 0, result.errors.contains("incorrect password") || result.errors.contains("Sorry, try again") {
+      if result.status != 0, !result.timedOut, SudoAnswer.refusesPassword(result.errors) {
         throw ProtocolError(.wrongPassword, "sudo did not accept that password.")
       }
     }
@@ -190,11 +207,14 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     case .remove: "remove"
     }
     if result.timedOut {
-      throw ProtocolError(.failed, "The bots' container engine took too long to \(verb) and was stopped. Try again.")
+      throw ProtocolError(.failed, """
+        The bots' container engine has taken over \(Int(BotsEngineSudo.deadline.components.seconds / 60)) minutes to \(verb). \
+        It may still be finishing; check again later.
+        """)
     }
     guard result.status == 0 else {
       if let detail = Self.installerDetail(result.errors) { throw ProtocolError(.failed, detail) }
-      if result.errors.contains("sudoers") || result.errors.contains("not allowed") {
+      if SudoAnswer.refusesCommand(result.errors) {
         throw ProtocolError(.failed, "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine.")
       }
       // sudo's own words (PAM and the like) never hold the password.
@@ -251,12 +271,13 @@ struct BotsEngineSudo: Sendable {
     var status: Int32
     /// What sudo and the command wrote to standard error, its last 16 KB.
     var errors: String
-    /// It ran past `deadline` and was stopped.
+    /// It ran past `deadline`, and the server stopped waiting for it.
     var timedOut = false
   }
 
-  /// The longest a command may run as root: an install downloads Docker
-  /// Engine and sets up its storage, but never takes this long.
+  /// The longest the server waits for a command run as root. An install
+  /// downloads Docker Engine (the installer gives that 20 minutes) and sets
+  /// up its storage, but never takes this long.
   static let deadline = Duration.seconds(30 * 60)
 
   /// A python3 for the engine's units: owned by root and writable by no one
@@ -292,36 +313,37 @@ struct BotsEngineSudo: Sendable {
     process.standardInput = password == nil ? FileHandle.nullDevice : input
     process.standardOutput = FileHandle.nullDevice
     process.standardError = errors
-    let collected = Mutex(Data()), timedOut = Mutex(false), timer = Mutex<Task<Void, Never>?>(nil)
+    let collected = Mutex(Data()), timer = Mutex<Task<Void, Never>?>(nil)
     errors.fileHandleForReading.readabilityHandler = { handle in
       let data = handle.availableData
       collected.withLock { $0 = ($0 + data).suffix(16384) }
     }
-    let status: Int32 = try await withCheckedThrowingContinuation { continuation in
-      process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+    // The exit status, or nil once the deadline passed first. The server
+    // cannot stop what runs as root: the installer keeps its own deadlines,
+    // and this only stops waiting.
+    let status: Int32? = try await withCheckedThrowingContinuation { continuation in
+      let once = Mutex<CheckedContinuation<Int32?, any Error>?>(continuation)
+      process.terminationHandler = { ended in once.withLock { $0.take() }?.resume(returning: ended.terminationStatus) }
       do {
         try process.run()
       } catch {
-        continuation.resume(throwing: ProtocolError(.failed, "sudo could not be started on this machine."))
+        once.withLock { $0.take() }?.resume(throwing: ProtocolError(.failed, "sudo could not be started on this machine."))
         return
       }
       if let password { try? input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
       try? input.fileHandleForWriting.close()
-      // sudo passes the signal on to the command.
-      let pid = process.processIdentifier
       timer.withLock {
         $0 = Task {
           try? await Task.sleep(for: deadline)
           guard !Task.isCancelled else { return }
-          timedOut.withLock { $0 = true }
-          kill(pid, SIGTERM)
+          once.withLock { $0.take() }?.resume(returning: nil)
         }
       }
     }
     timer.withLock { $0?.cancel() }
     try? await Task.sleep(for: .milliseconds(50))
-    errors.fileHandleForReading.readabilityHandler = nil
-    return Result(status: status, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self),
-                  timedOut: timedOut.withLock { $0 })
+    if status != nil { errors.fileHandleForReading.readabilityHandler = nil }
+    return Result(status: status ?? -1, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self),
+                  timedOut: status == nil)
   })
 }

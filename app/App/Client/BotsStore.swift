@@ -158,9 +158,10 @@ final class BotsStore {
         }
     }
 
-    /// What the engine on `machineID` needs, from its own server; nil when nothing or unknown.
-    func engineSetup(on machineID: String) async -> BotsEngineSetup? {
-        (try? await engineConnection(machineID).call(ReadBotsEngine())) ?? nil
+    /// What the engine on `machineID` needs, from its own server; nil when nothing. Fails
+    /// when that server cannot be asked, which is never taken for ready.
+    func engineSetup(on machineID: String) async throws -> BotsEngineSetup? {
+        try await engineConnection(machineID).call(ReadBotsEngine())
     }
 
     /// Asks every other connected machine whether the bots left their engine there.
@@ -168,7 +169,7 @@ final class BotsStore {
         guard let machines else { return }
         var found: [String: BotsEngineSetup] = [:]
         for machine in machines.machines where machine.id != hostMachineID {
-            guard let setup = await engineSetup(on: machine.id), setup.action == .remove else { continue }
+            guard let setup = (try? await engineSetup(on: machine.id)) ?? nil, setup.action == .remove else { continue }
             found[machine.id] = setup
         }
         leftEngines = found

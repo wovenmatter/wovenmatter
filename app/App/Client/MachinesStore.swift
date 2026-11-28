@@ -274,15 +274,17 @@ final class MachinesStore {
 
     /// Removes the bots' container engine there first, with its own server, then stops and
     /// uninstalls the server and deletes the machine, its sessions and its folders from every
-    /// library. Only a machine that is offline is removed without that, keeping whatever
-    /// engine it has; one that is online but cannot be asked is not removed. A password sudo
-    /// there asks for or refuses is thrown for the password sheet, and the machine stays; any
-    /// other failure shows on the machine's page.
+    /// library. Only a machine this Mac's server reports offline is removed without that,
+    /// keeping whatever engine it has; one that is online but cannot be asked is not removed.
+    /// A password sudo there asks for or refuses is thrown for the password sheet, and the
+    /// machine stays; any other failure shows on the machine's page.
     func remove(_ machineID: String, enginePassword: String? = nil) async throws {
         serverErrors[machineID] = nil
         do {
             guard let server else { throw ClientError.notConnected }
-            if let machine = machine(id: machineID), !machine.isThisMachine, machine.isOnline {
+            // The server's link decides, not this window's connection, which may be reconnecting.
+            if let status = statuses.first(where: { $0.machine.id == machineID }), !status.isThisMachine, status.online {
+                let machine = status.machine
                 guard let connection = connection(for: machineID), connection.remote?.machine.id == machineID else {
                     throw ProtocolError(.ownerUnreachable, "\(machine.name) is online but not connected here yet, so the bots' engine there can't be removed. Try again in a moment.")
                 }
