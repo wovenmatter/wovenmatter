@@ -20,7 +20,7 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
       if request.action != .start { try controlSelf(request.action, instance: instance) }
       return ServerControlResult(confirmationRequired: false)
     }
-    let (install, target) = try await linuxTarget(request.machineID, library: library, install: install)
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
     do {
       try await install.control(request.action, on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -33,7 +33,7 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
 
   router.on(ServerLog.self) { request, _ in
     if request.machineID == library.machineID { return tail(of: log) }
-    let (install, target) = try await linuxTarget(request.machineID, library: library, install: install)
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
     do {
       return try await install.log(on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -43,24 +43,30 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
 }
 
 /// A Linux machine and how this machine reaches it over SSH, for a request
-/// that needs both; refused when either is missing.
-func linuxTarget(_ machineID: String, library: Library,
+/// that needs both.
+func linuxTarget(_ machineID: String, library: Library, peers: PeerSync,
                  install: LinuxInstall?) async throws -> (LinuxInstall, LinuxInstall.Target) {
   guard let install else { throw ProtocolError(.failed, "This machine cannot reach another machine's server over SSH.") }
   guard let machine = try await library.machine(machineID), machine.platform == .linux else {
     throw ProtocolError(.notFound, "No Linux machine \(machineID).")
   }
-  guard let target = try await sshTarget(of: machine.id, library: library) else {
-    throw ProtocolError(.failed, "\(machine.name) was not installed from a Mac, so it cannot be reached over SSH.")
+  guard let target = try await sshTarget(of: machine, library: library, peers: peers) else {
+    throw ProtocolError(.failed, "\(machine.name) has no tailnet name SSH can use, and no SSH host was recorded for it.")
   }
   return (install, target)
 }
 
-/// The host and user given when the machine was installed, exactly, with its
-/// id so the commands check they reached it. nil when it was not installed
-/// from a Mac.
-func sshTarget(of machineID: String, library: Library) async throws -> LinuxInstall.Target? {
-  try await library.sshRoute(of: machineID).map { LinuxInstall.Target(host: $0.host, user: $0.user, machineID: machineID) }
+/// How this machine reaches a Linux machine over SSH on the tailnet: the host
+/// and user given when it was installed, exactly, or, when none was recorded,
+/// its tailnet name with the person's SSH settings for that name. Either way
+/// with its id, so the commands check they reached it and change no other
+/// computer. An update records the host it used.
+func sshTarget(of machine: Machine, library: Library, peers: PeerSync) async throws -> LinuxInstall.Target? {
+  if let route = try await library.sshRoute(of: machine.id) {
+    return LinuxInstall.Target(host: route.host, user: route.user, machineID: machine.id)
+  }
+  let names = [await peers.address(of: machine.id)?.name, machine.name].compactMap { $0 }
+  return names.first(where: LinuxInstall.isPlainHost).map { LinuxInstall.Target(host: $0, user: nil, machineID: machine.id) }
 }
 
 /// Stops or restarts this server a moment after the reply has gone.

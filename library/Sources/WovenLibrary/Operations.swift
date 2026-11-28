@@ -29,7 +29,7 @@ extension Library {
   }
 
   /// How a Mac reaches this Linux machine over SSH: the host and user given
-  /// when it was installed, or nil when it was not installed from a Mac.
+  /// when it was installed, or nil when none was recorded.
   public func sshRoute(of id: String) async throws -> (host: String, user: String?)? {
     try await read { db in
       guard let row = try db.query("SELECT ssh_host, ssh_user FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first,

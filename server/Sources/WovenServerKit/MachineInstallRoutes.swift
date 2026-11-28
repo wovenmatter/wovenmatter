@@ -82,7 +82,7 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
   }
 
   router.on(UpdateServer.self) { request, _ in
-    let (install, target) = try await linuxTarget(request.machineID, library: library, install: install)
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
     do {
       try await install.install(on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -99,7 +99,7 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
     // server running or not; a Mac's server learns of its removal by sync and
     // stops itself. One that cannot be reached and is not online is removed
     // anyway: it erases its library if it comes back.
-    if machine.platform == .linux, let install, let target = try await sshTarget(of: machine.id, library: library) {
+    if machine.platform == .linux, let install, let target = try await sshTarget(of: machine, library: library, peers: peers) {
       do {
         try await install.uninstall(on: target)
       } catch let failure as LinuxInstall.Failure {
