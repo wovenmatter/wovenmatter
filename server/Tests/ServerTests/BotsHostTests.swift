@@ -865,9 +865,12 @@ func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
 private final class StandInRootEngine: BotsEngine, Sendable {
   static let password = "correct horse"
   private let state: Mutex<(installed: Bool, needsPassword: Bool, performed: [BotsEngineSetup.Action])>
+  /// The work stops here until the test lets it pass.
+  let working: Gate?
 
-  init(installed: Bool, needsPassword: Bool) {
+  init(installed: Bool, needsPassword: Bool, working: Gate? = nil) {
     state = Mutex((installed, needsPassword, []))
+    self.working = working
   }
 
   var kind: String { "linux-dockerd" }
@@ -885,14 +888,13 @@ private final class StandInRootEngine: BotsEngine, Sendable {
   func isInstalled() async -> Bool { installed }
   func needsPassword() async -> Bool { state.withLock { $0.needsPassword } }
 
-  func authorize(_ password: String?) async throws {
-    guard await needsPassword() else { return }
-    guard let password else { throw ProtocolError(.passwordNeeded, "sudo asks for a password.") }
-    guard password == Self.password else { throw ProtocolError(.wrongPassword, "sudo did not accept that password.") }
-  }
-
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
-    try await authorize(password)
+    if action == .remove, !installed { return }
+    if await needsPassword() {
+      guard let password else { throw ProtocolError(.passwordNeeded, "sudo asks for a password.") }
+      guard password == Self.password else { throw ProtocolError(.wrongPassword, "sudo did not accept that password.") }
+    }
+    await working?.pass()
     state.withLock {
       $0.performed.append(action)
       $0.installed = action != .remove
@@ -939,6 +941,61 @@ func theHostInstallsItsMissingEngineWithThePassword() async throws {
   let ready = try await status(client) { $0.state == .ready }
   #expect(ready.engineSetup == nil)
   #expect(runtime.launches == 1)
+
+  // The engine the bots run on goes only with the machine.
+  do {
+    _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
+    Issue.record("removed the host's engine")
+  } catch let error as ProtocolError {
+    #expect(error.code == .refused)
+  }
+  #expect(engine.installed)
+  _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password, removingMachine: true))
+  #expect(engine.performed == [.install, .remove])
+}
+
+/// One change to the engine at a time, and no transfer beside it.
+@Test(.timeLimit(.minutes(1)))
+func engineWorkRefusesASecondChangeAndATransfer() async throws {
+  let runtime = StandInBotsRuntime()
+  let working = Gate()
+  let engine = StandInRootEngine(installed: false, needsPassword: false, working: working)
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
+  _ = try await status(client) { $0.state == .failed }
+  let install = Task { try await client.call(SetUpBotsEngine(action: .install)) }
+  await working.reached()
+  for request in [{ _ = try await client.call(SetUpBotsEngine(action: .update)) },
+                  { _ = try await client.call(TransferBots(targetMachineID: "elsewhere")) }] as [() async throws -> Void] {
+    do {
+      try await request()
+      Issue.record("ran beside the install")
+    } catch let error as ProtocolError {
+      #expect(error.code == .busy)
+    }
+  }
+  working.open()
+  _ = try await install.value
+  _ = try await status(client) { $0.state == .ready }
+  #expect(engine.performed == [.install])
+}
+
+/// A machine that is not the host installs its engine for the bots to move
+/// there, and removing an engine it never had asks for no password.
+@Test(.timeLimit(.minutes(1)))
+func aMachineThatIsNotTheHostInstallsItsEngineAndRemovesNothingItNeverHad() async throws {
+  let engine = StandInRootEngine(installed: false, needsPassword: true)
+  let other = try await TestServer.start(name: "Box", runtime: StandInBotsRuntime(), engine: engine)
+  defer { other.finishLater() }
+  let client = try await other.connect()
+  _ = try await client.call(SetUpBotsEngine(action: .remove))
+  #expect(engine.performed.isEmpty)
+  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install, needsPassword: true))
+  _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
+  #expect(engine.performed == [.install])
+  #expect(try await client.call(ReadBotsEngine()) == nil)
 }
 
 /// The old host removes its engine after the bots moved away, by itself
@@ -950,7 +1007,8 @@ func theOldHostRemovesItsEngineAfterTheBotsMoveAway() async throws {
   defer { setup.finishLater() }
   _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
   #expect(engine.performed == [.remove])
-  #expect(try await setup.onA.call(ReadBotsEngine()) == nil)
+  // Gone: only installing it again, for the bots to move back, is offered.
+  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
   #expect(!FileManager.default.fileExists(atPath: setup.a.folder.appendingPathComponent("bots-runtime/engine-left").path))
 }
 
@@ -967,7 +1025,8 @@ func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
   await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: "wrong")) }
   _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
   #expect(engine.performed == [.remove])
-  #expect(try await setup.onA.call(ReadBotsEngine()) == nil)
+  // Gone: only installing it again, for the bots to move back, is offered.
+  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
   // The new host installs nothing: it is not asked to remove what it runs on.
   #expect(try await setup.onB.call(ReadBotsEngine()) == nil)
 }
@@ -1004,7 +1063,7 @@ func removingTheMacVMDeletesItsFiles() async throws {
   try Data("disk".utf8).write(to: vm.paths.dataDisk)
   try Data().write(to: vm.jobFile)
   #expect(vm.isInstalled)
-  await vm.remove()
+  try await vm.remove()
   #expect(!vm.isInstalled)
   #expect(!FileManager.default.fileExists(atPath: vm.paths.root.path))
 }

@@ -18,7 +18,9 @@ new pool or cap by writing a request file that a root path unit applies.
 Afterwards the installed root-owned copy runs only from those units. Remove
 everything with:
 
-    sudo python3 /usr/local/lib/woven-bots-engine/bots-engine uninstall
+    sudo python3 /usr/local/lib/woven-bots-engine/bots-engine uninstall [--user NAME]
+
+With `--user`, it refuses an engine that belongs to another account.
 """
 import contextlib, grp, hashlib, ipaddress, json, os, platform, pwd, re, shutil, stat, subprocess, sys, tarfile
 import tempfile, time, urllib.request
@@ -525,6 +527,8 @@ class Engine:
         for directory, mode in ((layout.lib, 0o755), (layout.docker_root, 0o755), (layout.etc, 0o755), (layout.var, 0o711), (layout.state.parent, 0o755)):
             directory.mkdir(parents=True, exist_ok=True); os.chown(directory, 0, 0); directory.chmod(mode)
         layout.requests.mkdir(exist_ok=True); os.chown(layout.requests, 0, entry.pw_gid); layout.requests.chmod(0o770)
+        # Until this install has finished, the server sees an engine to install again.
+        self.record_state({'installedHelper': None})
         # Changed binaries or configuration restart the engine; an unchanged
         # reinstall leaves running bots alone.
         def fingerprint():
@@ -553,7 +557,8 @@ class Engine:
         if was_active and fingerprint() != (read_json(layout.state, {}) or {}).get('engineFingerprint'):
             self.systemctl('restart', layout.containerd, layout.service)
         self.wait_ready()
-        self.record_state({'engineFingerprint': fingerprint()})
+        # Last: the installed copy's SHA-256 says the install finished, from that copy.
+        self.record_state({'engineFingerprint': fingerprint(), 'installedHelper': hashlib.sha256(layout.helper.read_bytes()).hexdigest()})
         return self.status()
 
     def wait_ready(self, deadline=90):
@@ -705,10 +710,13 @@ class Engine:
                 run(['iptables', '-w', '-D', 'FORWARD', '-j', self.layout.chain], check=False)
             run(['iptables', '-w', '-F', self.layout.chain], check=False); run(['iptables', '-w', '-X', self.layout.chain], check=False)
 
-    def uninstall(self):
-        """Stops the engine and removes it with everything the bots stored in it."""
+    def uninstall(self, user=None):
+        """Stops the engine and removes it with everything the bots stored in it.
+        With `user`, only an engine of that account (or one without a record)."""
         if os.geteuid() != 0: fail('root_required', 'Removing the bots\' engine needs root: run it with sudo.', 77)
         layout = self.layout; config = self.config(required=False) or {}
+        if user is not None and config and config.get('user') != user:
+            fail('engine_owner_conflict', 'This bots\' engine belongs to the account '+str(config.get('user'))+'.', 73)
         for unit in (layout.apply_path, layout.apply_service, layout.service, layout.containerd, layout.firewall, layout.mount):
             self.systemctl('disable', '--now', unit, check=False)
         self.systemctl('stop', layout.slice, check=False)
@@ -749,7 +757,7 @@ def main(argv):
     os.umask(0o022)
     instance = None
     if len(argv) >= 2 and argv[0] == '--instance': instance, argv = argv[1], argv[2:]
-    if not argv: fail('invalid_command', 'usage: bots-engine.py install --user NAME [--pool BYTES|none] [--disk BYTES|none] | uninstall | status', 64)
+    if not argv: fail('invalid_command', 'usage: bots-engine.py install --user NAME [--pool BYTES|none] [--disk BYTES|none] | uninstall [--user NAME] | status', 64)
     command, *rest = argv; options = {}
     while rest:
         key = rest.pop(0)
@@ -759,8 +767,10 @@ def main(argv):
     if command == 'install':
         if 'user' not in options or set(options)-{'user', 'pool', 'disk'}: fail('invalid_command', 'usage: install --user NAME [--pool BYTES|none] [--disk BYTES|none]', 64)
         return engine.install(options['user'], options.get('pool'), options.get('disk'))
+    if command == 'uninstall':
+        if set(options)-{'user'}: fail('invalid_command', 'usage: uninstall [--user NAME]', 64)
+        return engine.uninstall(options.get('user'))
     if options: fail('invalid_command', 'Invalid arguments.', 64)
-    if command == 'uninstall': return engine.uninstall()
     if command == 'status': return engine.status()
     if os.geteuid() != 0: fail('root_required', 'This command runs from the engine\'s systemd units.', 77)
     if command == 'apply': return engine.apply_request()

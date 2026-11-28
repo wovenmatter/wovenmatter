@@ -5,6 +5,7 @@ import Glibc
 #elseif canImport(Darwin)
 import Darwin
 #endif
+import WovenLibrary
 import WovenProtocol
 
 /// Bots on Linux run in a dockerd of Woven's own, installed as root by
@@ -59,6 +60,8 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     var appliedRevision: String?
     var requestError: String?
     var requestDetail: String?
+    /// The SHA-256 of the installed copy, written last by a finished install.
+    var installedHelper: String?
   }
 
   func prepare(_ resources: BotsResources) async throws -> String {
@@ -126,47 +129,36 @@ struct LinuxDockerdBotsEngine: BotsEngine {
 
   // MARK: Installing, updating and removing
 
-  /// Missing, or installed by another installer than the one this server
-  /// carries: a changed pinned Docker Engine or any other change to it. One
+  /// Missing; installed by another installer than the one this server
+  /// carries (a changed pinned Docker Engine or any other change to it); or
+  /// an install that never finished, which the installer records last. One
   /// that belongs to another account is not this server's to change.
   func needs() async -> BotsEngineSetup.Action? {
     guard let installed = read(Installed.self, config) else { return .install }
     guard installed.user == NSUserName(), let carried = FileManager.default.contents(atPath: installer.path) else { return nil }
-    return FileManager.default.contents(atPath: helper) == carried ? nil : .update
+    guard FileManager.default.contents(atPath: helper) == carried else { return .update }
+    guard let finished = read(State.self, state)?.installedHelper else { return .install }
+    return finished == Library.digest(of: carried) ? nil : .update
   }
 
+  /// This account's engine, or what an install left before it recorded an
+  /// account. Another account's engine is not this server's to remove.
   func isInstalled() async -> Bool {
-    FileManager.default.fileExists(atPath: config) || FileManager.default.fileExists(atPath: lib)
+    if let installed = read(Installed.self, config) { return installed.user == NSUserName() }
+    return FileManager.default.fileExists(atPath: config) || FileManager.default.fileExists(atPath: lib)
   }
 
+  /// A hint for whether to ask before trying: sudo's rules are per command,
+  /// so only running the command itself says for sure.
   func needsPassword() async -> Bool {
     (try? await sudo.run(["true"], nil))?.status != 0
   }
 
-  func authorize(_ password: String?) async throws {
-    _ = try await sudoPassword(password)
-  }
-
-  /// The password to give sudo: nil when it asks for none, so a password
-  /// never waits on the standard input of what runs as root.
-  private func sudoPassword(_ password: String?) async throws -> String? {
-    if try await sudo.run(["true"], nil).status == 0 { return nil }
-    guard let password, !password.isEmpty else {
-      throw ProtocolError(.passwordNeeded, "sudo on this machine asks for the password of \(NSUserName()).")
-    }
-    let checked = try await sudo.run(["true"], password)
-    guard checked.status == 0 else {
-      if checked.errors.contains("sudoers") || checked.errors.contains("not allowed") {
-        throw ProtocolError(.failed, "The account \(NSUserName()) may not use sudo on this machine.")
-      }
-      throw ProtocolError(.wrongPassword, "sudo did not accept that password.")
-    }
-    return password
-  }
-
+  /// Runs the command itself with `sudo -n`. Only when sudo answers that it
+  /// needs a password, and one was given, is it run once more with that
+  /// password: a command sudo lets run without one is never given it.
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
     if action == .remove, !(await isInstalled()) { return }
-    let given = try await sudoPassword(password)
     guard let python = sudo.python() else {
       throw ProtocolError(.failed, "The bots' container engine needs Python 3 installed for the whole machine.")
     }
@@ -180,17 +172,36 @@ struct LinuxDockerdBotsEngine: BotsEngine {
     case .remove:
       // The installed copy removes exactly what it installed.
       let script = FileManager.default.fileExists(atPath: helper) ? helper : installer.path
-      arguments = [python, "-I", script] + instance + ["uninstall"]
+      arguments = [python, "-I", script] + instance + ["uninstall", "--user", NSUserName()]
     }
-    let result = try await sudo.run(arguments, given)
-    guard result.status == 0 else {
-      let done = switch action {
-      case .install: "installed"
-      case .update: "updated"
-      case .remove: "removed"
+    var result = try await sudo.run(arguments, nil)
+    if result.status != 0, result.errors.contains("a password is required") {
+      guard let password, !password.isEmpty else {
+        throw ProtocolError(.passwordNeeded, "sudo on this machine asks for the password of \(NSUserName()).")
       }
-      throw ProtocolError(.failed, Self.installerDetail(result.errors)
-        ?? "The bots' container engine could not be \(done) (exit \(result.status)).")
+      result = try await sudo.run(arguments, password)
+      if result.status != 0, result.errors.contains("incorrect password") || result.errors.contains("Sorry, try again") {
+        throw ProtocolError(.wrongPassword, "sudo did not accept that password.")
+      }
+    }
+    let verb = switch action {
+    case .install: "install"
+    case .update: "update"
+    case .remove: "remove"
+    }
+    if result.timedOut {
+      throw ProtocolError(.failed, "The bots' container engine took too long to \(verb) and was stopped. Try again.")
+    }
+    guard result.status == 0 else {
+      if let detail = Self.installerDetail(result.errors) { throw ProtocolError(.failed, detail) }
+      if result.errors.contains("sudoers") || result.errors.contains("not allowed") {
+        throw ProtocolError(.failed, "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine.")
+      }
+      // sudo's own words (PAM and the like) never hold the password.
+      if let line = result.errors.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("sudo: ") }) {
+        throw ProtocolError(.failed, "sudo refused to \(verb) the bots' container engine: \(line.dropFirst(6))")
+      }
+      throw ProtocolError(.failed, "The bots' container engine did not \(verb) (exit \(result.status)).")
     }
   }
 
@@ -240,7 +251,13 @@ struct BotsEngineSudo: Sendable {
     var status: Int32
     /// What sudo and the command wrote to standard error, its last 16 KB.
     var errors: String
+    /// It ran past `deadline` and was stopped.
+    var timedOut = false
   }
+
+  /// The longest a command may run as root: an install downloads Docker
+  /// Engine and sets up its storage, but never takes this long.
+  static let deadline = Duration.seconds(30 * 60)
 
   /// A python3 for the engine's units: owned by root and writable by no one
   /// else, as the installer requires. `/usr/bin/python3`, else the first in
@@ -275,7 +292,7 @@ struct BotsEngineSudo: Sendable {
     process.standardInput = password == nil ? FileHandle.nullDevice : input
     process.standardOutput = FileHandle.nullDevice
     process.standardError = errors
-    let collected = Mutex(Data())
+    let collected = Mutex(Data()), timedOut = Mutex(false), timer = Mutex<Task<Void, Never>?>(nil)
     errors.fileHandleForReading.readabilityHandler = { handle in
       let data = handle.availableData
       collected.withLock { $0 = ($0 + data).suffix(16384) }
@@ -290,9 +307,21 @@ struct BotsEngineSudo: Sendable {
       }
       if let password { try? input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
       try? input.fileHandleForWriting.close()
+      // sudo passes the signal on to the command.
+      let pid = process.processIdentifier
+      timer.withLock {
+        $0 = Task {
+          try? await Task.sleep(for: deadline)
+          guard !Task.isCancelled else { return }
+          timedOut.withLock { $0 = true }
+          kill(pid, SIGTERM)
+        }
+      }
     }
+    timer.withLock { $0?.cancel() }
     try? await Task.sleep(for: .milliseconds(50))
     errors.fileHandleForReading.readabilityHandler = nil
-    return Result(status: status, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self))
+    return Result(status: status, errors: String(decoding: collected.withLock { $0 }, as: UTF8.self),
+                  timedOut: timedOut.withLock { $0 })
   })
 }

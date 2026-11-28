@@ -101,12 +101,26 @@ struct WovenVMController: Sendable {
   }
 
   /// Stops the VM and deletes it: its folder (disks, logs, downloads), its
-  /// job file and its sockets.
-  func remove() async {
+  /// job file and its sockets. Nothing is deleted until launchd no longer
+  /// runs the helper and nothing answers on its control socket; a deletion
+  /// that fails is reported.
+  func remove() async throws {
     await stop()
-    try? await Self.background { [self] in
+    try await Self.background { [self] in
+      let deadline = Date() + 60
+      while try launchctl(["print", service]) == 0 {
+        _ = try launchctl(["bootout", service])
+        guard Date() < deadline else { throw WovenVMError.failed("the VM helper did not stop, so the VM was not deleted") }
+        Thread.sleep(forTimeInterval: 0.5)
+      }
+    }
+    if (try? await status()) != nil { throw WovenVMError.failed("the VM helper still answers, so the VM was not deleted") }
+    try await Self.background { [self] in
       for url in [paths.root, jobFile, paths.engineSocket, paths.controlSocket] {
-        try? FileManager.default.removeItem(at: url)
+        do {
+          try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+        }
       }
     }
   }

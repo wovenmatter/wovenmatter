@@ -9,6 +9,8 @@ struct BotsEnginePasswordRequest: Identifiable, Equatable {
     let action: BotsEngineSetup.Action
     /// The engine goes because the machine is being removed from Woven Matter.
     var removingMachine = false
+    /// The engine is set up so the bots can move there next.
+    var movingBots = false
     var id: String { machineID + ":" + action.rawValue }
 }
 
@@ -96,6 +98,7 @@ struct BotsEnginePasswordSheet: View {
 
     private var explanation: String {
         let password = "so enter the password you use with sudo on \(name)."
+            + (request.movingBots ? " Then your bots move there." : "")
         return switch request.action {
         case .install:
             "Bots on Linux run in a container engine of Woven Matter's own, separate from any Docker you use. Installing it needs administrator rights, \(password)"

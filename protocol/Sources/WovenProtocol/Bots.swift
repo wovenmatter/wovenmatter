@@ -178,8 +178,9 @@ public struct BotsEngineSetup: Codable, Sendable, Hashable {
 }
 
 /// What this machine's bots engine needs done, if anything: on the host what
-/// `BotsStatus.engineSetup` says, on another machine `remove` when the bots
-/// left their engine there. Sent to that machine's server.
+/// `BotsStatus.engineSetup` says; on another machine `remove` when the bots
+/// left their engine there, else what installing its engine needs, so the
+/// bots can be moved there. Sent to that machine's server.
 public struct ReadBotsEngine: Request {
   public static let method = "bots.engine"
   public typealias Reply = BotsEngineSetup?
@@ -188,19 +189,24 @@ public struct ReadBotsEngine: Request {
 
 /// Installs, updates or removes this machine's bots container engine, and
 /// replies once that is done, which for an install can take minutes. Sent to
-/// that machine's server. Without `password` the server uses sudo only where
-/// it asks for none, and fails with `passwordNeeded` otherwise; a password
-/// sudo refuses fails with `wrongPassword`. The password is used for this
-/// request only and never kept. Removing the engine also removes everything
-/// the bots stored in it; on a Mac it deletes the bots' VM.
+/// that machine's server. The server runs the command with `sudo -n`; when
+/// sudo asks for a password it fails with `passwordNeeded` unless `password`
+/// was given, and a password sudo refuses fails with `wrongPassword`. The
+/// password is used for this request only, given only to a command sudo asked
+/// it for, and never kept. Removing the engine also removes everything the
+/// bots stored in it; on a Mac it deletes the bots' VM. The bots' current
+/// host removes its own engine only when `removingMachine`.
 public struct SetUpBotsEngine: Request {
   public static let method = "bots.engine.setUp"
   public typealias Reply = Done
   public var action: BotsEngineSetup.Action
   public var password: String?
-  public init(action: BotsEngineSetup.Action, password: String? = nil) {
+  /// The machine is being removed from Woven Matter.
+  public var removingMachine: Bool
+  public init(action: BotsEngineSetup.Action, password: String? = nil, removingMachine: Bool = false) {
     self.action = action
     self.password = password
+    self.removingMachine = removingMachine
   }
 }
 

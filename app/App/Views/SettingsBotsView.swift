@@ -44,9 +44,21 @@ struct SettingsBotsView: View {
         }
         .sheet(item: $enginePassword) { request in
             BotsEnginePasswordSheet(request: request, perform: { password in
-                try await bots.removeLeftEngine(on: request.machineID, password: password)
+                if request.action == .remove {
+                    try await bots.removeLeftEngine(on: request.machineID, password: password)
+                } else {
+                    // The engine the bots are moving to, then the move.
+                    try await bots.setUpEngine(request.action, password: password, on: request.machineID)
+                    let target = request.machineID
+                    choosing = true
+                    Task {
+                        await bots.transfer(to: target)
+                        choosing = false
+                    }
+                }
             }, onClose: { enginePassword = nil })
         }
+        .onChange(of: bots.hostMachineID) { _, _ in enginePassword = nil }
         .confirmationDialog(confirmationTitle, isPresented: Binding(
             get: { pendingHost != nil }, set: { if !$0 { pendingHost = nil } }
         ), titleVisibility: .visible) {
@@ -56,7 +68,7 @@ struct SettingsBotsView: View {
                 pendingHost = nil
                 choosing = true
                 Task {
-                    if let target { if moving { await bots.transfer(to: target) } else { await bots.chooseHost(target) } }
+                    if let target { if moving { await moveBots(to: target) } else { await bots.chooseHost(target) } }
                     choosing = false
                 }
             }
@@ -113,6 +125,26 @@ struct SettingsBotsView: View {
             }
             if let engineError { SettingsError(engineError) }
         }
+    }
+
+    /// A Linux machine without its container engine, or with an older one, gets it first:
+    /// at once where sudo asks for no password, else through the sheet, which then moves them.
+    private func moveBots(to target: String) async {
+        engineError = nil
+        if let machine = candidates.first(where: { $0.id == target }), machine.platform == .linux,
+           let setup = await bots.engineSetup(on: target), setup.action != .remove {
+            let request = BotsEnginePasswordRequest(machineID: target, machineName: machine.name, action: setup.action,
+                                                    movingBots: true)
+            if setup.needsPassword { return enginePassword = request }
+            do {
+                try await bots.setUpEngine(setup.action, password: nil, on: target)
+            } catch let error as ProtocolError where error.code == .passwordNeeded {
+                return enginePassword = request
+            } catch {
+                return engineError = (error as? ProtocolError)?.message ?? error.localizedDescription
+            }
+        }
+        await bots.transfer(to: target)
     }
 
     /// At once where sudo asks for no password, else through the sheet.
@@ -187,12 +219,16 @@ struct SettingsBotsMachineView: View {
         }
         .sheet(item: $enginePassword) { request in
             BotsEnginePasswordSheet(request: request, perform: { password in
-                try await bots.setUpEngine(request.action, password: password)
+                try await bots.setUpEngine(request.action, password: password, on: request.machineID)
             }, onClose: { enginePassword = nil })
         }
         // Once the server has taken the password and begun, the status row shows the work.
         .onChange(of: bots.engineSetup?.running) { _, running in
             if running == true { enginePassword = nil }
+        }
+        // The sheet is for the machine it names: it goes when the bots go elsewhere.
+        .onChange(of: bots.hostMachineID) { _, host in
+            if enginePassword?.machineID != host { enginePassword = nil }
         }
     }
 
@@ -204,7 +240,7 @@ struct SettingsBotsMachineView: View {
         Task {
             defer { startingEngine = false }
             do {
-                try await bots.setUpEngine(setup.action, password: nil)
+                try await bots.setUpEngine(setup.action, password: nil, on: machine.id)
             } catch let error as ProtocolError where error.code == .passwordNeeded {
                 enginePassword = request
             } catch {}

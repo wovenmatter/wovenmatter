@@ -272,23 +272,21 @@ final class MachinesStore {
         await reload()
     }
 
-    /// Removes the bots' container engine there first, when its server answers, then stops
-    /// and uninstalls the server and deletes the machine, its sessions and its folders from
-    /// every library. A machine that cannot be reached keeps whatever engine it has. A
-    /// password sudo there asks for or refuses is thrown for the password sheet, and the
-    /// machine stays; any other failure shows on the machine's page.
+    /// Removes the bots' container engine there first, with its own server, then stops and
+    /// uninstalls the server and deletes the machine, its sessions and its folders from every
+    /// library. Only a machine that is offline is removed without that, keeping whatever
+    /// engine it has; one that is online but cannot be asked is not removed. A password sudo
+    /// there asks for or refuses is thrown for the password sheet, and the machine stays; any
+    /// other failure shows on the machine's page.
     func remove(_ machineID: String, enginePassword: String? = nil) async throws {
         serverErrors[machineID] = nil
         do {
             guard let server else { throw ClientError.notConnected }
-            if machineID != thisMachine?.id, let connection = connection(for: machineID) {
-                do {
-                    _ = try await connection.call(SetUpBotsEngine(action: .remove, password: enginePassword))
-                } catch let error as ProtocolError {
-                    throw error
-                } catch {
-                    // The connection went: the machine is removed as one that cannot be reached.
+            if let machine = machine(id: machineID), !machine.isThisMachine, machine.isOnline {
+                guard let connection = connection(for: machineID), connection.remote?.machine.id == machineID else {
+                    throw ProtocolError(.ownerUnreachable, "\(machine.name) is online but not connected here yet, so the bots' engine there can't be removed. Try again in a moment.")
                 }
+                _ = try await connection.call(SetUpBotsEngine(action: .remove, password: enginePassword, removingMachine: true))
             }
             _ = try await server.call(RemoveMachine(machineID: machineID))
             await reload()

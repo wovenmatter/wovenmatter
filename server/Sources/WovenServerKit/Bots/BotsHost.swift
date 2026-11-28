@@ -85,6 +85,8 @@ actor BotsHost {
   /// What the engine needs here, as last read, and whether sudo then asked for a password.
   var engineNeed: BotsEngineSetup.Action?
   var engineNeedsPassword = false
+  /// Whether sudo asked for a password, as last read for an action.
+  var engineHint: (action: BotsEngineSetup.Action, needsPassword: Bool)?
   /// What is being done to the engine now (`BotsEngineSetup.swift`).
   var engineWork: BotsEngineSetup.Action?
   // A transfer this server runs, sends or receives (`BotsTransfer.swift`).
@@ -246,14 +248,8 @@ actor BotsHost {
   /// Starts the engine (or finds it running) and writes the runtime's config, for a transfer.
   func prepareEngine() async throws {
     let socket = try await engine.prepare(resources)
-    engineReady()
-    _ = try prepareConfig(engineSocket: socket)
-  }
-
-  /// The engine runs here: the bots use it, so it is not left for removal.
-  private func engineReady() {
     engineStarted = true
-    try? FileManager.default.removeItem(at: engineLeftFile)
+    _ = try prepareConfig(engineSocket: socket)
   }
 
   func releaseEngine() async {
@@ -282,7 +278,9 @@ actor BotsHost {
         setStatus(localStatus(.starting))
         await checkEngine()
         let engineSocket = try await engine.prepare(resources)
-        engineReady()
+        engineStarted = true
+        // Not while a transfer brings the bots here: only once it has committed.
+        if hold == nil { engineInUse() }
         try Task.checkCancellation()
         let config = try prepareConfig(engineSocket: engineSocket)
         unlink(config.socket)

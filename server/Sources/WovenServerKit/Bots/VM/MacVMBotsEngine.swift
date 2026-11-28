@@ -75,7 +75,8 @@ struct MacVMBotsEngine: BotsEngine {
   /// Nothing is installed on a Mac: the VM sets itself up when the bots
   /// start. Removing deletes it, with everything the bots stored in it.
   func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
-    if action == .remove { await vm.remove() }
+    guard action == .remove else { return }
+    do { try await vm.remove() } catch let error as WovenVMError { throw RuntimeError.failed(Self.sentence(error)) }
   }
 
   // MARK: -

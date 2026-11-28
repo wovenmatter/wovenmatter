@@ -1,33 +1,33 @@
 import Foundation
 import Synchronization
 import Testing
+import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
 
-/// sudo as the Linux engine sees it: asking for `password` (none when nil),
-/// with the installer's result. Nothing runs as root.
+/// sudo as the Linux engine sees it, with sudo's own messages: asking for
+/// `password` (none when nil), then giving the command's result. Nothing runs
+/// as root.
 private final class StandInSudo: Sendable {
   let password: String?
-  let installer: BotsEngineSudo.Result
+  let command: BotsEngineSudo.Result
   private let recorded = Mutex<[(arguments: [String], password: String?)]>([])
 
-  init(password: String?, installer: BotsEngineSudo.Result = .init(status: 0, errors: "")) {
+  init(password: String?, command: BotsEngineSudo.Result = .init(status: 0, errors: "")) {
     self.password = password
-    self.installer = installer
+    self.command = command
   }
 
   var calls: [(arguments: [String], password: String?)] { recorded.withLock { $0 } }
-  /// The calls past the password checks.
-  var commands: [(arguments: [String], password: String?)] { calls.filter { $0.arguments != ["true"] } }
 
   var sudo: BotsEngineSudo {
     BotsEngineSudo(python: { "/usr/bin/python3" }, run: { arguments, given in
       self.recorded.withLock { $0.append((arguments, given)) }
-      guard self.password == nil || given == self.password else {
+      if let password = self.password, given != password {
         return .init(status: 1, errors: given == nil ? "sudo: a password is required\n"
           : "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt\n")
       }
-      return arguments == ["true"] ? .init(status: 0, errors: "") : self.installer
+      return arguments == ["true"] ? .init(status: 0, errors: "") : self.command
     })
   }
 }
@@ -46,43 +46,51 @@ private struct EngineFolder {
 
   var helper: URL { root.appending(path: "usr/local/lib/woven-bots-engine-test/bots-engine") }
 
-  /// What the installer leaves: its record of the account, and its root-owned copy.
-  func install(user: String = NSUserName(), helper contents: Data) throws {
+  /// What the installer leaves: its record of the account, its root-owned
+  /// copy, and, once it has finished, that copy's digest.
+  func install(user: String = NSUserName(), helper contents: Data, finished: String? = nil) throws {
     let config = root.appending(path: "etc/woven-bots-engine-test/instance.json")
     try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(#"{"user": "\#(user)"}"#.utf8).write(to: config)
     try FileManager.default.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
     try contents.write(to: helper)
+    let state = root.appending(path: "var/lib/woven-bots-engine-test/state/state.json")
+    try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data((finished.map { #"{"installedHelper": "\#($0)"}"# } ?? "{}").utf8).write(to: state)
   }
 
   func remove() { try? FileManager.default.removeItem(at: root) }
 }
 
-@Test func aLinuxEngineIsMissingOutdatedOrCurrent() async throws {
+@Test func aLinuxEngineIsMissingUnfinishedOutdatedOrCurrent() async throws {
   let folder = EngineFolder()
   defer { folder.remove() }
   let engine = folder.engine(StandInSudo(password: nil))
+  let carried = try Data(contentsOf: folder.installer)
   #expect(await engine.needs() == .install)
-  try folder.install(helper: Data("an earlier installer".utf8))
+  try folder.install(helper: Data("an earlier installer".utf8), finished: Library.digest(of: Data("an earlier installer".utf8)))
   #expect(await engine.needs() == .update)
-  try folder.install(helper: try Data(contentsOf: folder.installer))
+  // An install that stopped after writing its copy has not finished.
+  try folder.install(helper: carried)
+  #expect(await engine.needs() == .install)
+  try folder.install(helper: carried, finished: Library.digest(of: carried))
   #expect(await engine.needs() == nil)
-  // Another account's engine is not this server's to change.
+  // Another account's engine is not this server's to change or remove.
   try folder.install(user: "someone-else", helper: Data("an earlier installer".utf8))
   #expect(await engine.needs() == nil)
+  #expect(await engine.isInstalled() == false)
 }
 
-@Test func installingRunsTheInstallerWithSudoAndThePasswordOnlyWhenAsked() async throws {
+@Test func sudoIsGivenThePasswordOnlyForTheCommandThatAskedForIt() async throws {
   let folder = EngineFolder()
   defer { folder.remove() }
   let expected = ["/usr/bin/python3", "-I", folder.installer.path, "--instance", "test", "install", "--user", NSUserName(),
                   "--pool", "8589934592", "--disk", "53687091200"]
 
+  // A command sudo lets run without a password is never given one.
   let open = StandInSudo(password: nil)
-  #expect(await folder.engine(open).needsPassword() == false)
-  // A password sudo does not ask for is never passed on.
   try await folder.engine(open).perform(.install, password: "unused", resources: .defaults)
-  #expect(open.commands.map(\.arguments) == [expected])
+  #expect(open.calls.map(\.arguments) == [expected])
   #expect(open.calls.allSatisfy { $0.password == nil })
 
   let secret = "s3cret pass"
@@ -97,41 +105,41 @@ private struct EngineFolder {
       #expect(error.code == code)
     }
   }
-  #expect(asking.commands.isEmpty)
+  let before = asking.calls.count
   try await engine.perform(.install, password: secret, resources: .defaults)
-  #expect(asking.commands.map(\.arguments) == [expected])
-  #expect(asking.commands.map(\.password) == [secret])
+  // The command itself, once without the password and once with it.
+  #expect(asking.calls.dropFirst(before).map(\.arguments) == [expected, expected])
+  #expect(asking.calls.dropFirst(before).map(\.password) == [nil, secret])
   #expect(!asking.calls.contains { $0.arguments.contains { $0.contains(secret) } })
 }
 
-@Test func anInstallerFailureReportsItsOwnDetailAndNothingElse() async throws {
+@Test func aFailureSaysWhoRefusedAndNothingElse() async throws {
   let folder = EngineFolder()
   defer { folder.remove() }
   let secret = "s3cret pass"
+  func failure(_ command: BotsEngineSudo.Result) async -> ProtocolError? {
+    do {
+      try await folder.engine(StandInSudo(password: secret, command: command)).perform(.install, password: secret, resources: .defaults)
+    } catch let error as ProtocolError {
+      return error
+    } catch {}
+    return nil
+  }
   let detail = "Docker Engine 29.10.1 could not be downloaded: timed out"
-  let failing = StandInSudo(password: secret, installer: .init(status: 69, errors: """
-    Downloading…
-    {"error": "docker_download_failed", "detail": "\(detail)"}
-
-    """))
-  do {
-    try await folder.engine(failing).perform(.install, password: secret, resources: .defaults)
-    Issue.record("the install did not fail")
-  } catch let error as ProtocolError {
-    #expect(error.code == .failed)
-    #expect(error.message == detail)
-  }
-  // Whatever else it wrote stays out of the message.
-  let crashed = StandInSudo(password: secret, installer: .init(status: 1, errors: "Traceback: \(secret)\n"))
-  do {
-    try await folder.engine(crashed).perform(.install, password: secret, resources: .defaults)
-    Issue.record("the install did not fail")
-  } catch let error as ProtocolError {
-    #expect(error.message == "The bots' container engine could not be installed (exit 1).")
-  }
+  #expect(await failure(.init(status: 69, errors: "Downloading…\n{\"error\": \"docker_download_failed\", \"detail\": \"\(detail)\"}\n"))?
+    .message == detail)
+  #expect(await failure(.init(status: 1, errors: "\(NSUserName()) is not in the sudoers file.\n"))?.message
+    == "The account \(NSUserName()) may not run the bots' engine installer with sudo on this machine.")
+  #expect(await failure(.init(status: 1, errors: "sudo: PAM account management error: Authentication service cannot retrieve authentication info\n"))?
+    .message.hasPrefix("sudo refused to install the bots' container engine: PAM account management error") == true)
+  #expect(await failure(.init(status: 143, errors: "", timedOut: true))?.message
+    == "The bots' container engine took too long to install and was stopped. Try again.")
+  // Whatever else the command wrote stays out of the message.
+  #expect(await failure(.init(status: 1, errors: "Traceback: \(secret)\n"))?.message
+    == "The bots' container engine did not install (exit 1).")
 }
 
-@Test func removingRunsTheInstalledCopyAndNothingWithoutAnEngine() async throws {
+@Test func removingRunsTheInstalledCopyForThisAccountAndNothingWithoutAnEngine() async throws {
   let folder = EngineFolder()
   defer { folder.remove() }
   let sudo = StandInSudo(password: nil)
@@ -141,5 +149,14 @@ private struct EngineFolder {
   try folder.install(helper: Data("installed".utf8))
   #expect(await engine.isInstalled())
   try await engine.perform(.remove, password: nil, resources: .defaults)
-  #expect(sudo.commands.map(\.arguments) == [["/usr/bin/python3", "-I", folder.helper.path, "--instance", "test", "uninstall"]])
+  #expect(sudo.calls.map(\.arguments)
+    == [["/usr/bin/python3", "-I", folder.helper.path, "--instance", "test", "uninstall", "--user", NSUserName()]])
+}
+
+/// Removing the server over SSH first removes this account's engine, by the
+/// development instance's own name, without ever asking for a password.
+@Test func removingAServerRemovesItsEngineWhereSudoNeedsNoPassword() throws {
+  let script = LinuxInstall.engineRemoval(instance: "check")
+  #expect(script.contains(#"sudo -n "$python" -I /usr/local/lib/woven-bots-engine-check/bots-engine --instance check uninstall --user "$(id -un)" </dev/null"#))
+  #expect(LinuxInstall.engineRemoval(instance: nil).contains("-I /usr/local/lib/woven-bots-engine/bots-engine uninstall"))
 }

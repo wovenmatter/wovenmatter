@@ -35,7 +35,8 @@ Each kind of machine runs bots its own way:
   few minutes. If `sudo` on that machine asks for a password, Woven Matter
   asks you for it; it is used once and never saved. When a release comes with
   a newer engine, the same place shows **Update**; bots keep running until you
-  choose it.
+  choose it. Moving bots to a Linux machine installs its engine first, the
+  same way.
 
 When bots move to another machine, the machine they left removes their engine
 or VM afterwards, with everything the bots stored in it. If `sudo` there needs

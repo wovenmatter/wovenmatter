@@ -7,14 +7,16 @@ import WovenProtocol
 //
 // - On the host, `BotsStatus.engineSetup` says when the engine is missing
 //   (the bots cannot start) or differs from the installer this server
-//   carries (the bots keep running). Install stops the supervisor's retries
-//   while it runs and starts the bots once it is done.
-// - When the bots have moved away, the old host removes its engine as the
-//   last step, by itself where sudo asks for no password. Otherwise it keeps
-//   a record, `bots-runtime/engine-left`, and `ReadBotsEngine` offers the
-//   removal until it is done or the bots use the engine again.
-// - A machine removed from Woven removes its engine where that needs no
-//   password; the UI asks its server first, with the password if needed.
+//   carries (the bots keep running). Any Linux machine installs its engine
+//   when asked, so the bots can be moved there.
+// - When the bots have moved away, the old host records that its engine is
+//   left, before it retires the transfer, then removes the engine by itself
+//   where sudo asks for no password. Otherwise `ReadBotsEngine` offers the
+//   removal until it is done or this machine is the bots' committed host again.
+// - The current host's engine is removed only when the machine itself is
+//   being removed. A machine removed from Woven removes its engine where that
+//   needs no password; the UI asks its server first, with the password if needed.
+// - One change to the engine runs at a time, and never beside a transfer.
 
 extension BotsHost {
   /// This machine's engine is left for removal after the bots moved away.
@@ -26,13 +28,21 @@ extension BotsHost {
     return engineNeed.map { BotsEngineSetup(action: $0, needsPassword: engineNeedsPassword) }
   }
 
-  /// Reads what the engine needs. Whether sudo asks for a password is read
-  /// again only when that changed: each check is a line in the machine's
-  /// authentication log.
+  /// Reads what the engine needs, with the hint whether sudo will ask.
   func checkEngine() async {
-    let need = await engine.needs()
-    if need != engineNeed { engineNeedsPassword = need == nil ? false : await engine.needsPassword() }
-    engineNeed = need
+    engineNeed = await engine.needs()
+    engineNeedsPassword = await passwordHint(for: engineNeed)
+  }
+
+  /// Whether sudo is likely to ask for a password for `action`. Read once per
+  /// action, since each check is a line in the machine's authentication log,
+  /// and set when sudo did ask.
+  private func passwordHint(for action: BotsEngineSetup.Action?) async -> Bool {
+    guard let action else { return false }
+    if let engineHint, engineHint.action == action { return engineHint.needsPassword }
+    let needed = await engine.needsPassword()
+    engineHint = (action, needed)
+    return needed
   }
 
   /// The status again with what the engine needs now.
@@ -43,31 +53,46 @@ extension BotsHost {
     setStatus(updated)
   }
 
-  /// `ReadBotsEngine`.
-  func readEngine() async -> BotsEngineSetup? {
-    if hostID == thisMachine { return engineSetup }
-    if let engineWork { return BotsEngineSetup(action: engineWork, needsPassword: engineNeedsPassword, running: true) }
-    guard FileManager.default.fileExists(atPath: engineLeftFile.path), await engine.isInstalled() else { return nil }
-    engineNeedsPassword = await engine.needsPassword()
-    return BotsEngineSetup(action: .remove, needsPassword: engineNeedsPassword)
+  /// The bots use this engine as their committed host: it is not left for removal.
+  func engineInUse() {
+    try? FileManager.default.removeItem(at: engineLeftFile)
   }
 
-  /// `SetUpBotsEngine`. A password problem is reported before anything stops.
-  func setUpEngine(_ action: BotsEngineSetup.Action, password: String?) async throws {
+  /// `ReadBotsEngine`: on the host what its status says; elsewhere `remove`
+  /// for an engine the bots left, or what installing this machine's engine needs.
+  func readEngine() async -> BotsEngineSetup? {
+    if let engineWork { return BotsEngineSetup(action: engineWork, needsPassword: engineNeedsPassword, running: true) }
+    if hostID == thisMachine { return engineSetup }
+    var action = await engine.needs()
+    if FileManager.default.fileExists(atPath: engineLeftFile.path), await engine.isInstalled() { action = .remove }
+    guard let action else { return nil }
+    return BotsEngineSetup(action: action, needsPassword: await passwordHint(for: action))
+  }
+
+  /// `SetUpBotsEngine`. The host's own engine is removed only with the
+  /// machine (`removingMachine`); a leftover's Remove that arrives after the
+  /// bots came back is refused.
+  func setUpEngine(_ action: BotsEngineSetup.Action, password: String?, removingMachine: Bool) async throws {
+    guard engineWork == nil else { throw ProtocolError(.busy, "The bots' container engine is already being changed.") }
     guard hold == nil, incoming == nil, outgoing == nil, ending == nil else {
       throw ProtocolError(.busy, "The bots are moving. Try again once they have.")
     }
-    if action != .remove, hostID != thisMachine {
-      throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: hostID)
+    if action == .remove, hostID == thisMachine, !removingMachine {
+      throw ProtocolError(.refused, "The bots run on this machine, so their container engine stays.")
     }
+    // Reserved before anything waits, so nothing else starts beside it.
+    engineWork = action
     try await changeEngine(action, password: password)
   }
 
+  /// Does the work `engineWork` holds, and ends it.
   private func changeEngine(_ action: BotsEngineSetup.Action, password: String?) async throws {
-    guard engineWork == nil else { throw ProtocolError(.busy, "The bots' container engine is already being changed.") }
-    try await engine.authorize(password)
-    guard engineWork == nil else { throw ProtocolError(.busy, "The bots' container engine is already being changed.") }
-    engineWork = action
+    // Nothing to remove: no sudo, and nothing stops.
+    if action == .remove, !(await engine.isInstalled()) {
+      engineWork = nil
+      engineInUse()
+      return
+    }
     let here = hostID == thisMachine
     // Installing, or updating an engine the bots failed on: they cannot
     // start until it is done, so they wait rather than retry. Removing the
@@ -79,38 +104,45 @@ extension BotsHost {
       setStatus(localStatus(stopped ? .starting : status.state, message: "\(doing) the bots' container engine…",
                             transfer: status.transfer))
     }
-    let failure: (any Error)?
+    var failure: (any Error)?
     do {
       try await engine.perform(action, password: password, resources: resources)
-      failure = nil
     } catch {
       failure = error
+      if (error as? ProtocolError)?.code == .passwordNeeded { engineHint = (action, true) }
     }
     engineWork = nil
-    if action == .remove, failure == nil { try? FileManager.default.removeItem(at: engineLeftFile) }
+    // Removed and verified gone: nothing is left to offer.
+    if action == .remove, failure == nil { engineInUse() }
     await checkEngine()
-    if stopped, action != .remove || failure != nil {
-      if hostID == thisMachine, supervisor == nil { attachToHost() }
-    } else if stopped {
+    if action == .remove, here, failure == nil {
       setStatus(localStatus(.failed, message: engine.kind == "mac-vm"
         ? "The bots' VM was removed from this machine." : "The bots' container engine was removed from this machine."))
-    } else if here {
-      // An update keeps the bots running: the state stays, its note goes,
-      // and a failure is the request's to report.
-      setStatus(localStatus(status.state, transfer: status.transfer))
+    } else {
+      // Supervision follows the host and any transfer as they are now.
+      await reconcileHost()
+      if here, !stopped, hostID == thisMachine, status.state != .transferring {
+        setStatus(localStatus(status.state, transfer: status.transfer))
+      }
     }
     publishEngine()
     if let failure { throw ProtocolError(failure) }
   }
 
-  /// After the bots moved away: their engine goes too, by itself where sudo
-  /// asks for no password. Otherwise the record stays for the person to
-  /// remove it with theirs.
-  func removeEngineLeftBehind() async {
+  /// After the bots moved away, before the transfer's record goes: the engine
+  /// is left to remove, so a restart still offers it.
+  func markEngineLeft() async {
     guard await engine.isInstalled() else { return }
     try? FileManager.default.createDirectory(at: runtimeFolder, withIntermediateDirectories: true,
                                              attributes: [.posixPermissions: 0o700])
     try? Data().write(to: engineLeftFile)
+  }
+
+  /// Then removes it by itself where sudo asks for no password. Otherwise the
+  /// record stays for the person to remove it with theirs.
+  func removeEngineLeftBehind() async {
+    guard FileManager.default.fileExists(atPath: engineLeftFile.path), engineWork == nil else { return }
+    engineWork = .remove
     do {
       try await changeEngine(.remove, password: nil)
     } catch let error as ProtocolError where error.code == .passwordNeeded {
@@ -119,12 +151,16 @@ extension BotsHost {
     }
   }
 
-  /// This machine was removed from Woven: the bots stop, and their engine
-  /// goes where that needs no password.
+  /// This machine was removed from Woven: once any change to the engine has
+  /// ended, the bots stop, and their engine goes where that needs no password.
   func machineRemoved() async {
+    while engineWork != nil { try? await Task.sleep(for: .milliseconds(200)) }
+    engineWork = .remove
     await stop()
-    guard await engine.isInstalled(), !(await engine.needsPassword()) else { return }
-    try? await engine.perform(.remove, password: nil, resources: resources)
+    if await engine.isInstalled() {
+      try? await engine.perform(.remove, password: nil, resources: resources)
+    }
+    engineWork = nil
   }
 }
 
@@ -133,7 +169,7 @@ func registerBotsEngine(_ router: inout Router, bots: BotsHost) {
     await bots.readEngine()
   }
   router.on(SetUpBotsEngine.self) { request, _ in
-    try await bots.setUpEngine(request.action, password: request.password)
+    try await bots.setUpEngine(request.action, password: request.password, removingMachine: request.removingMachine)
     return Done()
   }
 }

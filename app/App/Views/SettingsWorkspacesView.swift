@@ -101,6 +101,7 @@ struct SettingsWorkspacesView: View {
             if let selectedMachineID, !machineIDs.contains(selectedMachineID) {
                 self.selectedMachineID = nil
             }
+            if let request = enginePassword, !machineIDs.contains(request.machineID) { enginePassword = nil }
         }
         // Add Workspace stays open while the install runs, then opens the new machine.
         .onChange(of: model.finishedInstalls) { _, finished in
