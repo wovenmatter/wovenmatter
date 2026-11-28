@@ -33,7 +33,6 @@ struct AssistantTurnDisplay {
       keepsLatestSegment: keepsLatestNote)
     body = partition.body
     commentaryIDs = partition.commentaryIDs
-    holdsNote = partition.holdsNote
     if let earlier, earlier.commentaryIDs == partition.commentaryIDs {
       timeline = earlier.timeline
       orderedActivities = earlier.orderedActivities
@@ -41,8 +40,22 @@ struct AssistantTurnDisplay {
       timeline = ConversationWorkTimeline(records: records, commentaryIDs: partition.commentaryIDs)
       orderedActivities = records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity)
     }
-    // A kept note is finished text: it shows whole while a new item starts.
-    reply = isStreaming && !partition.holdsNote ? AssistantStreamingText.readyPrefix(of: partition.body) : partition.body
+    // Only text still arriving is cut to its ready part: a kept note, or a
+    // finished segment shown while a new item starts, shows whole.
+    let finished = partition.holdsNote
+      || work.contains { $0.kind == .assistant && $0.assistantMessageID == messageID && $0.content == partition.body }
+    var reply = isStreaming && !finished ? AssistantStreamingText.readyPrefix(of: partition.body) : partition.body
+    var holdsNote = partition.holdsNote
+    // While a kept note's successor has nothing ready to show yet, the note
+    // stays in its place rather than leaving only the dots.
+    if keepsLatestNote, reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+       let note = work.filter({ $0.kind == .assistant && partition.commentaryIDs.contains($0.id) })
+         .max(by: { ($0.position ?? 0) < ($1.position ?? 0) })?.content {
+      reply = note
+      holdsNote = true
+    }
+    self.reply = reply
+    self.holdsNote = holdsNote
     hasResponseText = !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     replyStartsWithBox = Self.startsWithBox(reply)
   }
