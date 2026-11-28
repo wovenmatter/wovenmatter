@@ -339,6 +339,7 @@ const replies = {
   "bots.stop": { stopped: true },
   "runtime.update": { started: true },
   "runtime.status": runtimeStatus,
+  "tools.refresh": { refreshing: true },
   "forum.get": forumState,
   "forum.open": room,
   "forum.close": { closed: true },

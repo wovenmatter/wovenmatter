@@ -73,6 +73,8 @@ actor BotsHost {
   var setting: String?
   var hold: Hold?
   private(set) var resources = BotsResources.defaults
+  /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
+  private var wovenTools: BotsWovenTools?
   private(set) var status = BotsStatus(hostMachineID: nil, state: .off)
   private var watcher: Task<Void, Never>?
   private var supervisor: Task<Void, Never>?
@@ -155,8 +157,15 @@ actor BotsHost {
     let newSetting = stored?.string.flatMap { $0.isEmpty ? nil : $0 }
     let newResources = ((try? await library.setting(BotsResources.setting)) ?? nil)
       .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
+    let newTools = await library.botsWovenTools()
     guard !Task.isCancelled else { return }
     setting = newSetting
+    if newTools != wovenTools {
+      let changed = wovenTools != nil
+      wovenTools = newTools
+      // A runtime that connects later asks then.
+      if changed, connection != nil { _ = try? send(.object(["type": .string("tools.refresh")]), .ignored) }
+    }
     let moved = desiredHostID != hostID
     if moved || newResources != resources {
       let changed = newResources != resources

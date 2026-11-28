@@ -35,10 +35,11 @@ export type WovenForumSeats = {
 
 /**
  * A bot's Woven tools: the server's one catalog, carried out by the server. The server says
- * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off), and
- * it is asked again every time the server connects, not only when the bot opens: a bot that was
- * off when it opened gets the tools once a later connection allows them. The server checks the
- * same setting on every call, so a bot turned off later is refused.
+ * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off) and
+ * which of them (the groups the bot may use), and it is asked again every time the server
+ * connects and whenever that setting changes (`tools.refresh`): what it lists then replaces what
+ * the bot was offered, and none at all leaves the empty slot. The server checks the same setting
+ * on every call, so a call a bot may no longer make is refused even before its list changes.
  */
 export function wovenTools(
   botId: string,
@@ -46,15 +47,21 @@ export function wovenTools(
   install: (extension: Extension) => void,
   seats: WovenForumSeats,
 ): void {
-  let installed = false;
+  // What is installed, as the server listed it ("" for nothing); the latest ask wins.
+  let offered = "";
+  let asks = 0;
   const ask = async () => {
-    if (installed || !host.connected) return;
+    if (!host.connected) return;
+    const asked = ++asks;
     const reply = await host.call("tools.list", { botId });
-    if (!reply.allowed || installed) return;
-    installed = true;
-    install(extension(botId, host, reply.tools, reply.instructions, seats));
+    if (asked !== asks) return;
+    const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
+    if (listing === offered) return;
+    offered = listing;
+    install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
   };
   host.onConnected(() => void ask().catch(() => {}));
+  host.onToolsChanged(() => void ask().catch(() => {}));
   void ask().catch(() => {});
 }
 

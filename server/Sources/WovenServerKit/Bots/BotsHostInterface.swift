@@ -45,18 +45,21 @@ struct BotsHostInterface: Sendable {
       return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
-      return .object(["allowed": .bool(await toolsAllowed(botID))])
+      return .object(["allowed": .bool(await library.botsWovenTools().allows(botID))])
     case "tools.list":
-      // Asked again on every connection, so a changed setting applies then.
+      // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
+      // so a changed setting applies then. The groups the bot may not use are left out.
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.list needs a botId.") }
-      guard await toolsAllowed(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
-      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true)),
+      let access = await library.botsWovenTools()
+      guard access.allows(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
+      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true, enabled: access.groups(for: botID))),
                       "instructions": .string(WovenInstructions.forBots)])
     case "tools.call":
       guard let botID = params["botId"]?.string, let name = params["name"]?.string else {
         throw RuntimeError.failed("tools.call needs a botId and a name.")
       }
-      guard await toolsAllowed(botID), let tools = tools.current else {
+      // The groups are checked in the call, as a session's are.
+      guard await library.botsWovenTools().allows(botID), let tools = tools.current else {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
@@ -132,12 +135,12 @@ struct BotsHostInterface: Sendable {
     guard access.allows(botID), let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
     return try? OpenSSHKey(text: String(decoding: stored, as: UTF8.self))
   }
+}
 
-  /// The setting `bots.wovenTools`: allowed unless paused for all or denied for this bot.
-  private func toolsAllowed(_ botID: String) async -> Bool {
-    guard let value = (try? await library.setting(botsWovenToolsSetting))?.value else { return true }
-    if value["paused"]?.bool == true { return false }
-    return !(value["denied"]?.array ?? []).contains(.string(botID))
+extension Library {
+  /// The setting `bots.wovenTools`; unset, every bot may use the standard groups.
+  func botsWovenTools() async -> BotsWovenTools {
+    ((try? await setting(botsWovenToolsSetting)) ?? nil).flatMap { try? $0.value.decode(BotsWovenTools.self) } ?? BotsWovenTools()
   }
 }
 

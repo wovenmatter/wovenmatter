@@ -241,6 +241,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     botIds: z.array(botId).max(1000).optional(),
   }),
   z.strictObject({ id: requestId, type: z.literal("runtime.status") }),
+  // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
+  z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
   // The Forum: one group chat of the user and every bot, with threads (`forum.ts`).
   z.strictObject({ id: requestId, type: z.literal("forum.get") }),
   z.strictObject({ id: requestId, type: z.literal("forum.open"), roomId: roomId.optional() }),
@@ -687,6 +689,7 @@ export type Replies = {
   "bots.stop": { stopped: true };
   "runtime.update": { started: true };
   "runtime.status": RuntimeStatus;
+  "tools.refresh": { refreshing: true };
   "forum.get": ForumState;
   "forum.open": ForumRoomSnapshot;
   "forum.close": { closed: boolean };
@@ -821,7 +824,10 @@ export type HostMethods = {
   "git.agent": { params: { botId: string; message: string }; data: { message: string } };
   /** Whether the bot may use Woven tools (`bots.wovenTools`). */
   "tools.access": { params: { botId: string }; data: { allowed: boolean } };
-  /** The Woven tool catalog and instructions, when the bot may use them; asked on every connection. */
+  /**
+   * The Woven tools the bot may use (the groups it may not are left out) and their instructions,
+   * when it may use them; asked on every connection and on `tools.refresh`.
+   */
   "tools.list": {
     params: { botId: string };
     data:

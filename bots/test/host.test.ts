@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostChannel } from "../src/host/channel.ts";
-import type { AccountsSummary, HostRequest } from "../src/protocol.ts";
+import type { AccountsSummary, BotSummary, HostMethods, HostRequest } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer } from "./ws-client.ts";
@@ -32,6 +34,63 @@ describe("the host interface", () => {
       expect(accounts.find((account) => account.id === "openai")?.configured).toBe(true);
       expect(accounts.find((account) => account.id === "anthropic")?.configured).toBe(false);
       expect(server.calls("credentials")).toContainEqual({ provider: "openai" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("offers a bot the Woven tools the server lists, again when the server says they changed", async () => {
+    // The tools each model request offered: its system messages, replayed.
+    const offered: string[][] = [];
+    const faux = fauxProvider({ tokensPerSecond: 5000 });
+    type System = { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
+    const step = (context: unknown) => {
+      const tools = new Set<string>();
+      for (const message of (context as { messages: System[] }).messages) {
+        if (message.role !== "system") continue;
+        for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+        for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
+      }
+      offered.push([...tools]);
+      return fauxAssistantMessage([fauxText("ok")]);
+    };
+    faux.setResponses(Array.from({ length: 20 }, () => step));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models });
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
+    let listing: HostMethods["tools.list"]["data"] = { allowed: true, instructions: "", tools: [tool("list_places")] };
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.bot": () => ({}),
+      "mirror.forum": () => ({}),
+      "tools.list": () => listing,
+    });
+    try {
+      const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+      const asked = () => server.calls("tools.list").filter((call) => call.botId === bot.id).length;
+      const turn = async (text: string) => {
+        const before = offered.length;
+        await server.request("message.send", { botId: bot.id, text });
+        await vi.waitFor(() => expect(offered.length).toBeGreaterThan(before), { timeout: 5000 });
+        return (offered.at(-1) ?? []).filter((name) => name.startsWith("woven_"));
+      };
+      // The list is installed once its reply arrives, so a turn may start just before.
+      const offers = (expected: string[]) =>
+        vi.waitFor(async () => expect(await turn("again")).toEqual(expected), { timeout: 5000, interval: 50 });
+      await vi.waitFor(() => expect(asked()).toBe(1), { timeout: 5000 });
+      await offers(["woven_list_places"]);
+
+      listing = { allowed: true, instructions: "", tools: [tool("list_places"), tool("computer")] };
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 5000 });
+      await offers(["woven_list_places", "woven_computer"]);
+
+      listing = { allowed: false };
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(3), { timeout: 5000 });
+      await offers([]);
     } finally {
       await server.close();
     }
