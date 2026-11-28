@@ -507,8 +507,8 @@ final class SessionStore {
 
     /// Fetches these calls whole and puts them in place: from the owner's
     /// server while it can be reached, then from this Mac's. A source whose
-    /// reply brings none of those still wanted, whole (a server that does not
-    /// know the request answers with something else), gives way to the next.
+    /// reply brings none of those still wanted, whole, gives way to the next,
+    /// so a round that makes no progress never repeats.
     private func fetchWholeCalls(_ ids: [String]) async throws {
         var sources: [ServerConnection] = []
         if isOwnerReachable, let owner { sources.append(owner) }

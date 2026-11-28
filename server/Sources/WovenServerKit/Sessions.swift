@@ -308,7 +308,6 @@ actor SessionManager {
   private func newChoices(_ kind: RuntimeKind) async -> (choices: RuntimeChoices, used: RuntimeChoices) {
     let machineDefaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind, machineID: library.machineID))
     let defaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind))
-    let chosen = RuntimeChoices(machineDefaults?.value).over(RuntimeChoices(defaults?.value))
     let lastUsed = await configurations.lastChoices(kind)
     await configurations.refresh(kind)
     var last = lastUsed
@@ -325,12 +324,9 @@ actor SessionManager {
        !modes.contains(where: { $0.id == permission }) {
       last.permission = nil
     }
-    var choices = RuntimeChoices.newSession(kind, machineDefaults: RuntimeChoices(machineDefaults?.value),
-                                            defaults: RuntimeChoices(defaults?.value), last: last)
-    if chosen.thinking == nil, let thinking = choices.thinking, let model = choices.model,
-       let levels = configurations.thinkingLevels(kind, model: model), !levels.contains(where: { $0.id == thinking }) {
-      choices.thinking = nil
-    }
+    let choices = RuntimeChoices.newSession(kind, machineDefaults: RuntimeChoices(machineDefaults?.value),
+                                            defaults: RuntimeChoices(defaults?.value), last: last,
+                                            levels: { configurations.thinkingLevels(kind, model: $0) })
     let used = RuntimeChoices(model: choices.model ?? lastUsed.model,
                               thinking: choices.model == nil ? lastUsed.thinking : choices.thinking,
                               permission: choices.permission ?? lastUsed.permission)
@@ -992,6 +988,9 @@ actor SessionHost {
     if let opening { return opening }
     guard !closed else { throw Self.closedError }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
+    // What was saved, also for a runtime that opens before anyone subscribes
+    // (after a create, for a schedule or another agent).
+    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
     let native = try await library.nativeSession(for: sessionID)
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     var directory = session.directory

@@ -419,11 +419,11 @@ when an intentional design change is accepted.
   this is not distributed live editing.
 - **Conversation progress:** use the shared elapsed work header and static semantic
   icons with meaningful live text. Do not show busy spinners in tool-call rows,
-  work-group headers, reasoning indicators, or tool-detail loading. While a turn
-  runs, thinking and assistant messages stream visibly in chronological order.
-  The elapsed header (with a chevron) folds its thinking, commentary and tool
-  calls at any time, and the turn folds them itself when it ends, leaving the
-  reply, an error, a proposed plan or an inline page in view. A failed turn's
+  work-group headers, reasoning indicators, or tool-detail loading. A turn's
+  thinking, commentary and tool calls start folded behind its elapsed header
+  (with a chevron), while it runs and once it ends, leaving the reply, an
+  error, a proposed plan or an inline page in view; the header opens them, and
+  open they stream in chronological order. A failed turn's
   header keeps the compact red status; the error's own words under it are
   reading text, in a reply's size and ink. A finished turn's header shows its
   saved time, the same in every view. A turn in which the

@@ -193,12 +193,18 @@ public struct RuntimeChoices: Codable, Sendable, Hashable {
   /// else what the runtime was last used with, whose thinking level comes
   /// only with its own model. A runtime that takes a level only with a
   /// model (`thinkingNeedsModel`) has none while the model is its own.
+  /// `levels` gives the thinking levels known for a model, if any: a last
+  /// level the model does not offer is left to the runtime.
   public static func newSession(_ runtime: RuntimeKind, machineDefaults: RuntimeChoices, defaults: RuntimeChoices,
-                                last: RuntimeChoices) -> RuntimeChoices {
+                                last: RuntimeChoices, levels: (String) -> [SessionOption]? = { _ in nil }) -> RuntimeChoices {
     let chosen = machineDefaults.over(defaults)
     let model = chosen.model ?? last.model
     var thinking = chosen.thinking ?? (model == last.model ? last.thinking : nil)
     if model == nil, runtime.thinkingNeedsModel { thinking = nil }
+    if chosen.thinking == nil, let level = thinking, let model, let known = levels(model),
+       !known.contains(where: { $0.id == level }) {
+      thinking = nil
+    }
     return RuntimeChoices(model: model, thinking: thinking, permission: chosen.permission ?? last.permission)
   }
 }

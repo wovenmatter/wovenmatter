@@ -33,13 +33,10 @@ extension SettingsStore {
     func newSessionSettings(runtime: RuntimeKind, machineID: String) -> SessionSettings? {
         let machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
         let defaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)])
-        var choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
-                                                last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]))
-        // A last level the model does not offer is left to the runtime.
-        if machineDefaults.over(defaults).thinking == nil, let thinking = choices.thinking, let model = choices.model,
-           let levels = runtimeOptions[runtime]?.modelThinkingLevels[model], !levels.contains(where: { $0.id == thinking }) {
-            choices.thinking = nil
-        }
+        let options = runtimeOptions[runtime]
+        let choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
+                                                last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]),
+                                                levels: { options?.modelThinkingLevels[$0] })
         return sessionSettings(runtime: runtime, choices: choices)
     }
 
