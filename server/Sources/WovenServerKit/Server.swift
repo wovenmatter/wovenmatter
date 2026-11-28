@@ -388,7 +388,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived)
   }
   router.on(CreateSession.self) { request, _ in
-    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID)
+    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
   }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
@@ -429,7 +429,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(ConfigureSession.self) { request, _ in
     try await sessions.host(for: request.sessionID).configure(
-      SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission))
+      SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission), byPerson: true)
   }
   router.on(AnswerPrompt.self) { request, _ in
     try await sessions.host(for: request.sessionID).answer(promptID: request.promptID, with: request.answer)

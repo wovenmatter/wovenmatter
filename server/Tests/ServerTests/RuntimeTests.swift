@@ -299,7 +299,8 @@ func apiKeyIsSealedForEachMachineAndContentIsFetchedByDigest() async throws {
 /// A runtime with two models, two thinking levels and two permission modes,
 /// which takes a change at any time and refuses a model it does not offer.
 /// Each turn waits for `release`. With `permissionAtStart`, like Grok Build,
-/// it takes its permission mode only as it starts.
+/// it takes its permission mode only as it starts. With an opening gate,
+/// each open waits until it is opened.
 private final class PickyRuntime: Runtime {
   static let kind = RuntimeKind(rawValue: "picky")
   var kind: RuntimeKind { Self.kind }
@@ -307,12 +308,15 @@ private final class PickyRuntime: Runtime {
   let state = Mutex<(choices: SessionChoices, opened: Int)>((SessionChoices(model: "small", thinking: "low", permission: "ask"), 0))
   let release = StandInRuntime.Gate()
   let permissionAtStart: Bool
+  let opening: StandInRuntime.Gate?
 
-  init(permissionAtStart: Bool = false) {
+  init(permissionAtStart: Bool = false, opening: StandInRuntime.Gate? = nil) {
     self.permissionAtStart = permissionAtStart
+    self.opening = opening
   }
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    await opening?.wait()
     state.withLock { state in
       state.choices = state.choices.merging(start.choices)
       state.opened += 1
@@ -410,6 +414,74 @@ func aReopenedSessionOffersItsRuntimesOptionsBeforeTheRuntimeStarts() async thro
   let changed = try await client.call(ConfigureSession(sessionID: session.id, thinking: "high"))
   #expect(changed.thinking == "high")
   #expect(runtime.state.withLock { $0.choices.thinking } == "high")
+}
+
+/// What `PickyRuntime` was last used with, as `machine`'s library holds it.
+private func lastChoices(_ machine: TestMachine) async -> RuntimeChoices {
+  RuntimeChoices((try? await machine.server.library.setting(RuntimeChoices.lastUsedSetting(PickyRuntime.kind)))?.value)
+}
+
+private func choices(_ session: Session) -> RuntimeChoices {
+  RuntimeChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewSessionStartsWithItsDefaultsAndOtherwiseWhatItsRuntimeWasLastUsedWith() async throws {
+  let machine = try await TestMachine.start(runtime: PickyRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let first = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "First"))
+  _ = try await client.call(ConfigureSession(sessionID: first.id, model: "large", thinking: "high", permission: "auto"))
+  let second = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Second"))
+  #expect(choices(second) == RuntimeChoices(model: "large", thinking: "high", permission: "auto"))
+
+  // A default for new chats comes first, field by field.
+  let defaults = RuntimeChoices.defaultsSetting(PickyRuntime.kind)
+  _ = try await client.call(SetSetting(key: defaults, value: .object(["permission": .string("ask")])))
+  let third = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Third"))
+  #expect(choices(third) == RuntimeChoices(model: "large", thinking: "high", permission: "ask"))
+
+  // A last thinking level belongs to its own model only.
+  _ = try await client.call(SetSetting(key: defaults, value: .object(["model": .string("small"), "permission": .string("ask")])))
+  let fourth = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Fourth"))
+  #expect(choices(fourth) == RuntimeChoices(model: "small", permission: "ask"))
+  #expect(choices(try #require(try await machine.server.library.session(fourth.id))) == choices(fourth))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewSessionOnAMachineThatNeverRanItsRuntimeShowsWhatAnotherUsedAndOffered() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestMachine.start(runtime: PickyRuntime(), tailnet: tailnetA, listen: true)
+  let opening = StandInRuntime.Gate()
+  let b = try await TestMachine.start(runtime: PickyRuntime(opening: opening), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+  let onA = try await a.connect(), onB = try await b.connect()
+
+  let used = try await onA.call(CreateSession(runtime: PickyRuntime.kind, title: "On A"))
+  _ = try await onA.call(ConfigureSession(sessionID: used.id, model: "large", thinking: "high", permission: "auto"))
+  let last = RuntimeChoices(model: "large", thinking: "high", permission: "auto")
+  let options = RuntimeOptions.setting(PickyRuntime.kind)
+  for _ in 0..<400 {
+    let offered = ((try? await b.server.library.setting(options))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }
+    if await lastChoices(b) == last, offered?.modelThinkingLevels["large"] != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+
+  let session = try await onB.call(CreateSession(runtime: PickyRuntime.kind, title: "On B"))
+  #expect(choices(session) == last)
+  // B's runtime is held as it opens for the first time there.
+  for _ in 0..<200 where await opening.waiting == 0 { try await Task.sleep(for: .milliseconds(25)) }
+  let shown = try await onB.subscribe(SubscribeSession(sessionID: session.id)).reply.configuration
+  #expect(shown.awaitingOptions == nil)
+  #expect(shown.model == "large" && shown.thinking == "high" && shown.permission == "auto")
+  #expect(shown.models.map(\.id) == ["small", "large"])
+  #expect(shown.thinkingLevels.map(\.id) == ["low", "high"])
+  #expect(shown.permissionModes.map(\.id) == ["ask", "auto"])
+  await opening.open()
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -261,14 +261,22 @@ behind one adapter interface in the server and are treated alike:
   live events carry every call whole. A turn's work shows folded, and opening
   it fetches its calls whole by id, from the same place as the pages.
 - Starting a runtime's process can take seconds, and nothing waits for it
-  that need not. Creating a session replies once it is saved, and its
-  runtime starts in the background. While a runtime starts for a new
-  session or resumes for a message, a client that subscribes gets its
-  snapshot at once, with the saved choices (or, where no choice at all was
-  saved, what the runtime last started a new session with in that folder
-  on its machine) and the options it last reported there, and hears the
-  runtime's own when it is in; a message sent meanwhile goes once it has
-  opened.
+  that need not. Creating a session replies once it is saved with its
+  choices, and its runtime starts in the background with them. A new
+  session's model, thinking level and permission mode are the runtime's
+  defaults for new chats where they are set, and otherwise what it was
+  last used with on any machine: a synced setting the owner writes when
+  the person starts a chat or changes a choice. A last thinking level
+  comes only with its own model, and a last model or mode the runtime on
+  that machine has said it lacks is left to the runtime. While a runtime
+  starts for a new session or resumes for a message, a client that
+  subscribes gets its snapshot at once, with the saved choices and the
+  options the runtime last reported on its machine, or, where it has not
+  run there, on any machine (a synced setting, written by the server it
+  reported to), and hears the runtime's own when it is in; a message sent
+  meanwhile goes once it has opened. A UI draws a chat's choices from the
+  session's saved ones and those settings before the owner's snapshot
+  comes, and a new chat's before its owner has replied.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

@@ -43,8 +43,11 @@ final class RunBoard: Sendable {
   }
 }
 
-/// The configuration each runtime last reported on this machine: what a new
-/// session with it can choose from before its process has started.
+/// What each runtime offers a new session before its process has started:
+/// what it last reported on this machine, kept on disk, else what it last
+/// reported on any machine (`RuntimeOptions`, a synced setting, read when a
+/// view asks). It writes that setting, and the choices each runtime was last
+/// used with (`RuntimeChoices.lastUsedSetting`), when they change.
 final class RuntimeConfigurations: Sendable {
   private let known: Mutex<[RuntimeKind: SessionConfiguration]>
   /// The thinking levels each model offered, since a model's levels are its own.
@@ -52,19 +55,18 @@ final class RuntimeConfigurations: Sendable {
   /// Kept on disk, so Settings can offer a runtime's options after a restart.
   private let file: URL?
   private let levelsFile: URL?
-  /// What each runtime starts a new session with when given no choices, by
-  /// place (`SessionHost.place`): a runtime can read its defaults from a
-  /// project's own settings.
-  private let starts: Mutex<[RuntimeKind: [String: StartChoices]]>
-  private let startsFile: URL?
+  /// What each runtime last reported on any machine, as this library last held it.
+  private let shared = Mutex<[RuntimeKind: RuntimeOptions]>([:])
+  private let library: Library?
+  /// The settings this writes, one after another, so none overtakes an earlier one.
+  private let writes = Mutex<Task<Void, Never>?>(nil)
 
-  init(file: URL? = nil) {
+  init(file: URL? = nil, library: Library? = nil) {
     self.file = file
+    self.library = library
     levelsFile = file?.deletingLastPathComponent().appendingPathComponent("runtime-thinking-levels.json")
-    startsFile = file?.deletingLastPathComponent().appendingPathComponent("runtime-start-choices.json")
     known = Mutex(Self.read(file, as: SessionConfiguration.self))
     levels = Mutex(Self.read(levelsFile, as: [String: [SessionOption]].self))
-    starts = Mutex(Self.read(startsFile, as: [String: StartChoices].self))
   }
 
   func set(_ kind: RuntimeKind, _ configuration: SessionConfiguration) {
@@ -77,43 +79,85 @@ final class RuntimeConfigurations: Sendable {
       return known
     }
     if let all { Self.write(all, to: file) }
-    guard let model = configuration.model else { return }
-    let allLevels = levels.withLock { levels -> [RuntimeKind: [String: [SessionOption]]]? in
-      guard levels[kind]?[model] != configuration.thinkingLevels else { return nil }
-      levels[kind, default: [:]][model] = configuration.thinkingLevels
-      return levels
+    if let model = configuration.model {
+      let allLevels = levels.withLock { levels -> [RuntimeKind: [String: [SessionOption]]]? in
+        guard levels[kind]?[model] != configuration.thinkingLevels else { return nil }
+        levels[kind, default: [:]][model] = configuration.thinkingLevels
+        return levels
+      }
+      if let allLevels { Self.write(allLevels, to: levelsFile) }
     }
-    if let allLevels { Self.write(allLevels, to: levelsFile) }
+    publish(kind, configuration)
   }
 
-  func configuration(_ kind: RuntimeKind) -> SessionConfiguration? { known.withLock { $0[kind] } }
-
-  /// What a runtime starts a new session with in `place` when given no
-  /// choices: its own defaults there, as it reported them when it last did,
-  /// none included.
-  func setStartChoices(_ kind: RuntimeKind, place: String, _ choices: SessionChoices) {
-    let saved = StartChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission)
-    // Written under the lock, so two runtimes' first starts can't save out of order.
-    starts.withLock { starts in
-      guard starts[kind]?[place] != saved else { return }
-      starts[kind, default: [:]][place] = saved
-      Self.write(starts, to: startsFile)
+  /// What `kind` offers here: its own last report, else the one any machine last made.
+  func configuration(_ kind: RuntimeKind) -> SessionConfiguration? {
+    if let own = known.withLock({ $0[kind] }) { return own }
+    return shared.withLock { $0[kind] }.map {
+      SessionConfiguration(models: $0.models, thinkingLevels: $0.thinkingLevels, permissionModes: $0.permissionModes)
     }
   }
 
-  func startChoices(_ kind: RuntimeKind, place: String) -> SessionChoices? {
-    starts.withLock { $0[kind]?[place] }.map { SessionChoices(model: $0.model, thinking: $0.thinking, permission: $0.permission) }
-  }
+  /// What `kind` last reported on this machine, if it has run here.
+  func own(_ kind: RuntimeKind) -> SessionConfiguration? { known.withLock { $0[kind] } }
 
-  private struct StartChoices: Codable, Hashable, Sendable {
-    var model: String?
-    var thinking: String?
-    var permission: String?
-  }
-
-  /// The thinking levels `model` last offered, if it has been seen.
+  /// The thinking levels `model` last offered, if it has been seen here or elsewhere.
   func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
-    levels.withLock { $0[kind]?[model] }
+    levels.withLock { $0[kind]?[model] } ?? shared.withLock { $0[kind]?.modelThinkingLevels[model] }
+  }
+
+  /// Reads what `kind` last reported on any machine again, for a runtime
+  /// that has not run here: another machine may have written it since.
+  func refresh(_ kind: RuntimeKind) async {
+    guard own(kind) == nil, let library else { return }
+    let options = ((try? await library.setting(RuntimeOptions.setting(kind)))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }
+    shared.withLock { $0[kind] = options }
+  }
+
+  /// What `kind` was last used with on any machine, once this machine's
+  /// own last use is written.
+  func lastChoices(_ kind: RuntimeKind) async -> RuntimeChoices {
+    await writes.withLock { $0 }?.value
+    guard let library else { return RuntimeChoices() }
+    return RuntimeChoices((try? await library.setting(RuntimeChoices.lastUsedSetting(kind)))?.value)
+  }
+
+  /// Records what `kind` was last used with, for every machine's next new session.
+  func used(_ kind: RuntimeKind, _ choices: RuntimeChoices) {
+    guard !choices.isEmpty, let library else { return }
+    enqueue {
+      let key = RuntimeChoices.lastUsedSetting(kind)
+      guard RuntimeChoices((try? await library.setting(key))?.value) != choices else { return }
+      _ = try? await library.setSetting(key, to: choices.json)
+    }
+  }
+
+  /// Adds what the runtime reported to what every machine offers before
+  /// it runs there: its lists, which an empty one does not replace, and the
+  /// reported model's own thinking levels beside other models'.
+  private func publish(_ kind: RuntimeKind, _ configuration: SessionConfiguration) {
+    guard let library else { return }
+    enqueue {
+      let key = RuntimeOptions.setting(kind)
+      let current = ((try? await library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }
+      var options = current ?? RuntimeOptions()
+      if !configuration.models.isEmpty { options.models = configuration.models }
+      if !configuration.permissionModes.isEmpty { options.permissionModes = configuration.permissionModes }
+      options.thinkingLevels = configuration.thinkingLevels
+      if let model = configuration.model { options.modelThinkingLevels[model] = configuration.thinkingLevels }
+      guard options != current, let value = try? JSONValue(encoding: options) else { return }
+      _ = try? await library.setSetting(key, to: value)
+    }
+  }
+
+  private func enqueue(_ write: @escaping @Sendable () async -> Void) {
+    writes.withLock { last in
+      let previous = last
+      last = Task {
+        await previous?.value
+        await write()
+      }
+    }
   }
 
   private static func read<Value: Decodable>(_ file: URL?, as: Value.Type) -> [RuntimeKind: Value] {
@@ -149,7 +193,7 @@ actor SessionManager {
     self.library = library
     self.runtimes = Dictionary(runtimes.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
     self.scratch = scratch
-    configurations = RuntimeConfigurations(file: scratch.appendingPathComponent("runtime-options.json"))
+    configurations = RuntimeConfigurations(file: scratch.appendingPathComponent("runtime-options.json"), library: library)
   }
 
   func supports(_ kind: RuntimeKind) -> Bool { runtimes[kind] != nil }
@@ -179,10 +223,13 @@ actor SessionManager {
 
   /// Creates a session on this machine, in `directory`, its folder's
   /// directory or a scratch directory of its own, and replies once it and
-  /// its default choices are saved. Its runtime starts meanwhile, so it is
-  /// ready when the person sends; until then the chat shows the saved
-  /// choices and the options the runtime last reported on this machine.
-  func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil) async throws -> Session {
+  /// its choices are saved (`newChoices`). Its runtime starts meanwhile,
+  /// with those, so it is ready when the person sends; until then the chat
+  /// shows them, with the options the runtime last reported. `byPerson`:
+  /// the person started it, so what its runtime opens with becomes what the
+  /// runtime was last used with.
+  func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
+              byPerson: Bool = false) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -203,19 +250,37 @@ actor SessionManager {
       directory = url.path
     }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory)
-    // The defaults for this runtime on this machine, else for every machine.
-    let own = try? await library.setting("agentDefaults.\(kind.rawValue).\(library.machineID)")
-    let shared = try? await library.setting("agentDefaults.\(kind.rawValue)")
-    if let defaults = (own ?? shared)?.value {
-      try? await library.setSessionChoices(id, model: defaults["model"]?.string, thinking: defaults["thinking"]?.string,
-                                           permission: defaults["permission"]?.string)
+    let choices = await newChoices(kind)
+    if !choices.isEmpty {
+      try? await library.setSessionChoices(id, model: choices.model, thinking: choices.thinking, permission: choices.permission)
     }
     // Started without waiting for it: the session's lane is free while its
     // runtime opens, and whatever needs the runtime meanwhile waits for this
     // same opening. A runtime that cannot start yet still leaves a session
     // to send to later.
-    if let host = try? await host(for: id) { Task { _ = try? await host.configure(SessionChoices()) } }
+    if let host = try? await host(for: id) { Task { _ = try? await host.configure(SessionChoices(), byPerson: byPerson) } }
     return try await library.session(id) ?? session
+  }
+
+  /// What a new session with `kind` starts with: its defaults for new chats
+  /// on this machine, else for every machine, where they are set, and the
+  /// rest as it was last used on any machine. A last model or permission
+  /// mode this machine's runtime has said it lacks is left to the runtime.
+  private func newChoices(_ kind: RuntimeKind) async -> RuntimeChoices {
+    let own = try? await library.setting(RuntimeChoices.defaultsSetting(kind, machineID: library.machineID))
+    let shared = try? await library.setting(RuntimeChoices.defaultsSetting(kind))
+    var last = await configurations.lastChoices(kind)
+    if let here = configurations.own(kind) {
+      if let model = last.model, !here.models.isEmpty, !here.models.contains(where: { $0.id == model }) {
+        last.model = nil
+        last.thinking = nil
+      }
+      if let permission = last.permission, !here.permissionModes.isEmpty,
+         !here.permissionModes.contains(where: { $0.id == permission }) {
+        last.permission = nil
+      }
+    }
+    return RuntimeChoices((own ?? shared)?.value).filled(from: last)
   }
 
   /// The host of a session this machine owns. A session another machine
@@ -284,10 +349,6 @@ actor SessionHost {
   /// waits for, so it opens once (`openLive`).
   private var opening: Opening?
   private var openings = 0
-  /// Where the session works, as what a runtime starts with there is kept
-  /// (`RuntimeConfigurations.startChoices`): its folder, or "" for a scratch
-  /// directory of its own, whose defaults are the runtime's alone.
-  private var place: String?
   /// Its manager has let it go (`stop`, `end`), so its runtime never starts
   /// again: nothing would stop it.
   private var closed = false
@@ -364,6 +425,8 @@ actor SessionHost {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     // The newest page by messages, its tool calls abridged; older ones are paged in.
     let items = try await library.page(sessionID: sessionID, messages: SessionItems.pageMessages)
+    // Another machine may have said since what a runtime not yet run here offers.
+    await configurations.refresh(runtime.kind)
     let (events, continuation) = AsyncThrowingStream<SessionEvent, any Error>.makeStream(
       bufferingPolicy: .bufferingOldest(Self.subscriberBuffer))
     let id = UUID()
@@ -371,28 +434,22 @@ actor SessionHost {
     continuation.onTermination = { [weak self] _ in Task { await self?.unsubscribe(id) } }
     configuration.goal = session.goal
     saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
-    place = Self.place(of: session)
     return (SessionSnapshot(session: session, items: items, inProgress: inProgress, run: run, prompts: prompts,
                             configuration: shown), events)
   }
 
   /// The configuration every view shows: the runtime's, with the person's
   /// pending choices over it. While the runtime is not running, the saved
-  /// choices and the options it last reported on this machine stand in, so
-  /// the choices can be changed before it starts. While it opens for the
-  /// first time on this machine there are none yet, and views are told so.
-  /// With no saved choice, what the runtime starts a new session with on
-  /// this machine stands in, as it last reported it.
-  private var shown: SessionConfiguration { shown(withStartChoices: true) }
-
-  private func shown(withStartChoices: Bool) -> SessionConfiguration {
+  /// choices and the options it last reported (on this machine, else on any)
+  /// stand in, so the choices can be changed before it starts. While it
+  /// opens for the first time with no machine having reported them, there
+  /// are none yet, and views are told so.
+  private var shown: SessionConfiguration {
     var shown = configuration
     if live == nil {
-      // Only with no choice saved at all: a saved model can start with other levels.
-      let starts = withStartChoices && saved.isEmpty ? place.flatMap { configurations.startChoices(runtime.kind, place: $0) } : nil
-      shown.model = shown.model ?? saved.model ?? starts?.model
-      shown.thinking = shown.thinking ?? saved.thinking ?? starts?.thinking
-      shown.permission = shown.permission ?? saved.permission ?? starts?.permission
+      shown.model = shown.model ?? saved.model
+      shown.thinking = shown.thinking ?? saved.thinking
+      shown.permission = shown.permission ?? saved.permission
       if let known = configurations.configuration(runtime.kind) {
         if shown.models.isEmpty { shown.models = known.models }
         if shown.thinkingLevels.isEmpty {
@@ -575,12 +632,15 @@ actor SessionHost {
   /// The lane is free while the runtime opens (`openLive`), and during a
   /// turn while the runtime answers, as for a steer: the turn's output,
   /// Stop and messages go on meanwhile. With no choices it only starts the
-  /// runtime, as for a new session.
-  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+  /// runtime, as for a new session. `byPerson`: the person chose them, or
+  /// started the session, so what is then in effect is what the runtime
+  /// was last used with, for every machine's next new session.
+  func configure(_ choices: SessionChoices, byPerson: Bool = false) async throws -> SessionConfiguration {
     await enter()
     defer { leave() }
     guard run != .nativeSessionGone else { throw Self.goneError }
     let live = try await openLive(lettingGo: true)
+    defer { if byPerson { remember() } }
     guard !choices.isEmpty else {
       await saveChoices()
       return shown
@@ -841,15 +901,7 @@ actor SessionHost {
   private struct Opening {
     let number: Int
     let handle: String?
-    /// A new native session given no choices: what it reports is the
-    /// runtime's own start (`RuntimeConfigurations.startChoices`).
-    let startsBare: Bool
-    let place: String
     let task: Task<any RuntimeSession, any Error>
-  }
-
-  private static func place(of session: Session) -> String {
-    session.folderID ?? (URL(fileURLWithPath: session.directory).lastPathComponent == session.id ? "" : session.directory)
   }
 
   /// The live native session, opening or resuming it when needed. When the
@@ -889,7 +941,6 @@ actor SessionHost {
     if let opening { return opening }
     guard !closed else { throw Self.closedError }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
-    place = Self.place(of: session)
     let native = try await library.nativeSession(for: sessionID)
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     var directory = session.directory
@@ -901,7 +952,7 @@ actor SessionHost {
                              tools: tools)
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
-    let opening = Opening(number: openings, handle: native?.handle, startsBare: native?.handle == nil && choices.isEmpty, place: Self.place(of: session), task: Task {
+    let opening = Opening(number: openings, handle: native?.handle, task: Task {
       do {
         return try await runtime.open(start)
       } catch RuntimeError.nativeSessionGone {
@@ -962,12 +1013,7 @@ actor SessionHost {
     // It started with the saved choices, pending ones included. Whatever it
     // did not take is what is saved and shown now.
     pending = SessionChoices()
-    let reported = await opened.configuration
-    adopt(reported)
-    if opening.startsBare {
-      configurations.setStartChoices(runtime.kind, place: opening.place,
-                                     SessionChoices(model: reported.model, thinking: reported.thinking, permission: reported.permission))
-    }
+    adopt(await opened.configuration)
     await saveChoices()
     broadcast(.configuration(shown))
     Task { [weak self] in
@@ -1059,11 +1105,15 @@ actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   private func saveChoices() async {
-    // What stands in for a choice never made is not saved as one.
-    let shown = shown(withStartChoices: false)
+    let shown = shown
     saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? saved.thinking,
                            permission: shown.permission ?? saved.permission)
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission)
+  }
+
+  /// What is saved now is what the runtime was last used with.
+  private func remember() {
+    configurations.used(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
   }
 
   private func nativeSessionGone() async throws {

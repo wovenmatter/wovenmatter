@@ -94,13 +94,92 @@ public struct ListRuntimes: Request {
 }
 
 /// The options a runtime last reported on the machine asked (its models,
-/// thinking levels and permission modes), or nil before it has run there
-/// since the server started.
+/// thinking levels and permission modes); where it has not run, what it last
+/// reported on any machine (`RuntimeOptions`); nil when it has run nowhere.
 public struct GetRuntimeConfiguration: Request {
   public static let method = "runtimes.configuration"
   public typealias Reply = SessionConfiguration?
   public var runtime: RuntimeKind
   public init(runtime: RuntimeKind) { self.runtime = runtime }
+}
+
+/// What a runtime offers, as it last reported it on any machine: the synced
+/// setting `runtimeOptions.<runtime>`, which a server writes when its
+/// runtime reports something it does not hold. A machine where the runtime
+/// has not run offers these until it has, and a UI draws a chat's controls
+/// with them before the chat's own options arrive.
+public struct RuntimeOptions: Codable, Sendable, Hashable {
+  public var models: [SessionOption]
+  /// The levels of the model last reported, for a model whose own are not known.
+  public var thinkingLevels: [SessionOption]
+  /// Each model's own thinking levels, as last reported with it.
+  public var modelThinkingLevels: [String: [SessionOption]]
+  public var permissionModes: [SessionOption]
+
+  public init(models: [SessionOption] = [], thinkingLevels: [SessionOption] = [],
+              modelThinkingLevels: [String: [SessionOption]] = [:], permissionModes: [SessionOption] = []) {
+    self.models = models
+    self.thinkingLevels = thinkingLevels
+    self.modelThinkingLevels = modelThinkingLevels
+    self.permissionModes = permissionModes
+  }
+
+  public static func setting(_ runtime: RuntimeKind) -> String { "runtimeOptions.\(runtime.rawValue)" }
+
+  /// The thinking levels `model` offers, as far as they are known.
+  public func thinkingLevels(for model: String?) -> [SessionOption] {
+    model.flatMap { modelThinkingLevels[$0] } ?? thinkingLevels
+  }
+}
+
+/// A model, thinking level and permission mode by the runtime's own
+/// identifiers, any of them missing. Two kinds of synced setting hold them:
+/// a runtime's defaults for new chats, `agentDefaults.<runtime>` (every
+/// machine) or `agentDefaults.<runtime>.<machineID>` (one machine, which then
+/// uses it alone), with the chats' `tools` beside them; and the choices it
+/// was last used with on any machine, `lastChoices.<runtime>`.
+public struct RuntimeChoices: Codable, Sendable, Hashable {
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
+
+  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil) {
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
+  }
+
+  /// Read from a setting's value, which may hold other fields too.
+  public init(_ value: JSONValue?) {
+    self.init(model: value?["model"]?.string, thinking: value?["thinking"]?.string,
+              permission: value?["permission"]?.string)
+  }
+
+  /// The value a setting holds: the fields that are set.
+  public var json: JSONValue {
+    var fields: [String: JSONValue] = [:]
+    if let model { fields["model"] = .string(model) }
+    if let thinking { fields["thinking"] = .string(thinking) }
+    if let permission { fields["permission"] = .string(permission) }
+    return .object(fields)
+  }
+
+  public var isEmpty: Bool { model == nil && thinking == nil && permission == nil }
+
+  public static func defaultsSetting(_ runtime: RuntimeKind, machineID: String? = nil) -> String {
+    "agentDefaults.\(runtime.rawValue)" + (machineID.map { ".\($0)" } ?? "")
+  }
+
+  public static func lastUsedSetting(_ runtime: RuntimeKind) -> String { "lastChoices.\(runtime.rawValue)" }
+
+  /// What a new session starts with, with these as its defaults: each
+  /// default that is set, and the rest as `last` had them, whose thinking
+  /// level belongs to its own model only.
+  public func filled(from last: RuntimeChoices) -> RuntimeChoices {
+    let model = model ?? last.model
+    return RuntimeChoices(model: model, thinking: thinking ?? (model == last.model ? last.thinking : nil),
+                          permission: permission ?? last.permission)
+  }
 }
 
 /// Installs a runtime, or updates it to the latest release: its CLI with the
