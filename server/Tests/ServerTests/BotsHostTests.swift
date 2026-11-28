@@ -720,6 +720,36 @@ func aBotIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
   let refused = try await botCall(runtime, "b1", "computer")
   #expect(refused.isError)
   #expect(refused.textContent == "Computer Use is disabled for this bot.")
+
+  // The groups the host's one read found decide the call; it does not read them again.
+  let tools = try #require(await host.server.bots.toolsForTests)
+  let bot = ToolCaller(machineID: host.server.machineID, botID: "b1")
+  let given = await tools.call("computer", arguments: .object([:]), caller: bot, botGroups: [.computer])
+  #expect(given.textContent != "Computer Use is disabled for this bot.")
+  let none = await tools.call("list_artifacts", arguments: .object([:]), caller: bot, botGroups: [])
+  #expect(none.textContent == "Notes is disabled for this bot.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: .string("broken")))
+  #expect(try await offered(runtime, "b1") == nil)
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+
+  // A part that is not as written leaves the others: still paused, and one bot's bad entry is its own.
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
+  #expect(try await offered(runtime, "b1") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
+    #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
+  let b1 = try #require(try await offered(runtime, "b1"))
+  #expect(b1.contains("list_artifacts") && !b1.contains("browser"))
+  #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -791,4 +821,13 @@ func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
   #expect(full.groups(for: "b1") == [.notes])
   #expect(full.groups(for: "b2").isEmpty)
   #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": []}}"#))
+
+  // Each part is read on its own; what cannot be read about who may call pauses every bot.
+  let badGroups = try json(#"{"paused": true, "denied": ["b1", 3], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"]}}"#)
+    .decode(BotsWovenTools.self)
+  #expect(badGroups == BotsWovenTools(paused: true, denied: ["b1"], botGroups: ["b2": [.notes]]))
+  #expect(try json(#"{"paused": "yes"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": "b1"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
+  #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
 }

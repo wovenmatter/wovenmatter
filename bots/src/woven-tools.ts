@@ -33,36 +33,57 @@ export type WovenForumSeats = {
   publish(conversationId: number, visualReply: VisualReply): Promise<void>;
 };
 
+/** How long a failed ask waits before it is tried again, while the server stays connected. */
+const RETRY_MS = [1_000, 5_000, 15_000];
+
 /**
  * A bot's Woven tools: the server's one catalog, carried out by the server. The server says
  * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off) and
  * which of them (the groups the bot may use), and it is asked again every time the server
  * connects and whenever that setting changes (`tools.refresh`): what it lists then replaces what
- * the bot was offered, and none at all leaves the empty slot. The server checks the same setting
- * on every call, so a call a bot may no longer make is refused even before its list changes.
+ * the bot was offered, and none at all leaves the empty slot. A failed ask is tried again a few
+ * times. The server checks the same setting on every call, so a call a bot may no longer make is
+ * refused even before its list changes. Returns what stops it, for when the bot's harness closes:
+ * no ask is made after that, and a reply that arrives late is dropped.
  */
 export function wovenTools(
   botId: string,
   host: HostChannel,
   install: (extension: Extension) => void,
   seats: WovenForumSeats,
-): void {
+): () => void {
   // What is installed, as the server listed it ("" for nothing); the latest ask wins.
   let offered = "";
   let asks = 0;
-  const ask = async () => {
-    if (!host.connected) return;
+  let closed = false;
+  let retry: NodeJS.Timeout | undefined;
+  const ask = async (attempt = 0): Promise<void> => {
+    clearTimeout(retry);
+    if (closed || !host.connected) return;
     const asked = ++asks;
-    const reply = await host.call("tools.list", { botId });
-    if (asked !== asks) return;
-    const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
-    if (listing === offered) return;
-    offered = listing;
-    install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
+    try {
+      const reply = await host.call("tools.list", { botId });
+      if (closed || asked !== asks) return;
+      const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
+      if (listing === offered) return;
+      install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
+      offered = listing;
+    } catch {
+      const delay = RETRY_MS[attempt];
+      if (closed || asked !== asks || delay === undefined) return;
+      retry = setTimeout(() => void ask(attempt + 1), delay);
+      retry.unref?.();
+    }
   };
-  host.onConnected(() => void ask().catch(() => {}));
-  host.onToolsChanged(() => void ask().catch(() => {}));
-  void ask().catch(() => {});
+  const stopConnected = host.onConnected(() => void ask());
+  const stopChanged = host.onToolsChanged(() => void ask());
+  void ask();
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    stopConnected();
+    stopChanged();
+  };
 }
 
 /**

@@ -102,8 +102,10 @@ final class WovenTools: Sendable {
     }
   }
 
-  /// Carries out one call. Every failure comes back as an error result.
-  func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false) async -> ToolResult {
+  /// Carries out one call. Every failure comes back as an error result. `botGroups` are the
+  /// groups a bot caller may use, as the read that let it call found them; nil reads them here.
+  func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
+            botGroups: Set<ToolGroup>? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
@@ -111,8 +113,9 @@ final class WovenTools: Sendable {
       if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
         return .error("\(group.title) is disabled for this session.")
       }
-      if caller.sessionID == nil, let botID = caller.botID, !Self.allowed(tool, await enabledGroups(botID: botID)) {
-        return .error("\(group.title) is disabled for this bot.")
+      if caller.sessionID == nil, let botID = caller.botID {
+        let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
+        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this bot.") }
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }

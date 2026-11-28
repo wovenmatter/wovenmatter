@@ -133,8 +133,9 @@ There **Give bots Woven MCP** turns the Woven tools on or off for every bot.
 Notes, Conversation history, Session management, Timers, Calendar, Library,
 Browser Use and Computer Use. Computer Use is off until you turn it on. Each
 bot has a row that opens its own page, where you can revoke or reinstate its
-key, or give it its own tools in place of the ones for every bot. A change
-reaches the bots at once.
+access, or give it its own tools in place of the ones for every bot. These
+stay as you set them while Give bots Woven MCP is off, and apply when it is on
+again. A change reaches the bots at once.
 
 With the Woven tools, a bot can show a chart or something else interactive as
 a visual reply in its own chats and preview it first, as agents do, with any
@@ -142,7 +143,8 @@ images inside the visual reply itself, since nothing on the host's disk is read
 for a bot's visual reply. In the Forum, a visual reply is a post of its own,
 between the bot's messages. With Browser Use a bot can use the browser in the
 Woven Matter window, and with Computer Use, once you have allowed it, the apps
-of the Mac it runs on, as agents do.
+of the Mac it runs on, as agents do. Both run in the Woven Matter app, so bots
+on a Linux machine have neither.
 
 A bot can also send work off to your agents on any of your machines: it starts
 a session there in a folder you have, sends it more, stops it, and reads how it

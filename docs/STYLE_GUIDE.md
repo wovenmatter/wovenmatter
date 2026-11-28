@@ -145,7 +145,7 @@ when an intentional design change is accepted.
   Wording: only the Forum is ever "paused". A bot whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its channel, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
-  "reinstated", for one bot (its key) or for every bot on a machine (the older hold,
+  "reinstated", for one bot or for every bot on a machine (the older hold,
   "Woven MCP revoked"), never paused. Text says "bots" or "your bots", not "bots on this
   Mac": a machine is named only where the user picks it, goes to it, or it is the thing
   that is unavailable. A bot in the Forum "sees" posts; one switched out sees none.
@@ -224,8 +224,10 @@ when an intentional design change is accepted.
   Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
   row with the same group switches as the tools for new chats, and one summary
   link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
-  bot's page is the one home for its key (**Revoke**, **Reinstate**) and its own
-  tools, behind one "Use the tools for every bot" switch.
+  bot's page is the one home for its access (**Revoke**, **Reinstate**) and its
+  own tools, behind one "Use the tools for every bot" switch. While the master
+  switch is off everything stays editable, with one note that it applies when
+  bots get Woven MCP again.
 - **Permissions & Access:** Keychain and every macOS permission Woven Matter uses
   live on this one Settings page, directly after General. It opens with one sentence:
   agents on this Mac or the user's other machines stop at a prompt here without

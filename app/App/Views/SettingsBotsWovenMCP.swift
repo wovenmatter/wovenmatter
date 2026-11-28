@@ -1,9 +1,10 @@
 import SwiftUI
 import WovenProtocol
 
-/// Settings → Woven MCP → Bots: whether bots reach Woven MCP, the tools every bot may use, and a
-/// row per bot that opens its own page. The groups are the ones sessions have; Computer Use is
-/// off until it is turned on.
+/// Settings → Woven MCP → Bots: one switch for every bot, the tools every bot may use, and a row
+/// per bot that opens its own page. The groups are the ones sessions have; Computer Use is off
+/// until it is turned on. Everything stays editable while the switch is off and applies once it
+/// is on again; nothing is editable until the setting has been read.
 struct SettingsBotsMCPAccessSection: View {
     @Bindable var bots: BotsStore
     let onOpenBot: (String) -> Void
@@ -11,30 +12,28 @@ struct SettingsBotsMCPAccessSection: View {
     @State private var busy = false
     @State private var error: String?
 
-    private var tools: BotsWovenTools { bots.wovenTools }
-
     var body: some View {
-        SettingsSection(title: "Bots", detail: "Each bot gets its own key, so its calls are attributed to it.") {
+        SettingsSection(title: "Bots", detail: "Each bot's calls are marked as its own.") {
             SettingsToggleRow(
                 title: "Give bots Woven MCP",
+                detail: bots.toolsPaused ? "Bots get no Woven MCP tools. What is set below applies when this is on again." : nil,
                 isOn: Binding(get: { !bots.toolsPaused }, set: { enabled in perform { try await bots.setToolsPaused(!enabled) } })
             )
-            if !bots.toolsPaused {
-                SettingsSummaryRow("Tools for every bot", value: BotWovenToolsText.count(tools.defaultGroups)) {
-                    WovenToolGroupToggles(enabled: tools.defaultGroups, computerUse: BotWovenToolsText.computerUse(bots),
-                                          onOpenPermissions: onOpenPermissions) { group, enabled in
-                        let groups = BotWovenToolsText.groups(tools.defaultGroups, group, enabled)
-                        perform { try await bots.setDefaultToolGroups(groups) }
-                    }
+            let defaults = bots.wovenTools?.defaultGroups ?? ToolGroup.standard
+            SettingsSummaryRow("Tools for every bot", value: BotWovenToolsText.count(defaults)) {
+                WovenToolGroupToggles(enabled: defaults, computerUse: BotWovenToolsText.computerUse(bots),
+                                      onOpenPermissions: onOpenPermissions) { group, enabled in
+                    let groups = BotWovenToolsText.groups(defaults, group, enabled)
+                    perform { try await bots.setDefaultToolGroups(groups) }
                 }
-                ForEach(bots.bots) { bot in
-                    SettingsSummaryLink(title: bot.name, value: BotWovenToolsText.summary(bot.id, bots),
-                                        tone: bots.mayUseWovenTools(bot.id) ? nil : .warning) { onOpenBot(bot.id) }
-                }
+            }
+            ForEach(bots.bots) { bot in
+                SettingsSummaryLink(title: bot.name, value: BotWovenToolsText.summary(bot.id, bots),
+                                    tone: bots.mayUseWovenTools(bot.id) ? nil : .warning) { onOpenBot(bot.id) }
             }
             if let error { SettingsError(error) }
         }
-        .disabled(busy)
+        .disabled(busy || bots.wovenTools == nil)
         .task { await bots.refresh() }
     }
 
@@ -48,8 +47,8 @@ struct SettingsBotsMCPAccessSection: View {
     }
 }
 
-/// Settings → Woven MCP → a bot: its key, revoked and reinstated here, and the tools it may use,
-/// the ones for every bot or its own.
+/// Settings → Woven MCP → a bot: its access, revoked and reinstated here, and the tools it may
+/// use, the ones for every bot or its own.
 struct SettingsBotWovenMCPView: View {
     @Bindable var bots: BotsStore
     let botID: String
@@ -62,10 +61,10 @@ struct SettingsBotWovenMCPView: View {
     @State private var confirmsRevoke = false
 
     private var bot: PiBotSummary? { bots.bots.first { $0.id == botID } }
-    private var tools: BotsWovenTools { bots.wovenTools }
     private var allowed: Bool { bots.mayUseWovenTools(botID) }
+    private var defaults: Set<ToolGroup> { bots.wovenTools?.defaultGroups ?? ToolGroup.standard }
     /// Its own set; nil while it follows the tools for every bot.
-    private var ownGroups: Set<ToolGroup>? { tools.botGroups[botID] }
+    private var ownGroups: Set<ToolGroup>? { bots.wovenTools?.botGroups[botID] }
 
     var body: some View {
         SettingsPage(
@@ -77,25 +76,26 @@ struct SettingsBotWovenMCPView: View {
         ) {
             if bot == nil {
                 SettingsEmpty(bots.hasLoadedBots ? "This bot was deleted." : "Loading…")
-            } else if bots.toolsPaused {
-                SettingsSection { SettingsNote("Bots get no Woven MCP while Give bots Woven MCP is off in Settings → Woven MCP.") }
             } else {
                 content
             }
         }
         .task { await bots.refresh() }
-        .confirmationDialog("Revoke \(bot?.name ?? "this bot")'s Woven MCP key?", isPresented: $confirmsRevoke,
+        .confirmationDialog("Revoke \(bot?.name ?? "this bot")'s Woven MCP access?", isPresented: $confirmsRevoke,
                             titleVisibility: .visible) {
             Button("Revoke", role: .destructive) { perform { try await bots.setMayUseWovenTools(botID: botID, false) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its calls stop at once. Reinstate it here to give it a new key.")
+            Text("Its Woven MCP calls are refused from now on. Reinstate it here to give it back.")
         }
     }
 
     private var content: some View {
         SettingsSection {
-            SettingsRow(title: "Woven MCP key", detail: allowed ? "Its calls are attributed to it." : "Its calls are refused.") {
+            if bots.toolsPaused {
+                SettingsNote("Give bots Woven MCP is off in Settings → Woven MCP. What is set here applies when it is on again.")
+            }
+            SettingsRow(title: "Woven MCP access", detail: allowed ? nil : "Its calls are refused.") {
                 if allowed {
                     Button("Revoke") { confirmsRevoke = true }
                         .buttonStyle(SettingsQuietButtonStyle())
@@ -105,28 +105,26 @@ struct SettingsBotWovenMCPView: View {
                         .buttonStyle(SettingsQuietButtonStyle())
                 }
             }
-            if allowed {
-                SettingsToggleRow(
-                    title: "Use the tools for every bot",
-                    detail: ownGroups == nil ? BotWovenToolsText.count(tools.defaultGroups) : "This bot has its own tools.",
-                    isOn: Binding(get: { ownGroups == nil }, set: { same in
-                        let groups = same ? nil : tools.defaultGroups
+            SettingsToggleRow(
+                title: "Use the tools for every bot",
+                detail: ownGroups == nil ? BotWovenToolsText.count(defaults) : "This bot has its own tools.",
+                isOn: Binding(get: { ownGroups == nil }, set: { same in
+                    let groups = same ? nil : defaults
+                    perform { try await bots.setToolGroups(botID: botID, groups) }
+                })
+            )
+            if let ownGroups {
+                SettingsSummaryRow("Tools", value: BotWovenToolsText.count(ownGroups), initiallyExpanded: true) {
+                    WovenToolGroupToggles(enabled: ownGroups, computerUse: BotWovenToolsText.computerUse(bots),
+                                          onOpenPermissions: onOpenPermissions) { group, enabled in
+                        let groups = BotWovenToolsText.groups(ownGroups, group, enabled)
                         perform { try await bots.setToolGroups(botID: botID, groups) }
-                    })
-                )
-                if let ownGroups {
-                    SettingsSummaryRow("Tools", value: BotWovenToolsText.count(ownGroups), initiallyExpanded: true) {
-                        WovenToolGroupToggles(enabled: ownGroups, computerUse: BotWovenToolsText.computerUse(bots),
-                                              onOpenPermissions: onOpenPermissions) { group, enabled in
-                            let groups = BotWovenToolsText.groups(ownGroups, group, enabled)
-                            perform { try await bots.setToolGroups(botID: botID, groups) }
-                        }
                     }
                 }
             }
             if let error { SettingsError(error) }
         }
-        .disabled(busy)
+        .disabled(busy || bots.wovenTools == nil)
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
@@ -149,15 +147,20 @@ enum BotWovenToolsText {
     /// A bot's row: revoked, its own tools, or the tools for every bot.
     static func summary(_ botID: String, _ bots: BotsStore) -> String {
         guard bots.mayUseWovenTools(botID) else { return "Revoked" }
-        guard let own = bots.wovenTools.botGroups[botID] else { return "Same as every bot" }
+        guard let own = bots.wovenTools?.botGroups[botID] else { return "Same as every bot" }
         return "Own tools · " + count(own)
     }
 
-    /// Bots use the computer of the machine they run on: this Mac's permissions apply only when
-    /// they run here.
+    /// Computer Use runs in the Woven Matter app on the machine bots run on: this Mac's
+    /// permissions apply only when they run here, and a Linux machine has no app to run it.
     static func computerUse(_ bots: BotsStore) -> String? {
         guard let host = bots.hostMachine, !host.isThisMachine else { return nil }
-        return "Allows bots to see and control the desktop and apps of \(host.name)."
+        switch host.platform {
+        case .mac:
+            return "Allows bots to see and control the desktop and apps of \(host.name), while Woven Matter is open there."
+        case .linux:
+            return "Needs bots on a Mac. Computer Use and Browser Use run in the Woven Matter app, which \(host.name) does not have."
+        }
     }
 
     static func groups(_ groups: Set<ToolGroup>, _ group: ToolGroup, _ enabled: Bool) -> Set<ToolGroup> {

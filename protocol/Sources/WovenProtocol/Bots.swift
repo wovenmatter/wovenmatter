@@ -49,14 +49,31 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
 
   private enum CodingKeys: String, CodingKey { case paused, denied, groups, botGroups }
 
-  // A group name this release does not know is left out.
+  /// Each part is read on its own, so a part that is not as written never undoes another, and
+  /// what cannot be read refuses rather than allows: a `paused` or `denied` that is not what it
+  /// should be pauses every bot. A `groups` that is not a list is the standard set, and a bot
+  /// whose own entry is not a list follows `groups`. A group name this release does not know,
+  /// or anything in a list that is not a name, is left out. A value that is not an object
+  /// fails to decode.
   public init(from decoder: any Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    func groups(_ names: [String]) -> Set<ToolGroup> { Set(names.compactMap(ToolGroup.init(rawValue:))) }
-    paused = try container.decodeIfPresent(Bool.self, forKey: .paused) ?? false
-    denied = try container.decodeIfPresent([String].self, forKey: .denied) ?? []
-    self.groups = try container.decodeIfPresent([String].self, forKey: .groups).map(groups)
-    botGroups = try (container.decodeIfPresent([String: [String]].self, forKey: .botGroups) ?? [:]).mapValues(groups)
+    let fields = try [String: JSONValue](from: decoder)
+    func present(_ key: CodingKeys) -> JSONValue? {
+      guard let value = fields[key.rawValue], value != .null else { return nil }
+      return value
+    }
+    func groups(_ value: JSONValue) -> Set<ToolGroup>? {
+      value.array.map { Set($0.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) }) }
+    }
+    var paused = false
+    if let value = present(.paused) { paused = value.bool ?? true }
+    var denied: [String] = []
+    if let value = present(.denied) {
+      if let list = value.array { denied = list.compactMap(\.string) } else { paused = true }
+    }
+    self.paused = paused
+    self.denied = denied
+    self.groups = present(.groups).flatMap(groups)
+    botGroups = (present(.botGroups)?.objectValue ?? [:]).compactMapValues(groups)
   }
 
   public func encode(to encoder: any Encoder) throws {

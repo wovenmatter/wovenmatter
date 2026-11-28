@@ -149,15 +149,19 @@ final class BotsStore {
 
     // MARK: Bot access
 
-    /// The setting `bots.wovenTools`: which bots may use the Woven tools, and which groups of them.
-    var wovenTools: BotsWovenTools {
-        settings?.values[botsWovenToolsSetting].flatMap { try? $0.decode(BotsWovenTools.self) } ?? BotsWovenTools()
+    /// The setting `bots.wovenTools`: which bots may use the Woven tools, and which groups of
+    /// them. Nil until the settings are read, so nothing is changed from defaults that were never
+    /// saved. As on the server, unset is the defaults and a value that cannot be read pauses.
+    var wovenTools: BotsWovenTools? {
+        guard let settings, settings.isLoaded else { return nil }
+        guard let stored = settings.values[botsWovenToolsSetting] else { return BotsWovenTools() }
+        return (try? stored.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
     }
 
     /// Every bot's Woven tools are paused.
-    var toolsPaused: Bool { wovenTools.paused }
+    var toolsPaused: Bool { wovenTools?.paused ?? false }
 
-    func mayUseWovenTools(_ botID: String) -> Bool { !wovenTools.denied.contains(botID) }
+    func mayUseWovenTools(_ botID: String) -> Bool { wovenTools?.denied.contains(botID) != true }
 
     func setToolsPaused(_ paused: Bool) async throws {
         try await updateWovenTools { $0.paused = paused }
@@ -181,8 +185,7 @@ final class BotsStore {
     }
 
     private func updateWovenTools(_ change: (inout BotsWovenTools) -> Void) async throws {
-        guard let settings else { throw ClientError.notConnected }
-        var tools = wovenTools
+        guard let settings, var tools = wovenTools else { throw ClientError.notConnected }
         change(&tools)
         try await settings.set(botsWovenToolsSetting, to: try JSONValue(encoding: tools))
     }
