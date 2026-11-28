@@ -150,10 +150,11 @@ final class BotsStore {
     // MARK: Bot access
 
     /// The setting `bots.wovenTools`: which bots may use the Woven tools, and which groups of
-    /// them. Nil until the settings are read, so nothing is changed from defaults that were never
-    /// saved. As on the server, unset is the defaults and a value that cannot be read pauses.
+    /// them. Nil until the settings are read on the connection open now, so nothing is changed
+    /// from defaults that were never saved or from a copy a reconnect left stale. As on the
+    /// server, unset is the defaults and a value that cannot be read pauses.
     var wovenTools: BotsWovenTools? {
-        guard let settings, settings.isLoaded else { return nil }
+        guard let settings, settings.isCurrent else { return nil }
         guard let stored = settings.values[botsWovenToolsSetting] else { return BotsWovenTools() }
         return (try? stored.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
     }

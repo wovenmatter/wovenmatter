@@ -120,6 +120,14 @@ describe("the host interface", () => {
       await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 5000 });
       await offers(["woven_list_places"]);
 
+      // A list that fails after one was installed leaves nothing offered until one succeeds.
+      failing = true;
+      await server.request("tools.refresh");
+      await vi.waitFor(() => expect(asked()).toBe(3), { timeout: 5000 });
+      await offers([]);
+      failing = false;
+      await offers(["woven_list_places"]);
+
       // Deleting the bot closes its harness; restoring and using it opens a new one.
       await server.request("bots.delete", { botId: bot.id });
       await server.request("bots.restore", { botId: bot.id });

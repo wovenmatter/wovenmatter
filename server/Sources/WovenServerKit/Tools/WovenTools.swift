@@ -156,7 +156,8 @@ final class WovenTools: Sendable {
   /// The groups a bot may use: its own set, else the set for every bot
   /// (`bots.wovenTools`), else `ToolGroup.standard`.
   func enabledGroups(botID: String) async -> Set<ToolGroup> {
-    await library.botsWovenTools().groups(for: botID)
+    let access = await library.botsWovenToolsOrRefused()
+    return access.allows(botID) ? access.groups(for: botID) : []
   }
 
   static func allowed(_ tool: WovenTool, _ enabled: Set<ToolGroup>?) -> Bool {

@@ -49,11 +49,12 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
 
   private enum CodingKeys: String, CodingKey { case paused, denied, groups, botGroups }
 
-  /// Each part is read on its own, so a part that is not as written never undoes another, and
-  /// what cannot be read refuses rather than allows: a `paused` or `denied` that is not what it
-  /// should be pauses every bot. A `groups` that is not a list is the standard set, and a bot
-  /// whose own entry is not a list follows `groups`. A group name this release does not know,
-  /// or anything in a list that is not a name, is left out. A value that is not an object
+  /// Each part is read on its own, and a part that is there but not as written grants nothing,
+  /// while the valid parts beside it keep their meaning; only a part that is absent (or null)
+  /// takes its default. A `paused` that is not a Bool, or a `denied` that is not a list of
+  /// names, pauses every bot. A `groups` that is not a list of names is no group, and so is a
+  /// bot's own entry that is not; a `botGroups` that is not an object leaves every bot with no
+  /// group. A group name this release does not know is left out. A value that is not an object
   /// fails to decode.
   public init(from decoder: any Decoder) throws {
     let fields = try [String: JSONValue](from: decoder)
@@ -61,19 +62,27 @@ public struct BotsWovenTools: Codable, Sendable, Hashable {
       guard let value = fields[key.rawValue], value != .null else { return nil }
       return value
     }
-    func groups(_ value: JSONValue) -> Set<ToolGroup>? {
-      value.array.map { Set($0.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) }) }
+    func names(_ value: JSONValue) -> [String]? {
+      guard let list = value.array else { return nil }
+      let names = list.compactMap(\.string)
+      return names.count == list.count ? names : nil
+    }
+    func groups(_ value: JSONValue) -> Set<ToolGroup> {
+      Set((names(value) ?? []).compactMap(ToolGroup.init(rawValue:)))
     }
     var paused = false
     if let value = present(.paused) { paused = value.bool ?? true }
     var denied: [String] = []
     if let value = present(.denied) {
-      if let list = value.array { denied = list.compactMap(\.string) } else { paused = true }
+      if let list = names(value) { denied = list } else { paused = true }
     }
     self.paused = paused
     self.denied = denied
-    self.groups = present(.groups).flatMap(groups)
-    botGroups = (present(.botGroups)?.objectValue ?? [:]).compactMapValues(groups)
+    self.groups = present(.groups).map(groups)
+    botGroups = [:]
+    if let value = present(.botGroups) {
+      if let entries = value.objectValue { botGroups = entries.mapValues(groups) } else { self.groups = [] }
+    }
   }
 
   public func encode(to encoder: any Encoder) throws {

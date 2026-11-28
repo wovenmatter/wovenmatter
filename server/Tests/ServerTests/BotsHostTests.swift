@@ -742,14 +742,35 @@ func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
   #expect(try await offered(runtime, "b1") == nil)
   #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
 
-  // A part that is not as written leaves the others: still paused, and one bot's bad entry is its own.
+  // A part that is not as written grants nothing, and leaves the valid parts beside it.
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
   #expect(try await offered(runtime, "b1") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"denied": ["b1", 3]}"#)))
+  #expect(try await offered(runtime, "b2") == nil)
   _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
     #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
   let b1 = try #require(try await offered(runtime, "b1"))
-  #expect(b1.contains("list_artifacts") && !b1.contains("browser"))
+  #expect(b1.contains("list_places") && !b1.contains("list_artifacts") && !b1.contains("browser"))
+  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this bot.")
   #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
+  #expect(try #require(try await offered(runtime, "b3")).contains("list_artifacts"))
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
+  let b3 = try #require(try await offered(runtime, "b3"))
+  #expect(b3.contains("list_places") && !b3.contains("list_artifacts") && !b3.contains("browser"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.makeHost(try await host.connect(), runtime)
+  #expect(try await offered(runtime, "b1") != nil)
+
+  // Closed, every read fails: the list is an error the runtime tries again, not "not allowed".
+  await host.server.library.close()
+  await #expect(throws: (any Error).self) { _ = try await offered(runtime, "b1") }
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -822,12 +843,15 @@ func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
   #expect(full.groups(for: "b2").isEmpty)
   #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": []}}"#))
 
-  // Each part is read on its own; what cannot be read about who may call pauses every bot.
-  let badGroups = try json(#"{"paused": true, "denied": ["b1", 3], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"]}}"#)
+  // Each part is read on its own, and one that is there but not as written grants nothing.
+  let badGroups = try json(#"{"denied": ["b1"], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"], "b3": ["notes", 1]}}"#)
     .decode(BotsWovenTools.self)
-  #expect(badGroups == BotsWovenTools(paused: true, denied: ["b1"], botGroups: ["b2": [.notes]]))
+  #expect(badGroups == BotsWovenTools(denied: ["b1"], groups: [], botGroups: ["b1": [], "b2": [.notes], "b3": []]))
+  #expect(badGroups.groups(for: "b4").isEmpty)
+  #expect(try json(#"{"groups": ["notes"], "botGroups": 5}"#).decode(BotsWovenTools.self).groups(for: "b1").isEmpty)
   #expect(try json(#"{"paused": "yes"}"#).decode(BotsWovenTools.self).paused)
   #expect(try json(#"{"denied": "b1"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": ["b1", 3]}"#).decode(BotsWovenTools.self).paused)
   #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
   #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
 }

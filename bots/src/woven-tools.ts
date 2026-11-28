@@ -41,8 +41,8 @@ const RETRY_MS = [1_000, 5_000, 15_000];
  * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off) and
  * which of them (the groups the bot may use), and it is asked again every time the server
  * connects and whenever that setting changes (`tools.refresh`): what it lists then replaces what
- * the bot was offered, and none at all leaves the empty slot. A failed ask is tried again a few
- * times. The server checks the same setting on every call, so a call a bot may no longer make is
+ * the bot was offered, and none at all leaves the empty slot. A failed ask (the server could not
+ * read the setting) empties the slot and is tried again a few times. The server checks the same setting on every call, so a call a bot may no longer make is
  * refused even before its list changes. Returns what stops it, for when the bot's harness closes:
  * no ask is made after that, and a reply that arrives late is dropped.
  */
@@ -69,8 +69,14 @@ export function wovenTools(
       install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
       offered = listing;
     } catch {
+      if (closed || asked !== asks) return;
+      // What the server could not confirm is not offered meanwhile; the server refuses its calls too.
+      if (offered !== "") {
+        install(wovenToolsSlot);
+        offered = "";
+      }
       const delay = RETRY_MS[attempt];
-      if (closed || asked !== asks || delay === undefined) return;
+      if (delay === undefined) return;
       retry = setTimeout(() => void ask(attempt + 1), delay);
       retry.unref?.();
     }

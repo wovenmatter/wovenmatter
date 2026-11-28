@@ -45,12 +45,13 @@ struct BotsHostInterface: Sendable {
       return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
-      return .object(["allowed": .bool(await library.botsWovenTools().allows(botID))])
+      return .object(["allowed": .bool(await library.botsWovenToolsOrRefused().allows(botID))])
     case "tools.list":
       // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
-      // so a changed setting applies then. The groups the bot may not use are left out.
+      // so a changed setting applies then. The groups the bot may not use are left out. A
+      // setting that cannot be read now fails the ask, so the bot drops its tools and asks again.
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.list needs a botId.") }
-      let access = await library.botsWovenTools()
+      let access = try await library.botsWovenTools()
       guard access.allows(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
       return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true, enabled: access.groups(for: botID))),
                       "instructions": .string(WovenInstructions.forBots)])
@@ -59,7 +60,7 @@ struct BotsHostInterface: Sendable {
         throw RuntimeError.failed("tools.call needs a botId and a name.")
       }
       // One read decides both whether the bot may call and which groups it may use.
-      let access = await library.botsWovenTools()
+      let access = await library.botsWovenToolsOrRefused()
       guard access.allows(botID), let tools = tools.current else {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
@@ -141,14 +142,15 @@ struct BotsHostInterface: Sendable {
 
 extension Library {
   /// The setting `bots.wovenTools`. Only when it is unset may every bot use the standard groups:
-  /// one that cannot be read, or is not an object, pauses every bot.
-  func botsWovenTools() async -> BotsWovenTools {
-    do {
-      guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
-      return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
-    } catch {
-      return BotsWovenTools(paused: true)
-    }
+  /// one that is not an object pauses every bot. Throws when the library cannot be read.
+  func botsWovenTools() async throws -> BotsWovenTools {
+    guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
+    return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
+  }
+
+  /// `botsWovenTools`, with every bot paused when the library cannot be read.
+  func botsWovenToolsOrRefused() async -> BotsWovenTools {
+    (try? await botsWovenTools()) ?? BotsWovenTools(paused: true)
   }
 }
 
