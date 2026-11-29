@@ -6,8 +6,8 @@
     "node": ">=26"
   },
   "dependencies": {
-    "undici": ">=8.13.1",
-    "ip-address": ">=10.7.6",
+    "undici": ">=8.14.0",
+    "ip-address": ">=10.7.7",
     "minimatch": ">=11.0.9"
   }
 }
