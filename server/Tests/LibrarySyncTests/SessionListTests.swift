@@ -20,10 +20,66 @@ import WovenProtocol
                                    createdAt: start.addingTimeInterval(2))
   let answered = try await listed()
   #expect(answered.unread && answered.preview == "Hi")
-  #expect(abs(answered.lastActivityAt.timeIntervalSince(start.addingTimeInterval(2))) < 0.01)
+  // The work in a turn does not move the chat.
+  #expect(abs(answered.lastActivityAt.timeIntervalSince(start)) < 0.01)
 
   #expect(try await library.updateSession(session.id, read: true).unread == false)
-  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "More"),
+  // A turn's end, which no view draws, moves the chat but does not mark it unread.
+  _ = try await library.appendItem(sessionID: session.id, content: .notice(Notice(kind: .turnEnded, text: "")),
                                    createdAt: start.addingTimeInterval(3))
-  #expect(try await listed().unread)
+  let ended = try await listed()
+  #expect(!ended.unread && abs(ended.lastActivityAt.timeIntervalSince(start.addingTimeInterval(3))) < 0.01)
+  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "More"),
+                                   createdAt: start.addingTimeInterval(4))
+  let more = try await listed()
+  #expect(more.unread && abs(more.lastActivityAt.timeIntervalSince(start.addingTimeInterval(3))) < 0.01)
+}
+
+@Test func chatsMoveUpOnlyWhenThePersonSendsOrATurnEnds() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-order-\(UUID().uuidString)"), machineName: "a")
+  let first = try await library.createSession(runtime: .codex, title: "First")
+  let second = try await library.createSession(runtime: .claudeCode, title: "Second")
+  let start = Date().addingTimeInterval(10)
+  func order() async throws -> [String] {
+    try await library.sessions().map(\.id).filter { $0 == first.id || $0 == second.id }
+  }
+  func add(_ session: Session, _ content: ItemContent, at seconds: Double) async throws {
+    _ = try await library.appendItem(sessionID: session.id, content: content, createdAt: start.addingTimeInterval(seconds))
+  }
+
+  try await add(first, .userMessage(text: "One"), at: 0)
+  try await add(second, .userMessage(text: "Two"), at: 1)
+  #expect(try await order() == [second.id, first.id])
+
+  // Both run: their notes and tool calls move neither.
+  try await add(first, .assistantMessage(text: "Checking."), at: 2)
+  try await add(first, .toolCall(ToolCall(name: "echo", input: "{}")), at: 3)
+  try await add(second, .assistantMessage(text: "Looking."), at: 4)
+  try await add(second, .toolCall(ToolCall(name: "echo", input: "{}")), at: 5)
+  #expect(try await order() == [second.id, first.id])
+
+  // The first finishes and moves up; the second, stopped, then passes it.
+  try await add(first, .assistantMessage(text: "Done."), at: 6)
+  try await add(first, .notice(Notice(kind: .turnEnded, text: "")), at: 6.1)
+  #expect(try await order() == [first.id, second.id])
+  try await add(second, .notice(Notice(kind: .turnEnded, text: "stopped")), at: 7)
+  #expect(try await order() == [second.id, first.id])
+
+  // A new message moves its chat up at once.
+  try await add(first, .userMessage(text: "Again"), at: 8)
+  #expect(try await order() == [first.id, second.id])
+
+  // A turn cut short when its server stopped ends it too.
+  try await add(second, .userMessage(text: "Retry"), at: 9)
+  try await add(first, .notice(Notice(kind: .interrupted, text: "The server stopped.")), at: 10)
+  #expect(try await order() == [first.id, second.id])
+
+  // A bot chat saves no turn ends, so its newest item counts.
+  let bots = try await library.createSession(runtime: .bots, title: "Forum")
+  _ = try await library.appendItem(sessionID: bots.id, content: .userMessage(text: "Hi"), createdAt: start.addingTimeInterval(11))
+  _ = try await library.appendItem(sessionID: bots.id, content: .assistantMessage(text: "Hello"),
+                                   createdAt: start.addingTimeInterval(12))
+  let bot = try #require(try await library.sessions().first { $0.id == bots.id })
+  #expect(abs(bot.lastActivityAt.timeIntervalSince(start.addingTimeInterval(12))) < 0.01)
 }

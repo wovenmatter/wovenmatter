@@ -41,7 +41,7 @@ extension Library {
   }
 
   /// How a Mac reaches this Linux machine over SSH: the host and user given
-  /// when it was installed, or nil when it was not installed from a Mac.
+  /// when it was installed, or nil when none was recorded.
   public func sshRoute(of id: String) async throws -> (host: String, user: String?)? {
     try await read { db in
       guard let row = try db.query("SELECT ssh_host, ssh_user FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first,
@@ -51,44 +51,59 @@ extension Library {
     }
   }
 
-  /// Records how this machine was installed over SSH, for every Mac.
+  /// Records how this machine was installed over SSH, for every Mac. Writes
+  /// nothing when that is already recorded.
   public func setSSHRoute(of id: String, host: String, user: String?) async throws {
     try await write { writer in
-      guard try writer.row("machines", id) != nil else { throw LibraryError(.notFound, "No machine \(id).") }
+      guard let row = try writer.row("machines", id) else { throw LibraryError(.notFound, "No machine \(id).") }
+      guard row.text("ssh_host") != host || (row.text("ssh_user") ?? "") != (user ?? "") else { return }
       _ = try writer.put("machines", id: id, ["ssh_host": .text(host), "ssh_user": .text(user ?? "")])
     }
   }
 
   /// Deletes a machine with its sessions (and their transcripts) and its
-  /// folders, schedules, databases and sealed secrets, in every library.
+  /// folders, schedules, databases and sealed secrets, and unsets its
+  /// workspace name, in every library.
   public func removeMachine(_ id: String) async throws {
     guard id != machineID else { throw LibraryError(.invalid, "A machine cannot remove itself.") }
-    try await delete("machines", id: id)
+    try await write { writer in
+      try writer.delete("machines", id: id)
+      // Written even when no name has arrived here, so a name given before the removal loses to it.
+      _ = try writer.put("settings", id: workspaceNameSetting(id), ["value": .text("null")])
+    }
   }
 
   // MARK: Sessions
 
   /// A new session on this machine. `directory` is where its runtime works.
+  /// Creates a session with the model, thinking level and permission mode
+  /// it starts with, in one write, so no reader sees it without them.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
-                            folderID: String? = nil, directory: String = "") async throws -> Session {
-    let session = Session(id: id, machineID: machineID, runtime: runtime, title: title,
-                          folderID: folderID, directory: directory, archived: false, goal: nil, createdAt: Self.now())
+                            folderID: String? = nil, directory: String = "", model: String? = nil,
+                            thinking: String? = nil, permission: String? = nil) async throws -> Session {
+    let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
+                          directory: directory, model: model, thinking: thinking, permission: permission,
+                          archived: false, goal: nil, createdAt: Self.now())
     _ = try await write { writer in
       try writer.put("sessions", id: session.id, [
         "machine_id": .text(session.machineID), "runtime": .text(runtime.rawValue), "title": .text(title),
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
+        "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
+        "permission": permission.map(SQLValue.text) ?? .null,
       ])
     }
     return session
   }
 
   /// Records the model, thinking level and permission mode a session runs
-  /// with now. Nil leaves one as it is.
-  public func setSessionChoices(_ id: String, model: String?, thinking: String?, permission: String?) async throws {
+  /// with now. Nil leaves one as it is; `clearingThinking` removes a level
+  /// that no longer goes with the model.
+  public func setSessionChoices(_ id: String, model: String?, thinking: String?, permission: String?,
+                                clearingThinking: Bool = false) async throws {
     var values: [String: SQLValue] = [:]
     if let model { values["model"] = .text(model) }
-    if let thinking { values["thinking"] = .text(thinking) }
+    if let thinking { values["thinking"] = .text(thinking) } else if clearingThinking { values["thinking"] = .null }
     if let permission { values["permission"] = .text(permission) }
     let changes = values
     try await write { writer in
@@ -104,7 +119,7 @@ extension Library {
     }
   }
 
-  /// Sessions, most recently active first.
+  /// Sessions, most recently active first (`Session.lastActivityAt`).
   public func sessions(machineID: String? = nil, includeArchived: Bool = false) async throws -> [Session] {
     try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
@@ -114,18 +129,30 @@ extension Library {
         values.append(.text(machineID))
       }
       if !includeArchived { sql += " AND s.archived = 0" }
-      return try db.query(sql + " ORDER BY last_at DESC, s.id", values).map(Self.session)
+      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
     }
   }
 
-  /// A session row with what lists show of its transcript, from its newest
-  /// item and its newest message, in one query.
+  /// Leaves out a turn's end, which says nothing a list or a reader sees.
+  static let shownItem = "NOT (kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded')"
+
+  /// A session row with what lists show of its transcript, in one query:
+  /// when a message was last sent to it or a turn of it last ended or was
+  /// cut short (`Session.lastActivityAt`), its newest shown item and its
+  /// newest message. A bot chat, whose turns save no end, is active at its
+  /// newest shown item.
   private static let sessionSelect = """
-    SELECT s.*, COALESCE(last.created_at, s.created_at) AS last_at, last.kind AS last_kind,
+    SELECT s.*, CASE WHEN s.runtime = '\(RuntimeKind.bots.rawValue)' THEN COALESCE(last.created_at, s.created_at)
+      ELSE COALESCE((
+        SELECT created_at FROM session_items WHERE session_id = s.id AND deleted = 0 AND (kind = 'userMessage'
+          OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
+          ORDER BY sequence DESC LIMIT 1), s.created_at) END AS active_at,
+      COALESCE(last.created_at, s.created_at) AS shown_at, last.kind AS last_kind,
       substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text
     FROM sessions s
     LEFT JOIN session_items last ON last.id = (
-      SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0 ORDER BY sequence DESC LIMIT 1)
+      SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0 AND \(shownItem)
+        ORDER BY sequence DESC LIMIT 1)
     LEFT JOIN session_items message ON message.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0
         AND kind IN ('userMessage', 'assistantMessage') ORDER BY sequence DESC LIMIT 1)
@@ -154,8 +181,9 @@ extension Library {
       var changes = fixed
       if let read {
         // Read up to the newest item, by the owner's clock that stamped it.
-        let newest = try writer.db.query("SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0",
-                                         [.text(id)]).first?.integer("newest") ?? 0
+        let newest = try writer.db.query(
+          "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
+          [.text(id)]).first?.integer("newest") ?? 0
         changes["read_at"] = .integer(read ? newest : 0)
       }
       changes = changes.filter { row[$0.key] != $0.value }
@@ -175,8 +203,11 @@ extension Library {
 
   /// Saves a finished item of a session this machine owns, as the next in
   /// its sequence. Only the owning machine writes a session's items.
+  /// `endingTurn` also clears the session's running turn in the same write,
+  /// so a turn's saved end and its flag are never apart.
   public func appendItem(sessionID: String, id: String = UUID().uuidString.lowercased(),
-                         content: ItemContent, author: ItemAuthor? = nil, createdAt: Date = Date()) async throws -> SessionItem {
+                         content: ItemContent, author: ItemAuthor? = nil, createdAt: Date = Date(),
+                         endingTurn: Bool = false) async throws -> SessionItem {
     let body = String(decoding: try Wire.encoder.encode(content), as: UTF8.self)
     let machineID = machineID
     // Stored to the millisecond, so the item announced equals the item read back.
@@ -190,6 +221,10 @@ extension Library {
       }
       let sequence = try Self.putItem(id: id, sessionID: sessionID, content: content, body: body, author: author,
                                       createdAt: createdAt, writer)
+      if endingTurn {
+        try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
+                          [.integer(Writer.now()), .text(sessionID)])
+      }
       return SessionItem(id: id, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: content,
                          author: author)
     }
@@ -243,16 +278,102 @@ extension Library {
         values.append(.integer(Int64(limit)))
       }
       guard limit != nil || beforeSequence != nil else { return try db.query(sql, values).map(Self.item) }
-      var rows: [Row] = []
-      var bytes = 0
-      for row in try db.query(sql, values) {
-        if !rows.isEmpty && bytes >= byteBudget { break }
-        rows.append(row)
-        bytes += Writer.size(of: row.values(excluding: []))
-      }
+      var rows = try Self.rows(db, sql, values, byteBudget: byteBudget)
       if beforeSequence != nil { rows.reverse() }
       return try rows.map(Self.item)
     }
+  }
+
+  /// A page of a session's items sized by what a reader sees: the newest
+  /// `messages` items before `beforeSequence` other than tool calls and
+  /// turn ends (a chat's messages, notices and visual replies), and every
+  /// item from the start of the oldest one's turn on, so the tool calls
+  /// between them too, each abridged. A turn starts at the person's
+  /// message, or after the turn before it ended. With fewer such items, the
+  /// page reaches back to the session's first item. It ends once its size
+  /// reaches `byteBudget` (with at least one item), so it always fits in
+  /// one message, and only what it holds is read into memory.
+  public func page(sessionID: String, beforeSequence: Int = .max, messages: Int,
+                   byteBudget: Int = 8 << 20) async throws -> [SessionItem] {
+    // One read, so the page is of one moment of the library.
+    try await read { db in
+      let session = SQLValue.text(sessionID)
+      let before = SQLValue.integer(Int64(beforeSequence))
+      let counted = try db.query("""
+        SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
+        AND kind != 'toolCall' AND \(Self.shownItem) ORDER BY sequence DESC LIMIT 1 OFFSET ?
+        """, [session, before, .integer(Int64(max(1, messages) - 1))]).first?.integer("sequence")
+      var start: Int64 = 0
+      if let counted {
+        let message = try db.query("""
+          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence <= ?
+          AND kind = 'userMessage' ORDER BY sequence DESC LIMIT 1
+          """, [session, .integer(counted)]).first?.integer("sequence") ?? 0
+        let ended = try db.query("""
+          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
+          AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded' ORDER BY sequence DESC LIMIT 1
+          """, [session, .integer(counted)]).first?.integer("sequence").map { $0 + 1 } ?? 0
+        start = max(message, ended)
+      }
+      return try Self.rows(db, """
+        SELECT id, session_id, sequence, created_at, author, \(Self.abridgedBody) AS body FROM session_items
+        WHERE session_id = ? AND deleted = 0 AND sequence >= ? AND sequence < ? ORDER BY sequence DESC
+        """, [session, .integer(start), before], byteBudget: byteBudget).reversed().map(Self.item)
+    }
+  }
+
+  /// A tool call's body without its input, output and script calls, marked
+  /// abridged (`ToolCall.abridged`). A thought, and every other item, stays
+  /// whole; a task handed to a subagent that its runtime reports as
+  /// thinking (Claude Code's, a `think` call given a `prompt` and a
+  /// `description`) is a call like any other. Worked out by SQLite, so the
+  /// text left out never reaches the decoder.
+  static let abridgedBody = """
+    CASE WHEN kind = 'toolCall' AND (json_extract(body, '$.call.kind') IS NOT 'thinking'
+      OR json_extract(body, '$.call.name') = 'think' AND CASE WHEN json_valid(json_extract(body, '$.call.input'))
+        THEN json_type(json_extract(body, '$.call.input'), '$.prompt') = 'text'
+          AND json_type(json_extract(body, '$.call.input'), '$.description') = 'text'
+        ELSE 0 END)
+      THEN json_set(json_remove(body, '$.call.output', '$.call.calls'), '$.call.input', '', '$.call.abridged', json('true'))
+      ELSE body END
+    """
+
+  /// These items of a session, whole, in its order; ids it does not hold
+  /// are passed over. The reply ends once its size reaches `byteBudget`
+  /// (with at least one item), so the caller asks again for the rest. Their
+  /// order is read first and then each item, so only what the reply holds
+  /// is read into memory.
+  public func items(sessionID: String, ids: [String], byteBudget: Int = 8 << 20) async throws -> [SessionItem] {
+    guard !ids.isEmpty else { return [] }
+    let list = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+    return try await read { db in
+      let ordered = try db.query("""
+        SELECT id FROM session_items WHERE session_id = ? AND deleted = 0
+        AND id IN (SELECT value FROM json_each(?)) ORDER BY sequence
+        """, [.text(sessionID), .text(list)]).compactMap { $0.text("id") }
+      var rows: [Row] = []
+      var bytes = 0
+      for id in ordered where rows.isEmpty || bytes < byteBudget {
+        guard let row = try db.query("SELECT * FROM session_items WHERE id = ? AND session_id = ? AND deleted = 0",
+                                     [.text(id), .text(sessionID)]).first else { continue }
+        rows.append(row)
+        bytes += Writer.size(of: row.values(excluding: []))
+      }
+      return try rows.map(Self.item)
+    }
+  }
+
+  /// A query's rows in its order, read until their size reaches
+  /// `byteBudget` (with at least one row): only those are ever in memory.
+  private static func rows(_ db: Connection, _ sql: String, _ values: [SQLValue], byteBudget: Int) throws -> [Row] {
+    var rows: [Row] = []
+    var bytes = 0
+    try db.query(sql, values) { row in
+      rows.append(row)
+      bytes += Writer.size(of: row.values(excluding: []))
+      return bytes < byteBudget
+    }
+    return rows
   }
 
   // MARK: Folders
@@ -367,13 +488,23 @@ extension Library {
     }
   }
 
+  /// Records the runtime's handle for a session. The usage hours of the
+  /// harness session it names, and of one it named before, are published
+  /// again under the session they now belong to.
   public func setNativeSession(_ sessionID: String, runtime: RuntimeKind, handle: String) async throws {
     try await write { writer in
+      let before = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first
       try writer.db.run("""
         INSERT INTO native_sessions (session_id, runtime, handle, gone, updated_at) VALUES (?, ?, ?, 0, ?)
         ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = excluded.handle, gone = 0,
           updated_at = excluded.updated_at
         """, [.text(sessionID), .text(runtime.rawValue), .text(handle), .integer(Writer.now())])
+      guard before?.text("runtime") != runtime.rawValue || before?.text("handle") != handle else { return }
+      try Self.publishSession(runtime: runtime, nativeSession: handle, writer)
+      if let before {
+        try Self.publishSession(runtime: RuntimeKind(rawValue: before.text("runtime") ?? ""),
+                                nativeSession: before.text("handle") ?? "", writer)
+      }
     }
   }
 
@@ -424,14 +555,14 @@ extension Library {
 
   /// Maps a row of `sessionSelect`.
   private static func session(_ row: Row) -> Session {
-    let lastAt = row.integer("last_at") ?? 0
-    let unread = row.text("last_kind").map { $0 != "userMessage" } == true && lastAt > (row.integer("read_at") ?? 0)
+    let shownAt = row.integer("shown_at") ?? 0
+    let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
                    pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
-                   lastActivityAt: row.date("last_at"), preview: row.text("preview_text").flatMap(Self.preview),
+                   lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }
@@ -464,22 +595,6 @@ extension Library {
   private static func setting(_ row: Row) throws -> Setting {
     Setting(key: row.text("id") ?? "",
             value: try Wire.decoder.decode(JSONValue.self, from: Data((row.text("value") ?? "null").utf8)))
-  }
-}
-
-// MARK: Usage
-
-extension Library {
-  /// Writes one usage record for a finished turn of a session on this
-  /// machine, for a runtime without a history of its own (Pi Durable).
-  public func recordUsage(sessionID: String?, runtime: RuntimeKind, model: String, input: Int64, output: Int64,
-                          cacheRead: Int64, cacheWrite: Int64) async throws {
-    try await put("usage_records", id: UUID().uuidString.lowercased(), [
-      "machine_id": .text(machineID), "session_id": sessionID.map(SQLValue.text) ?? .null, "runtime": .text(runtime.rawValue),
-      "model": .text(model), "input_tokens": .integer(input), "output_tokens": .integer(output),
-      "cache_read_tokens": .integer(cacheRead), "cache_write_tokens": .integer(cacheWrite),
-      "recorded_at": .integer(Writer.now()),
-    ])
   }
 }
 

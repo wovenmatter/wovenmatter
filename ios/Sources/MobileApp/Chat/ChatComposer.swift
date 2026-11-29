@@ -27,7 +27,7 @@ struct ChatComposer: View {
     private var staged: [AgentMessageAttachmentDraft] { chat.attachments[chat.draftKey] ?? [] }
 
     private var canSend: Bool {
-        reachable && !chat.isSending && !DictationSession.shared.isBusy && session?.isUpdatingSettings != true
+        reachable && !chat.isSending && !DictationSession.shared.isBusy
             && (!draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !staged.isEmpty)
     }
 
@@ -47,7 +47,7 @@ struct ChatComposer: View {
                 MobileDictationMicrophone(editor: dictationEditor)
             }
             ChatComposerControls(settings: session?.settings ?? chat.newChatSettings, sessionID: session?.sessionID,
-                                 isUpdating: session?.isUpdatingSettings == true, error: session?.error,
+                                 error: session?.error,
                                  apply: { [chat] change in
                                      guard let session = chat.session else {
                                          chat.chooseForNewChat(change)
@@ -56,7 +56,8 @@ struct ChatComposer: View {
                                      await session.updateSettings(change)
                                      return session.error == nil
                                  },
-                                 tools: model.app.agentTools, configurable: reachable && !isRunning) {
+                                 tools: model.app.agentTools,
+                                 configurable: (session.map(\.canChangeChoices) ?? reachable) && !isRunning) {
                 addMenu
             } submission: {
                 submission

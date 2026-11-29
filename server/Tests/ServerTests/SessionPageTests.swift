@@ -17,4 +17,11 @@ import WovenProtocol
   #expect(joined[99].content == .assistantMessage(text: "held 100"))
   // A snapshot that does not reach the held items replaces them.
   #expect(held.joined(withNewer: items(400...600)).map(\.sequence) == Array(400...600))
+  // A call fetched whole stays whole when a page brings it abridged again.
+  let call = SessionItem(id: "call", sessionID: "s", sequence: 2, createdAt: Date(timeIntervalSince1970: 0),
+                         content: .toolCall(ToolCall(name: "Read", input: "{}", output: "text")))
+  var abridged = call
+  abridged.content = .toolCall(ToolCall(name: "Read", input: "", abridged: true))
+  let page = [items(1...1)[0], abridged, items(3...3)[0]]
+  #expect([call].joined(withNewer: page) == [page[0], call, page[2]])
 }

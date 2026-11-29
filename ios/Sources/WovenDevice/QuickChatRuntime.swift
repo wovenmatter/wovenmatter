@@ -329,10 +329,8 @@ struct EventMapping {
       return [.prompt(Prompt(id: id, kind: .question, text: question))]
     case .promptResolved(let id):
       return [.promptResolved(id: id)]
-    case .turnFinished(let failure, let usage):
-      return [.turnFinished(failure: failure, usage: usage.map {
-        TokenUsage(model: $0.model, input: $0.input, output: $0.output, cacheRead: $0.cacheRead, cacheWrite: $0.cacheWrite)
-      })]
+    case .turnFinished(let failure):
+      return [.turnFinished(failure: failure)]
     }
   }
 

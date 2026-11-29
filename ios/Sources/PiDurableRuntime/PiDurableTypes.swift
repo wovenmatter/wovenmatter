@@ -79,16 +79,6 @@ public struct PiToolResult: Sendable, Hashable {
   }
 }
 
-/// Tokens one turn used, by kind, as the SDK counts them.
-public struct PiTokenUsage: Sendable, Hashable {
-  /// `provider/model` of the turn's answer.
-  public var model: String?
-  public var input: Int64
-  public var output: Int64
-  public var cacheRead: Int64
-  public var cacheWrite: Int64
-}
-
 /// What a conversation says, in order, on one stream for as long as it is open. Each finished
 /// item arrives once, after everything before it and before anything after it, so a host saves
 /// items as they finish. Each turn starts with its `userMessage` and ends with `turnFinished`.
@@ -109,7 +99,7 @@ public enum PiDurableEvent: Sendable, Hashable {
   /// The question was answered or withdrawn.
   case promptResolved(id: String)
   /// The turn ended; `failure` says why when it failed. An interrupted turn did not fail.
-  case turnFinished(failure: String?, usage: PiTokenUsage?)
+  case turnFinished(failure: String?)
 }
 
 public enum PiDurableError: Error, LocalizedError, Sendable, Equatable {

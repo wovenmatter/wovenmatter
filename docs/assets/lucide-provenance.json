@@ -1,9 +1,9 @@
 {
   "package": "lucide-static",
-  "version": "1.77.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.77.0.tgz",
-  "integrity": "sha512-v+BzpQrjlwDRWPDzzAu5IFhOkI6jVKb91fsjw1ZSS7Tsb2YvRX5olRN0DXGW99LF2wV4fycuTf5aPOMC62ZW0g==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.77.0",
+  "version": "1.84.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.84.0.tgz",
+  "integrity": "sha512-nr7xSL04HGusrhcIsFeUrPN0uGQ0ZJFx3oTBZStMBSjszS0xOtI/sl1YrRH3iQ1MDPo+yrJZlAmk2u+4P3WvIQ==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.84.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
@@ -152,7 +152,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-message-square-reply-s15.imageset/lucide-message-square-reply-s15.svg": {
       "upstream": "message-square-reply.svg",
-      "sha256": "c94b8d9813fc8c0b0d37513907299a535f00460d029da5a4d3e3fc3dd69b0ce1"
+      "sha256": "977e0a8ac1d0f5a22cbc9b71b245c27ae9572c5c62e274c340b6b71541e7c204"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-message-square-s15.imageset/lucide-message-square-s15.svg": {
       "upstream": "message-square.svg",
@@ -216,7 +216,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-smartphone-s15.imageset/lucide-smartphone-s15.svg": {
       "upstream": "smartphone.svg",
-      "sha256": "94a7d77da2d0ed927294df43e90cd273b6196054da20ecf84edaf7786a898a91"
+      "sha256": "b8d73729b44508f86ebbba8d9bdedc920b6fdc4565c597b2417eb55c7e56eee1"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-sparkles-s15.imageset/lucide-sparkles-s15.svg": {
       "upstream": "sparkles.svg",

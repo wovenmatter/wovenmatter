@@ -11,7 +11,7 @@ const lock = JSON.parse(await readFile(path.join(root, 'default-agent/package-lo
 const expected = lock.packages['node_modules/@earendil-works/pi-durable'].version;
 if (!/^\d+\.\d+\.\d+$/.test(expected)) throw new Error('A stable Pi SDK installation is required.');
 const check = process.argv.includes('--check');
-for (const name of ['pi-durable','pi-ai','chord','pi-schema','pi-telemetry']) {
+for (const name of ['pi-durable','pi-ai','pi-codemode','chord','pi-schema','pi-telemetry']) {
   const manifest = JSON.parse(await readFile(path.join(root,`default-agent/node_modules/@earendil-works/${name}/package.json`),'utf8'));
   if (manifest.version !== expected) throw new Error(`Install default-agent's locked graph (npm ci): ${name} is ${manifest.version}, the lock has ${expected}`);
 }
@@ -38,8 +38,8 @@ const packages = [...new Set(kept.filter(p=>p.includes('node_modules/')).map(pac
 const provenance = JSON.stringify({sdkVersion:expected,entry:'ios/Runtime/entry.js',packages},null,2)+'\n';
 // The reviewed notices (the Pi packages ship none of their own), headed with the bundled release.
 const notices = (await readFile(path.join(output, 'THIRD_PARTY_LICENSES.txt'), 'utf8'))
-  .replace(/^Pi Durable, Pi AI, Pi Schema, Chord and Pi Telemetry [^\n]+\nhttps:\/\/github\.com\/earendil-works\/pi\/tree\/v[^\n]+/,
-    `Pi Durable, Pi AI, Pi Schema, Chord and Pi Telemetry ${expected}\nhttps://github.com/earendil-works/pi/tree/v${expected}`);
+  .replace(/^Pi Durable, Pi AI, Pi Schema, Pi Codemode, Chord and Pi Telemetry [^\n]+\nhttps:\/\/github\.com\/earendil-works\/pi\/tree\/v[^\n]+/,
+    `Pi Durable, Pi AI, Pi Schema, Pi Codemode, Chord and Pi Telemetry ${expected}\nhttps://github.com/earendil-works/pi/tree/v${expected}`);
 const files = [...result.outputFiles.map(file=>({path:file.path,content:file.text})),
   {path:path.join(output,'provenance.json'),content:provenance},
   {path:path.join(output,'THIRD_PARTY_LICENSES.txt'),content:notices},

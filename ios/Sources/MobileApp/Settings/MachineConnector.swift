@@ -99,8 +99,6 @@ final class MachineConnector {
             "Nothing answered at that code. Check that Tailscale is on for this \(ThisDevice.kind) and that the Mac is awake."
         case .notWoven:
             "Something answered there, but it isn’t Woven Matter. Check the code against your Mac."
-        case .otherRelease(let name, let version):
-            "\(name) runs Woven Matter \(version) — update it or this \(ThisDevice.kind) so they match."
         case nil:
             error.localizedDescription
         }

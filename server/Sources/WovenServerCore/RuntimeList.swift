@@ -20,12 +20,17 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
           let late = lastStatuses.withLock { $0[runtime.kind] }
             ?? RuntimeStatus(runtime: runtime.kind, name: name(runtime.kind),
                              installed: false, detail: "It did not answer in time.")
-          return await firstOf(seconds: statusLimit, or: late) {
-            var status = await runtime.status()
-            if request.checkForUpdates, let latestRelease { status.latestVersion = await latestRelease(runtime.kind) }
+          // The registry is asked beside the CLI, under its own limit: a slow or failed
+          // registry leaves the status without update information, never without the CLI.
+          async let latest = request.checkForUpdates
+            ? firstOf(seconds: statusLimit, or: String?.none) { await latestRelease?(runtime.kind) ?? nil } : nil
+          var status = await firstOf(seconds: statusLimit, or: late) {
+            let status = await runtime.status()
             lastStatuses.withLock { $0[runtime.kind] = status }
             return status
           }
+          if request.checkForUpdates { status.latestVersion = await latest }
+          return status
         }
       }
       var statuses: [RuntimeStatus] = []
@@ -34,7 +39,8 @@ package func registerRuntimeList(_ router: inout Router, sessions: SessionManage
     }
   }
   router.on(GetRuntimeConfiguration.self) { request, _ in
-    sessions.configurations.configuration(request.runtime)
+    await sessions.configurations.refresh(request.runtime)
+    return sessions.configurations.configuration(request.runtime)
   }
   router.on(InstallRuntime.self) { request, _ in
     guard let runtime = await sessions.runtime(request.runtime) else {

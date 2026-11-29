@@ -93,7 +93,10 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 - **Docker Engine** for Linux bots is an exact static release, because the
   bot engine runs as root with a verified, distribution-independent binary set
   on Ubuntu, Debian and Arch alike. `bots/engine/bots-engine.py install`
-  downloads it and verifies the SHA-256 before installing it. Maintenance
+  downloads it and verifies the SHA-256 before installing it. A changed
+  selection reaches a machine's installed engine when the person chooses
+  Update, which the bots' host offers whenever its installed copy of the
+  installer differs from the one its server carries. Maintenance
   selects the newest stable `docker-<version>.tgz` and records both
   architectures' checksums. The Mac VM selects the same Docker release from
   Docker's signed APT repository.

@@ -12,14 +12,15 @@ import WovenServerCore
 
 private struct NoPeers: Peers {
   func reached() async -> [String: PeerStatus] { [:] }
+  func changes() async -> AsyncStream<Void> { AsyncStream { _ in } }
   func fetchContent(_ digest: String) async -> Bool { false }
 }
 
-/// The library events a UI hears.
-private actor Announcements {
-  private(set) var events: [LibraryEvent] = []
-  func start(_ stream: AsyncThrowingStream<LibraryEvent, any Error>) {
-    Task { do { for try await event in stream { self.events.append(event) } } catch {} }
+/// The machine lists a UI hears (`machines.subscribe`).
+private actor MachineLists {
+  private(set) var lists: [[MachineStatus]] = []
+  func start(_ stream: AsyncThrowingStream<[MachineStatus], any Error>) {
+    Task { do { for try await list in stream { self.lists.append(list) } } catch {} }
   }
 }
 
@@ -58,7 +59,7 @@ private final class RefusingFiles: MessageTransport {
   func close() { inner.close() }
 }
 
-private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
+func eventually(_ check: () async throws -> Bool) async throws -> Bool {
   for _ in 0..<400 {
     if try await check() { return true }
     try await Task.sleep(for: .milliseconds(25))
@@ -108,7 +109,8 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   // hold up the rows; it reaches the Mac on the next connection that takes it.
   let code = try #require(ConnectionCode(code: "000-0AK"))
   try await phone.device.add(code)
-  #expect(try await eventually { try await mac.items(sessionID: chat.id).count == 4 })
+  let saved = try await phone.device.library.items(sessionID: chat.id).count
+  #expect(try await eventually { try await mac.items(sessionID: chat.id).count == saved })
   #expect(try await !mac.hasContent(reply.digest))
   reachable.takesFiles.withLock { $0 = true }
   await phone.device.setActive(false)
@@ -121,22 +123,34 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   let listed = try await phone.ui.call(ListMachines())
   #expect(listed.map(\.machine.id) == [mac.machineID] && listed.first?.online == true)
 
-  // Forgetting the Mac and learning its address again is announced to the UI
-  // as a change of the machine list, though nothing in the library changed.
-  let before = phone.device.library.changed
-  let announced = Announcements()
-  await announced.start(try await phone.ui.subscribe(SubscribeLibrary()).events)
+  // The UI follows the machine list as the device's links change, though
+  // nothing in the library does: forgotten, the Mac has no address; added
+  // again, it is online where it answers.
+  let lists = MachineLists()
+  let following = try await phone.ui.subscribe(SubscribeMachines())
+  #expect(following.reply.first?.address == code.address)
+  await lists.start(following.events)
   await phone.device.disconnect()
+  #expect(try await eventually { await lists.lists.last?.first?.address == nil })
   try await phone.device.add(code)
-  #expect(try await eventually { await announced.events.count >= 2 })
-  #expect(await announced.events.allSatisfy { $0.tables == ["machines"] && $0.changed == before })
+  #expect(try await eventually {
+    await lists.lists.last?.first.map { $0.online && $0.address == code.address } == true
+  })
 
-  // A device on another release is refused, naming the machine.
-  let stale = try await Device.start(Model(), release: "older", dial: dial)
-  defer { Task { await stale.device.stop(); try? FileManager.default.removeItem(at: stale.folder) } }
-  await #expect(throws: DeviceConnectionError.otherRelease(machineName: "Studio", appVersion: appVersion)) {
-    try await stale.device.add(code)
-  }
+  // A device on another release syncs while its library has the same shape.
+  // One whose library has another shape links and shows the Mac online, as
+  // it described itself, unable to sync; nothing passes either way.
+  let older = try await Device.start(Model(), release: "older", dial: dial)
+  defer { Task { await older.device.stop(); try? FileManager.default.removeItem(at: older.folder) } }
+  try await older.device.add(code)
+  #expect(try await eventually { (try? await older.device.library.artifact(note.artifact.id)) != nil })
+  let reshaped = try await Device.start(Model(), shape: "other", dial: dial)
+  defer { Task { await reshaped.device.stop(); try? FileManager.default.removeItem(at: reshaped.folder) } }
+  try await reshaped.device.add(code)
+  #expect(try await eventually {
+    try await reshaped.ui.call(ListMachines()).first.map { $0.machine.id == mac.machineID && $0.online && !$0.syncs } == true
+  })
+  #expect(try await reshaped.device.library.machine(mac.machineID) == nil)
 
   // Started again while the Mac does not answer, the device still lists it
   // where it was last reached, offline, so the UI can keep trying it.

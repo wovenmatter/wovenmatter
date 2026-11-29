@@ -8,6 +8,10 @@ import WovenProtocol
 public protocol Peers: Sendable {
   /// Each other machine reached, by its identifier, as it was last reached.
   func reached() async -> [String: PeerStatus]
+  /// Yields whenever what `reached` reports may have changed: another
+  /// machine linked or lost, or where it answers. It ends when the caller
+  /// stops reading it.
+  func changes() async -> AsyncStream<Void>
   /// Fetches a file this library lacks from a machine that holds it, into
   /// the content store; true when it did.
   func fetchContent(_ digest: String) async -> Bool
@@ -16,16 +20,22 @@ public protocol Peers: Sendable {
 /// Another machine as a host last reached it.
 public struct PeerStatus: Sendable, Hashable {
   public var online: Bool
+  /// Its library has this one's shape, so the two sync.
+  public var syncs: Bool
   public var appVersion: String
   /// Where its server answered on the tailnet.
   public var address: String
   public var port: Int
+  /// The machine as its server described itself, for one not synced here.
+  public var machine: Machine
 
-  public init(online: Bool, appVersion: String, address: String, port: Int) {
+  public init(online: Bool, syncs: Bool, appVersion: String, address: String, port: Int, machine: Machine) {
     self.online = online
+    self.syncs = syncs
     self.appVersion = appVersion
     self.address = address
     self.port = port
+    self.machine = machine
   }
 }
 
@@ -42,11 +52,10 @@ package final class Listening: Sendable {
 public final class ServerCore: Sendable {
   public let library: Library
   /// What it says first to every client: role `server`, this host's row in
-  /// `machines` and the app version.
+  /// `machines`, the app version and the library's shape.
   public let hello: Hello
   package let sessions: SessionManager
   package let listening = Listening()
-  private let announcements = Announcements()
   private let router: Router
   private let titles: Titles
 
@@ -67,7 +76,8 @@ public final class ServerCore: Sendable {
     // No bridge here: each session's runtime takes the core's tools in this process.
     sessions.inProcessTools.attach(WovenTools(library: library, sessions: sessions, catalog: coreTools + goalTools, host: nil))
     await sessions.start()
-    return ServerCore(library: library, hello: Hello(role: .server, machine: machine, appVersion: appVersion),
+    return ServerCore(library: library,
+                      hello: Hello(role: .server, machine: machine, appVersion: appVersion, libraryShape: Schema.shape),
                       sessions: sessions, peers: peers, scratch: scratch,
                       foldersRoot: dataFolder.appendingPathComponent("folders", isDirectory: true),
                       titleRuntime: titleRuntime, routes: routes)
@@ -81,9 +91,8 @@ public final class ServerCore: Sendable {
     self.hello = hello
     self.sessions = sessions
     var all = Router()
-    registerCore(&all, library: library, sessions: sessions, peers: peers, announcements: announcements,
-                 appVersion: hello.appVersion,
-                 listening: listening)
+    registerCore(&all, library: library, sessions: sessions, peers: peers, appVersion: hello.appVersion,
+                 libraryShape: hello.libraryShape, listening: listening)
     registerFolders(&all, library: library, root: foldersRoot)
     registerArtifacts(&all, library: library, sessions: sessions)
     registerLibraryItems(&all, library: library)
@@ -93,15 +102,6 @@ public final class ServerCore: Sendable {
     all.add(routes)
     router = all
     titles = Titles(library: library, sessions: sessions, runtime: titleRuntime, scratch: scratch)
-  }
-
-  /// Tells every `library.subscribe` subscriber that what these tables'
-  /// requests report has changed although the library has not: on a
-  /// device, `machines` when it learns a machine's address. The event
-  /// carries the current `changed`, so a server that pulls on it finds
-  /// nothing new.
-  public func announce(_ tables: [String]) {
-    announcements.announce(tables)
   }
 
   /// Serves one connection until it closes: the client's hello, then its
@@ -118,16 +118,16 @@ public final class ServerCore: Sendable {
 
 // MARK: Handlers
 
-/// The routes every host serves the same way: the library, sessions on this
-/// host, sync and content.
+/// The routes every host serves the same way: the library, the machines,
+/// sessions on this host, sync and content.
 private func registerCore(_ router: inout Router, library: Library, sessions: SessionManager, peers: any Peers,
-                          announcements: Announcements,
-                          appVersion: String, listening: Listening) {
+                          appVersion: String, libraryShape: String?, listening: Listening) {
   let thisMachine = library.machineID
-  /// Two machines on different app releases do not sync.
-  @Sendable func checkRelease(_ caller: Caller) throws {
-    guard caller.hello.appVersion == appVersion else {
-      throw ProtocolError(.versionMismatch, "This machine runs \(appVersion).", machineID: thisMachine)
+  /// Libraries of different shapes do not sync, whatever the releases.
+  @Sendable func checkShape(_ caller: Caller) throws {
+    guard libraryShape != nil, caller.hello.libraryShape == libraryShape else {
+      throw ProtocolError(.librariesDiffer, "This machine runs \(appVersion), with a library of another shape.",
+                          machineID: thisMachine)
     }
   }
   /// The device on the other end, for the requests only a device makes.
@@ -145,13 +145,22 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
         throw ProtocolError(.refused, "That identifier is a machine's, not an iPhone's or iPad's.")
       }
     }
-    try checkRelease(caller)
+    try checkShape(caller)
     return id
   }
 
-  router.on(ListMachines.self) { _, _ in
+  @Sendable func machineStatuses() async throws -> [MachineStatus] {
     let statuses = await peers.reached()
-    return try await library.machines().map { machine in
+    let known = try await library.machines()
+    // A machine linked but never synced here (its library has another shape)
+    // is listed as it described itself, so it still shows online. One that was
+    // removed keeps its deleted row and stays out.
+    var linkedOnly: [Machine] = []
+    for (id, status) in statuses where status.online && !known.contains(where: { $0.id == id }) {
+      if try await library.row("machines", id: id) == nil { linkedOnly.append(status.machine) }
+    }
+    linkedOnly.sort { $0.name < $1.name }
+    return (known + linkedOnly).map { machine in
       if machine.id == thisMachine {
         let address = listening.address.withLock { $0 }
         return MachineStatus(machine: machine, isThisMachine: true, online: true, appVersion: appVersion,
@@ -159,8 +168,43 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       }
       let status = statuses[machine.id]
       return MachineStatus(machine: machine, isThisMachine: false, online: status?.online ?? false,
-                           appVersion: status?.appVersion, address: status?.address, port: status?.port)
+                           syncs: status?.syncs ?? true, appVersion: status?.appVersion,
+                           address: status?.address, port: status?.port)
     }
+  }
+
+  router.on(ListMachines.self) { _, _ in
+    try await machineStatuses()
+  }
+  // A peer's status lives in memory, not in the library, so the list is
+  // read again on either kind of change and sent when it differs.
+  router.subscription(SubscribeMachines.self) { _, _ in
+    let (changes, statusChanges) = (library.changes(), await peers.changes())
+    let (looks, look) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let watchers = [
+      Task { for await _ in changes { look.yield() }; look.finish() },
+      Task { for await _ in statusChanges { look.yield() }; look.finish() },
+    ]
+    let first: [MachineStatus]
+    do { first = try await machineStatuses() } catch {
+      for watcher in watchers { watcher.cancel() }
+      throw error
+    }
+    let (events, continuation) = AsyncStream<[MachineStatus]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let forward = Task {
+      var last = first
+      for await _ in looks {
+        guard let now = try? await machineStatuses(), now != last else { continue }
+        last = now
+        continuation.yield(now)
+      }
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in
+      forward.cancel()
+      for watcher in watchers { watcher.cancel() }
+    }
+    return (first, events.throwing)
   }
   router.on(ListDevices.self) { _, _ in
     var devices: [DeviceStatus] = []
@@ -177,7 +221,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived)
   }
   router.on(CreateSession.self) { request, _ in
-    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID)
+    try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
   }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
@@ -191,9 +235,14 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     return Done()
   }
   router.on(SessionItems.self) { request, _ in
+    if let ids = request.ids { return try await library.items(sessionID: request.sessionID, ids: ids) }
+    if let messages = request.messages {
+      return try await library.page(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
+                                    messages: messages)
+    }
     // Every page stops once its size is large, with or without a limit.
-    try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
-                            beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
+    return try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
+                                   beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
   }
   router.subscription(SubscribeSession.self) { request, _ in
     try await sessions.host(for: request.sessionID).subscribe()
@@ -213,8 +262,11 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     return Done()
   }
   router.on(ConfigureSession.self) { request, _ in
-    try await sessions.host(for: request.sessionID).configure(
-      SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission))
+    let host = try await sessions.host(for: request.sessionID)
+    let shown = try await host.configure(SessionChoices(model: request.model, thinking: request.thinking,
+                                                        permission: request.permission))
+    await host.chosenByPerson()
+    return shown
   }
   router.on(AnswerPrompt.self) { request, _ in
     try await sessions.host(for: request.sessionID).answer(promptID: request.promptID, with: request.answer)
@@ -242,6 +294,10 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     guard request.key != botsHostSetting else {
       throw ProtocolError(.badRequest, "The bots' host is chosen once, then changed by moving the bots.")
     }
+    // What runtimes were last used with and offer is written by the servers they ran on.
+    guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
+      throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
+    }
     return try await library.setSetting(request.key, to: request.value)
   }
 
@@ -249,36 +305,20 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     let changes = library.changes()
     let (events, continuation) = AsyncStream<LibraryEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let first = library.changed
-    // A commit and an announcement both wake the one loop, which folds
-    // whatever came since it last told the subscriber into one event.
-    let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let listening = Task {
-      for await _ in changes { wake.yield() }
-      wake.finish()
-    }
-    let announced = announcements.listen { wake.yield() }
     let forward = Task {
       var last = first
-      for await _ in wakes {
-        let changed = library.changed
-        var tables = changed > last ? (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name) : []
+      for await changed in changes {
+        let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
         last = changed
-        tables += announced.take().subtracting(tables).sorted()
-        guard !tables.isEmpty else { continue }
-        // An announcement moves no counter: a server that pulls on it finds nothing new.
-        continuation.yield(LibraryEvent(changed: changed, tables: tables))
+        deliver(LibraryEvent(changed: changed, tables: tables), to: continuation)
       }
       continuation.finish()
     }
-    continuation.onTermination = { _ in
-      forward.cancel()
-      listening.cancel()
-      announcements.stop(announced)
-    }
+    continuation.onTermination = { _ in forward.cancel() }
     return (LibraryEvent(changed: first, tables: Schema.synced.map(\.name)), events.throwing)
   }
   router.on(SyncPull.self) { request, caller in
-    try checkRelease(caller)
+    try checkShape(caller)
     return try await library.pull(after: request.after, limit: min(max(request.limit, 1), 2000))
   }
   // A device cannot be dialed, so it hands its rows over its own connection.
@@ -317,37 +357,12 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   }
 }
 
-/// The `library.subscribe` subscribers' announced tables, each waiting to be told.
-private final class Announcements: Sendable {
-  final class Listener: Sendable {
-    let id = UUID()
-    let wake: @Sendable () -> Void
-    private let tables = Mutex<Set<String>>([])
-
-    init(wake: @escaping @Sendable () -> Void) { self.wake = wake }
-
-    func add(_ names: [String]) { tables.withLock { $0.formUnion(names) } }
-    /// The tables announced since the last take.
-    func take() -> Set<String> { tables.withLock { tables in defer { tables = [] }; return tables } }
-  }
-
-  private let listeners = Mutex<[UUID: Listener]>([:])
-
-  func listen(_ wake: @escaping @Sendable () -> Void) -> Listener {
-    let listener = Listener(wake: wake)
-    listeners.withLock { $0[listener.id] = listener }
-    return listener
-  }
-
-  func stop(_ listener: Listener) {
-    _ = listeners.withLock { $0.removeValue(forKey: listener.id) }
-  }
-
-  func announce(_ tables: [String]) {
-    guard !tables.isEmpty else { return }
-    for listener in listeners.withLock({ Array($0.values) }) {
-      listener.add(tables)
-      listener.wake()
-    }
-  }
+/// Hands a library event to a subscriber that holds only the newest one. An
+/// event that replaces one not yet taken carries that one's tables too, so
+/// no change is lost to the subscriber.
+package func deliver(_ event: LibraryEvent, to continuation: AsyncStream<LibraryEvent>.Continuation) {
+  guard case .dropped(let replaced) = continuation.yield(event), replaced != event else { return }
+  var merged = event
+  merged.tables = Array(Set(replaced.tables).union(event.tables)).sorted()
+  continuation.yield(merged)
 }

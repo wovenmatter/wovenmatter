@@ -10,9 +10,19 @@ import WovenProtocol
 final class SettingsStore {
     /// Every synced setting by key, as the server last reported them.
     private(set) var values: [String: WovenProtocol.JSONValue] = [:]
+    /// What each runtime last reported on any machine, read from `values` once per read.
+    private(set) var runtimeOptions: [RuntimeKind: RuntimeOptions] = [:]
     private(set) var error: String?
     /// The server has answered at least once.
     private(set) var isLoaded = false
+    /// The connection whose answer `values` are.
+    private var loadedOn: Int?
+    /// `values` were read on the connection open now, so an edit built from them changes only
+    /// what it means to. Until they are read again after a reconnect, they may be stale.
+    var isCurrent: Bool {
+        guard let server, server.isConnected, let loadedOn else { return false }
+        return loadedOn == server.generation
+    }
     @ObservationIgnored weak var server: ServerConnection?
 
     init() {}
@@ -24,10 +34,14 @@ final class SettingsStore {
     /// Reads every setting again.
     func reload() async {
         guard let server else { return }
+        let connection = server.generation
         do {
             values = Dictionary(try await server.call(ListSettings()).map { ($0.key, $0.value) },
                                 uniquingKeysWith: { _, newest in newest })
+            let options = Self.runtimeOptions(in: values, keeping: runtimeOptions)
+            if options != runtimeOptions { runtimeOptions = options }
             isLoaded = true
+            loadedOn = connection
             error = nil
             applyDictationLanguage()
         } catch {
@@ -48,6 +62,28 @@ final class SettingsStore {
 
     private func string(_ key: String) -> String? {
         if case .string(let value) = values[key] { value } else { nil }
+    }
+
+    // MARK: Workspace names
+
+    static let maximumWorkspaceNameLength = 100
+
+    /// What a machine's workspace is called under Remote workspaces in the sidebar, on every
+    /// Mac; nil while it goes by the machine's name.
+    func workspaceName(of machineID: String) -> String? {
+        string(workspaceNameSetting(machineID)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The name a remote workspace shows in the sidebar.
+    func sidebarName(of machine: Machine) -> String {
+        workspaceName(of: machine.id) ?? machine.name
+    }
+
+    /// Names a workspace for every Mac's sidebar. An empty name, or the machine's own, goes
+    /// back to the machine's name. The machine's name never changes.
+    func setWorkspaceName(_ name: String, for machine: Machine) async throws {
+        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumWorkspaceNameLength))
+        try await set(workspaceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
     }
 
     // MARK: Conversation titles
@@ -125,6 +161,21 @@ final class SettingsStore {
         }
     }
     #endif
+
+    // MARK: Anonymous usage statistics
+
+    /// On unless the person turned them off; the choice applies to every machine.
+    var analyticsEnabled: Bool { bool(AnalyticsSettings.enabled) ?? true }
+    private(set) var analyticsError: String?
+
+    func setAnalyticsEnabled(_ enabled: Bool) async {
+        do {
+            try await set(AnalyticsSettings.enabled, to: .bool(enabled))
+            analyticsError = nil
+        } catch {
+            analyticsError = error.localizedDescription
+        }
+    }
 
     // MARK: GitHub (in SettingsStore+GitHub.swift)
 

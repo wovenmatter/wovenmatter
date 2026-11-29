@@ -40,7 +40,7 @@ targets:
       - path: ../app/App/Views/ConversationWorkTranscript.swift
       - path: ../app/App/Views/ConversationHTMLRenderView.swift
       - path: ../app/App/Views/ConversationRunningDots.swift
-      - path: ../app/App/Views/ConversationMarkdown.swift
+      - path: ../app/App/Views/ConversationMetrics.swift
       - path: ../app/App/Views/ConversationSubagentRow.swift
       - path: ../app/App/Views/ConversationMessageRow.swift
       - path: ../app/App/Views/RemoteInteractionCard.swift

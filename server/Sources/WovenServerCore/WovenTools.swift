@@ -3,26 +3,35 @@ import Synchronization
 import WovenLibrary
 import WovenProtocol
 
-/// One Woven tool: what an agent sees (name, description, input schema) and
-/// how this server carries it out. Adding a tool is one entry in `catalog`.
+/// One Woven tool: what an agent sees (name, description, input and output
+/// schemas) and how this server carries it out. Adding a tool is one entry in
+/// `catalog`.
 package struct WovenTool: Sendable {
   package var name: String
   package var description: String
   /// The JSON Schema of its arguments.
   package var input: JSONValue
+  /// The JSON Schema of its value: the `structuredContent` of each success,
+  /// always an object.
+  package var output: JSONValue
+  /// Its results can hold images beside its value (screenshots).
+  package var images = false
   /// It changes nothing.
   package var readOnly = false
   /// Offered to bots too; bots have their own tools for bots and the Forum.
   package var forBots = true
-  /// A session may use it when it may use one of these; none means always.
+  /// A session or a bot may use it when it may use one of these; none means always.
   package var groups: Set<ToolGroup> = []
   package var run: @Sendable (ToolRequest) async throws -> ToolResult
 
-  package init(name: String, description: String, input: JSONValue, readOnly: Bool = false, forBots: Bool = true,
-               groups: Set<ToolGroup> = [], run: @escaping @Sendable (ToolRequest) async throws -> ToolResult) {
+  package init(name: String, description: String, input: JSONValue, output: JSONValue, images: Bool = false,
+               readOnly: Bool = false, forBots: Bool = true, groups: Set<ToolGroup> = [],
+               run: @escaping @Sendable (ToolRequest) async throws -> ToolResult) {
     self.name = name
     self.description = description
     self.input = input
+    self.output = output
+    self.images = images
     self.readOnly = readOnly
     self.forBots = forBots
     self.groups = groups
@@ -50,6 +59,8 @@ package struct ToolRequest: Sendable {
 /// A tool's arguments, read with messages an agent can act on.
 package struct Arguments: Sendable {
   package let value: JSONValue
+
+  package init(value: JSONValue) { self.value = value }
 
   package func string(_ key: String) throws -> String {
     guard let text = optionalString(key), !text.isEmpty else { throw ToolFailure("Give `\(key)`.") }
@@ -97,8 +108,13 @@ package final class WovenTools: Sendable {
   /// the tools of the other groups.
   package func listing(forBots: Bool = false, enabled: Set<ToolGroup>? = nil) -> [JSONValue] {
     offered(forBots: forBots, enabled: enabled).map { tool in
-      .object(["name": .string(tool.name), "description": .string(tool.description), "inputSchema": tool.input,
-               "annotations": .object(["readOnlyHint": .bool(tool.readOnly)])])
+      var entry: [String: JSONValue] = [
+        "name": .string(tool.name), "description": .string(tool.description), "inputSchema": tool.input,
+        "outputSchema": tool.output, "annotations": .object(["readOnlyHint": .bool(tool.readOnly)]),
+      ]
+      // For a runtime that gives a script the images with the value (Pi Durable).
+      if tool.images { entry["_meta"] = .object(["wovenImages": .bool(true)]) }
+      return .object(entry)
     }
   }
 
@@ -107,24 +123,41 @@ package final class WovenTools: Sendable {
     catalog.filter { (!forBots || $0.forBots) && Self.allowed($0, enabled) }
   }
 
-  /// Carries out one call. Every failure comes back as an error result.
-  package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false) async -> ToolResult {
+  /// Carries out one call. Every failure comes back as an error result. `botGroups` are the
+  /// groups a bot caller may use, as the read that let it call found them; nil reads them here.
+  package func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
+                    botGroups: Set<ToolGroup>? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
-    if !forwarded, let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)),
-       let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
-      return .error("\(group.title) is disabled for this session.")
+    if !forwarded, let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
+      if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
+        return .error("\(group.title) is disabled for this session.")
+      }
+      if caller.sessionID == nil, let botID = caller.botID {
+        let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
+        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this bot.") }
+      }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded)
     do {
-      return try await tool.run(call)
+      return Self.structured(try await tool.run(call))
     } catch let failure as ToolFailure {
       return .error(failure.description)
     } catch {
       return .error(ProtocolError(error).message)
     }
+  }
+
+  /// A success always carries its value, which MCP clients require of a tool
+  /// with an output schema: one that came without it (from a UI or a server
+  /// that did not give one) gets its text as `{"text": …}`.
+  package static func structured(_ result: ToolResult) -> ToolResult {
+    guard !result.isError, result.structuredContent == nil else { return result }
+    let images = result.content.filter { if case .image = $0 { true } else { false } }
+    let text = result.textContent
+    return .structured(.object(text.isEmpty ? [:] : ["text": .string(text)]), images: images, meta: result.meta)
   }
 
   /// The groups a session may use: its own choice, else its runtime's
@@ -149,6 +182,13 @@ package final class WovenTools: Sendable {
     }
     guard (try? await library.machine(session.machineID))?.platform.isDevice == true else { return defaults }
     return defaults.subtracting(ToolGroup.notOnDevices)
+  }
+
+  /// The groups a bot may use: its own set, else the set for every bot
+  /// (`bots.wovenTools`), else `ToolGroup.standard`.
+  package func enabledGroups(botID: String) async -> Set<ToolGroup> {
+    let access = await library.botsWovenToolsOrRefused()
+    return access.allows(botID) ? access.groups(for: botID) : []
   }
 
   package static func allowed(_ tool: WovenTool, _ enabled: Set<ToolGroup>?) -> Bool {
@@ -186,4 +226,18 @@ package final class ToolsLink: Sendable {
   package init() {}
   package func attach(_ value: WovenTools) { tools.withLock { $0 = value } }
   package var current: WovenTools? { tools.withLock { $0 } }
+}
+
+extension Library {
+  /// The setting `bots.wovenTools`. Only when it is unset may every bot use the standard groups:
+  /// one that is not an object pauses every bot. Throws when the library cannot be read.
+  package func botsWovenTools() async throws -> BotsWovenTools {
+    guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
+    return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
+  }
+
+  /// `botsWovenTools`, with every bot paused when the library cannot be read.
+  package func botsWovenToolsOrRefused() async -> BotsWovenTools {
+    (try? await botsWovenTools()) ?? BotsWovenTools(paused: true)
+  }
 }

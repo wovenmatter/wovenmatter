@@ -18,6 +18,17 @@ public struct SessionChoices: Sendable, Hashable {
   }
 
   public var isEmpty: Bool { model == nil && thinking == nil && permission == nil }
+
+  /// These choices with `newer`'s over them.
+  package func merging(_ newer: SessionChoices) -> SessionChoices {
+    SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission)
+  }
+
+  /// These choices without those `other` makes the same.
+  func removing(_ other: SessionChoices) -> SessionChoices {
+    SessionChoices(model: model == other.model ? nil : model, thinking: thinking == other.thinking ? nil : thinking,
+                   permission: permission == other.permission ? nil : permission)
+  }
 }
 
 /// What the server tells a runtime when it opens a session.
@@ -113,24 +124,6 @@ public struct Turn: Sendable, Hashable {
   }
 }
 
-/// Tokens a turn used, as a runtime without a history of its own (Pi
-/// Durable) reports them. Harnesses with one are counted from it instead.
-public struct TokenUsage: Sendable, Hashable {
-  public var model: String?
-  public var input: Int64
-  public var output: Int64
-  public var cacheRead: Int64
-  public var cacheWrite: Int64
-
-  public init(model: String? = nil, input: Int64, output: Int64, cacheRead: Int64 = 0, cacheWrite: Int64 = 0) {
-    self.model = model
-    self.input = input
-    self.output = output
-    self.cacheRead = cacheRead
-    self.cacheWrite = cacheWrite
-  }
-}
-
 /// What a runtime reports while its process runs. Events come in order on
 /// one stream for the life of the process, across turns. Output while no turn
 /// runs begins a turn the runtime started by itself, which the runtime ends
@@ -154,7 +147,7 @@ public enum RuntimeEvent: Sendable {
   /// The configuration changed (a model switch, new options, a mode change).
   case configuration(SessionConfiguration)
   /// The turn ended; `failure` says why when it failed.
-  case turnFinished(failure: String?, usage: TokenUsage?)
+  case turnFinished(failure: String?)
   /// The runtime lost the native session behind this chat.
   case nativeSessionGone
   /// The process ended. The next turn opens the session again.
@@ -189,6 +182,8 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
   /// The native session asked for no longer exists. A runtime never starts a
   /// fresh one in its place.
   case nativeSessionGone
+  /// The runtime takes this choice only as it starts.
+  case takenAtStart
   case failed(String)
   /// It cannot run now, for a reason the person can act on, said for them
   /// (for example that nothing is signed in). The chat shows it as said.
@@ -197,6 +192,7 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
   public var description: String {
     switch self {
     case .nativeSessionGone: "The runtime no longer has this session."
+    case .takenAtStart: "The runtime takes this choice only as it starts."
     case .failed(let message), .unavailable(let message): message
     }
   }
@@ -287,11 +283,4 @@ public protocol RuntimeSession: Sendable {
   func interrupt() async throws
   /// Ends the process. The native session stays for a later resume.
   func stop() async
-}
-
-extension RuntimeKind {
-  /// The harness keeps its own history, and its usage is counted only from
-  /// there, inside Woven Matter or not. A turn Woven Matter runs with it
-  /// writes no usage record of its own.
-  package var usageFromHistory: Bool { [.codex, .claudeCode, .grokBuild, .openCode, .piCLI].contains(self) }
 }

@@ -51,24 +51,34 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
+/// The setting that holds what a machine's workspace is called under Remote
+/// workspaces in every Mac's sidebar. Unset, it goes by the machine's name,
+/// which stays as it is.
+public func workspaceNameSetting(_ machineID: String) -> String { "workspace.name.\(machineID)" }
+
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
   public var machine: Machine
   /// This is the machine of the server that answered.
   public var isThisMachine: Bool
   public var online: Bool
+  /// False when its library has other tables or columns than this one's: it
+  /// is online but does not sync until both run the same release.
+  public var syncs: Bool
   /// The app release it last reported, when it has been reached.
   public var appVersion: String?
   /// Where its server listens on the tailnet, once this server has reached it;
-  /// a UI connects there directly for what runs on that machine.
+  /// a UI connects there directly for what runs on that machine. For this
+  /// machine, only where it listens, to show.
   public var address: String?
   public var port: Int?
 
-  public init(machine: Machine, isThisMachine: Bool, online: Bool, appVersion: String?,
+  public init(machine: Machine, isThisMachine: Bool, online: Bool, syncs: Bool = true, appVersion: String?,
               address: String? = nil, port: Int? = nil) {
     self.machine = machine
     self.isThisMachine = isThisMachine
     self.online = online
+    self.syncs = syncs
     self.appVersion = appVersion
     self.address = address
     self.port = port
@@ -134,7 +144,10 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
-  /// When its newest item was saved, or when it was created.
+  /// When a message was last sent to it, by the person, a schedule or an
+  /// agent, or a turn last ended, however it ended or was cut short; else
+  /// when it was created. The work in between does not count, so a running
+  /// chat keeps its place in a list. A bot chat's is its newest item's.
   public var lastActivityAt: Date
   /// The start of its last user or assistant message.
   public var preview: String?
@@ -197,8 +210,18 @@ extension Array where Element == SessionItem {
   /// newest page) joined onto older items already held: the page wins for
   /// the range it covers, and the held items before it stay when they reach
   /// up to it. Held items that leave a gap before the page are dropped, so
-  /// what is held is always one unbroken run of the session.
+  /// what is held is always one unbroken run of the session. A tool call
+  /// held whole stays whole where the page has it abridged: an item never
+  /// changes, so it is the same call with what was fetched of it.
   public func joined(withNewer page: [SessionItem]) -> [SessionItem] {
+    var whole: [String: SessionItem] = [:]
+    for item in self {
+      if case .toolCall(let call) = item.content, call.abridged != true { whole[item.id] = item }
+    }
+    let page = whole.isEmpty ? page : page.map { item in
+      guard case .toolCall(let call) = item.content, call.abridged == true, let held = whole[item.id] else { return item }
+      return held
+    }
     guard let first = page.map(\.sequence).min() else { return page }
     let before = filter { $0.sequence < first }.sorted { $0.sequence < $1.sequence }
     guard before.last?.sequence == first - 1 else { return page }
@@ -267,9 +290,19 @@ public struct ToolKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let plan = ToolKind(rawValue: "plan")
   /// A child task (subagent); `output` is its result.
   public static let task = ToolKind(rawValue: "task")
+  /// A script the model wrote that calls tools (a harness's code mode).
+  /// `input` is the script's source as plain text, `output` what the script
+  /// printed or returned, `failed` how it ended, and `calls` the tool calls
+  /// it made.
+  public static let code = ToolKind(rawValue: "code")
   /// Woven's `render_html`: the visual reply it published is its own item
   /// (`ItemContent.visualReply`), and the call does not carry it.
   public static let visualReply = ToolKind(rawValue: "visualReply")
+  /// The model asked the person questions through its own question tool;
+  /// `questions` holds each, with the answer once there is one. A finished
+  /// call with no answers was dismissed, or the turn ended on it; a failed
+  /// one's `output` says what went wrong.
+  public static let question = ToolKind(rawValue: "question")
   public static let other = ToolKind(rawValue: "other")
 }
 
@@ -302,9 +335,33 @@ public struct ToolCall: Codable, Sendable, Hashable {
   public var kind: ToolKind?
   /// The entries, when this is a plan or to-do update.
   public var plan: [PlanEntry]?
+  /// The tool calls a `.code` script made, in the order it made them. Each
+  /// has its `name` and its arguments as compact JSON in `input`, cut to
+  /// about 1,000 characters. Its `output` is nil while it runs, empty once
+  /// it succeeded, and its error when it `failed`; a runtime that cannot
+  /// tell when a call ends leaves it nil. So once the script has finished,
+  /// a call with no output that has not failed succeeded.
+  /// At most 100 are kept: past that, the first 99, then one last entry with
+  /// no name whose `title` says how many more there were ("37 more tool
+  /// calls").
+  public var calls: [ToolCall]?
+  /// The questions a `.question` call asked, in order.
+  public var questions: [ToolQuestion]?
+  /// Where the call started among the session's items, set by the server
+  /// that ran it. A call that arrived already finished has none.
+  public var start: ToolCallStart?
+  /// True when its `input`, `output` and `calls` were left out, as a
+  /// subscriber's snapshot and a page by messages carry a call (`input` is
+  /// then empty), so a chat shows its messages without its work log.
+  /// `SessionItems` with `ids` gives it whole. A thought is never abridged:
+  /// its text is what a folded turn shows of it. A task handed to a
+  /// subagent that its runtime reports as thinking (a `think` call given a
+  /// `prompt` and a `description`) is.
+  public var abridged: Bool?
 
   public init(name: String, input: String, output: String? = nil, failed: Bool = false, title: String? = nil,
-              kind: ToolKind? = nil, plan: [PlanEntry]? = nil) {
+              kind: ToolKind? = nil, plan: [PlanEntry]? = nil, calls: [ToolCall]? = nil, questions: [ToolQuestion]? = nil,
+              start: ToolCallStart? = nil, abridged: Bool? = nil) {
     self.name = name
     self.input = input
     self.output = output
@@ -312,6 +369,45 @@ public struct ToolCall: Codable, Sendable, Hashable {
     self.title = title
     self.kind = kind
     self.plan = plan
+    self.calls = calls
+    self.questions = questions
+    self.start = start
+    self.abridged = abridged
+  }
+}
+
+/// Where a tool call started, counted by the server that ran it rather than
+/// read from a clock. Items are numbered in the order they finish, so a
+/// call that ran while others finished shows after item `after`, and after
+/// the calls with the same `after` and a lower `order`.
+public struct ToolCallStart: Codable, Sendable, Hashable {
+  /// The sequence of the session's last saved item when the call started.
+  public var after: Int
+  /// Its place among the calls the server saw start.
+  public var order: Int
+
+  public init(after: Int, order: Int) {
+    self.after = after
+    self.order = order
+  }
+}
+
+/// A question a `.question` call asked, and what the person answered.
+public struct ToolQuestion: Codable, Sendable, Hashable {
+  /// A short name for the question ("Favourite colour").
+  public var title: String?
+  public var text: String
+  /// The answers offered; none when the person types theirs.
+  public var options: [String]
+  /// The options picked or the person's own words: nil until they answer,
+  /// empty when they left this question unanswered.
+  public var answer: [String]?
+
+  public init(title: String? = nil, text: String, options: [String] = [], answer: [String]? = nil) {
+    self.title = title
+    self.text = text
+    self.options = options
+    self.answer = answer
   }
 }
 
@@ -336,6 +432,10 @@ public struct Notice: Codable, Sendable, Hashable {
     public static let failure = Kind(rawValue: "failure")
     /// The server stopped while a turn was running; its reply may be cut short.
     public static let interrupted = Kind(rawValue: "interrupted")
+    /// A turn ended, saved when it did, so every view times the turn the
+    /// same. Its text is "stopped" when Stop was asked while the turn ran,
+    /// else empty. Views draw no row for it.
+    public static let turnEnded = Kind(rawValue: "turnEnded")
   }
 
   public var kind: Kind
@@ -354,14 +454,133 @@ public struct VisualReply: Codable, Sendable, Hashable {
   public var title: String
   /// The height it starts at, in points, before it has measured itself.
   public var height: Int
+  /// How wide it needs to be, in points; none fills the chat's width.
+  public var width: Int?
   public var digest: String
   public var size: Int64
+  /// Whether the page starts with its own title (its first text a heading
+  /// or a table's caption that reads as the title), read from its source
+  /// when it was published. None when it was not read (a bot's visual reply).
+  public var opensWithTitle: Bool?
 
-  public init(title: String, height: Int, digest: String, size: Int64) {
+  public init(title: String, height: Int, width: Int? = nil, digest: String, size: Int64, opensWithTitle: Bool? = nil) {
     self.title = title
     self.height = height
+    self.width = width
     self.digest = digest
     self.size = size
+    self.opensWithTitle = opensWithTitle
+  }
+
+  /// Whether `lead` (a page's first heading or caption) reads as `title`.
+  public static func lead(_ lead: String, isTitle title: String) -> Bool {
+    let own = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return !own.isEmpty && lead.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(own) == .orderedSame
+  }
+
+  /// The page's first text in its source, when it is inside a heading or a
+  /// table's caption: that element's text, whitespace collapsed; empty when
+  /// the first text is anything else or there is none. It reads as the
+  /// page's own report reads the page once shown, except that it cannot see
+  /// styles or scripts: text a style hides, or a heading a script writes,
+  /// can make the two differ. An empty `<svg>` before any text counts as a
+  /// drawing its script fills with text of its own.
+  /// The named character references a generated page commonly writes in a
+  /// heading; others stay as written.
+  private static let namedCharacters: [String: Unicode.Scalar] = [
+    "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{A0}",
+    "mdash": "\u{2014}", "ndash": "\u{2013}", "hellip": "\u{2026}", "lsquo": "\u{2018}", "rsquo": "\u{2019}",
+    "ldquo": "\u{201C}", "rdquo": "\u{201D}", "copy": "\u{A9}", "reg": "\u{AE}", "trade": "\u{2122}",
+    "times": "\u{D7}", "middot": "\u{B7}", "bull": "\u{2022}", "deg": "\u{B0}", "euro": "\u{20AC}",
+    "pound": "\u{A3}", "yen": "\u{A5}", "cent": "\u{A2}", "laquo": "\u{AB}", "raquo": "\u{BB}",
+  ]
+
+  public static func sourceLead(html: String) -> String {
+    let s = Array(html.unicodeScalars)
+    var i = 0
+    // The heading and caption tags open now, each once, the latest last.
+    var headings: [String] = []
+    var collecting: String?
+    var text = ""
+    func lower(_ range: Range<Int>) -> String { String(String.UnicodeScalarView(s[range])).lowercased() }
+    // Whether `needle` (lowercase) starts at `j`, ignoring case.
+    func at(_ j: Int, _ needle: String) -> Bool {
+      let n = needle.unicodeScalars.count
+      return j + n <= s.count && lower(j..<(j + n)) == needle
+    }
+    func find(_ needle: String, from start: Int, within limit: Int = .max) -> Int? {
+      guard let first = needle.unicodeScalars.first else { return nil }
+      var j = start
+      while j < s.count, j - start <= limit {
+        if (s[j] == first || String(s[j]).lowercased() == String(first)), at(j, needle) { return j }
+        j += 1
+      }
+      return nil
+    }
+    func finish() -> String {
+      // A line break the page draws (`<br>`) stays one; the source's own do not.
+      text.split(separator: "\u{2028}", omittingEmptySubsequences: false)
+        .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    while i < s.count {
+      if s[i] == "<" {
+        if at(i, "<!--") { i = (find("-->", from: i + 4) ?? s.count - 3) + 3; continue }
+        var j = i + 1
+        let closing = j < s.count && s[j] == "/"
+        if closing { j += 1 }
+        let nameStart = j
+        while j < s.count, s[j].properties.isAlphabetic || ("0"..."9").contains(s[j]) { j += 1 }
+        let name = lower(nameStart..<j)
+        // The rest of the tag, past any quoted attribute.
+        var quote: Unicode.Scalar?
+        while j < s.count, quote != nil || s[j] != ">" {
+          if let q = quote { if s[j] == q { quote = nil } } else if s[j] == "\"" || s[j] == "'" { quote = s[j] }
+          j += 1
+        }
+        i = j + 1
+        if name.isEmpty { continue }
+        if !closing, ["script", "style", "template", "noscript", "title"].contains(name) {
+          i = find("</" + name, from: i).map { k in (find(">", from: k) ?? s.count - 1) + 1 } ?? s.count
+          continue
+        }
+        // An empty drawing before any text is one its script fills, and the
+        // text it draws (a chart's labels) comes first once shown.
+        if !closing, collecting == nil, name == "svg" {
+          var k = i
+          while k < s.count, s[k].properties.isWhitespace { k += 1 }
+          if s[j - 1] == "/" || at(k, "</svg") { return "" }
+        }
+        let heading = ["h1", "h2", "h3", "h4", "h5", "h6", "caption"].contains(name)
+        if let open = collecting {
+          if closing, name == open { return finish() }
+          if name == "br" { text += "\u{2028}" }
+          continue
+        }
+        if heading {
+          headings.removeAll { $0 == name }
+          if !closing { headings.append(name) }
+        }
+        continue
+      }
+      // A character, or an entity standing for one.
+      var scalar = s[i]
+      var next = i + 1
+      if scalar == "&", let end = find(";", from: i, within: 10) {
+        let entity = lower((i + 1)..<end)
+        let named = Self.namedCharacters
+        let number = entity.hasPrefix("#x") ? UInt32(entity.dropFirst(2), radix: 16)
+          : entity.hasPrefix("#") ? UInt32(entity.dropFirst()) : nil
+        if let found = named[entity] ?? number.flatMap(Unicode.Scalar.init) { scalar = found; next = end + 1 }
+      }
+      i = next
+      if collecting != nil { text.unicodeScalars.append(scalar == "\u{2028}" ? " " : scalar); continue }
+      if scalar.properties.isWhitespace { continue }
+      guard let open = headings.last else { return "" }
+      collecting = open
+      text.unicodeScalars.append(scalar)
+    }
+    return collecting == nil ? "" : finish()
   }
 }
 
@@ -468,9 +687,11 @@ public struct PromptOption: Codable, Sendable, Hashable, Identifiable {
 public struct PromptField: Codable, Sendable, Hashable, Identifiable {
   public enum Kind: String, Codable, Sendable, Hashable {
     case text
-    /// One of `options`; the value is an option's `id`.
+    /// One of `options`; the value is an option's `id`, or the person's own
+    /// words when `ownAnswer` is set.
     case choice
-    /// Any of `options`; the value is an array of option ids.
+    /// Any of `options`; the value is an array of option ids, which may
+    /// hold the person's own words when `ownAnswer` is set.
     case choices
     case number
     case integer
@@ -484,6 +705,9 @@ public struct PromptField: Codable, Sendable, Hashable, Identifiable {
   public var kind: Kind
   public var required: Bool
   public var options: [PromptOption]
+  /// For a choice or choices, whether an answer in the person's own words
+  /// is taken as well as the options.
+  public var ownAnswer: Bool
   /// The value the field starts with.
   public var initial: JSONValue?
   public var placeholder: String?
@@ -493,14 +717,15 @@ public struct PromptField: Codable, Sendable, Hashable, Identifiable {
   public var maximum: Double?
 
   public init(id: String, title: String, detail: String? = nil, kind: Kind = .text, required: Bool = true,
-              options: [PromptOption] = [], initial: JSONValue? = nil, placeholder: String? = nil, multiline: Bool = false,
-              minimum: Double? = nil, maximum: Double? = nil) {
+              options: [PromptOption] = [], ownAnswer: Bool = false, initial: JSONValue? = nil, placeholder: String? = nil,
+              multiline: Bool = false, minimum: Double? = nil, maximum: Double? = nil) {
     self.id = id
     self.title = title
     self.detail = detail
     self.kind = kind
     self.required = required
     self.options = options
+    self.ownAnswer = ownAnswer
     self.initial = initial
     self.placeholder = placeholder
     self.multiline = multiline
@@ -539,7 +764,8 @@ public struct Prompt: Codable, Sendable, Hashable, Identifiable {
 public enum PromptAnswer: Codable, Sendable, Hashable {
   /// One of the prompt's options, by `id`.
   case option(String)
-  /// Free text, for a question without options.
+  /// Free text, for a question without options or one that takes the
+  /// person's own answer.
   case text(String)
   /// A form's values, by field `id`.
   case values([String: JSONValue])
@@ -618,10 +844,13 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
   /// The session's goal, so a goal set or cleared from any UI reaches every
   /// open view at once.
   public var goal: String?
+  /// True while the runtime opens for the first time on its machine, which
+  /// knows none of its options yet: the next configuration brings them.
+  public var awaitingOptions: Bool?
 
   public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, models: [SessionOption] = [],
               thinkingLevels: [SessionOption] = [], permissionModes: [SessionOption] = [], commands: [SessionCommand] = [],
-              goal: String? = nil) {
+              goal: String? = nil, awaitingOptions: Bool? = nil) {
     self.model = model
     self.thinking = thinking
     self.permission = permission
@@ -630,13 +859,15 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
     self.permissionModes = permissionModes
     self.commands = commands
     self.goal = goal
+    self.awaitingOptions = awaitingOptions
   }
 }
 
 /// Everything a subscriber needs before live events: the newest finished
-/// items (older ones come from `SessionItems` with `beforeSequence`), the
-/// items in progress, run state, open prompts and the configuration, all
-/// taken at one instant.
+/// items, as a page by messages holds them (`SessionItems.pageMessages`,
+/// tool calls abridged; older ones come from `SessionItems` with
+/// `beforeSequence`), the items in progress, whole, run state, open prompts
+/// and the configuration, all taken at one instant.
 public struct SessionSnapshot: Codable, Sendable, Hashable {
   public var session: Session
   public var items: [SessionItem]

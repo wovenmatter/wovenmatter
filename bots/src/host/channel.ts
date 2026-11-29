@@ -29,6 +29,7 @@ export class HostChannel {
   readonly #timeoutMs: number;
   readonly #pending = new Map<string, Pending>();
   readonly #connected = new Set<() => void>();
+  readonly #toolsChanged = new Set<() => void>();
   #send: ((request: HostRequest) => void) | undefined;
 
   constructor(options: { readonly timeoutMs?: number } = {}) {
@@ -61,6 +62,16 @@ export class HostChannel {
   onConnected(listener: () => void): () => void {
     this.#connected.add(listener);
     return () => this.#connected.delete(listener);
+  }
+
+  /** Called when the server says which Woven tools bots may use changed (`tools.refresh`). */
+  onToolsChanged(listener: () => void): () => void {
+    this.#toolsChanged.add(listener);
+    return () => this.#toolsChanged.delete(listener);
+  }
+
+  toolsChanged(): void {
+    for (const listener of this.#toolsChanged) listener();
   }
 
   /** A `host.result` or `host.error` from the server. */

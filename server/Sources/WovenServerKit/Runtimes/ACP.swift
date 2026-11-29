@@ -31,6 +31,8 @@ struct ACPProfile: Sendable {
   /// Permission modes fixed when the process starts, for runtimes that take
   /// them as a launch flag rather than over ACP.
   var launchPermissions: [SessionOption] = []
+  /// The one of them this process was started with.
+  var launchedPermission: String?
   /// Answers a request the agent makes that ACP does not define; nil to
   /// refuse it.
   var handleRequest: (@Sendable (String, JSONValue) async throws -> JSONValue)?
@@ -41,6 +43,10 @@ struct ACPProfile: Sendable {
   /// The runtime says nothing when a turn it started by itself ends, so one
   /// ends after `ACPState.quietEnd` without output.
   var ownTurnsEndQuietly = false
+  /// The runtime lists its models in the order to show them, so they are not
+  /// put newest first (Pi Durable: the person's list from its settings, whose
+  /// first model is a new chat's).
+  var ordersModels = false
   /// Where the process's standard error goes.
   var logFile: URL?
   /// The Woven MCP and instructions for the native session.
@@ -215,6 +221,13 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           sessionParams["_meta"] = .object(["rules": .string(instructions)])
         }
       }
+      // Claude Code's thinking often streams no text. Its adapter passes on
+      // the frames that count the thinking as it goes, so the turn shows it.
+      if profile.kind == .claudeCode {
+        sessionParams["_meta"] = .object(["claudeCode": .object(["emitRawSDKMessages": .array([
+          .object(["type": .string("system"), "subtype": .string("thinking_tokens")]),
+        ])])])
+      }
       let handle: String
       if let existing = start.nativeHandle {
         guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
@@ -279,7 +292,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
 /// The state of one ACP session: its configuration, the turn in progress
 /// and what the agent is waiting on. Every message from the agent is handled
 /// here in the order it arrived.
-private actor ACPState {
+actor ACPState {
   private let connection: ACPConnection
   private let profile: ACPProfile
   private let emit: AsyncStream<RuntimeEvent>.Continuation
@@ -326,6 +339,7 @@ private actor ACPState {
     self.directory = directory
     if !profile.launchPermissions.isEmpty {
       configuration.permissionModes = profile.launchPermissions
+      configuration.permission = profile.launchedPermission
     }
   }
 
@@ -428,7 +442,7 @@ private actor ACPState {
     guard ownTurn, !turnRunning else { return }
     ownTurn = false
     closeActivity()
-    emit.yield(.turnFinished(failure: nil, usage: nil))
+    emit.yield(.turnFinished(failure: nil))
   }
 
   /// Ends whatever a turn left open.
@@ -456,11 +470,11 @@ private actor ACPState {
       case "refusal": "The model declined to answer."
       default: nil
       }
-      emit.yield(.turnFinished(failure: failure, usage: Self.usage(value, model: configuration.model)))
+      emit.yield(.turnFinished(failure: failure))
     case .failure(let error as ACPError) where profile.isMissingSession(error):
       emit.yield(.nativeSessionGone)
     case .failure(let error):
-      emit.yield(.turnFinished(failure: "\(error)", usage: nil))
+      emit.yield(.turnFinished(failure: "\(error)"))
     }
   }
 
@@ -483,11 +497,10 @@ private actor ACPState {
     case (.form(_, let fields), .values(let values)):
       try PromptForms.check(values, against: fields)
       result = .object(["action": .string("accept"), "content": .object(values)])
-    case (.form(_, let fields), .option(let value)) where fields.count == 1:
+    case (.form(_, let fields), .option(let value)) where fields.count == 1,
+         (.form(_, let fields), .text(let value)) where fields.count == 1:
       try PromptForms.check([fields[0].id: .string(value)], against: fields)
       result = .object(["action": .string("accept"), "content": .object([fields[0].id: .string(value)])])
-    case (.form(_, let fields), .text(let text)) where fields.count == 1 && fields[0].kind == .text:
-      result = .object(["action": .string("accept"), "content": .object([fields[0].id: .string(text)])])
     case (.form, .declined):
       result = .object(["action": .string("decline")])
     default:
@@ -520,38 +533,57 @@ private actor ACPState {
 
   // MARK: Configuration
 
+  /// Applies each choice on its own, model first, so one the agent refuses
+  /// leaves the others applied, as the saved ones are when a session opens.
+  /// Then the first refusal is thrown; a permission mode it takes only at
+  /// start is said only when nothing else was refused.
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
     guard let sessionID else { throw RuntimeError.failed("The session is not open.") }
+    var refusals: [any Error] = []
     if let model = choices.model, model != configuration.model {
-      if let id = modelOption {
-        capture(try await connection.request("session/set_config_option", .object([
-          "sessionId": .string(sessionID), "configId": .string(id), "value": .string(model)])))
-      } else if usesSetModel {
-        capture(try await connection.request("session/set_model", .object(["sessionId": .string(sessionID), "modelId": .string(model)])))
-        configuration.model = model
-      } else {
-        throw RuntimeError.failed("\(profile.kind.rawValue) does not let the model be chosen.")
-      }
+      do { try await setModel(model, in: sessionID) } catch { refusals.append(error) }
     }
     if let thinking = choices.thinking, thinking != configuration.thinking {
-      guard let id = thinkingOption else { throw RuntimeError.failed("This model has no thinking levels to choose from.") }
-      capture(try await connection.request("session/set_config_option", .object([
-        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(thinking)])))
+      do { try await setThinking(thinking, in: sessionID) } catch { refusals.append(error) }
     }
     if let permission = choices.permission, permission != configuration.permission {
-      if let id = permissionOption {
-        capture(try await connection.request("session/set_config_option", .object([
-          "sessionId": .string(sessionID), "configId": .string(id), "value": .string(permission)])))
-      } else if usesSetMode {
-        capture(try await connection.request("session/set_mode", .object(["sessionId": .string(sessionID), "modeId": .string(permission)])))
-        configuration.permission = permission
-      } else if profile.launchPermissions.contains(where: { $0.id == permission }) {
-        throw RuntimeError.failed("\(profile.kind.rawValue) takes its permission mode when it starts; start a new session for this one.")
-      } else {
-        throw RuntimeError.failed("\(profile.kind.rawValue) has no permission modes to choose from.")
-      }
+      do { try await setPermission(permission, in: sessionID) } catch { refusals.append(error) }
     }
+    let takenAtStart = { (error: any Error) in if case RuntimeError.takenAtStart = error { true } else { false } }
+    if let refusal = refusals.first(where: { !takenAtStart($0) }) ?? refusals.first { throw refusal }
     return configuration
+  }
+
+  private func setModel(_ model: String, in sessionID: String) async throws {
+    if let id = modelOption {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(model)])))
+    } else if usesSetModel {
+      capture(try await connection.request("session/set_model", .object(["sessionId": .string(sessionID), "modelId": .string(model)])))
+      configuration.model = model
+    } else {
+      throw RuntimeError.failed("\(profile.kind.rawValue) does not let the model be chosen.")
+    }
+  }
+
+  private func setThinking(_ thinking: String, in sessionID: String) async throws {
+    guard let id = thinkingOption else { throw RuntimeError.failed("This model has no thinking levels to choose from.") }
+    capture(try await connection.request("session/set_config_option", .object([
+      "sessionId": .string(sessionID), "configId": .string(id), "value": .string(thinking)])))
+  }
+
+  private func setPermission(_ permission: String, in sessionID: String) async throws {
+    if let id = permissionOption {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": .string(permission)])))
+    } else if usesSetMode {
+      capture(try await connection.request("session/set_mode", .object(["sessionId": .string(sessionID), "modeId": .string(permission)])))
+      configuration.permission = permission
+    } else if profile.launchPermissions.contains(where: { $0.id == permission }) {
+      throw RuntimeError.takenAtStart
+    } else {
+      throw RuntimeError.failed("\(profile.kind.rawValue) has no permission modes to choose from.")
+    }
   }
 
   /// Takes in whatever configuration a response or update carries.
@@ -569,7 +601,7 @@ private actor ACPState {
         case "model":
           modelOption = id
           configuration.model = current
-          configuration.models = values
+          configuration.models = profile.ordersModels ? values : ModelOrder.newestFirst(values)
         case "thought_level", "reasoning", "effort", "thinking":
           thinkingOption = id
           configuration.thinking = current
@@ -589,9 +621,10 @@ private actor ACPState {
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true
       configuration.model = models["currentModelId"]?.string
-      configuration.models = available.compactMap { model in
+      let models = available.compactMap { model in
         model["modelId"]?.string.map { SessionOption(id: $0, name: model["name"]?.string ?? $0, detail: model["description"]?.string) }
       }
+      configuration.models = profile.ordersModels ? models : ModelOrder.newestFirst(models)
     }
     if permissionOption == nil, let modes = value["modes"], case .array(let available)? = modes["availableModes"] {
       usesSetMode = true
@@ -622,6 +655,8 @@ private actor ACPState {
         else { .object(["outcome": .object(["outcome": .string("cancelled")])]) }
       await connection.respond(requestID, result: result)
       emit.yield(.promptResolved(id: promptID))
+    case .notification("_claude/sdkMessage", let params):
+      if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
     case .notification(let method, let params):
       await profile.handleNotification?(method, params)
     case .request(let id, "session/request_permission", let params):
@@ -669,20 +704,8 @@ private actor ACPState {
       emit.yield(.text(text))
     case "agent_thought_chunk":
       guard let text = update["content"]?["text"]?.string else { return }
-      let id: String
-      if let thinkingID {
-        id = thinkingID
-      } else {
-        emit.yield(.messageFinished)
-        thinkingCount += 1
-        id = "thinking-\(turnNumber)-\(thinkingCount)"
-        thinkingID = id
-        let call = ToolCall(name: "thinking", input: "", output: "", title: "Thinking", kind: .thinking)
-        tools[id] = call
-        emit.yield(.tool(callID: id, call: call, finished: false))
-      }
       // Only what is new travels; the server keeps the whole.
-      emit.yield(.toolOutput(callID: id, delta: text))
+      emit.yield(.toolOutput(callID: startThinking(), delta: text))
     case "tool_call", "tool_call_update":
       guard let callID = update["toolCallId"]?.string else { return }
       endActivity(planToo: false)
@@ -724,6 +747,28 @@ private actor ACPState {
     default:
       return
     }
+  }
+
+  /// The reasoning in progress, started if there is none.
+  private func startThinking() -> String {
+    if let thinkingID { return thinkingID }
+    emit.yield(.messageFinished)
+    thinkingCount += 1
+    let id = "thinking-\(turnNumber)-\(thinkingCount)"
+    thinkingID = id
+    let call = ToolCall(name: "thinking", input: "", output: "", title: "Thinking", kind: .thinking)
+    tools[id] = call
+    emit.yield(.tool(callID: id, call: call, finished: false))
+    return id
+  }
+
+  /// The agent thinks without text to show: the reasoning is there, empty.
+  /// The model thinks only between tool calls, so with one open this is a
+  /// subagent's thinking, which its call already stands for.
+  private func quietThinking() {
+    guard !replaying, !tools.values.contains(where: { $0.kind != .thinking && $0.kind != .plan }) else { return }
+    output()
+    _ = startThinking()
   }
 
   /// Ends the reasoning in progress, and the plan when the turn ends.
@@ -785,7 +830,13 @@ private actor ACPState {
 
   /// Takes what an update says about a tool call. Returns output streamed
   /// a piece at a time, which is not added to the call.
-  private static func merge(_ update: JSONValue, into call: inout ToolCall) -> String? {
+  ///
+  /// A script an agent runs in code mode says so in `_meta`:
+  /// `wovenKind: "code"`, its source in `rawInput.code`, and `wovenCalls`, the
+  /// tool calls it made so far in order, each `{ name, input, status, error }`
+  /// with `input` its arguments (an object, or text when cut short) and
+  /// `status` `running`, `ok` or `error` (`cancelled` counts as failed).
+  static func merge(_ update: JSONValue, into call: inout ToolCall) -> String? {
     if let title = update["title"]?.string { call.title = title }
     if let kind = update["kind"]?.string {
       call.name = kind
@@ -803,6 +854,11 @@ private actor ACPState {
     }
     if update["_meta"]?["wovenKind"]?.string == "task" { call.kind = .task }
     if let input = update["rawInput"], input != .null { call.input = ToolOutput.capped(text(input)) }
+    if update["_meta"]?["wovenKind"]?.string == "code" {
+      call.kind = .code
+      if let source = update["rawInput"]?["code"]?.string { call.input = ToolOutput.capped(source) }
+      if let calls = update["_meta"]?["wovenCalls"]?.array { call.calls = calls.map(codeCall) }
+    }
     var parts: [String] = []
     for item in update["content"]?.array ?? [] {
       switch item["type"]?.string {
@@ -830,17 +886,29 @@ private actor ACPState {
     return nil
   }
 
+  /// One tool call a script made, from `_meta.wovenCalls`: its output nil
+  /// while it runs, empty once it succeeded, its error once it failed.
+  private static func codeCall(_ value: JSONValue) -> ToolCall {
+    let input: String = switch value["input"] {
+    case .string(let text)?: text
+    case let arguments?: CodeCalls.input(arguments)
+    case nil: ""
+    }
+    let status = value["status"]?.string
+    let failed = ["error", "failed", "cancelled"].contains(status)
+    let output: String? = if failed {
+      value["error"]?.string ?? (status == "cancelled" ? "Cancelled." : "Failed.")
+    } else if ["ok", "completed"].contains(status) {
+      ""
+    } else {
+      nil
+    }
+    return ToolCall(name: value["name"]?.string ?? "", input: input, output: output, failed: failed)
+  }
+
   private static func text(_ value: JSONValue) -> String {
     if case .string(let text) = value { return text }
     return (try? String(decoding: Wire.encoder.encode(value), as: UTF8.self)) ?? ""
-  }
-
-  /// The turn's usage in the prompt's reply, which Pi Durable gives.
-  private static func usage(_ result: JSONValue, model: String?) -> TokenUsage? {
-    let usage = result["usage"] ?? result["_meta"]?["usage"]
-    guard let usage, let input = usage["inputTokens"]?.int, let output = usage["outputTokens"]?.int else { return nil }
-    return TokenUsage(model: result["_meta"]?["model"]?.string ?? model, input: Int64(input), output: Int64(output),
-                      cacheRead: Int64(usage["cachedReadTokens"]?.int ?? 0), cacheWrite: Int64(usage["cachedWriteTokens"]?.int ?? 0))
   }
 
   /// A turn as ACP content blocks: images inline, text files embedded, other

@@ -1,5 +1,5 @@
-Pi Durable, Pi AI, Pi Schema, Chord and Pi Telemetry 1.6.0
-https://github.com/earendil-works/pi/tree/v1.6.0
+Pi Durable, Pi AI, Pi Schema, Pi Codemode, Chord and Pi Telemetry 1.7.0
+https://github.com/earendil-works/pi/tree/v1.7.0
 MIT License
 Copyright (c) 2025 Mario Zechner
 

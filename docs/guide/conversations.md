@@ -1,8 +1,9 @@
 # Conversations
 
-Choose **New chat** and select an agent. The sidebar lists each machine's
-agents under that machine; a chat started there runs on that machine. Select a
-model and thinking level where the harness offers them.
+Choose **New chat** and select an agent. This Mac's agents come first, then
+the agents of your other machines, each with its machine's name; a chat runs
+on its agent's machine. Select a model and thinking level where the harness
+offers them.
 
 Before the first message, the composer's folder selector lists **All
 Workspaces** and the folders of the agent's machine. **All Workspaces** gives
@@ -26,6 +27,13 @@ supports appear:
 
 Pi Durable and OpenCode always run in Full Access. Questions and sign-in steps
 still need your answer in every mode.
+
+## Following the work
+
+While an agent works, its thinking, tool calls and messages appear in the chat
+as they happen. Select the turn's header to fold or unfold them at any time.
+When the turn ends, they fold under its header, such as **Done after …**, and
+the reply stays.
 
 ## Woven tools
 

@@ -35,8 +35,8 @@ private final class StandInBotsRuntime: Sendable {
 
   var hosting: BotsHosting { hosting(files: StandInFiles()) }
 
-  func hosting(files: StandInFiles, committing: Gate? = nil) -> BotsHosting {
-    BotsHosting(engine: { _, _ in StandInEngine() }, launch: { config, _ in try self.launch(config) }, files: files.files,
+  func hosting(files: StandInFiles, committing: Gate? = nil, engine: (any BotsEngine)? = nil) -> BotsHosting {
+    BotsHosting(engine: { _, _ in engine ?? StandInEngine() }, launch: { config, _ in try self.launch(config) }, files: files.files,
                 committing: { await committing?.pass() })
   }
 
@@ -224,7 +224,7 @@ private struct TestServer {
 
   static func start(name: String, runtime: StandInBotsRuntime, tailnet: StandInTailnet = StandInTailnet(),
                     listen: Bool = false, files: StandInFiles = StandInFiles(),
-                    committing: Gate? = nil) async throws -> TestServer {
+                    committing: Gate? = nil, engine: (any BotsEngine)? = nil) async throws -> TestServer {
     // A test process can exit before `finishLater` removes its folder; with a
     // whole UUID a new server never opens a folder an earlier run left behind.
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)", isDirectory: true)
@@ -233,7 +233,7 @@ private struct TestServer {
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
-    options.botsHosting = runtime.hosting(files: files, committing: committing)
+    options.botsHosting = runtime.hosting(files: files, committing: committing, engine: engine)
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
@@ -290,8 +290,7 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
      "items": [
        {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello",
         "from": {"name": "Build", "sessionId": "s-1"}},
-       {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi",
-        "usage": {"model": "p/m", "input": 10, "output": 5, "cacheRead": 0, "cacheWrite": 0, "cost": 0.01}},
+       {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
        {"key": "4.1", "conversationId": 1, "createdAt": 2001, "kind": "thinking", "text": "Look first."},
        {"key": "4.2", "conversationId": 1, "createdAt": 2002, "kind": "tool",
         "tool": {"name": "bash", "input": "ls", "output": "\(long)", "failed": false}}],
@@ -329,6 +328,40 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   #expect(forum.session.title == "Forum")
   let posts = try await client.call(SessionItems(sessionID: forum.session.id))
   #expect(posts.map(\.author) == [ItemAuthor(botID: "b1", name: "Ada")])
+}
+
+/// A purge on the bots' host reads their store first, so what the bot's
+/// tables hold is counted before they go.
+@Test(.timeLimit(.minutes(1)))
+func aPurgeReadsTheBotsUsageFirst() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+  let reads = Mutex<[Bool]>([])
+  host.server.bots.usage.set(BotsUsageHook.Actions(read: {
+    reads.withLock { $0.append(runtime.received.contains { $0["type"]?.string == "bots.purge" }) }
+    return true
+  }, hold: { nil }, release: {}, install: { _ in }))
+  _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
+  #expect(reads.withLock { $0 } == [false])
+  #expect(runtime.received.contains { $0["type"]?.string == "bots.purge" })
+}
+
+/// A purge whose read of the bots' store fails is refused, to be tried again.
+@Test(.timeLimit(.minutes(1)))
+func aPurgeWhoseUsageCannotBeReadIsRefused() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+  host.server.bots.usage.set(BotsUsageHook.Actions(read: { false }, hold: { nil }, release: {}, install: { _ in }))
+  await #expect(throws: (any Error).self) {
+    _ = try await client.call(BotsCall(request: json(#"{"type": "bots.purge", "botId": "b1"}"#)))
+  }
+  #expect(!runtime.received.contains { $0["type"]?.string == "bots.purge" })
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -404,9 +437,8 @@ func anotherServerSendsUIsToTheHostAndForwardsCalls() async throws {
 // MARK: Transfer
 
 /// Two linked servers; the first is the bots' host, its stand-in runtime
-/// holding one bot with a chat, a turn's usage, a Forum post, a visual reply
-/// it published in the Forum (its HTML in the first server's content store),
-/// a Forum turn's usage, and files.
+/// holding one bot with a chat, a Forum post, a visual reply it published in
+/// the Forum (its HTML in the first server's content store), and files.
 private struct TransferSetup {
   static let visualReplyHTML = Data("<h1>Build times</h1>".utf8)
   let a: TestServer, b: TestServer
@@ -414,11 +446,13 @@ private struct TransferSetup {
   let filesA: StandInFiles, filesB: StandInFiles
   let onA: Client, onB: Client
 
-  static func start(failImport: Bool = false, importing: Gate? = nil, committing: Gate? = nil) async throws -> TransferSetup {
+  static func start(failImport: Bool = false, importing: Gate? = nil, committing: Gate? = nil,
+                    engineA: (any BotsEngine)? = nil) async throws -> TransferSetup {
     let runtimeA = StandInBotsRuntime(), runtimeB = StandInBotsRuntime()
     let filesA = StandInFiles(), filesB = StandInFiles(failImport: failImport, importing: importing)
     let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-    let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, files: filesA)
+    let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, files: filesA,
+                                       engine: engineA)
     let b = try await TestServer.start(name: "Laptop", runtime: runtimeB, tailnet: tailnetB, listen: true, files: filesB,
                                        committing: committing)
     tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
@@ -435,8 +469,7 @@ private struct TransferSetup {
          "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
          "items": [
            {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello"},
-           {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi",
-            "usage": {"model": "p/m", "input": 10, "output": 5, "cacheRead": 0, "cacheWrite": 0, "cost": 0.01}}],
+           {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"}],
          "upTo": 4}},
        {"method": "mirror.forum", "params": {
          "rooms": [{"roomId": 1, "createdAt": "2026-11-01T10:00:00.000Z"}],
@@ -445,8 +478,6 @@ private struct TransferSetup {
                     "visualReply": {"title": "Build times", "height": 320, "digest": "\(digest)", "size": 20}, "createdAt": 3100}],
          "seatItems": [{"botId": "b1", "name": "Ada", "item": {"key": "6", "conversationId": 1, "createdAt": 3050, "kind": "tool",
                         "tool": {"name": "bash", "input": "ls", "output": "a", "failed": false}}}],
-         "seatUsage": [{"botId": "b1", "key": "6", "roomId": 1, "createdAt": 3050,
-                        "usage": {"model": "p/m", "input": 7, "output": 2, "cacheRead": 0, "cacheWrite": 0, "cost": 0.01}}],
          "seats": {"b1": 6},
          "upTo": 8}}]
       """.utf8).write(to: bots.appendingPathComponent("bots.json"))
@@ -481,7 +512,22 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   let before = try #require(try await setup.onA.call(ListSavedBots()).chats.first { $0.kind == .main })
   _ = try await setup.onA.call(UpdateSession(sessionID: before.session.id, archived: true, folderID: "f1"))
 
+  // Where the old host had counted the bots' store to goes with them, and is
+  // taken over before the store is in place.
+  // Neither host reads the store again until the move is done.
+  let installed = Mutex<[String?]>([])
+  let released = Mutex<[String]>([])
+  a.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, hold: { "counted to here" },
+                                                release: { released.withLock { $0.append("a") } }, install: { _ in }))
+  let storeFile = b.folder.appendingPathComponent("bots/bots.json").path
+  b.server.bots.usage.set(BotsUsageHook.Actions(read: { true }, hold: { nil }, release: { released.withLock { $0.append("b") } },
+                                                install: { place in
+    #expect(!FileManager.default.fileExists(atPath: storeFile))
+    installed.withLock { $0.append(place) }
+  }))
   _ = try await setup.onA.call(TransferBots(targetMachineID: b.server.machineID))
+  #expect(installed.withLock { $0 } == ["counted to here"])
+  #expect(released.withLock { $0 }.sorted() == ["a", "b"])
 
   // The folder and the files moved, the host switched, and the old copy is gone.
   #expect(FileManager.default.contents(atPath: b.folder.appendingPathComponent("bots/bots.json").path) != nil)
@@ -503,10 +549,6 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
     let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .main })
     #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 2)
     #expect(main.session.archived && main.session.folderID == "f1")
-  }
-  for server in [a, b] {
-    let usage = try await server.server.library.usage(from: .distantPast, to: .distantFuture, periodSeconds: 86400)
-    #expect(usage.totals.requests == 2)
   }
   // The Forum's visual reply is one small item on both, and its HTML came to the new host.
   let digest = Library.digest(of: TransferSetup.visualReplyHTML)
@@ -648,3 +690,396 @@ func aSessionMessagesABotAsItself() async throws {
   #expect(sent["from"] == .object(["name": .string("Build"), "sessionId": .string(session.id)]))
   #expect(sent["context"]?.string?.contains(session.id) == true)
 }
+
+// MARK: Woven tools for bots
+
+/// The names of the Woven tools a bot is offered, or nil when it may use none.
+private func offered(_ runtime: StandInBotsRuntime, _ botID: String) async throws -> Set<String>? {
+  let reply = try await runtime.host("tools.list", .object(["botId": .string(botID)]))
+  guard reply["allowed"]?.bool == true else { return nil }
+  return Set((reply["tools"]?.array ?? []).compactMap { $0["name"]?.string })
+}
+
+/// A bot's call, as the runtime makes it.
+private func botCall(_ runtime: StandInBotsRuntime, _ botID: String, _ name: String,
+                     _ arguments: [String: JSONValue] = [:]) async throws -> ToolResult {
+  try await runtime.host("tools.call", .object(["botId": .string(botID), "name": .string(name), "arguments": .object(arguments)]))
+    .decode(ToolResult.self)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.makeHost(try await host.connect(), runtime)
+
+  let names = try #require(try await offered(runtime, "b1"))
+  // A tool in no group is always offered; tools not meant for bots never are.
+  #expect(names.isSuperset(of: ["list_places", "render_html", "browser", "start_session", "list_artifacts"]))
+  #expect(!names.contains("computer"))
+  #expect(!names.contains("set_timer"))
+  let refused = try await botCall(runtime, "b1", "computer")
+  #expect(refused.isError)
+  #expect(refused.textContent == "Computer Use is disabled for this bot.")
+
+  // The groups the host's one read found decide the call; it does not read them again.
+  let tools = try #require(await host.server.bots.toolsForTests)
+  let bot = ToolCaller(machineID: host.server.machineID, botID: "b1")
+  let given = await tools.call("computer", arguments: .object([:]), caller: bot, botGroups: [.computer])
+  #expect(given.textContent != "Computer Use is disabled for this bot.")
+  let none = await tools.call("list_artifacts", arguments: .object([:]), caller: bot, botGroups: [])
+  #expect(none.textContent == "Notes is disabled for this bot.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: .string("broken")))
+  #expect(try await offered(runtime, "b1") == nil)
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+
+  // A part that is not as written grants nothing, and leaves the valid parts beside it.
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
+  #expect(try await offered(runtime, "b1") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"denied": ["b1", 3]}"#)))
+  #expect(try await offered(runtime, "b2") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
+    #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
+  let b1 = try #require(try await offered(runtime, "b1"))
+  #expect(b1.contains("list_places") && !b1.contains("list_artifacts") && !b1.contains("browser"))
+  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this bot.")
+  #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
+  #expect(try #require(try await offered(runtime, "b3")).contains("list_artifacts"))
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
+  let b3 = try #require(try await offered(runtime, "b3"))
+  #expect(b3.contains("list_places") && !b3.contains("list_artifacts") && !b3.contains("browser"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.makeHost(try await host.connect(), runtime)
+  #expect(try await offered(runtime, "b1") != nil)
+
+  // Closed, every read fails: the list is an error the runtime tries again, not "not allowed".
+  await host.server.library.close()
+  await #expect(throws: (any Error).self) { _ = try await offered(runtime, "b1") }
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotFollowsTheGroupsForEveryBotUnlessItHasItsOwn() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json("""
+    {"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": ["computer", "sessions"]}}
+    """)))
+  let b1 = try #require(try await offered(runtime, "b1"))
+  #expect(b1.contains("list_artifacts") && b1.contains("list_places"))
+  #expect(!b1.contains("browser") && !b1.contains("start_session") && !b1.contains("computer"))
+  #expect(try await botCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this bot.")
+
+  // Its own set, in place of the one for every bot.
+  let b2 = try #require(try await offered(runtime, "b2"))
+  #expect(b2.contains("computer") && b2.contains("start_session"))
+  #expect(!b2.contains("list_artifacts") && !b2.contains("browser"))
+  #expect(try await botCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this bot.")
+  #expect(try await botCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this bot.")
+
+  // The runtime is told, so every bot asks for its tools again.
+  for _ in 0..<400 where !runtime.received.contains(where: { $0["type"]?.string == "tools.refresh" }) {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(runtime.received.contains { $0["type"]?.string == "tools.refresh" })
+
+  // A session a bot starts follows the defaults for new chats, not the bot's groups.
+  _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: json(#"["history"]"#)))
+  let started = try await botCall(runtime, "b2", "start_session", [
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Build"), "message": .string("Build it."),
+  ])
+  let sessionID = try #require(started.structuredContent?["sessionID"]?.string, "\(started.textContent)")
+  let tools = try #require(await host.server.bots.toolsForTests)
+  #expect(await tools.enabledGroups(sessionID: sessionID) == [.history])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func pausedAndDeniedBotsGetNoWovenToolsAndTheEarlierShapeKeepsItsMeaning() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  // Only `paused` and `denied`: every other bot gets the standard groups.
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": false, "denied": ["b1"]}"#)))
+  #expect(try await offered(runtime, "b1") == nil)
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+  let b2 = try #require(try await offered(runtime, "b2"))
+  #expect(b2.contains("browser") && !b2.contains("computer"))
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
+    #"{"paused": true, "denied": [], "botGroups": {"b2": ["computer"]}}"#)))
+  #expect(try await offered(runtime, "b2") == nil)
+  #expect(try await botCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this bot in Settings.")
+}
+
+@Test
+func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
+  let earlier = try json(#"{"paused": true, "denied": ["b1"]}"#).decode(BotsWovenTools.self)
+  #expect(earlier == BotsWovenTools(paused: true, denied: ["b1"]))
+  #expect(earlier.groups(for: "b2") == ToolGroup.standard)
+  let full = try json(#"{"groups": ["notes", "later"], "botGroups": {"b2": []}}"#).decode(BotsWovenTools.self)
+  #expect(full.groups(for: "b1") == [.notes])
+  #expect(full.groups(for: "b2").isEmpty)
+  #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": []}}"#))
+
+  // Each part is read on its own, and one that is there but not as written grants nothing.
+  let badGroups = try json(#"{"denied": ["b1"], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"], "b3": ["notes", 1]}}"#)
+    .decode(BotsWovenTools.self)
+  #expect(badGroups == BotsWovenTools(denied: ["b1"], groups: [], botGroups: ["b1": [], "b2": [.notes], "b3": []]))
+  #expect(badGroups.groups(for: "b4").isEmpty)
+  #expect(try json(#"{"groups": ["notes"], "botGroups": 5}"#).decode(BotsWovenTools.self).groups(for: "b1").isEmpty)
+  #expect(try json(#"{"paused": "yes"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": "b1"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": ["b1", 3]}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
+  #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
+}
+
+// MARK: The container engine
+
+/// An engine installed with sudo, as the server sees it: missing until
+/// installed, and asking for `password` when `needsPassword`.
+private final class StandInRootEngine: BotsEngine, Sendable {
+  static let password = "correct horse"
+  private let state: Mutex<(installed: Bool, needsPassword: Bool, performed: [BotsEngineSetup.Action])>
+  /// The work stops here until the test lets it pass.
+  let working: Gate?
+
+  init(installed: Bool, needsPassword: Bool, working: Gate? = nil) {
+    state = Mutex((installed, needsPassword, []))
+    self.working = working
+  }
+
+  var kind: String { "linux-dockerd" }
+  var performed: [BotsEngineSetup.Action] { state.withLock { $0.performed } }
+  var installed: Bool { state.withLock { $0.installed } }
+
+  func prepare(_ resources: BotsResources) async throws -> String {
+    guard installed else { throw RuntimeError.failed("The bots' container engine is not installed on this machine.") }
+    return "/tmp/no-docker.sock"
+  }
+  func apply(_ resources: BotsResources) async throws {}
+  func capacity() async -> BotsCapacity? { nil }
+  func stop() async {}
+  func needs() async -> BotsEngineSetup.Action? { installed ? nil : .install }
+  func isInstalled() async -> Bool { installed }
+  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
+    if action == .remove, !installed { return }
+    if state.withLock({ $0.needsPassword }) {
+      guard let password else { throw ProtocolError(.passwordNeeded, "sudo asks for a password.") }
+      guard password == Self.password else { throw ProtocolError(.wrongPassword, "sudo did not accept that password.") }
+    }
+    await working?.pass()
+    state.withLock {
+      $0.performed.append(action)
+      $0.installed = action != .remove
+    }
+  }
+}
+
+/// Waits for the bots' status that `matches`.
+private func status(_ client: Client, _ matches: (BotsStatus) -> Bool) async throws -> BotsStatus {
+  let subscription = try await client.subscribe(SubscribeBots())
+  defer { Task { try? await client.unsubscribe(subscription.id) } }
+  if matches(subscription.reply.status) { return subscription.reply.status }
+  for try await event in subscription.events {
+    if case .status(let status) = event, matches(status) { return status }
+  }
+  throw CancellationError()
+}
+
+/// A host without its engine says so, asks for the password only when sudo
+/// does, and starts the bots once the engine is installed.
+@Test(.timeLimit(.minutes(1)))
+func theHostInstallsItsMissingEngineWithThePassword() async throws {
+  let runtime = StandInBotsRuntime()
+  let engine = StandInRootEngine(installed: false, needsPassword: true)
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
+  let missing = try await status(client) { $0.state == .failed }
+  #expect(missing.engineSetup == BotsEngineSetup(action: .install))
+  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
+
+  for (password, code) in [(nil, ProtocolError.Code.passwordNeeded), ("wrong", .wrongPassword)] {
+    do {
+      _ = try await client.call(SetUpBotsEngine(action: .install, password: password))
+      Issue.record("installed without the password")
+    } catch let error as ProtocolError {
+      #expect(error.code == code)
+    }
+  }
+  #expect(engine.performed.isEmpty)
+  _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
+  #expect(engine.performed == [.install])
+  let ready = try await status(client) { $0.state == .ready }
+  #expect(ready.engineSetup == nil)
+  #expect(runtime.launches == 1)
+
+  // The engine the bots run on goes only with the machine.
+  do {
+    _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
+    Issue.record("removed the host's engine")
+  } catch let error as ProtocolError {
+    #expect(error.code == .refused)
+  }
+  #expect(engine.installed)
+  // Nor while the host is not known yet, as after a restart: the library names it.
+  await host.server.bots.stop()
+  await #expect(throws: ProtocolError.self) {
+    try await host.server.bots.setUpEngine(.remove, password: StandInRootEngine.password, removingMachine: false)
+  }
+  #expect(engine.installed)
+  _ = try await client.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password, removingMachine: true))
+  #expect(engine.performed == [.install, .remove])
+}
+
+/// One change to the engine at a time, and no transfer beside it.
+@Test(.timeLimit(.minutes(1)))
+func engineWorkRefusesASecondChangeAndATransfer() async throws {
+  let runtime = StandInBotsRuntime()
+  let working = Gate()
+  let engine = StandInRootEngine(installed: false, needsPassword: false, working: working)
+  let host = try await TestServer.start(name: "Studio", runtime: runtime, engine: engine)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  _ = try await client.call(ChooseBotsHost(machineID: host.server.machineID))
+  _ = try await status(client) { $0.state == .failed }
+  let install = Task { try await client.call(SetUpBotsEngine(action: .install)) }
+  await working.reached()
+  for request in [{ _ = try await client.call(SetUpBotsEngine(action: .update)) },
+                  { _ = try await client.call(TransferBots(targetMachineID: "elsewhere")) }] as [() async throws -> Void] {
+    do {
+      try await request()
+      Issue.record("ran beside the install")
+    } catch let error as ProtocolError {
+      #expect(error.code == .busy)
+    }
+  }
+  working.open()
+  _ = try await install.value
+  _ = try await status(client) { $0.state == .ready }
+  #expect(engine.performed == [.install])
+}
+
+/// A machine that is not the host installs its engine for the bots to move
+/// there, and removing an engine it never had asks for no password.
+@Test(.timeLimit(.minutes(1)))
+func aMachineThatIsNotTheHostInstallsItsEngineAndRemovesNothingItNeverHad() async throws {
+  let engine = StandInRootEngine(installed: false, needsPassword: true)
+  let other = try await TestServer.start(name: "Box", runtime: StandInBotsRuntime(), engine: engine)
+  defer { other.finishLater() }
+  let client = try await other.connect()
+  _ = try await client.call(SetUpBotsEngine(action: .remove))
+  #expect(engine.performed.isEmpty)
+  #expect(try await client.call(ReadBotsEngine()) == BotsEngineSetup(action: .install))
+  _ = try await client.call(SetUpBotsEngine(action: .install, password: StandInRootEngine.password))
+  #expect(engine.performed == [.install])
+  #expect(try await client.call(ReadBotsEngine()) == nil)
+}
+
+/// The old host removes its engine after the bots moved away, by itself
+/// when sudo asks for no password.
+@Test(.timeLimit(.minutes(1)))
+func theOldHostRemovesItsEngineAfterTheBotsMoveAway() async throws {
+  let engine = StandInRootEngine(installed: true, needsPassword: false)
+  let setup = try await TransferSetup.start(engineA: engine)
+  defer { setup.finishLater() }
+  _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
+  #expect(engine.performed == [.remove])
+  // Gone: only installing it again, for the bots to move back, is offered.
+  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
+  #expect(!FileManager.default.fileExists(atPath: setup.a.folder.appendingPathComponent("bots-runtime/engine-left").path))
+}
+
+/// When sudo asks for a password, the engine stays, and the old host offers
+/// its removal until the person gives it.
+@Test(.timeLimit(.minutes(1)))
+func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
+  let engine = StandInRootEngine(installed: true, needsPassword: true)
+  let setup = try await TransferSetup.start(engineA: engine)
+  defer { setup.finishLater() }
+  _ = try await setup.onA.call(TransferBots(targetMachineID: setup.b.server.machineID))
+  #expect(engine.performed.isEmpty)
+  #expect(try await setup.onA.call(ReadBotsEngine()) == BotsEngineSetup(action: .remove))
+  await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove)) }
+  await #expect(throws: ProtocolError.self) { _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: "wrong")) }
+  _ = try await setup.onA.call(SetUpBotsEngine(action: .remove, password: StandInRootEngine.password))
+  #expect(engine.performed == [.remove])
+  // Gone: only installing it again, for the bots to move back, is offered.
+  #expect(try await setup.onA.call(ReadBotsEngine())?.action == .install)
+  // The new host installs nothing: it is not asked to remove what it runs on.
+  #expect(try await setup.onB.call(ReadBotsEngine()) == nil)
+}
+
+/// The bots' host removed from Woven removes its engine where sudo asks for
+/// no password, and leaves no host, so a new one can be chosen, and no
+/// workspace name.
+@Test(.timeLimit(.minutes(1)))
+func aRemovedHostRemovesItsEngineAndLeavesNoHostOrWorkspaceName() async throws {
+  let engine = StandInRootEngine(installed: true, needsPassword: false)
+  let runtimeA = StandInBotsRuntime()
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestServer.start(name: "Studio", runtime: runtimeA, tailnet: tailnetA, listen: true, engine: engine)
+  let b = try await TestServer.start(name: "Laptop", runtime: StandInBotsRuntime(), tailnet: tailnetB, listen: true)
+  defer { a.finishLater(); b.finishLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+  try await a.makeHost(try await a.connect(), runtimeA)
+  let onB = try await b.connect()
+  while try await hostSetting(onB) != a.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
+  while try await b.server.library.machine(a.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
+  _ = try await onB.call(SetSetting(key: workspaceNameSetting(a.server.machineID), value: .string("Desk")))
+  _ = try await onB.call(RemoveMachine(machineID: a.server.machineID))
+  await a.server.waitUntilRemoved()
+  #expect(engine.performed == [.remove])
+  #expect(try await hostSetting(onB) == nil)
+  #expect(try await onB.call(ListSettings()).allSatisfy { $0.key != workspaceNameSetting(a.server.machineID) })
+  _ = try await onB.call(ChooseBotsHost(machineID: b.server.machineID))
+  #expect(try await hostSetting(onB) == b.server.machineID)
+}
+
+/// The bots' VM on a Mac: removing it deletes its folder and job file.
+#if os(macOS)
+@Test(.timeLimit(.minutes(1)))
+func removingTheMacVMDeletesItsFiles() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-vm-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let vm = WovenVMController(root: folder.appendingPathComponent("vm"), sockets: folder.appendingPathComponent("sockets/s"),
+                             bundleIdentifier: "test.wovenmatter.\(UUID().uuidString)", helper: URL(fileURLWithPath: "/nonexistent"),
+                             jobFile: folder.appendingPathComponent("job.vm.plist"))
+  try FileManager.default.createDirectory(at: vm.paths.root, withIntermediateDirectories: true)
+  try Data("disk".utf8).write(to: vm.paths.dataDisk)
+  try Data().write(to: vm.jobFile)
+  #expect(vm.isInstalled)
+  try await vm.remove()
+  #expect(!vm.isInstalled)
+  #expect(!FileManager.default.fileExists(atPath: vm.paths.root.path))
+}
+#endif

@@ -36,13 +36,22 @@ public final class WovenServer: Sendable {
     var schedulerClock: @Sendable () -> Date = { Date() }
     /// The runtime that names new chats.
     var titleRuntime: RuntimeKind = .codex
+    /// The shape this server says its library has; tests give another.
+    var libraryShape = Schema.shape
     /// A development instance's name: servers it installs elsewhere are that instance too.
     public var instance: String?
     /// It offers the stand-in runtime, and so do servers it installs.
     public var offersStandIn = false
+    /// How a Mac reaches this machine over SSH, for a Linux server a Mac
+    /// installed: written onto this machine's row before anything can read it.
+    public var sshRoute: (host: String, user: String?)?
     /// The home folder whose harness histories (Codex, Claude Code, Grok
     /// Build, OpenCode, the Pi CLI) this server counts usage from; nil for none.
     public var harnessHome: URL?
+    /// It sends anonymous usage statistics. Only a release server does.
+    public var sendsAnalytics = false
+    /// Where those statistics go; tests give a stand-in.
+    var analyticsDelivery: (any AnalyticsDelivery)?
 
     public init(dataFolder: URL, socketPath: String?, listen: (host: String, port: Int)?, appVersion: String,
                 machineName: String, tailnet: any Tailnet, runtimes: [any Runtime], discoveryInterval: Duration = .seconds(30),
@@ -66,9 +75,10 @@ public final class WovenServer: Sendable {
   /// The TCP port other machines reach this server on, when it listens.
   public let port: Int?
   var secretsForTests: Secrets { secrets }
+  var toolKeysForTests: ToolKeys { endpoint.keys }
   /// This machine's permanent identifier.
   public var machineID: String { library.machineID }
-  private var sessions: SessionManager { core.sessions }
+  var sessions: SessionManager { core.sessions }
   private let peers: PeerSync
   private let secrets: Secrets
   private let github: GitHub
@@ -89,12 +99,16 @@ public final class WovenServer: Sendable {
     guard let machine = try await library.machine(library.machineID) else {
       throw ProtocolError(.failed, "The library has no row for this machine.")
     }
+    // Before it listens or links, so its row never reaches another machine without it.
+    if let route = options.sshRoute {
+      try await library.setSSHRoute(of: library.machineID, host: route.host, user: route.user)
+    }
     let secrets = try await Secrets.open(library: library, store: options.secretStore ?? standardSecretStore(
       dataFolder: options.dataFolder, machineID: library.machineID))
     for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
-    let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion)
+    let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
     let toolKeys = ToolKeys(socketPath: try SocketFolder.path("tools.sock", for: options.dataFolder))
     let scratch = options.dataFolder.appendingPathComponent("scratch", isDirectory: true)
     let sessions = SessionManager(library: library, runtimes: options.runtimes, scratch: scratch,
@@ -105,6 +119,7 @@ public final class WovenServer: Sendable {
     var routes = Router()
     registerDirectories(&routes)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
+    registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
     registerSchedules(&routes, library: library, sessions: sessions)
     let databases = Databases(library: library, peers: peers,
@@ -116,10 +131,10 @@ public final class WovenServer: Sendable {
                         instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)
+    registerBotsEngine(&routes, bots: bots)
     let ui = UIToolBroker()
-    let tools = WovenTools(library: library, sessions: sessions,
-                           catalog: wovenToolCatalog(databases: databases, peers: peers, bots: bots, ui: ui),
-                           host: MachineToolsHost(peers: peers, databaseList: databases))
+    let tools = WovenTools(library: library, sessions: sessions, catalog: wovenToolCatalog(),
+                           host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui))
     registerTools(&routes, tools: tools, ui: ui)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     await bots.offerTools(tools)
@@ -136,7 +151,23 @@ public final class WovenServer: Sendable {
     registerServerControl(&routes, library: library, sessions: sessions, peers: peers, tailnet: options.tailnet,
                           dataFolder: options.dataFolder, instance: options.instance, install: install)
     let keepAwake = KeepAwake(library: library)
-    let usage = options.harnessHome.map { UsageScanner(library: library, home: $0) }
+    let stores: [(kind: PiStoreKind, url: URL)] = [
+      (.piDurable, options.dataFolder.appendingPathComponent("pi-durable/pi-durable.sqlite")),
+      (.bots, options.dataFolder.appendingPathComponent("bots/bots.sqlite")),
+    ]
+    let usage = options.harnessHome.map {
+      UsageScanner(library: library, home: $0, environment: ProcessInfo.processInfo.environment, stores: stores)
+    }
+    if let usage {
+      sessions.historyTurns.set { Task { await usage.nudge() } }
+      bots.usage.set(BotsUsageHook.Actions(read: { await usage.readStores(.bots) }, hold: { await usage.holdBots(limit: .seconds(30)) },
+                                           release: { await usage.releaseBots() }, install: { try await usage.installBotsPlace($0) }))
+    }
+    let analytics = Analytics(library: library,
+                              delivery: options.analyticsDelivery ?? (options.sendsAnalytics ? PostHogDelivery() : nil),
+                              appVersion: options.appVersion, settled: { await peers.firstRoundDone })
+    registerAnalytics(&routes, analytics: analytics)
+    routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let core = ServerCore(library: library, hello: hello, sessions: sessions, peers: peers, scratch: scratch,
                           foldersRoot: options.foldersRoot, titleRuntime: options.titleRuntime, routes: routes)
     let pending = PendingServer()
@@ -178,6 +209,7 @@ public final class WovenServer: Sendable {
     await scheduler.start()
     await keepAwake.start(board: sessions.board)
     await usage?.start()
+    await analytics.start()
     server.watchLibrary()
     return server
   }
@@ -203,6 +235,11 @@ public final class WovenServer: Sendable {
   /// Looks at the tailnet for machines now, instead of at the next interval.
   public func discoverMachines() async {
     await peers.discover()
+  }
+
+  /// Retries every machine not linked now at once, as a wait for a server does.
+  func retryMachinesNow() async {
+    await peers.retryNow()
   }
 
   /// Returns once another machine has removed this one. The server has
@@ -249,6 +286,9 @@ public final class WovenServer: Sendable {
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
+      // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
+      // where sudo asks for no password.
+      await self.bots.machineRemoved()
       let waiters = self.removal.withLock { state in
         state.removed = true
         defer { state.waiters.removeAll() }

@@ -1,6 +1,7 @@
 import Foundation
 import MobileInference
 import Testing
+import WovenLibrary
 import WovenProtocol
 @testable import WovenDevice
 
@@ -144,9 +145,11 @@ struct Device {
 
   static func start(_ model: Model, folder: URL = FileManager.default.temporaryDirectory
                       .appendingPathComponent("woven-device-\(UUID().uuidString)"),
-                    release: String = appVersion, dial: Machines.Dial? = nil) async throws -> Device {
+                    release: String = appVersion, shape: String = Schema.shape,
+                    dial: Machines.Dial? = nil) async throws -> Device {
     var options = WovenDevice.Options(dataFolder: folder, deviceName: "Phone", appVersion: release)
     options.dial = dial
+    options.libraryShape = shape
     options.platform = .iPhone
     options.credentials = Credentials()
     options.catalogTransport = Catalog()
@@ -178,9 +181,11 @@ private func tools(_ request: String) -> Set<String> {
   return offered
 }
 
+/// What a chat shows of its items: a turn's end draws nothing.
 func content(_ items: [SessionItem]) -> [String] {
-  items.map { item in
-    switch item.content {
+  items.compactMap { item in
+    if case .notice(let notice) = item.content, notice.kind == .turnEnded { return nil }
+    return switch item.content {
     case .userMessage(let text, _): "user: \(text)"
     case .assistantMessage(let text): "assistant: \(text)"
     case .toolCall(let call): "tool: \(call.name)\(call.failed ? " failed" : "")"
@@ -191,13 +196,15 @@ func content(_ items: [SessionItem]) -> [String] {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aQuickChatTurnStreamsAndSavesEachItemOnceWithItsUsage() async throws {
+func aQuickChatTurnStreamsAndSavesEachItemOnce() async throws {
   let model = Model()
   await model.then({ $0.text("Hel", "lo") })
   let phone = try await Device.start(model)
   defer { Task { await phone.device.stop(); try? FileManager.default.removeItem(at: phone.folder) } }
 
   let chat = try await phone.ui.call(CreateSession(runtime: .piDurable, title: "Quick Chat"))
+  // The runtime opens after the chat is made, and reports its options then.
+  #expect(try await eventually { try await phone.ui.call(GetRuntimeConfiguration(runtime: .piDurable)) != nil })
   let configuration = try #require(try await phone.ui.call(GetRuntimeConfiguration(runtime: .piDurable)))
   #expect(configuration.model == "openai/stand-in" && configuration.permissionModes.map(\.id) == ["full"])
   let watching = try await phone.watch(chat.id)
@@ -208,9 +215,6 @@ func aQuickChatTurnStreamsAndSavesEachItemOnceWithItsUsage() async throws {
   let saved = try await phone.ui.call(SessionItems(sessionID: chat.id))
   #expect(saved.map(\.id) == (await watching.finished).map(\.id))
   #expect(content(saved) == ["user: hello", "assistant: Hello"])
-  let usage = try await phone.device.library.usage(from: Date().addingTimeInterval(-3600), to: Date().addingTimeInterval(3600),
-                                                   periodSeconds: 3600)
-  #expect(usage.totals.input == 10 && usage.totals.output == 5)
 }
 
 @Test(.timeLimit(.minutes(1)))

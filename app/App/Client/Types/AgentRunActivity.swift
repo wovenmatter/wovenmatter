@@ -136,6 +136,47 @@ public struct AgentRunSubagentActivity: Codable, Equatable, Identifiable, Sendab
   public let status: String?
 }
 
+/// One tool call a script made, as the script's card lists it.
+public struct AgentRunCodeCall: Codable, Equatable, Identifiable, Sendable {
+  public enum Status: String, Codable, Sendable {
+    case running
+    case completed
+    case failed
+    /// It published a visual reply, which the chat shows.
+    case shownInChat
+  }
+
+  public let id: Int
+  /// The tool's name, without Woven's prefix; or what stands for calls left out.
+  public let name: String
+  /// Nil for the entry that says how many more calls there were.
+  public let status: Status?
+  public let error: String?
+
+  public init(id: Int, name: String, status: Status?, error: String? = nil) {
+    self.id = id
+    self.name = name
+    self.status = status
+    self.error = error
+  }
+}
+
+/// A question the model asked with its question tool, and the answer given.
+public struct AgentRunQuestion: Codable, Equatable, Identifiable, Sendable {
+  public let id: Int
+  public let title: String?
+  public let text: String
+  /// Nil until answered; empty when the person left it unanswered.
+  public let answer: [String]?
+
+  public init(id: Int, title: String?, text: String, answer: [String]?) {
+    self.id = id
+    self.title = title
+    self.text = text
+    self.answer = answer
+  }
+}
+
 public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
   public enum Kind: String, Codable, Sendable {
     case assistant
@@ -162,7 +203,9 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
   public let assistantMessageID: String?
   public let assistantCheckpoint: AssistantTextCheckpoint?
   /// Canonical native part order when the provider supplies an ordered snapshot.
-  public let position: Int?
+  /// Settable so a copy can be compared at another place in the window (see
+  /// `WorkspaceRunActivityRecord.sameIgnoringWindow`).
+  public internal(set) var position: Int?
   public let locations: [AgentRunLocation]
   public let changes: [AgentRunFileChange]
   public let planEntries: [AgentRunPlanEntry]
@@ -178,6 +221,14 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
   public let planKind: String?
   public let planOperation: String?
   public let subagents: [AgentRunSubagent]?
+  /// The tool calls a script made, when this is a script (code mode);
+  /// `rawInputJSON` is then its source.
+  public let codeCalls: [AgentRunCodeCall]?
+  /// The questions asked, when this is the model's question tool.
+  public let questions: [AgentRunQuestion]?
+  /// It hands a task to a subagent, as its runtime's own tool for that does
+  /// (Claude Code's Task); set where the session's runtime is known.
+  public let delegates: Bool?
 
   public init(
     id: String,
@@ -203,7 +254,10 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
     detailStamp: Int64? = nil,
     planKind: String? = nil,
     planOperation: String? = nil,
-    htmlRender: ConversationHTMLRenderReference? = nil
+    htmlRender: ConversationHTMLRenderReference? = nil,
+    codeCalls: [AgentRunCodeCall]? = nil,
+    questions: [AgentRunQuestion]? = nil,
+    delegates: Bool? = nil
   ) {
     self.id = id
     self.kind = kind
@@ -229,6 +283,9 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
     self.planKind = planKind
     self.planOperation = planOperation
     self.subagents = subagents
+    self.codeCalls = codeCalls
+    self.questions = questions
+    self.delegates = delegates
   }
 
   public func scoped(to runID: String) -> Self {
@@ -238,7 +295,8 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
       planEntries: planEntries, rawInputJSON: rawInputJSON, rawOutputJSON: rawOutputJSON,
       rawPayloadJSON: rawPayloadJSON, subagents: subagents,
       detailsAvailable: detailsAvailable, detailStamp: detailStamp,
-      planKind: planKind, planOperation: planOperation, htmlRender: htmlRender)
+      planKind: planKind, planOperation: planOperation, htmlRender: htmlRender, codeCalls: codeCalls,
+      questions: questions, delegates: delegates)
   }
 
   public func merging(_ update: Self, appendingContent: Bool = false) -> Self {
@@ -287,7 +345,10 @@ public struct AgentRunActivity: Codable, Equatable, Identifiable, Sendable {
       detailStamp: update.detailStamp ?? detailStamp,
       planKind: update.planKind ?? planKind,
       planOperation: update.planOperation ?? planOperation,
-      htmlRender: update.htmlRender ?? htmlRender
+      htmlRender: update.htmlRender ?? htmlRender,
+      codeCalls: update.codeCalls ?? codeCalls,
+      questions: update.questions ?? questions,
+      delegates: update.delegates ?? delegates
     )
   }
 
@@ -307,9 +368,9 @@ public struct WorkspaceRunActivityRecord: Codable, Equatable, Identifiable, Send
   public let id: String
   public let runID: String
   public let conversationID: String
-  public let activity: AgentRunActivity
+  public internal(set) var activity: AgentRunActivity
   public let createdAt: String
-  public let sequence: Int64?
+  public internal(set) var sequence: Int64?
 
   public init(
     id: String,
@@ -345,5 +406,33 @@ public extension WorkspaceRunActivityRecord {
       return left < right
     }
     return lhs.id < rhs.id
+  }
+
+  /// The same records, apart from where the message window puts them: a
+  /// page of older items moves every later record's position and sequence
+  /// by the same amount, which changes no order and nothing shown.
+  static func sameIgnoringWindow(_ lhs: [Self], _ rhs: [Self]) -> Bool {
+    if lhs == rhs { return true }
+    guard lhs.count == rhs.count, let first = lhs.first, let other = rhs.first else { return false }
+    let positionShift = (other.activity.position ?? 0) - (first.activity.position ?? 0)
+    let sequenceShift = (other.sequence ?? 0) - (first.sequence ?? 0)
+    for (left, right) in zip(lhs, rhs) {
+      var moved = left
+      moved.sequence = left.sequence.map { $0 + sequenceShift }
+      moved.activity.position = left.activity.position.map { $0 + positionShift }
+      guard moved == right else { return false }
+    }
+    return true
+  }
+}
+
+public extension AgentRunActivity {
+  /// The same activity, apart from its place in the message window.
+  func sameIgnoringPosition(_ other: Self) -> Bool {
+    if self == other { return true }
+    guard position != other.position else { return false }
+    var moved = self
+    moved.position = other.position
+    return moved == other
   }
 }

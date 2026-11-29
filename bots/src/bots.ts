@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type BotHarnessOptions, defaultAgent } from "./agent.ts";
-import { type ModelRef, type Profile, parseModelRef } from "./config.ts";
+import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
@@ -23,6 +23,7 @@ import {
   type ThreadRecord,
 } from "./storage/registry.ts";
 import type { TitleGenerator } from "./titles.ts";
+import { replyUsage } from "./usage.ts";
 import { displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -103,11 +104,11 @@ export class Bot {
   }
 
   /**
-   * Point the main channel, every thread and the Forum seats at `model` (a profile's main model).
-   * Conversations already on it are left alone; a change applies from each one's next request.
-   * Returns how many conversations changed.
+   * Point the main channel, every thread and the Forum seats at `model` (a profile's main model)
+   * at `reasoning`. Conversations already on both are left alone; a change
+   * applies from each one's next request. Returns how many conversations changed.
    */
-  async applyModel(model: ModelRef): Promise<number> {
+  async applyModel(model: ModelRef, reasoning: Reasoning): Promise<number> {
     const ids = [(await this.main()).id];
     for (const thread of await this.#registry.listThreads(this.id)) {
       ids.push(toConversationId(thread.conversationId));
@@ -117,9 +118,16 @@ export class Bot {
     for (const id of ids) {
       const conversation = await this.harness.conversation(id, ctx);
       if (!conversation) continue;
-      const current = (await conversation.agent(ctx)).model;
-      if (current?.provider === model.provider && current.modelId === model.modelId) continue;
-      await this.harness.commit((tx) => configure(tx, id, defaultAgent(model)), ctx);
+      const agent = await conversation.agent(ctx);
+      const current = agent.model;
+      if (
+        current?.provider === model.provider &&
+        current.modelId === model.modelId &&
+        agent.thinkingLevel === reasoning
+      ) {
+        continue;
+      }
+      await this.harness.commit((tx) => configure(tx, id, defaultAgent(model, reasoning)), ctx);
       changed += 1;
     }
     return changed;
@@ -450,7 +458,9 @@ export class ThreadTitles {
     const run = (async () => {
       const thread = await this.#registry.getThread(botId, conversationId);
       if (!thread || thread.title) return;
-      const title = await this.#generator.generate(firstPrompt, this.#abort.signal);
+      const title = await this.#generator.generate(firstPrompt, this.#abort.signal, (reply) => {
+        void this.#registry.recordUsage(botId, conversationId, "title", replyUsage(reply)).catch(this.#onReport);
+      });
       if (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title)) {
         this.#onTitled(botId, conversationId);
       }
@@ -749,10 +759,10 @@ export class BotManager {
     // No main model yet: nothing to apply until the user picks one.
     if (!hasMain(profile)) return;
     const effective = effectiveModel(profile, this.#options.availability);
-    const changed = await bot.applyModel(parseModelRef(effective.model));
+    const changed = await bot.applyModel(parseModelRef(effective.model), profile.reasoning);
     if (changed) {
       this.#options.log?.(
-        `bot "${bot.record.name}": profile "${profile.id}", main model ${effective.model}${effective.model === profile.main ? "" : ` (fallback for ${profile.main})`} (${changed} conversation(s) updated)`,
+        `bot "${bot.record.name}": profile "${profile.id}", main model ${effective.model}${effective.model === profile.main ? "" : ` (fallback for ${profile.main})`}, reasoning ${profile.reasoning} (${changed} conversation(s) updated)`,
       );
     }
     this.#updateStatus(bot, profile, effective);

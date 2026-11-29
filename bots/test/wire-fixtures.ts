@@ -184,6 +184,7 @@ const profile = {
   id: "default",
   name: "Default",
   main: "openai-codex/gpt-6-sol",
+  reasoning: "high",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
   guidance: "Prefer the cheaper model for research.",
@@ -256,7 +257,7 @@ const catalog = {
     },
   ],
   roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
-  reasoningLevels: ["minimal", "low", "medium", "high"],
+  reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
 
 const accounts = {
@@ -338,6 +339,7 @@ const replies = {
   "bots.stop": { stopped: true },
   "runtime.update": { started: true },
   "runtime.status": runtimeStatus,
+  "tools.refresh": { refreshing: true },
   "forum.get": forumState,
   "forum.open": room,
   "forum.close": { closed: true },
@@ -404,7 +406,6 @@ const hostCalls = {
           createdAt: MS,
           kind: "assistant",
           text: "Looking at the log.",
-          usage: { model: "openai-codex/gpt-6-sol", input: 1200, output: 80, cacheRead: 900, cacheWrite: 0, cost: 0.0021 },
         },
         {
           key: "14.1",
@@ -452,15 +453,6 @@ const hostCalls = {
             kind: "tool",
             tool: { name: "bash", input: '{"command":"npm test"}', output: "ok", failed: false },
           },
-        },
-      ],
-      seatUsage: [
-        {
-          botId: ADA,
-          key: "21",
-          roomId: 1,
-          createdAt: MS,
-          usage: { model: "openai-codex/gpt-6-sol", input: 300, output: 20, cacheRead: 0, cacheWrite: 0, cost: 0.0004 },
         },
       ],
       seats: { [ADA]: 21 },

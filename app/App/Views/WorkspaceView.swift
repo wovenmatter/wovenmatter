@@ -64,10 +64,12 @@ struct WorkspaceView: View {
     @AppStorage("wovenmatter.layout.single-rail") private var singleRailRequested = true
     @AppStorage("wovenmatter.layout.chat-width-percent") private var chatWidthPercent = 58.0
     @AppStorage("wovenmatter.layout.note-on-left") private var noteOnLeft = false
-    @AppStorage(PinnedAgentsStore.storageKey) private var pinnedAgentIDsRaw = "[]"
-    @AppStorage(AgentOrderStore.storageKey) private var agentOrderRaw = "{}"
     @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     @State private var selectedAgentID: String?
+    /// Chats being started, by the id their panel holds, with the agent and
+    /// folder each is started with, so a new chat shows at once instead of
+    /// after its start.
+    @State private var startingChats: [String: StartingChat] = [:]
     @State private var chatPanels = ChatPanelState()
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
@@ -158,6 +160,13 @@ struct WorkspaceView: View {
         .debugRequest("trash") { showsWorkspaceTrash = true }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
+        // `source:CHAT` opens the oldest loaded Library item of CHAT, as the Library does.
+        .debugCommand("source:") { conversationID in
+            guard let item = model.library.items.last(where: { $0.conversationID == conversationID }) else { return }
+            model.navigation.libraryMessageTarget = item
+            destination = .workspace
+            selectConversation(item.conversationID)
+        }
         .debugCommand("new:", startDebugChat)
         // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots.
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
@@ -480,23 +489,18 @@ struct WorkspaceView: View {
             conversations: overview?.conversations ?? [],
             notes: overview?.notes ?? [],
             runningConversationIDs: model.workspace.runningConversationIDs,
-            selectedAgentID: selectedAgentID,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             selectedNoteID: selectedNoteID,
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
             destination: destination,
-            pinnedAgentIDsRaw: $pinnedAgentIDsRaw,
-            agentOrderRaw: $agentOrderRaw,
             agentDisclosureRaw: $agentDisclosureRaw,
             actions: SidebarActions(
                 onCollapse: collapseRail,
                 onMoveSingleRail: moveSingleSidebar,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
-                onSelectAgent: selectAgent,
-                onCreateAgentChat: createAgentChat,
                 onSelectFolder: selectFolder,
                 onSelectConversation: selectConversation,
                 onSelectNote: selectNote,
@@ -507,6 +511,7 @@ struct WorkspaceView: View {
                 onCreateNote: openNewNoteChooser,
                 onCreateFolder: createFolder,
                 onRenameFolder: renameFolder,
+                onRenameWorkspace: renameWorkspace,
                 onSetFolderPinned: setFolderPinned,
                 onMoveFolder: moveFolder,
                 onDeleteFolder: deleteFolder,
@@ -606,6 +611,7 @@ struct WorkspaceView: View {
                         onRemoveAttachment: removeAttachment,
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
+                        startingChats: $startingChats,
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
                         },
@@ -653,8 +659,8 @@ struct WorkspaceView: View {
             HStack {
                 if showLeftRailButton {
                     RevealRailButton(side: .left,
-                        width: presentsAssets ? WovenMetrics.assetToolbarControlWidth : 36,
-                        height: presentsAssets ? WovenMetrics.assetToolbarControlHeight : 36,
+                        width: presentsAssets ? WovenMetrics.assetToolbarControlWidth : WovenMetrics.floatingControlSize,
+                        height: presentsAssets ? WovenMetrics.assetToolbarControlHeight : WovenMetrics.floatingControlSize,
                         action: onLeftRail)
                 }
                 Spacer()
@@ -679,13 +685,17 @@ struct WorkspaceView: View {
                 }
                 if showRightRailButton {
                     RevealRailButton(side: .right,
-                        width: presentsAssets ? WovenMetrics.assetToolbarControlWidth : 36,
-                        height: presentsAssets ? WovenMetrics.assetToolbarControlHeight : 36,
+                        width: presentsAssets ? WovenMetrics.assetToolbarControlWidth : WovenMetrics.floatingControlSize,
+                        height: presentsAssets ? WovenMetrics.assetToolbarControlHeight : WovenMetrics.floatingControlSize,
                         action: onRightRail)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, presentsAssets ? WovenMetrics.assetToolbarVerticalPadding : 12)
+            .padding(.leading, WovenMetrics.floatingControlInset)
+            // The rightmost button is centred in the chat's right margin, over
+            // the panel button beside the composer.
+            .padding(.trailing, presentsAssets ? WovenMetrics.floatingControlInset
+                : (ConversationMetrics.sideInset - (showRightRailButton ? WovenMetrics.floatingControlSize : 32)) / 2)
+            .padding(.vertical, presentsAssets ? WovenMetrics.assetToolbarVerticalPadding : WovenMetrics.floatingControlInset)
 
             if let notice {
                 Text(notice)
@@ -750,24 +760,6 @@ struct WorkspaceView: View {
         _ = chatPanels.replaceActiveConversation(
             with: conversationsForSelectedAgent.first?.id
         )
-    }
-
-    private func selectAgent(_ id: String) {
-        selectedAgentID = id
-        let latest = conversationsForSelectedAgent.max {
-            ($0.lastMessageAt ?? .distantPast, $0.id) < ($1.lastMessageAt ?? .distantPast, $1.id)
-        }
-        _ = chatPanels.replaceActiveConversation(with: latest?.id)
-        destination = .workspace
-        compactWorkspacePane = .chat
-    }
-
-    private func createAgentChat(_ id: String) {
-        if let agent = model.workspace.agent(id: id) {
-            startChat(with: agent)
-        }
-        destination = .workspace
-        compactWorkspacePane = .chat
     }
 
     private func selectBot(_ target: BotTarget) {
@@ -870,6 +862,16 @@ struct WorkspaceView: View {
             guard await model.workspace.renameFolder(id: id, name: name) else {
                 showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
                 return
+            }
+        }
+    }
+
+    private func renameWorkspace(_ machine: Machine, to name: String) {
+        Task {
+            do {
+                try await model.settings.setWorkspaceName(name, for: machine)
+            } catch {
+                showNotice("The workspace could not be renamed. \(error.localizedDescription)")
             }
         }
     }
@@ -1011,18 +1013,24 @@ struct WorkspaceView: View {
         var conversationID: String { id.uuidString.lowercased() }
     }
 
-    private func beginChatCreation(agentID: String?) -> ChatCreationSelection {
+    private func beginChatCreation(agentID: String?, folderID: String?) -> ChatCreationSelection {
         let selection = ChatCreationSelection(previousConversationID: selectedConversationID, previousAgentID: selectedAgentID)
         selectedAgentID = agentID
+        startingChats[selection.conversationID] = agentID.flatMap { id in model.workspace.agents.first { $0.id == id } }
+            .map { StartingChat(agent: $0, folderID: folderID) }
         closeNewChatChooser()
         presentCreatedConversation(selection.conversationID)
         return selection
     }
 
     private func finishChatCreation(_ selection: ChatCreationSelection, conversationID: String?) {
+        let starting = startingChats.removeValue(forKey: selection.conversationID)
         // A late setup response must not take focus from a newer navigation action.
         guard selectedConversationID == selection.conversationID else { return }
-        if let conversationID { presentCreatedConversation(conversationID) }
+        if let conversationID {
+            startingChats[conversationID] = starting
+            presentCreatedConversation(conversationID)
+        }
         else {
             _ = chatPanels.replaceActiveConversation(with: selection.previousConversationID)
             selectedAgentID = selection.previousAgentID
@@ -1033,7 +1041,7 @@ struct WorkspaceView: View {
     /// folder. The new chat is shown at once and replaced if the start fails.
     private func startChat(with agent: WorkspaceAgent) {
         let requestedFolderID = selectedFolderID
-        let selection = beginChatCreation(agentID: agent.id)
+        let selection = beginChatCreation(agentID: agent.id, folderID: requestedFolderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(agent: agent, folderID: requestedFolderID)
@@ -1050,7 +1058,7 @@ struct WorkspaceView: View {
     private func startDebugChat(_ runtime: String) {
         let parts = runtime.split(separator: "@", maxSplits: 1).map(String.init)
         if parts.count == 2 {
-            let selection = beginChatCreation(agentID: nil)
+            let selection = beginChatCreation(agentID: nil, folderID: nil)
             Task {
                 let id = try? await model.workspace.startSession(runtime: RuntimeKind(rawValue: parts[0]), on: parts[1], folderID: nil)
                 finishChatCreation(selection, conversationID: id)
@@ -1065,7 +1073,7 @@ struct WorkspaceView: View {
     /// Starts a chat with the same runtime, machine and folder as one whose
     /// native session is gone.
     private func startChat(replacing conversation: WorkspaceConversationRecord) {
-        let selection = beginChatCreation(agentID: conversation.agentID)
+        let selection = beginChatCreation(agentID: conversation.agentID, folderID: conversation.folderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(
@@ -1299,6 +1307,12 @@ struct WorkspaceView: View {
 
 }
 
+/// A chat being started: the agent it is started with and the folder it is started in.
+struct StartingChat {
+    let agent: WorkspaceAgent
+    let folderID: String?
+}
+
 enum WindowDestination: String, Equatable {
     case workspace
     case calendar
@@ -1338,6 +1352,8 @@ struct WorkspaceSurface: View {
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Starts a new chat in place of one whose native session is gone.
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
+    /// Chats being started, with their agents and folders, until their first view arrives.
+    @Binding var startingChats: [String: StartingChat]
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenBotLink: (URL, ChatPanelID) -> Void
     let onOpenBotSettings: () -> Void
@@ -1467,7 +1483,6 @@ struct WorkspaceSurface: View {
                 headerInsets: botHeaderInsets(for: panelID),
                 focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
                 startsComposerCollapsed: panelID != .primary,
-                usesCompactSpacing: chatPanels.hasAuxiliaryPanels,
                 showsClosePanel: chatPanels.canClosePanel(panelID),
                 showsAddPanel: chatPanels.canAddPanel(from: panelID),
                 onActivate: { onActivatePanel(panelID) },
@@ -1507,15 +1522,23 @@ struct WorkspaceSurface: View {
         _ panelID: ChatPanelID,
         showNoteButton: Bool
     ) -> some View {
-        let conversation = conversation(for: panelID)
+        let chosenID = chatPanels.panel(id: panelID)?.conversationID
+        let starting = chosenID.flatMap { startingChats[$0] }
+        let startingAgent = starting?.agent
+        // A chat being started shows at once, as the new chat it is.
+        let conversation = startingAgent == nil
+            ? conversation(for: panelID)
+            : conversations.first { $0.id == chosenID }
         let attachments = conversation.flatMap {
             attachmentDraftsByConversation[$0.id]
         } ?? []
         return ZStack(alignment: .topTrailing) {
             CloudConversation(
                 model: model,
-                agent: agent(for: conversation),
+                agent: agent(for: conversation) ?? startingAgent,
                 conversation: conversation,
+                startingAgent: startingAgent,
+                startingFolderID: starting?.folderID,
                 attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
                     ? workspaceContextLabel : nil,
                 draft: draftBinding(for: conversation?.id),
@@ -1524,12 +1547,12 @@ struct WorkspaceSurface: View {
                     submittingConversationIDs.contains($0.id)
                 } ?? false,
                 startsComposerCollapsed: panelID != .primary,
-                usesCompactPanelSpacing: chatPanels.hasAuxiliaryPanels,
                 showsClosePanel: chatPanels.canClosePanel(panelID),
                 showsAddPanel: chatPanels.canAddPanel(from: panelID),
                 focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
                     ? chatPanels.focusRequest?.generation
                     : nil,
+                isActivePanel: chatPanels.activePanelID == panelID,
                 onActivatePanel: { onActivatePanel(panelID) },
                 onClosePanel: { onClosePanel(panelID) },
                 onAddPanel: { onAddPanel(panelID) },
@@ -1553,6 +1576,10 @@ struct WorkspaceSurface: View {
             await model.sessions.follow(chosen)
         }
         .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs[panelID] = .some(shown) }
+        .onChange(of: startingAgent != nil && conversation?.id == chosenID
+                  && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true) { _, started in
+            if started, let chosenID { startingChats[chosenID] = nil }
+        }
     }
 
     /// The chat a panel shows. A chosen chat replaces the one on screen, or

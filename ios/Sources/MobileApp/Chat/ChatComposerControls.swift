@@ -31,7 +31,6 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
     let settings: SessionSettings?
     /// The open session, for its tools; nil for a chat not started yet.
     let sessionID: String?
-    let isUpdating: Bool
     /// The last change that failed.
     let error: String?
     /// Makes a change; true once it took.
@@ -68,7 +67,7 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
 
     private var permissionLabel: String { settings?.permission.map(permissionName) ?? "Permissions" }
 
-    private var changeable: Bool { configurable && settings != nil && !isUpdating }
+    private var changeable: Bool { configurable && settings != nil }
 
     var body: some View {
         HStack(spacing: 2) {

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenLibrary
 import WovenProtocol
 #if canImport(Darwin)
@@ -58,6 +59,8 @@ actor BotsHost {
 
   let library: Library
   let peers: PeerSync
+  /// Keeps the bots' usage counted across a purge and a move.
+  nonisolated let usage = BotsUsageHook()
   private let interface: BotsHostInterface
   let tenure: BotsTenure
   let hosting: BotsHosting
@@ -71,13 +74,21 @@ actor BotsHost {
   var setting: String?
   var hold: Hold?
   private(set) var resources = BotsResources.defaults
+  /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
+  private var wovenTools: BotsWovenTools?
   private(set) var status = BotsStatus(hostMachineID: nil, state: .off)
   private var watcher: Task<Void, Never>?
-  private var supervisor: Task<Void, Never>?
+  var supervisor: Task<Void, Never>?
   private var relay: Task<Void, Never>?
   private var capacity: BotsCapacity?
   /// The container engine was started here and not stopped since.
   var engineStarted = false
+  /// What the engine needs here, as last read.
+  var engineNeed: BotsEngineSetup.Action?
+  /// What is being done to the engine now (`BotsEngineSetup.swift`).
+  var engineWork: BotsEngineSetup.Action?
+  /// This machine is being removed from Woven: no engine work or bots start again.
+  var machineGone = false
   // A transfer this server runs, sends or receives (`BotsTransfer.swift`).
   var outgoing: Task<Void, any Error>?
   /// When the old host last asked the target anything but to give back.
@@ -153,8 +164,16 @@ actor BotsHost {
     let newSetting = stored?.string.flatMap { $0.isEmpty ? nil : $0 }
     let newResources = ((try? await library.setting(BotsResources.setting)) ?? nil)
       .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
+    // One that cannot be read now is compared at the next change.
+    let newTools = try? await library.botsWovenTools()
     guard !Task.isCancelled else { return }
     setting = newSetting
+    if let newTools, newTools != wovenTools {
+      let changed = wovenTools != nil
+      wovenTools = newTools
+      // A runtime that connects later asks then.
+      if changed, connection != nil { _ = try? send(.object(["type": .string("tools.refresh")]), .ignored) }
+    }
     let moved = desiredHostID != hostID
     if moved || newResources != resources {
       let changed = newResources != resources
@@ -192,12 +211,16 @@ actor BotsHost {
     attachToHost()
   }
 
-  private func attachToHost() {
+  func attachToHost() {
     guard let hostID else {
       setStatus(BotsStatus(hostMachineID: nil, state: .off))
       return
     }
     if hostID == thisMachine {
+      guard !machineGone else {
+        setStatus(localStatus(.failed, message: "This machine is being removed."))
+        return
+      }
       guard runsHere else {
         setStatus(localStatus(.transferring, transfer: status.transfer))
         return
@@ -257,8 +280,11 @@ actor BotsHost {
       let message: String
       do {
         setStatus(localStatus(.starting))
+        await checkEngine()
         let engineSocket = try await engine.prepare(resources)
         engineStarted = true
+        // Not while a transfer brings the bots here: only once it has committed.
+        if hold == nil { engineInUse() }
         try Task.checkCancellation()
         let config = try prepareConfig(engineSocket: engineSocket)
         unlink(config.socket)
@@ -371,7 +397,8 @@ actor BotsHost {
 
   func localStatus(_ state: BotsState, message: String? = nil, transfer: BotsTransferProgress? = nil) -> BotsStatus {
     BotsStatus(hostMachineID: thisMachine, state: state, message: message, engine: engine.kind,
-               capacity: state == .ready ? capacity : nil, transfer: transfer)
+               capacity: state == .ready ? capacity : nil, transfer: transfer,
+               engineSetup: state == .transferring ? nil : engineSetup)
   }
 
   func setStatus(_ new: BotsStatus) {
@@ -534,6 +561,10 @@ actor BotsHost {
       throw ProtocolError(.badRequest, "\(type ?? "") goes through SubscribeBots.")
     }
     if hostID == thisMachine {
+      // A purge drops the bot's tables: what they hold is counted first, or the purge waits.
+      if type == "bots.purge", !(await usage.read()) {
+        throw ProtocolError(.failed, "The bot's usage could not be counted before it is purged. Try again.")
+      }
       return try await withCheckedThrowingContinuation { continuation in
         do { try send(request, .call(continuation)) } catch { continuation.resume(throwing: error) }
       }
@@ -679,4 +710,29 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     try await library.deleteSession(request.sessionID)
     return Done()
   }
+}
+
+/// How the bots' host keeps their usage counted across a purge and a move:
+/// it reads their store first, hands over where it read it to, and, on the
+/// machine they move to, takes that place over before the store arrives.
+final class BotsUsageHook: Sendable {
+  struct Actions: Sendable {
+    /// Reads the store to its end; whether it could.
+    var read: @Sendable () async -> Bool
+    /// Stops reading the store while the bots move, and says where it was read to.
+    var hold: @Sendable () async -> String?
+    /// Reads the store again once a move has ended, either way.
+    var release: @Sendable () async -> Void
+    /// Takes over the place a move brought, before the store is here.
+    var install: @Sendable (String?) async throws -> Void
+  }
+
+  private let actions = Mutex<Actions?>(nil)
+
+  func set(_ value: Actions) { actions.withLock { $0 = value } }
+  /// With nothing counting usage on this machine there is nothing to read.
+  func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
+  func hold() async -> String? { await actions.withLock { $0 }?.hold() }
+  func release() async { await actions.withLock { $0 }?.release() }
+  func install(_ place: String?) async throws { try await actions.withLock { $0 }?.install(place) }
 }

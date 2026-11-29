@@ -6,7 +6,12 @@ import WovenProtocol
 package func registerUsageHistory(_ router: inout Router, library: Library) {
   router.on(ReadUsage.self) { request, _ in
     guard request.end > request.start else { throw ProtocolError(.badRequest, "The range ends before it starts.") }
-    return try await library.usage(from: request.start, to: request.end, periodSeconds: request.periodSeconds)
+    var zone: TimeZone?
+    if let identifier = request.timeZone {
+      guard let named = TimeZone(identifier: identifier) else { throw ProtocolError(.badRequest, "Unknown time zone \(identifier).") }
+      zone = named
+    }
+    return try await library.usage(from: request.start, to: request.end, periodSeconds: request.periodSeconds, timeZone: zone)
   }
   router.on(SaveDictation.self) { request, _ in
     let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)

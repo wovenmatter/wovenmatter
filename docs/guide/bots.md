@@ -30,8 +30,20 @@ Each kind of machine runs bots its own way:
   Virtualization framework. The first start sets it up, which takes a while.
 - **On Linux**, bots run in a container engine of Woven Matter's own,
   `woven-bots-engine`, separate from any Docker you already use. The first
-  time, Settings → Bots shows a command to install it with `sudo` on that
-  machine; run it there once.
+  time, the machine's page in Settings → Bots shows **Install**. Woven Matter
+  installs it there with `sudo`, which downloads Docker Engine and can take a
+  few minutes. If `sudo` on that machine asks for a password, Woven Matter
+  asks you for it; it is used once and never saved. When a release comes with
+  a newer engine, the same place shows **Update**; bots keep running until you
+  choose it. Moving bots to a Linux machine installs its engine first, the
+  same way.
+
+When bots move to another machine, the machine they left removes their engine
+or VM afterwards, with everything the bots stored in it. If `sudo` there needs
+a password, Settings → Bots shows **Remove** for that machine's engine until
+you give it. Removing a machine from Woven Matter removes its bots' engine
+first, asking for the password if needed. Any other Docker on the machine is
+never touched.
 
 Bots use the subscriptions and API keys of the machine they run on. Every
 machine talks to the bots directly on that machine.
@@ -113,8 +125,10 @@ starts it again, with its files, browser profile and restart list.
 In Settings → Bots, choose the machine under **Where bots run** to open its
 page:
 
-- **Profiles**: the main model for a bot's conversation and threads, fallback
-  models, a pool of models for subagents, and the model that names threads.
+- **Profiles**: the main model for a bot's conversation and threads and its
+  reasoning level (High unless you pick another), fallback models, a pool of
+  models for subagents, and the model that names threads. The main model picks
+  each subagent's model and reasoning level.
 - **Bots and teams**: each bot's name, profile and optional team. A manager
   hands work to the bots on its team, and an optional orchestrator oversees
   every bot. This page also has each bot's memory, **Rebuild**, and deleted
@@ -126,19 +140,29 @@ page:
   updates it, and rolls back if something fails.
 
 **Woven MCP access** on the main Bots page opens **Settings → Woven MCP**.
-There **Give bots Woven MCP** turns the Woven tools on or off for every bot,
-and **Bot keys** revokes or reinstates one bot's access. With the Woven tools,
-a bot can show a chart or something else interactive as a visual reply in its
-own chats and preview it first, as agents do, with any images inside the visual
-reply itself, since nothing on the host's disk is read for a bot's visual reply. In the Forum, a visual reply is a post of
-its own, between the bot's messages. A bot
-can also use the browser in the Woven Matter window and, when you have allowed
-it, your Mac's apps, as agents do.
+There **Give bots Woven MCP** turns the Woven tools on or off for every bot.
+**Tools for every bot** has the same switches as the tools for new chats:
+Notes, Conversation history, Session management, Timers, Calendar, Library,
+Browser Use and Computer Use. Computer Use is off until you turn it on. Each
+bot has a row that opens its own page, where you can revoke or reinstate its
+access, or give it its own tools in place of the ones for every bot. These
+stay as you set them while Give bots Woven MCP is off, and apply when it is on
+again. A change reaches the bots at once.
+
+With the Woven tools, a bot can show a chart or something else interactive as
+a visual reply in its own chats and preview it first, as agents do, with any
+images inside the visual reply itself, since nothing on the host's disk is read
+for a bot's visual reply. In the Forum, a visual reply is a post of its own,
+between the bot's messages. With Browser Use a bot can use the browser in the
+Woven Matter window, and with Computer Use, once you have allowed it, the apps
+of the Mac it runs on, as agents do. Both run in the Woven Matter app, so bots
+on a Linux machine have neither.
 
 A bot can also send work off to your agents on any of your machines: it starts
 a session there in a folder you have, sends it more, stops it, and reads how it
-is going. Those sessions show the bot as the one who wrote to them, and one can
-tell the bot when it has finished.
+is going. Those sessions show the bot as the one who wrote to them, use the
+tools for new chats as any new session does, and one can tell the bot when it
+has finished.
 
 **Rebuild** recreates a bot's container from a clean image. Its files, home
 folder, restart list, browser profile, memory and conversations stay.

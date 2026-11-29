@@ -85,9 +85,11 @@ in its container is its **files**.
   the Woven port on each, and treats those that answer as Woven machines.
 - **Add workspace** lists Linux machines on the tailnet without a server and
   installs and starts one over SSH. The SSH host and user given at install
-  are kept on the machine's row, so any Mac reaches it later exactly as the
-  person's SSH settings say. Before each later command over SSH, the machine
-  reached must hold that machine's identifier, or nothing runs.
+  are passed to the new server, which keeps them on its own machine row from
+  its first start, so any Mac reaches it later exactly as the person's SSH
+  settings say. A machine with none recorded is reached by its tailnet
+  name, and an update records it. Before each later command over SSH, the
+  machine reached must hold that machine's identifier, or nothing runs.
 - **Remove** deletes the machine, its sessions and its folders from every
   library. A Linux machine's server is stopped and uninstalled over SSH first;
   a Mac's server stops itself when the removal reaches it. There is no way to
@@ -104,7 +106,20 @@ the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. The bots' container engine is a system unit, `woven-bots-engine`,
-installed once with sudo. A development instance appends its instance name to
+which the server installs, updates and removes itself by running the
+installer it carries, `bots/engine/bots-engine.py`, with sudo. It runs the
+command with `sudo -n`; only when sudo answers that it needs a password does
+it run it once more, with the password the person typed in the app, given to
+sudo on standard input for that one request and never kept. The host's status
+says when its engine is missing, unfinished (the installer records its own
+completion last) or differs from the installer the server carries; moving the
+bots to a Linux machine installs its engine first. An engine belongs to one
+account, and no other account's server changes it. After the bots move away,
+the old host removes its engine (a Mac deletes the bots' VM); when sudo there
+asks for a password, it keeps a record and offers the removal in the app. The
+host's own engine is removed only with the machine: removing a machine asks
+its server to remove its engine first, and the SSH uninstall removes one it
+can without a password. A development instance appends its instance name to
 both unit names. It stays off the tailnet unless it is given a port of its own
 (for example 47338); it then listens on that port, finds only servers on that
 port, and installs servers that use it.
@@ -125,13 +140,20 @@ machine.
   more for a port other than 47337, with check bits that catch a typo.
 - **Addresses.** From any server it reaches, a device learns every machine's
   address (`machines.list`) and remembers them on the device, so it works with
-  whichever machines are online, the first Mac or not.
+  whichever machines are online, the first Mac or not. Its UI follows the
+  machine list as a Mac's does (`machines.subscribe`): the core lists each
+  machine at the address the device remembers for it, online while the device
+  is linked to it, and sends the list again whenever a link starts or ends or
+  an address is learned.
 - **Sync.** Everything happens over connections the device opens to servers. It
   pulls with `sync.pull` as a server does, and hands its own rows over the same
   connection with `sync.push`, after the cursor the server keeps for it
   (`sync.cursor`). Rows pass on unchanged both ways, and a server announces
-  pushed rows as it announces pulled ones. A device on another release does
-  not sync.
+  pushed rows as it announces pulled ones. The device's hello carries its
+  library's shape, and the shape rule is the machines' own: a device on any
+  release syncs with a server whose library has its shape; with another shape
+  it stays linked and shows the machine online, unable to sync, and nothing is
+  pulled or pushed until the one behind is updated.
 - **The core in the app.** The device runs the server's core, the same code a
   machine's server is built on, listening on nothing. Its UI connects to it
   over an in-memory connection exactly as the Mac UI connects to its own
@@ -144,6 +166,9 @@ machine.
   first message, with no model asked. It is not given the session tools by
   default, since a device reaches only its own sessions. A machine shows a
   device's session with its saved items and sending disabled.
+- **Usage.** Quick Chat's usage is not counted. The in-app Pi Durable keeps its
+  conversations in the SDK's JSONL storage in the device's data folder, and
+  nothing reads usage from there, so the Usage page shows none for a device.
 
 ## Connections
 
@@ -158,12 +183,19 @@ events. Its types are defined once in `protocol/`.
 - The UI connects to its own server for everything in the library, and
   **directly to the owning machine's server** for the live view of anything
   that runs there. Its own server does not relay live streams.
+- The UI follows its own server's machine list. Each other machine is listed
+  with where its server answered, which the server knows only while it is
+  linked to that machine, so the list is sent again whenever a link starts or
+  ends, and the UI connects to the address listed.
 
 Every connection is pinged every 15 seconds and closed after 45 seconds of
 silence, so a machine that slept or lost power is noticed.
 
-Two machines on different app releases do not sync. The UI says which machine
-needs updating.
+Machines on any app releases link and show online to each other. They sync
+while their libraries have the same shape: each server's hello carries a digest
+of its synced tables, their rules and their columns. With different shapes
+they stay linked but pull nothing, and the UI says the machine can't sync right
+now until the one behind is updated.
 
 ## The library
 
@@ -201,12 +233,13 @@ fetched by digest when needed.
 
 ### What syncs how
 
-- **Append-only**: session items, usage records, dictation history. Written
+- **Append-only**: session items, dictation history. Written
   once by the owning machine or device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), folders,
-  settings, schedules, sealed secrets, database descriptions. Only the owning
-  machine writes its `schedules` rows; a request about another machine's entry
-  is refused with the owner's name, so the caller can send it there.
+  settings, schedules, sealed secrets, database descriptions, usage hours.
+  Only the owning machine writes its `schedules` and `usage_hours` rows; a
+  request about another machine's schedule entry is refused with the owner's
+  name, so the caller can send it there.
 - **Newest write wins, loser kept**: notes, pages, sheets and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
@@ -214,7 +247,7 @@ fetched by digest when needed.
   No separate copy appears.
 - **Never syncs**: sync cursors, this machine's identifier, live state, native
   session handles' process state, provider sign-ins, how far the harness
-  histories have been read.
+  histories have been read, the responses read from them.
 
 Rows that belong to a machine or a device (sessions, folders, databases,
 schedules) carry its identifier in a column. Ownership is never held in a side
@@ -252,25 +285,75 @@ behind one adapter interface in the server and are treated alike:
   its result) the server writes it once to `session_items`, in the same step as
   it announces it. Partial text is never written while it streams. When a
   turn is stopped, what was said so far is saved as the finished item.
+  Items are numbered in the order they finish; a tool call the server saw
+  start carries where it started, counted rather than timed (the session's
+  last saved item then, and its place among the calls that started), and
+  clients show it in that place. When a turn ends, the server saves a
+  `turnEnded` notice before it says so, so every view times the turn from
+  its saved end, and its text is "stopped" when Stop was asked while the
+  turn ran; views draw nothing for it.
 - A tool call's stored input and output are each capped at 256K characters;
   the start and the end are kept, with a line saying how much was left out.
+- A script a harness runs in code mode, calling tools from JavaScript, is
+  one tool call: its source, its output, and the tool calls it made, at most
+  100, each with its input cut to about 1,000 characters. Its string and
+  template literals over 2,000 characters keep only their length, so a page
+  written into a script is not kept.
 - An agent shows a chart, a table or anything interactive as a visual reply,
   with the Woven tool `render_html`: one self-contained HTML document, at most
-  512,000 characters, with its absolute local image paths embedded (each a real
-  image of at most 10 MiB, the whole at most 25 MiB) on the machine the session
-  runs on. A visual reply is not a Page: it belongs to its chat only, is not in
+  512,000 characters, given as its text or as an HTML file the agent wrote on
+  the machine the session runs on (never from a bot), with its absolute local
+  image paths embedded (each a real image of at most 10 MiB, the whole at most
+  25 MiB) on that machine. A visual reply is not a Page: it belongs to its chat only, is not in
   the Library and is never edited. Its HTML is stored once, in the content
   store; the session gets one small item, `visualReply` (title, starting
-  height, digest), saved when the tool is called, after the text so far. The
+  height, the width it asked for if any, digest, and whether the page starts
+  with its own title, read from the source so the chat can place a caption
+  before the page loads), saved when the tool is called, after the text so far. The
   runtime's own report of the call keeps only the HTML's length, and the chat
   shows the visual reply in its place. The chat shows it above the agent's text
   in an opaque sandboxed frame, with no access to the app, its tools or the
   session, and a machine that does not hold it fetches it by digest. The frame
   takes the height of the visual reply's content as it changes, so one sized by
-  the viewport (vh, vmin, vmax) is refused.
-- A client that subscribes gets the newest 200 finished items, the item in
-  progress if there is one, then live events. Older items are fetched a page
-  at a time as the person scrolls back.
+  the viewport (vh, vmin, vmax) is refused. It is the chat's width, or the
+  narrower width the agent asked for.
+- A client that subscribes gets the newest finished items, back to the start
+  of the turn of the 40th newest message, notice or visual reply (a turn's
+  end not counted), the item in progress if there is one, then live events.
+  A turn starts at the person's message, or after the turn before it ended.
+  Older items are fetched
+  a page of the same size at a time as the person scrolls back, from the
+  owning machine's server while it can be reached and from this machine's
+  library while it cannot. In those pages a tool call comes abridged: its
+  name, title, kind, plan, questions, how it ended and where it started,
+  without its input, output or a script's calls; a thought comes whole (a
+  task handed to a subagent is a call, even where its runtime reports it as
+  thinking), and live events carry every call whole. A turn's work shows
+  folded, and opening it fetches all its calls whole by id, from the same
+  place as the pages.
+- Starting a runtime's process can take seconds, and nothing waits for it
+  that need not. Creating a session replies once it is saved with its
+  choices, in the same write, and its runtime starts in the background
+  with them, each applied on its own, so one it refuses leaves the others.
+  A new session's model, thinking level and permission mode are, each on
+  its own, the runtime's default for new chats on that machine, else for
+  every machine, else what it was last used with on any machine: a synced
+  setting the owner writes when the person starts a chat or a change they
+  make takes, and after a runtime opens only while it has none. A last
+  thinking level comes only with its own model and when that model offers
+  it. A last model or mode the runtime on that machine has said it lacks
+  is left to the runtime, and so is a last model of Pi Durable or OpenCode,
+  whose models are each machine's own, until that machine has offered it.
+  While a runtime starts for a new session or resumes for a message, a
+  client that subscribes gets its snapshot at once, with the saved choices
+  and the options the runtime last reported on its machine, or, where it
+  has not run there, on any machine (a synced setting, which a server
+  writes when its own runtime's lists change, adding each model's levels
+  to those other machines reported), and hears the runtime's own when it
+  is in; a message sent meanwhile goes once it has opened. Only servers
+  write these two settings. A UI draws a chat's choices from the session's
+  saved ones and those settings before the owner's snapshot comes, and a
+  new chat's before its owner has replied.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.
@@ -286,64 +369,132 @@ A goal is a prompt that belongs to its session. Setting one on an idle session
 starts a turn toward it, and each turn that ends with the goal still set is
 followed by one asking the runtime to continue. It ends when the agent calls
 the Woven tool `goal_met` or the person clears it. It pauses after an
-interrupted or failed turn, while a question or approval waits, and after
-three goal turns in a row that neither said nor did anything. The person's
+interrupted or failed turn, while a question or approval waits, after the
+person dismisses one, and after three goal turns in a row that neither said nor did anything. The person's
 next message resumes it.
 
 ## Usage
 
-Each server counts the usage of every harness on its own machine, whether the
-work was done in Woven Matter or not, and writes it to the library as usage
-records, which sync like any other append-only rows. The Usage page on any
-machine reads its own library and so shows every machine.
+Each server counts the usage of every runtime on its own machine, whether the
+work was done in Woven Matter or not, from the runtime's own record there,
+and writes it to the library, where it syncs like any other rows. The Usage
+page on any machine reads its own library and so shows every machine.
 
 - **Codex, Claude Code, Grok Build, OpenCode and the Pi CLI** are counted only
-  from their own history: Codex's rollouts (`~/.codex/sessions` and
+  from their own history, wherever they ran (in Woven Matter, a desktop app,
+  an IDE or a terminal): Codex's rollouts (`~/.codex/sessions` and
   `archived_sessions`, compressed ones too), Claude Code's transcripts
-  (`~/.claude/projects`), Grok Build's `updates.jsonl` (`~/.grok/sessions`),
-  OpenCode's database (`~/.local/share/opencode/opencode.db`) and the Pi CLI's
-  sessions (`~/.pi/agent/sessions`). A turn Woven Matter runs with one of them
-  writes no usage of its own; its usage is in that history and is counted from
-  there, once. Woven Matter's own record of which native session each of its
-  sessions is (`native_sessions`) names the session and marks it as made in
-  Woven Matter.
-- **Pi Durable** writes one record per turn, and **bots** one per model turn,
-  in their chats and in the Forum alike, from what the runtime reports. Nothing
-  else counts them.
+  (`~/.claude/projects`, `~/.config/claude/projects`, and on a Mac those the
+  Claude app keeps for its own sessions), Grok Build's `updates.jsonl`
+  (`~/.grok/sessions`), OpenCode's database
+  (`~/.local/share/opencode/opencode.db`) and the Pi CLI's sessions
+  (`~/.pi/agent/sessions`). A `CODEX_HOME`, `CLAUDE_CONFIG_DIR` or
+  `XDG_DATA_HOME` in the server's environment adds the home it names. A turn
+  Woven Matter runs with one of them writes no usage of its own; its usage is
+  in that history and is counted from there, once. Woven Matter's own record
+  of which native session each of its sessions is (`native_sessions`) names
+  the session and marks it as made in Woven Matter.
+- **Pi Durable** and the **bots** are counted from their own stores, which
+  keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
+  and, on the bots' host, `bots/bots.sqlite`, both in the server's data
+  folder. Every assistant response in them counts, a sub-agent's under the
+  conversation that ran it, with what a conversation's own usage sums hold
+  beyond its responses, tokens and cost, as one more, dated at its newest
+  compaction. Pi Durable saves each of its compaction summary calls in its
+  store as it returns, counted at its own time, and what the sums hold beyond
+  those too. The bots keep each call they make outside a conversation (thread
+  titles, memory extraction, compaction) in their store too, as the provider
+  answers. A bot's chat is filed under its chat on the machine that reads it,
+  a seat's work under its Forum room, and the Forum's own titles under the
+  room. A store is read a page at a time, each from the place last saved.
+  Bots that move to another machine take their store with them and the place
+  their old host had counted it to; neither host reads the store while they
+  move, and the new host counts what lies after that place once the move is
+  done. A purge reads the store first, and is refused when it cannot. A turn
+  writes no usage of its own.
 - Only counts leave a history: the harness, model, time, tokens by kind, the
-  cost when the harness records one, and the harness's own session
-  identifier. No text, path or credential is read into the library.
-- The server reads each history on from where it stopped (a digest of the
-  path keys the place, in a local table), at start and every two minutes. A
-  file is the same history while its first line is, so one copied back,
-  restored or rewritten whole is read on, not again. A copy of another
-  session's responses in a resumed or forked session is recognised by the
-  session it names and left out. Beyond that, each response is remembered by
-  the harness's own identifier for 60 days, so a file whose first line
-  changed is read again from the start without counting what was seen in
-  that time.
+  model calls, the cost when the harness records one, and the harness's own
+  session identifier. No text, path or credential is read into the library.
+- Every response read is kept for good in a local table, `usage_responses`,
+  by the harness's own identifier, so a response read again from any copy of
+  any history counts once. It takes the counts of its fullest observation (a
+  streamed message's final line) and the session, model and time of its
+  earliest (a copy is made after what it copies), in whatever order the
+  histories are read. A Codex response that older releases record only as a
+  `token_count` event is one when the thread's running total moved and the
+  event does not restate a `token_usage_record` or, as a file's first total,
+  the usage of the thread it was forked, resumed or spawned from; it is
+  known by a digest of its counts and the running total, which a forked
+  thread's copy keeps although the copy is stamped with the fork's time,
+  and, for a thread's first response, whose total is its own counts, of the
+  turn its rollout names too. A `token_count` restates a record only within
+  the record's turn.
+- The synced rows, `usage_hours`, are worked out from that table: one per
+  machine, harness session, model, hour and whether the history says Woven
+  Matter made it, holding the sums. Each row a save changes is written again
+  in place, in the same transaction, by the owning machine only; a row is
+  never deleted. So reading the same history again, in any order, gives the
+  same rows.
+- The server reads each history on from where it stopped, at start and
+  every ten minutes, and soon after a Woven Matter turn with a harness that
+  keeps its own history ends: at most once a minute for such turns, after
+  the read in progress if there is one. Its place is kept in a local table, keyed by a digest of
+  the path, with a digest of its first line and of the bytes just before the
+  place; a history whose first line or those bytes changed is read again
+  from its start, which counts nothing twice. A file is read to its end a
+  chunk at a time, each chunk saved with its place, and a compressed one is
+  decompressed as a stream read a piece at a time. OpenCode's place is the
+  last message read, which must still be in the database; each read takes
+  in the hour before it again.
+- A pass of about twenty seconds first reads on the histories that grew,
+  for at most half of it while others wait, then those not yet read to
+  their end, newest first, for the rest; while some are left the next pass
+  follows at once, the unfinished first. A machine's first read so shows
+  the last day first, then the week, the month, three months and the rest,
+  and the server logs each of those once as it is reached.
 - Every history may have been written by anyone. A line that is not what its
   harness writes is skipped; a file that cannot be read (it fails to
   decompress, or the database is locked or corrupt) is passed over until it
-  changes. A read is counted in the history's row before it begins and the
-  count cleared when it ends, so one open when the server dies is read again
-  at the next start, and one open at two such ends in a row is passed over
-  until it changes; a normal stop ends the read in progress, or OpenCode's
-  page, first and counts nothing. Counts are held below a trillion per response,
-  and decompression stops at 256 MiB per file.
-- What it reads is summed per harness session, model and hour in a local
-  table. When the hour is over, each sum becomes one synced record, so a year
-  of heavy use stays a few thousand rows per machine. The page includes this
-  machine's hour in progress.
+  changes or a day has passed, keeping what was saved from it. A read is
+  counted in the history's row before it begins and the count cleared when it
+  ends, so one open when the server dies is read again at the next start, and
+  one open at two such ends in a row is passed over the same way; a normal
+  stop ends the read after the chunk, or OpenCode's page, in progress and
+  counts nothing. Counts are held below a trillion per response, and a time
+  outside the years 2000 to 2100 is no time.
+- Usage syncs as these per-hour sums, so a range that begins or ends inside
+  an hour takes or leaves that hour's sum by the time of its newest
+  response. The page asks for daily usage by the days of its own time zone;
+  those days are exact for zones whose offset from UTC is a whole number of
+  hours.
+
+## Usage statistics
+
+Anonymous usage statistics are sent by servers, never by the UI. A server
+counts a person as active when a deliberate request from a UI connection
+succeeds. The UI tells its own server only what the server cannot see: the
+app opening and the updater's steps. The library's anonymous identifier and
+the on/off choice are ordinary synced settings. Throttle times and the last
+release run stay in a local table. Only a release server sends. See
+[Analytics](analytics/README.md).
 
 ## Folders and the sidebar
 
 A folder is a name plus a directory on one machine. It belongs to that machine.
+A chat's folder is chosen before its first message and stays after that.
 
 The sidebar shows this machine first, then one section for each other machine,
-online or offline, titled by the machine's name. Each section lists that
-machine's agents and folders. Starting a chat from a section runs it on that
-machine. A new folder is created by the machine that will own it.
+online or offline, titled by its workspace name: what Settings → Workspaces
+sets as "Appears as", a setting that syncs, or else the machine's name. The
+machine keeps its own name everywhere else. Each section lists that
+machine's folders. A chat started in a folder runs on that folder's machine.
+A new folder is created by the machine that will own it.
+
+Chats are listed newest first by when a message was last sent to them, by the
+person, a schedule or another agent, or a turn last ended: it finished, failed,
+was stopped, or was cut short because its server stopped. Nothing in between
+moves a chat: its notes, tool calls and approvals do not. Several chats can run
+at once and keep their places until one is sent a message or finishes.
 
 ## Notes, pages, sheets and apps
 
@@ -380,19 +531,33 @@ window holds, and returns a screenshot; it saves nothing.
   that speaks MCP over standard input and output and passes it to the server's
   tool socket, a Unix socket that only the person can open. The bridge first
   says a key the server gave that runtime in memory, so the server knows who
-  is calling. The bots runtime asks for the tools over its own connection to
-  the server.
+  is calling. OpenCode serves all its sessions through one bridge and names
+  the session in each call. It offers the tools only in its Code Mode, to
+  scripts, so its instructions list each tool's exact call. The bots runtime
+  asks for the tools over its own connection to the server.
 - On a device nothing runs the bridge. The core hands each session's runtime,
   in the app, the tools that session is offered and a call that goes the way
   a bridged call goes. A device offers the tools that need no machine: sessions,
   visual replies, notes and the rest, and goals.
+- Each tool declares the shape of its result, and every success is one JSON
+  object of that shape, given to MCP as structured content and as its text, so
+  a script gets a value it can use and pass back: an id is named as the
+  argument that takes it. A failure is an error result with text alone.
+  `preview_html`, `browser` and `computer` put their images beside that
+  object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`) is
   always offered to sessions. Bots are offered only the tools meant for them,
-  and a call to any other is refused. Bots are offered the browser, the
-  computer and `preview_html` as sessions are, while **Give bots Woven MCP** is
-  on. Nothing on the host's disk is read for a bot's visual reply, so it is
-  previewed and stored as written.
+  and a call to any other is refused. Bots have the same groups, in the synced
+  setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
+  bot's access, which can be revoked, the groups every bot may use, and a bot's
+  own groups in their place. Unset, a bot may use what a session may (all but
+  the computer); a setting that cannot be read gives no bot any tools. The host's server offers a bot only its groups, refuses a call to
+  any other when it is made, and tells the runtime when the setting changes,
+  so every bot asks for its tools again. A session a bot starts takes the
+  defaults for new chats on its machine, as any new session does. Nothing on
+  the host's disk is read for a bot's visual reply, so it is previewed and
+  stored as written.
 - Agents outside Woven Matter on that machine can use the same bridge without a
   key, only while the person turns that on, and only with the groups chosen
   for them.
@@ -439,12 +604,12 @@ transfer.
 - A bot's items are a session's kinds, saved through the same writer: messages
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and
-  stops as notices, and one usage record per model turn.
+  stops as notices. Their usage is read from the bots' store.
 - A bot hears the Forum and each thread it is in through a seat: a
   conversation of its own. Its posts, and its tool calls and thinking there,
   are saved in the room under its name, in time order; what it says in its
-  seat without posting stays private. Each of a seat's model turns is recorded
-  as usage under the room, also after the seat is gone (its thread deleted,
+  seat without posting stays private. Each of a seat's model turns counts as
+  usage under the room, also after the seat is gone (its thread deleted,
   the bot switched out). A Forum post carries the person's open notes to the
   bots as a chat message does, and Stop in a room stops the bots working there
   only; Pause stops every room.
@@ -459,7 +624,8 @@ transfer.
   as archives and sends them with the bots folder in pieces, each checked by
   digest; the target reads them in, starts the bots and confirms its library
   holds every bot and chat; the target sets the host to itself; the old host
-  removes its copy. Any failure before the switch leaves the bots on the old
+  removes its copy, then the engine the bots ran in. Any failure before the
+  switch leaves the bots on the old
   host: the target removes what it received and the old host starts them
   again. Each side records its step, so a restart ends in one of those two
   states. Sign-ins that are per machine are made again on the new one.
@@ -480,6 +646,22 @@ transfer.
 - Harness CLIs keep their own sign-ins on each machine.
 - Subscription sign-ins (ChatGPT, Claude, Grok) are per machine and stay in the
   Keychain on a Mac or a private file on Linux. They are never in the library.
+- The Claude subscription is the sign-in of the Claude Code installed on that
+  machine, for Pi Durable and bots alike. The server keeps only a marker for
+  it, which follows what Claude Code reports whenever sign-ins are listed,
+  and shows the account Claude Code names. Signing in or reconnecting runs
+  the Claude Code harness's own `claude auth login`, with its link and pasted
+  code shown in the app, so it works on a machine without a browser; Remove
+  runs `claude auth logout`.
+  A Claude API key is the separate Anthropic provider, which never runs
+  Claude Code.
+- The ChatGPT subscription's regular browser sign-in returns to a listener on
+  the server's own machine, so the server runs it only for a request on its
+  own socket, which comes from that machine. A request over the tailnet runs
+  ChatGPT's device code sign-in: a link and a one-time code. ChatGPT accepts that only where the account's security settings, or a
+  workspace admin, allow it; when it is refused or the code expires, the
+  sign-in says so and names that setting. Grok's sign-in is a device code
+  everywhere.
 - API keys for Pi Durable and bots, and the GitHub key, sync. Each is sealed
   separately for each machine with that machine's public key, so only that
   machine can open its copy.
@@ -501,6 +683,12 @@ Woven Matter as running in the background. Choosing **Stop Running in
 Background** there, or turning the app off under Background App Activity in
 System Settings, stops the server and whatever it is running. Opening the app
 starts it again.
+
+The app updates through Sparkle. Another Mac's UI can ask this Mac's server to
+update it (`UpdateApp`): the server opens the app if it is closed and hands the
+request to it, and the app downloads the newest release, installs it with no
+window and relaunches. A Linux machine's server is updated by a Mac's server
+over SSH, to the release that Mac carries.
 
 ## Development
 

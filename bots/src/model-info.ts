@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { type Api, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENCODE_GO_MODELS } from "@earendil-works/pi-ai/providers/opencode-go.models";
 import { OPENROUTER_MODELS } from "@earendil-works/pi-ai/providers/openrouter.models";
 import { XAI_MODELS } from "@earendil-works/pi-ai/providers/xai.models";
+import { REASONING } from "./config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "./limits.ts";
 import { CATALOG_ENDPOINTS } from "./model-catalog.ts";
 
@@ -31,12 +32,10 @@ export type ModelFacts = {
   /** Input modalities, e.g. ["text", "image"]. */
   readonly input?: readonly string[];
   readonly reasoning?: boolean;
-  /** Reasoning levels the model rejects (the catalog maps them to null). */
+  /** Reasoning levels the model lacks (a request for one runs at its nearest supported level). */
   readonly unsupportedReasoning?: readonly string[];
   readonly pricing: ModelPricing;
 };
-
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /**
  * pi-ai's bundled static catalogs (as shipped, without the live catalog) of the providers the runtime
@@ -52,16 +51,8 @@ const BUNDLED_CATALOG: Readonly<Record<string, Readonly<Record<string, { cost: P
   "opencode-go": OPENCODE_GO_MODELS,
 };
 
-/**
- * `claude-subscription` (claude/provider.ts) serves pi-ai's `anthropic` entries under the same
- * model ids, so its prices are Anthropic's API prices for that exact id.
- */
-const CATALOG_ALIASES: Readonly<Record<string, string>> = {
-  "claude-subscription": "anthropic",
-};
-
 /** Providers whose list Pi's live catalog adds to (models.ts registers them that way). */
-const LIVE_CATALOGS = new Set([...Object.keys(CATALOG_ENDPOINTS), "xai-api", "claude-subscription"]);
+const LIVE_CATALOGS = new Set([...Object.keys(CATALOG_ENDPOINTS), "xai-api"]);
 
 const ACCESS: Readonly<Record<string, ModelAccess>> = {
   "claude-subscription": { kind: "subscription", label: "Claude subscription" },
@@ -141,8 +132,7 @@ const sameCost = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
  * entry came from (Pi's live catalog, or a provider registered some other way).
  */
 export function pricingSource(provider: string, modelId: string, cost: unknown): string {
-  const catalog = CATALOG_ALIASES[provider] ?? provider;
-  const entry = BUNDLED_CATALOG[catalog]?.[modelId];
+  const entry = BUNDLED_CATALOG[provider]?.[modelId];
   if (!entry || !sameCost(entry.cost, cost)) {
     // A price pi-ai did not ship came with the list the model is in: Pi's live catalog for the
     // providers that have one, else whatever registered the provider.
@@ -151,8 +141,7 @@ export function pricingSource(provider: string, modelId: string, cost: unknown):
       : `${provider} provider's own model list (not a verified price list)`;
   }
   const { version, generatedAt } = catalogProvenance();
-  const base = `pi-ai${version ? ` ${version}` : ""} bundled ${catalog} catalog${generatedAt ? `, generated ${generatedAt}` : ""}`;
-  return catalog === provider ? base : `${base} (Anthropic API prices for the same model id)`;
+  return `pi-ai${version ? ` ${version}` : ""} bundled ${provider} catalog${generatedAt ? `, generated ${generatedAt}` : ""}`;
 }
 
 const rates = (cost: PriceRates): PriceRates => ({
@@ -194,9 +183,9 @@ export function modelFacts(ref: string, model: Model<Api> | undefined): ModelFac
       };
     }
   }
-  const map = model.thinkingLevelMap as Record<string, unknown> | undefined;
+  const supported: readonly string[] = getSupportedThinkingLevels(model);
   const unsupported = model.reasoning
-    ? THINKING_LEVELS.filter((level) => map?.[level] === null)
+    ? REASONING.filter((level) => !supported.includes(level))
     : [];
   return {
     ref,
@@ -269,3 +258,4 @@ export function formatLimit(limit: LimitEntry): string {
     : "reset time unknown";
   return `${LIMIT_LABELS[limit.kind]} (${limit.account}), ${reset}`;
 }
+

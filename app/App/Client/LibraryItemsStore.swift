@@ -108,19 +108,13 @@ final class LibraryItemsStore {
     func sourceMessage(id: String) async throws -> String {
         let entry = try await entry(id: id)
         guard let server, server.isConnected else { throw ClientError.notConnected }
-        var after = 0
-        while true {
-            let page = try await server.call(SessionItems(sessionID: entry.sessionID, afterSequence: after, limit: 500))
-            if let item = page.first(where: { $0.id == entry.sessionItemID }) {
-                switch item.content {
-                case .userMessage(let text, _), .assistantMessage(let text): return text
-                default: throw LibraryFailure(message: "That message has no text.")
-                }
-            }
-            guard let last = page.last else { break }
-            after = last.sequence
+        guard let item = try await server.call(SessionItems(sessionID: entry.sessionID, ids: [entry.sessionItemID])).first else {
+            throw LibraryFailure(message: "That message is no longer in its chat.")
         }
-        throw LibraryFailure(message: "That message is no longer in its chat.")
+        switch item.content {
+        case .userMessage(let text, _), .assistantMessage(let text): return text
+        default: throw LibraryFailure(message: "That message has no text.")
+        }
     }
 
     /// A local copy of an item's file, fetched by its content.

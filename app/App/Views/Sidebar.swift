@@ -12,49 +12,11 @@ enum CompactWorkspacePane: Equatable {
     case note
 }
 
-enum AgentMoveScope {
-    case pinned
-    case stored(String)
-}
-
-enum PinnedAgentsStore {
-    static let storageKey = "wovenmatter.sidebar.pinned-agent-ids"
-
-    static func decode(_ raw: String) -> [String] {
-        guard let data = raw.data(using: .utf8),
-              let values = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
-        }
-        var seen = Set<String>()
-        return values.filter { seen.insert($0).inserted }
-    }
-
-    static func encode(_ ids: [String]) -> String {
-        guard let data = try? JSONEncoder().encode(ids),
-              let raw = String(data: data, encoding: .utf8) else {
-            return "[]"
-        }
-        return raw
-    }
-
-    static func toggle(id: String, in raw: inout String) {
-        var ids = decode(raw)
-        if let index = ids.firstIndex(of: id) {
-            ids.remove(at: index)
-        } else {
-            ids.append(id)
-        }
-        raw = encode(ids)
-    }
-}
-
 struct SidebarActions {
     let onCollapse: (SidebarSide) -> Void
     let onMoveSingleRail: () -> Void
     let onShowNavigation: () -> Void
     let onUtility: (WindowDestination) -> Void
-    let onSelectAgent: (String) -> Void
-    let onCreateAgentChat: (String) -> Void
     let onSelectFolder: (String?) -> Void
     let onSelectConversation: (String) -> Void
     let onSelectNote: (String) -> Void
@@ -64,6 +26,8 @@ struct SidebarActions {
     /// Name, the machine that will own the folder, and an existing directory to link.
     let onCreateFolder: (String, String, URL?) -> Void
     let onRenameFolder: (String, String) -> Void
+    /// A remote workspace and its new sidebar name, which syncs to every Mac.
+    let onRenameWorkspace: (Machine, String) -> Void
     let onSetFolderPinned: (String, Bool) -> Void
     let onMoveFolder: (String, WorkspaceFolderMoveDirection) -> Void
     let onDeleteFolder: (String, Bool) -> Void
@@ -90,15 +54,12 @@ struct SidebarRail: View {
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
-    let selectedAgentID: String?
     let selectedFolderID: String?
     let selectedConversationID: String?
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
     let destination: WindowDestination
-    @Binding var pinnedAgentIDsRaw: String
-    @Binding var agentOrderRaw: String
     @Binding var agentDisclosureRaw: String
     let actions: SidebarActions
     let onSurfaceProfileChange: () -> Void
@@ -121,20 +82,16 @@ struct SidebarRail: View {
         SidebarNavigationPage(
             model: model,
             side: side,
-            agents: agents,
             machines: machines,
             folders: folders,
             conversations: conversations,
             notes: notes,
             runningConversationIDs: runningConversationIDs,
-            selectedAgentID: selectedAgentID,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             bots: bots,
             selectedBotTarget: selectedBotTarget,
             destination: destination,
-            pinnedAgentIDsRaw: $pinnedAgentIDsRaw,
-            agentOrderRaw: $agentOrderRaw,
             agentDisclosureRaw: $agentDisclosureRaw,
             onCollapse: adaptiveExpanded ? nil : { actions.onCollapse(side) },
             onMove: style == .split ? nil : actions.onMoveSingleRail,
@@ -182,21 +139,17 @@ struct SidebarNavigationPage: View {
     @Environment(\.wovenTheme) private var theme
     let model: ApplicationModel
     let side: SidebarSide
-    let agents: [WorkspaceAgent]
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
-    let selectedAgentID: String?
     let selectedFolderID: String?
     let selectedConversationID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
     let destination: WindowDestination
-    @Binding var pinnedAgentIDsRaw: String
-    @Binding var agentOrderRaw: String
     @Binding var agentDisclosureRaw: String
     let onCollapse: (() -> Void)?
     let onMove: (() -> Void)?
@@ -206,6 +159,8 @@ struct SidebarNavigationPage: View {
     private var showsLocalWorkspace = true
     @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey)
     private var showsRemoteWorkspaces = true
+    @AppStorage(RemoteWorkspaceSidebarStore.orderKey)
+    private var remoteWorkspaceOrderRaw = ""
 
     @State private var presentedFolderID: String?
     @State private var recentsOpen = true
@@ -215,18 +170,17 @@ struct SidebarNavigationPage: View {
     @State private var renamedFolderName = ""
     @State private var deletingFolder: WorkspaceFolderRecord?
     @State private var editingReferenceFolderID: String?
-
-    private var pinnedAgentOrder: [String] {
-        PinnedAgentsStore.decode(pinnedAgentIDsRaw)
-    }
-
-    private var pinnedAgentIDs: Set<String> {
-        Set(pinnedAgentOrder)
-    }
+    @State private var renamingMachineID: String?
+    @State private var renamedMachineName = ""
+    /// The workspace's name when Rename opened: committing it unchanged writes nothing.
+    @State private var renameStartName = ""
 
     private var thisMachine: Machine? { machines.first(where: \.isThisMachine) }
 
-    private var otherMachines: [Machine] { machines.filter { !$0.isThisMachine } }
+    /// The remote workspaces in the order the person set in the sidebar.
+    private var otherMachines: [Machine] {
+        RemoteWorkspaceSidebarStore.ordered(machines.filter { !$0.isThisMachine }, in: remoteWorkspaceOrderRaw)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -383,72 +337,49 @@ struct SidebarNavigationPage: View {
                 agentDisclosureHeading(title: "Local workspace", key: key)
                 if agentSectionExpanded(key) {
                     workspaceContents(key: key, title: "Local workspace", machine: thisMachine)
+                        .padding(.leading, 8)
                 }
             }
             if showsRemoteWorkspaces {
                 let key = AgentDisclosureKey.remoteWorkspaces
                 agentDisclosureHeading(title: "Remote workspaces", key: key)
                 if agentSectionExpanded(key) {
-                    if otherMachines.isEmpty {
-                        agentEmptyLabel("No remote workspaces yet")
+                    VStack(alignment: .leading, spacing: 0) {
+                        if otherMachines.isEmpty {
+                            agentEmptyLabel("No remote workspaces yet")
+                        }
+                        let ordered = otherMachines
+                        ForEach(ordered) { machine in
+                            machineSection(machine, ordered: ordered)
+                        }
                     }
-                    ForEach(otherMachines) { machine in
-                        machineSection(machine)
-                    }
+                    .padding(.leading, 8)
                 }
             }
         }
     }
 
-    /// One machine's agents and folders. Chats started here run on that machine;
-    /// a new folder is created by that machine on its own disk.
+    /// One machine's folders. A new folder is created by that machine on its own disk.
     @ViewBuilder
     private func workspaceContents(
         key: String,
         title: String,
         machine: Machine?
     ) -> some View {
-        let isRemote = machine?.isThisMachine == false
-        let workspaceAgents = machine.map { machine in agents.filter { $0.machineID == machine.id } } ?? []
         let sections = FolderSections(folders: machine.map { machine in folders.filter { $0.machineID == machine.id } } ?? [])
         let counts = folderContentCounts
-        let orderKey = isRemote ? key : AgentSidebarGroup.localWorkspace.orderKey
-        let pinned = AgentSidebarGroup.applyOrder(
-            workspaceAgents.filter { pinnedAgentIDs.contains($0.id) }, preferred: pinnedAgentOrder
-        )
-        let regular = AgentSidebarGroup.agents(
-            from: workspaceAgents,
-            in: isRemote ? .remoteWorkspaces : .localWorkspace,
-            pinnedIDs: pinnedAgentIDs,
-            customOrder: AgentOrderStore.order(forKey: orderKey, in: agentOrderRaw)
-        )
+        let workspaceTitle = machine.map { $0.isThisMachine ? $0.name : model.settings.sidebarName(of: $0) } ?? title
         VStack(alignment: .leading, spacing: 0) {
-            agentDisclosureHeading(title: "Agents", key: key + ":agents")
-            if agentSectionExpanded(key + ":agents") {
-                ForEach(pinned) { agent in
-                    agentRow(agent, moveScope: .pinned, groupAgents: pinned, isPinned: true)
-                }
-                ForEach(regular) { agent in
-                    agentRow(agent, moveScope: .stored(orderKey), groupAgents: regular, isPinned: false)
-                }
-                if pinned.isEmpty && regular.isEmpty {
-                    agentEmptyLabel(isRemote && machine?.isOnline == false ? "Workspace is stopped" : "No agents")
-                }
+            newFolderRow(key: key, machine: machine, workspaceTitle: workspaceTitle)
+            ForEach(sections.pinned) { folder in
+                folderRow(folder, sectionFolders: sections.pinned,
+                          counts: counts[folder.id, default: .init()], workspaceTitle: workspaceTitle)
             }
-            agentDisclosureHeading(title: "Folders", key: key + ":folders")
-            if agentSectionExpanded(key + ":folders") {
-                newFolderRow(key: key, machine: machine, workspaceTitle: machine?.name ?? title)
-                ForEach(sections.pinned) { folder in
-                    folderRow(folder, sectionFolders: sections.pinned,
-                              counts: counts[folder.id, default: .init()], workspaceTitle: machine?.name ?? title)
-                }
-                ForEach(sections.unpinned) { folder in
-                    folderRow(folder, sectionFolders: sections.unpinned,
-                              counts: counts[folder.id, default: .init()], workspaceTitle: machine?.name ?? title)
-                }
+            ForEach(sections.unpinned) { folder in
+                folderRow(folder, sectionFolders: sections.unpinned,
+                          counts: counts[folder.id, default: .init()], workspaceTitle: workspaceTitle)
             }
         }
-        .padding(.leading, 8)
     }
 
     private func agentSectionExpanded(_ key: String) -> Bool {
@@ -467,14 +398,63 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    /// Another machine, online or offline, titled by its name.
+    /// Another machine, online or offline, titled by its workspace name, which
+    /// syncs to every Mac. The machine keeps its own name.
     @ViewBuilder
-    private func machineSection(_ machine: Machine) -> some View {
+    private func machineSection(_ machine: Machine, ordered: [Machine]) -> some View {
         let key = AgentDisclosureKey.machine(machine.id)
-        // Remote workspace names deliberately align with the local heading.
-        agentDisclosureHeading(title: machine.name, key: key)
+        let name = model.settings.sidebarName(of: machine)
+        let index = ordered.firstIndex(where: { $0.id == machine.id })
+        agentDisclosureHeading(title: name, key: key)
+            .contextMenu {
+                Button {
+                    RemoteWorkspaceSidebarStore.move(machine.id, by: -1, among: ordered, in: &remoteWorkspaceOrderRaw)
+                } label: {
+                    Label {
+                        Text("Move up")
+                    } icon: {
+                        LucideIcon(glyph: .arrowUp, size: 12)
+                    }
+                }
+                .disabled(index.map { $0 == 0 } ?? true)
+                Button {
+                    RemoteWorkspaceSidebarStore.move(machine.id, by: 1, among: ordered, in: &remoteWorkspaceOrderRaw)
+                } label: {
+                    Label {
+                        Text("Move down")
+                    } icon: {
+                        LucideIcon(glyph: .arrowDown, size: 12)
+                    }
+                }
+                .disabled(index.map { $0 == ordered.count - 1 } ?? true)
+                Button("Rename") {
+                    renamedMachineName = name
+                    renameStartName = name
+                    renamingMachineID = machine.id
+                }
+            }
+            .popover(
+                isPresented: Binding(
+                    get: { renamingMachineID == machine.id },
+                    set: { if !$0, renamingMachineID == machine.id { renamingMachineID = nil } }
+                ),
+                arrowEdge: .trailing
+            ) {
+                FolderNamePopover(
+                    title: "Rename workspace",
+                    placeholder: machine.name,
+                    actionTitle: "Rename",
+                    name: $renamedMachineName,
+                    allowsEmpty: true,
+                    onCancel: { renamingMachineID = nil },
+                    onCommit: {
+                        renamingMachineID = nil
+                        if renamedMachineName != renameStartName { actions.onRenameWorkspace(machine, renamedMachineName) }
+                    }
+                )
+            }
         if agentSectionExpanded(key) {
-            workspaceContents(key: key, title: machine.name, machine: machine)
+            workspaceContents(key: key, title: name, machine: machine)
         }
     }
 
@@ -486,64 +466,6 @@ struct SidebarNavigationPage: View {
             .padding(.vertical, 4)
     }
 
-    private func agentRow(
-        _ agent: WorkspaceAgent,
-        moveScope: AgentMoveScope,
-        groupAgents: [WorkspaceAgent],
-        isPinned: Bool
-    ) -> some View {
-        let presentation = agentPresentation(agent)
-        let presentIDs = groupAgents.map(\.id)
-        let canMoveUp = AgentOrderStore.canMove(
-            id: agent.id,
-            direction: .up,
-            presentIDs: presentIDs
-        )
-        let canMoveDown = AgentOrderStore.canMove(
-            id: agent.id,
-            direction: .down,
-            presentIDs: presentIDs
-        )
-        return HStack(spacing: 0) {
-            RailRow(
-                icon: agentIconGlyph(agent),
-                harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
-                title: presentation.displayName,
-                hoverID: "agent:\(agent.id)",
-                trailing: agent.status == .running ? "Running" : nil,
-                showsPin: isPinned,
-                selected: destination == .workspace && selectedAgentID == agent.id,
-                pinMenuTitle: isPinned ? "Unpin agent" : "Pin agent",
-                onTogglePin: {
-                    PinnedAgentsStore.toggle(
-                        id: agent.id,
-                        in: &pinnedAgentIDsRaw
-                    )
-                },
-                moveUpTitle: "Move up",
-                moveUpEnabled: canMoveUp,
-                onMoveUp: {
-                    moveAgent(agent.id, in: moveScope, direction: .up, presentIDs: presentIDs)
-                },
-                moveDownTitle: "Move down",
-                moveDownEnabled: canMoveDown,
-                onMoveDown: {
-                    moveAgent(agent.id, in: moveScope, direction: .down, presentIDs: presentIDs)
-                }
-            ) {
-                actions.onSelectAgent(agent.id)
-            }
-            newChatButton(label: "New chat with \(presentation.displayName)") { actions.onCreateAgentChat(agent.id) }
-                .disabled(!canCreateChat(machineID: agent.machineID))
-        }
-    }
-
-    /// A chat in a folder runs on the folder's machine.
-    private func canCreateChat(machineID: String) -> Bool {
-        guard let selectedFolderID else { return true }
-        return folders.first { $0.id == selectedFolderID }?.machineID == machineID
-    }
-
     private func newChatButton(label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             LucideIcon(glyph: .plus, size: 12)
@@ -552,45 +474,6 @@ struct SidebarNavigationPage: View {
         .buttonStyle(WovenIconButtonStyle())
         .help(label)
         .accessibilityLabel(label)
-    }
-
-    private func moveAgent(
-        _ id: String,
-        in scope: AgentMoveScope,
-        direction: AgentListMoveDirection,
-        presentIDs: [String]
-    ) {
-        switch scope {
-        case .pinned:
-            // Pinned order lives in the pin-IDs list.
-            var order = PinnedAgentsStore.decode(pinnedAgentIDsRaw)
-            // Restrict to currently visible pinned agents' order.
-            order = AgentOrderStore.mergePreferred(order, present: presentIDs)
-            guard let index = order.firstIndex(of: id) else { return }
-            let target: Int
-            switch direction {
-            case .up:
-                guard index > 0 else { return }
-                target = index - 1
-            case .down:
-                guard index < order.count - 1 else { return }
-                target = index + 1
-            }
-            order.swapAt(index, target)
-            // Preserve any pin IDs not currently visible after the reordered present set.
-            let presentSet = Set(presentIDs)
-            let hiddenPins = PinnedAgentsStore.decode(pinnedAgentIDsRaw)
-                .filter { !presentSet.contains($0) }
-            pinnedAgentIDsRaw = PinnedAgentsStore.encode(order + hiddenPins)
-        case .stored(let key):
-            AgentOrderStore.move(
-                id: id,
-                direction: direction,
-                inKey: key,
-                presentIDs: presentIDs,
-                raw: &agentOrderRaw
-            )
-        }
     }
 
     private func newFolderRow(key: String, machine: Machine?, workspaceTitle: String) -> some View {
@@ -869,12 +752,7 @@ struct NewFolderPopover: View {
     @State private var name = ""
     @State private var linksExistingDirectory = false
     @State private var externalRoot: URL?
-    @State private var machineDirectoryPath = ""
-    @State private var machineDirectoryFilter = ""
-    @State private var machineDirectoryListing: MachineDirectoryListing?
-    @State private var loadingMachineDirectories = false
-    @State private var machineDirectoryError: String?
-    @State private var machineDirectoryRequest = UUID()
+    @State private var browsingMachine = false
     @FocusState private var nameFocused: Bool
 
     private var ownerIsAvailable: Bool {
@@ -889,11 +767,36 @@ struct NewFolderPopover: View {
 
     /// Another machine's directories are browsed through its server; this
     /// Mac's through the open panel.
-    private var nativeMachine: Machine? {
+    private var otherMachine: Machine? {
         machine.flatMap { $0.isThisMachine ? nil : $0 }
     }
 
     var body: some View {
+        Group {
+            if browsingMachine, let otherMachine {
+                MachineDirectoryBrowser(
+                    workspaceTitle: workspaceTitle,
+                    load: { try await workspace.directories(on: otherMachine.id, path: $0) },
+                    initialPath: externalRoot?.path,
+                    onChoose: { path in
+                        externalRoot = URL(fileURLWithPath: path)
+                        if name.isEmpty { name = externalRoot?.lastPathComponent ?? "" }
+                        browsingMachine = false
+                    },
+                    onBack: { browsingMachine = false }
+                )
+            } else {
+                form
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(16)
+        .frame(width: 340)
+        .formFocusDismissal { nameFocused = false }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New Folder").font(.system(size: 14, weight: .semibold))
             Text(workspaceTitle)
@@ -911,13 +814,12 @@ struct NewFolderPopover: View {
                 .quietTextInput()
                 .onSubmit { if canCreate { create() } }
             if linksExistingDirectory {
-                if nativeMachine != nil { machineDirectoryBrowser }
-                else {
-                    Button(externalRoot?.path ?? "Choose directory…", action: chooseDirectory)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button(externalRoot?.path ?? "Choose directory…") {
+                    if otherMachine == nil { chooseDirectory() } else { browsingMachine = true }
                 }
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Woven uses this directory as the project root. Existing files are preserved.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
@@ -939,79 +841,8 @@ struct NewFolderPopover: View {
                     .disabled(!canCreate)
             }
         }
-        .font(.system(size: 13))
-        .foregroundStyle(WovenPalette.foreground)
-        .padding(16)
-        .frame(width: 340)
-        .formFocusDismissal { nameFocused = false }
+        // Runs each time the form shows, so returning from the browser focuses the name again.
         .task { nameFocused = true }
-        .task(id: linksExistingDirectory) {
-            if linksExistingDirectory, nativeMachine != nil, machineDirectoryListing == nil {
-                await browseMachineDirectory(nil)
-            }
-        }
-    }
-
-    private var machineDirectoryBrowser: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Absolute directory in this workspace", text: $machineDirectoryPath)
-                .quietTextInput()
-                .onSubmit { Task { await browseMachineDirectory(machineDirectoryPath) } }
-            HStack {
-                Button("Up") { Task { await browseMachineDirectory(machineDirectoryListing?.parent) } }
-                    .disabled(machineDirectoryListing?.parent == nil || loadingMachineDirectories)
-                Button("Browse") { Task { await browseMachineDirectory(machineDirectoryPath) } }
-                    .disabled(loadingMachineDirectories || !machineDirectoryPath.hasPrefix("/"))
-                Spacer()
-                if loadingMachineDirectories { ProgressView().controlSize(.small) }
-            }
-            if let listing = machineDirectoryListing {
-                TextField("Find a directory here", text: $machineDirectoryFilter).quietTextInput()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(listing.directories.filter { machineDirectoryFilter.isEmpty || $0.name.localizedCaseInsensitiveContains(machineDirectoryFilter) }) { directory in
-                            Button(directory.name) { Task { await browseMachineDirectory(directory.path) } }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }.scrollIndicators(.never).frame(maxHeight: 150)
-                if listing.truncated {
-                    Text("More directories are available. Enter a more specific path to browse them.")
-                        .font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground)
-                }
-                Button("Use this directory") {
-                    externalRoot = URL(fileURLWithPath: listing.path)
-                    if name.isEmpty { name = externalRoot?.lastPathComponent ?? "" }
-                }.disabled(loadingMachineDirectories)
-            }
-            if let externalRoot {
-                Text("Selected: \(externalRoot.path)").font(.system(size: 11.5)).textSelection(.enabled)
-            }
-            if let machineDirectoryError {
-                Text(machineDirectoryError).font(.system(size: 11.5)).foregroundStyle(WovenPalette.danger)
-            }
-        }
-        .buttonStyle(SettingsQuietButtonStyle())
-    }
-
-    @MainActor
-    private func browseMachineDirectory(_ path: String?) async {
-        guard let nativeMachine else { return }
-        let request = UUID()
-        machineDirectoryRequest = request
-        loadingMachineDirectories = true
-        machineDirectoryError = nil
-        defer { if machineDirectoryRequest == request { loadingMachineDirectories = false } }
-        do {
-            let listing = try await workspace.directories(on: nativeMachine.id, path: path)
-            guard machineDirectoryRequest == request, !Task.isCancelled else { return }
-            machineDirectoryListing = listing
-            machineDirectoryPath = listing.path
-            machineDirectoryFilter = ""
-        } catch {
-            guard machineDirectoryRequest == request, !Task.isCancelled else { return }
-            machineDirectoryError = error.localizedDescription
-        }
     }
 
     private func create() {
@@ -1226,7 +1057,10 @@ struct NewChatDrawer: View {
         switch agent.status {
         case .ready, .running: machine?.name ?? agent.runtimeKind.displayName
         case .needsAuthentication: "Sign in — see Settings"
-        case .offline: "Workspace is stopped"
+        case .settingUp: "Setting up — see Settings"
+        case .adapterRequired: "Adapter required — see Settings"
+        case .starting: "Workspace is starting"
+        case .offline: machine?.connection == .offline ? "Workspace is offline" : "Workspace is stopped"
         case .failed: "Unavailable — see Settings"
         }
     }

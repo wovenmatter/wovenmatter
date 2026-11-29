@@ -30,9 +30,10 @@ online. Disconnect forgets the machines; the device keeps its library.
 A link opened outside the app, `wovenmatter://connect/<code>`, opens Settings →
 Machines and connects.
 
-The app's version must match the Mac's: two machines on different releases do
-not sync, and Machines names the one that needs updating. Both apps take their
-version from [app/Version.xcconfig](../app/Version.xcconfig).
+The device and the machines link on any releases and sync while their
+libraries have the same shape; until the one behind is updated, Machines says
+a machine "can't sync right now". Both apps take their version from
+[app/Version.xcconfig](../app/Version.xcconfig).
 
 ## Source layout
 
@@ -130,9 +131,9 @@ commit it or paste it anywhere, and revoke it on the same page if it leaks.
 **Version and build number.** The version is the Woven Matter release's, shared
 with the Mac app: pass it as `--version X.Y.Z` before the command
 (`scripts/prepare-ios-testflight.sh --version 0.4.7 --upload DIR`), as
-`scripts/build-release.sh` is given it for the Mac, so the two match and sync.
-Without it the script uses `MARKETING_VERSION` in `app/Version.xcconfig`, the
-development version. You never set a build number:
+`scripts/build-release.sh` is given it for the Mac, so a release's two apps
+carry one version. Without it the script uses `MARKETING_VERSION` in
+`app/Version.xcconfig`, the development version. You never set a build number:
 every `--archive` and `--upload` stamps one from the UTC clock, `YYYYMMDD.T`
 with `T` = hour × 10000 + minute × 100 + second (18:34:02 UTC on 11 November
 2026 is `20261111.183402`), so every build is unique and higher than the last.

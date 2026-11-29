@@ -6,35 +6,40 @@ import WovenServerCore
 /// The device's links to the person's machines. Each machine in the address
 /// book gets one connection the device opens, as a device, kept up with
 /// back-off; over it the device's library and that server's stay level.
-/// Every server reached tells the device where the others are. A machine on
-/// another release is reached but not synced, and says which release it runs.
+/// Every server reached tells the device where the others are. A machine
+/// whose library has another shape stays linked and online, and nothing is
+/// pulled from it or pushed to it until both run the same release.
 actor Machines: Peers {
   /// Opens a connection to a server; a test may give another.
   typealias Dial = @Sendable (_ host: String, _ port: Int) async throws -> any MessageTransport
 
   private let library: Library
   private let appVersion: String
+  /// The shape this device says its library has.
+  private let libraryShape: String
   private let dial: Dial
   private let handOff: ContentHandOff
-  private var book: AddressBook
+  private var book: AddressBook {
+    didSet { if book.entries != oldValue.entries { tell() } }
+  }
   private var links: [String: Task<Void, Never>] = [:]
   private var clients: [String: Client] = [:]
-  private var statuses: [String: PeerStatus] = [:]
+  /// Each machine reached since launch, as it was last reached.
+  private var statuses: [String: PeerStatus] = [:] {
+    didSet { tell() }
+  }
   private var active = true
   private var watcher: Task<Void, Never>?
-  /// One element each time what `machines.list` reports changes in a way the
-  /// UI acts on: a machine learned, readdressed or forgotten. Being reached or
-  /// not is not one: the UI follows that on its own connections.
-  nonisolated let listChanged: AsyncStream<Void>
-  private let tell: AsyncStream<Void>.Continuation
+  /// Who hears that what `reached` reports may have changed (`changes`).
+  private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
 
-  init(library: Library, appVersion: String, folder: URL, dial: @escaping Dial) {
+  init(library: Library, appVersion: String, libraryShape: String, folder: URL, dial: @escaping Dial) {
     self.library = library
     self.appVersion = appVersion
+    self.libraryShape = libraryShape
     self.dial = dial
     book = AddressBook(file: folder.appendingPathComponent("machines.json"))
     handOff = ContentHandOff(library: library, file: folder.appendingPathComponent("content-handed.json"))
-    (listChanged, tell) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
   /// Dials every machine in the address book, and forgets one the library
@@ -49,7 +54,8 @@ actor Machines: Peers {
 
   func stop() {
     watcher?.cancel()
-    tell.finish()
+    for watcher in watchers.values { watcher.finish() }
+    watchers.removeAll()
     unlinkAll()
   }
 
@@ -66,7 +72,7 @@ actor Machines: Peers {
   }
 
   /// Dials the server a connection code names. Once it answers as a Woven
-  /// server on this release, every machine it knows is remembered.
+  /// server, on any release, every machine it knows is remembered.
   func add(_ code: ConnectionCode) async throws {
     let client: Client
     let remote: Hello
@@ -80,11 +86,8 @@ actor Machines: Peers {
       throw DeviceConnectionError.unreachable(address: code.address, port: code.port)
     }
     defer { Task { await client.close() } }
-    guard remote.appVersion == appVersion else {
-      throw DeviceConnectionError.otherRelease(machineName: remote.machine.name, appVersion: remote.appVersion)
-    }
-    if book.set(remote.machine.id, .init(name: remote.machine.name, host: code.address, port: code.port,
-                                         appVersion: remote.appVersion)) { tell.yield() }
+    book.set(remote.machine.id, .init(name: remote.machine.name, host: code.address, port: code.port,
+                                      appVersion: remote.appVersion))
     await learn(from: client)
     for id in book.entries.keys { link(id) }
   }
@@ -93,7 +96,6 @@ actor Machines: Peers {
   func forgetAll() async {
     unlinkAll()
     for id in book.entries.keys { await handOff.forget(id) }
-    if !book.entries.isEmpty { tell.yield() }
     book.removeAll()
     statuses.removeAll()
   }
@@ -102,16 +104,35 @@ actor Machines: Peers {
 
   /// Every remembered machine, online or not, at its address, so the UI can
   /// reach it directly and keep trying while it is offline. A machine not
-  /// reached since launch has the release it last said it runs; one never
-  /// reached is taken to run this one, so nothing claims an update is needed
-  /// before anything is known.
+  /// reached since launch has the release it last said it runs, and is
+  /// taken to sync, so nothing says it cannot before anything is known. Only
+  /// one reached is ever listed as it described itself, so the others are
+  /// described by their entries alone.
   func reached() -> [String: PeerStatus] {
     book.entries.reduce(into: [:]) { result, item in
       let (id, entry) = item
-      result[id] = PeerStatus(online: statuses[id]?.online ?? false,
-                              appVersion: statuses[id]?.appVersion ?? entry.appVersion ?? appVersion,
-                              address: entry.host, port: entry.port)
+      let status = statuses[id]
+      result[id] = PeerStatus(online: status?.online ?? false, syncs: status?.syncs ?? true,
+                              appVersion: status?.appVersion ?? entry.appVersion ?? appVersion,
+                              address: entry.host, port: entry.port,
+                              machine: status?.machine ?? Machine(id: id, name: entry.name, platform: .mac))
     }
+  }
+
+  func changes() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let id = UUID()
+    watchers[id] = continuation
+    continuation.onTermination = { [weak self] _ in Task { await self?.unwatch(id) } }
+    return stream
+  }
+
+  private func unwatch(_ id: UUID) {
+    watchers[id] = nil
+  }
+
+  private func tell() {
+    for watcher in watchers.values { watcher.yield() }
   }
 
   /// Fetches a file from whichever linked server has it, a piece at a time,
@@ -167,8 +188,6 @@ actor Machines: Peers {
       do {
         try await follow(id, entry)
         delay = .seconds(1)
-      } catch let error as ProtocolError where error.code == .versionMismatch {
-        delay = .seconds(60)
       } catch {}
       try? await Task.sleep(for: delay)
       delay = min(delay * 2, .seconds(60))
@@ -190,25 +209,30 @@ actor Machines: Peers {
     }
     // Another machine answers there now: remember it, and look for this one again.
     guard remote.machine.id == id else {
-      if book.set(remote.machine.id, .init(name: remote.machine.name, host: entry.host, port: entry.port,
-                                           appVersion: remote.appVersion)) { tell.yield() }
+      book.set(remote.machine.id, .init(name: remote.machine.name, host: entry.host, port: entry.port,
+                                        appVersion: remote.appVersion))
       link(remote.machine.id)
       throw ConnectionClosed()
     }
-    statuses[id] = PeerStatus(online: false, appVersion: remote.appVersion, address: entry.host, port: entry.port)
     var reached = entry
     reached.name = remote.machine.name
     reached.appVersion = remote.appVersion
     book.set(id, reached)
-    // Two machines on different app releases do not sync.
-    guard remote.appVersion == appVersion else {
-      throw ProtocolError(.versionMismatch, "\(remote.machine.name) runs \(remote.appVersion).", machineID: id)
-    }
+    // Machines on any releases link and show online; they sync only while
+    // their libraries have the same shape.
+    let syncs = remote.libraryShape != nil && remote.libraryShape == libraryShape
     clients[id] = client
-    statuses[id]?.online = true
+    statuses[id] = PeerStatus(online: true, syncs: syncs, appVersion: remote.appVersion, address: entry.host,
+                              port: entry.port, machine: remote.machine)
     await learn(from: client)
     let library = library, handOff = handOff
     let announced = try await client.subscribe(SubscribeLibrary())
+    guard syncs else {
+      // Kept linked, so it stays online and is noticed when it goes, but
+      // nothing is pulled or pushed until both run the same release.
+      for try await _ in announced.events {}
+      return
+    }
     let changes = library.changes()
     try await library.pull(from: client, machineID: id)
     try await handOff.handOver(to: client, machineID: id, fresh: true)
@@ -246,7 +270,8 @@ actor Machines: Peers {
     }
     defer { timer.cancel() }
     do {
-      let remote = try await client.open(Hello(role: .device, machine: device, appVersion: appVersion))
+      let remote = try await client.open(Hello(role: .device, machine: device, appVersion: appVersion,
+                                               libraryShape: libraryShape))
       guard remote.role == .server else { throw DeviceConnectionError.notWoven(address: host, port: port) }
       return (client, remote)
     } catch let error as DeviceConnectionError {
@@ -266,10 +291,7 @@ actor Machines: Peers {
       let known = book.entries[status.machine.id]
       let entry = AddressBook.Entry(name: status.machine.name, host: host, port: port,
                                     appVersion: known?.appVersion ?? status.appVersion)
-      if book.set(status.machine.id, entry) {
-        tell.yield()
-        link(status.machine.id)
-      }
+      if book.set(status.machine.id, entry) { link(status.machine.id) }
     }
   }
 
@@ -281,7 +303,6 @@ actor Machines: Peers {
       if let client = clients.removeValue(forKey: id) { await client.close() }
       statuses[id] = nil
       book.remove(id)
-      tell.yield()
       await handOff.forget(id)
     }
   }
@@ -293,8 +314,6 @@ public enum DeviceConnectionError: Error, LocalizedError, Sendable, Hashable {
   case unreachable(address: String, port: Int)
   /// Something answered that is not a Woven Matter server.
   case notWoven(address: String, port: Int)
-  /// That machine runs another release, so the two cannot sync until both run the same one.
-  case otherRelease(machineName: String, appVersion: String)
 
   public var errorDescription: String? {
     switch self {
@@ -302,8 +321,6 @@ public enum DeviceConnectionError: Error, LocalizedError, Sendable, Hashable {
       "Nothing answered at \(address):\(port). Check that the Mac is on and that Tailscale is connected on both."
     case .notWoven(let address, let port):
       "\(address):\(port) is not a Woven Matter server."
-    case .otherRelease(let name, let version):
-      "\(name) runs Woven Matter \(version). Update so both run the same release."
     }
   }
 }

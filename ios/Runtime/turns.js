@@ -64,13 +64,13 @@ export class Turns {
   }
 
   // The turn ended: what is still open finishes, a call without a result as failed.
-  end(failure, usage) {
+  end(failure) {
     this.finishActivity();
     this.finishMessage();
     for (const [callID, call] of this.tools) this.emit({ type: 'toolFinished', callID, name: call.name, input: call.input, output: '', failed: true });
     this.tools.clear();
     this.calls.clear();
-    this.emit({ type: 'turnFinished', failure: failure ?? null, usage: usage ?? null });
+    this.emit({ type: 'turnFinished', failure: failure ?? null });
   }
 
   finishMessage() {

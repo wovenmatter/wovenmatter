@@ -32,9 +32,6 @@ final class ChatModel {
     private(set) var isSending = false
     /// The last send that failed; the draft stays.
     var error: String?
-    /// What a new chat can choose from before its session exists: what its
-    /// runtime last reported on its machine. Nil until it has reported once.
-    private(set) var newChatOptions: SessionSettings?
     /// The model, thinking level and permission picked for the new chat,
     /// given to its session when the first message starts it.
     private(set) var newChatChoice = SessionSettingsChange()
@@ -57,11 +54,9 @@ final class ChatModel {
         self.sessionID = sessionID
         newChatChoice = SessionSettingsChange()
         if let conversation = app.workspace.conversation(id: sessionID) {
-            let opened = ChatTarget(runtime: conversation.runtime,
-                                    machineID: conversation.machineID == deviceID ? nil : conversation.machineID,
-                                    folderID: conversation.folderID)
-            if opened.runtime != target.runtime || opened.machineID != target.machineID { newChatOptions = nil }
-            target = opened
+            target = ChatTarget(runtime: conversation.runtime,
+                                machineID: conversation.machineID == deviceID ? nil : conversation.machineID,
+                                folderID: conversation.folderID)
         }
         error = nil
         progress = nil
@@ -69,7 +64,6 @@ final class ChatModel {
 
     /// A new chat with `target`, shown at once; the session starts with its first message.
     func newChat(_ target: ChatTarget) {
-        if target.runtime != self.target.runtime || target.machineID != self.target.machineID { newChatOptions = nil }
         self.target = target
         newChatChoice = SessionSettingsChange()
         sessionID = nil
@@ -77,36 +71,30 @@ final class ChatModel {
         progress = nil
     }
 
-    /// The new chat's settings as its composer shows them: the runtime's
-    /// options with the person's picks over them.
+    /// The new chat's settings as its composer shows them from its first
+    /// frame: what its owner will start it with, as every Mac draws a new
+    /// chat, with the person's picks over them and the options its runtime
+    /// last reported on any machine.
     var newChatSettings: SessionSettings? {
-        guard var settings = newChatOptions else { return nil }
-        if let model = newChatChoice.model { settings.model = model }
-        if let thinking = newChatChoice.thinking { settings.thinking = thinking }
-        if let permission = newChatChoice.permission { settings.permission = permission }
-        return settings
+        guard let machineID = target.machineID ?? deviceID else { return nil }
+        let start = app.settings.newSessionSettings(runtime: target.runtime, machineID: machineID)
+        // A thinking level belongs to the model it was chosen for.
+        let model = newChatChoice.model ?? start?.model
+        let choices = RuntimeChoices(model: model,
+                                     thinking: newChatChoice.thinking ?? (model == start?.model ? start?.thinking : nil),
+                                     permission: newChatChoice.permission ?? start?.permission)
+        return app.settings.sessionSettings(runtime: target.runtime, choices: choices)
     }
 
     /// Picks a model, thinking level or permission for the chat about to start.
     func chooseForNewChat(_ change: SessionSettingsChange) {
         if let model = change.model {
             // A thinking level belongs to the model it was chosen for.
-            if model != (newChatChoice.model ?? newChatOptions?.model) { newChatChoice.thinking = nil }
+            if model != newChatSettings?.model { newChatChoice.thinking = nil }
             newChatChoice.model = model
         }
         if let thinking = change.thinking { newChatChoice.thinking = thinking }
         if let permission = change.permission { newChatChoice.permission = permission }
-    }
-
-    /// Reads what the new chat's runtime offers on its machine.
-    func loadNewChatOptions() async {
-        let target = self.target
-        guard sessionID == nil, let runtime = AgentRuntimeKind(runtime: target.runtime),
-              let machineID = target.machineID ?? deviceID else { return }
-        let options = try? await app.settings.sessionOptions(runtime: runtime, machineID: machineID,
-                                                             machines: app.machines, model: nil)
-        guard self.target == target, sessionID == nil else { return }
-        newChatOptions = options
     }
 
     private var deviceID: String? { app.server?.remote?.machine.id }

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -35,9 +36,22 @@ private struct TestServer {
   }
 }
 
-/// A device's core with no servers reached.
-private struct NoPeers: Peers {
-  func reached() async -> [String: PeerStatus] { [:] }
+/// The servers a device's core has reached, as a test sets them.
+private final class StandInPeers: Peers {
+  private let statuses = Mutex<[String: PeerStatus]>([:])
+  private let watchers = Mutex<[AsyncStream<Void>.Continuation]>([])
+
+  func set(_ id: String, _ status: PeerStatus) {
+    statuses.withLock { $0[id] = status }
+    for watcher in watchers.withLock({ $0 }) { watcher.yield() }
+  }
+
+  func reached() async -> [String: PeerStatus] { statuses.withLock { $0 } }
+  func changes() async -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    watchers.withLock { $0.append(continuation) }
+    return stream
+  }
   func fetchContent(_ digest: String) async -> Bool { false }
 }
 
@@ -74,19 +88,26 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   // UI talks to it over an in-memory connection and holds a Quick Chat there.
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-device-\(UUID().uuidString)")
   let phone = try await Library.open(folder: folder, machineName: "Phone", platform: .iPhone)
+  let peers = StandInPeers()
   let core = try await ServerCore.start(library: phone, appVersion: appVersion, runtimes: [StandInRuntime()],
-                                        dataFolder: folder, peers: NoPeers())
+                                        dataFolder: folder, peers: peers)
   defer { Task { await core.stop(); await phone.close(); try? FileManager.default.removeItem(at: folder) } }
   let (uiEnd, coreEnd) = InMemoryTransport.pair()
   Task { await core.serve(coreEnd, origin: .local) }
   let ui = Client(transport: uiEnd)
   _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: appVersion))
-  // What `machines.list` reports can change with no library write; the host says so.
-  let library = try await ui.subscribe(SubscribeLibrary())
-  core.announce(["machines"])
-  var heard = library.events.makeAsyncIterator()
-  #expect(try await heard.next() == LibraryEvent(changed: library.reply.changed, tables: ["machines"]))
-  try await ui.unsubscribe(library.id)
+  // The UI follows the machine list, which changes with the device's links
+  // and no library write: a server reached and not yet synced is listed as
+  // it described itself, with where it answers and whether it syncs.
+  let listed = try await ui.subscribe(SubscribeMachines())
+  #expect(listed.reply.isEmpty)
+  let studio = Machine(id: a.server.machineID, name: "Studio")
+  peers.set(studio.id, PeerStatus(online: true, syncs: false, appVersion: "older", address: "127.0.0.1",
+                                  port: a.server.port!, machine: studio))
+  var heard = listed.events.makeAsyncIterator()
+  let reached = try #require(try await heard.next()?.first { $0.machine.id == studio.id })
+  #expect(reached.online && !reached.syncs && reached.address == "127.0.0.1" && reached.port == a.server.port)
+  try await ui.unsubscribe(listed.id)
   let chat = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Quick Chat"))
   let watching = try await ui.subscribe(SubscribeSession(sessionID: chat.id))
   var events = watching.events.makeAsyncIterator()
@@ -103,7 +124,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let announced = try await turn("hello").map(\.id)
   // Each finished item is announced once and saved once, in order.
   #expect(try await phone.items(sessionID: chat.id).map(\.id) == announced)
-  #expect(announced.count == 3)
+  #expect(announced.count == 4)
   // With no title runtime, the chat is named from its first message.
   #expect(try await eventually { try await phone.session(chat.id)?.title == "hello" })
 
@@ -124,13 +145,14 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(try await phone.session(chat.id)?.machineID == phone.machineID)
 
   let device = try #require(try await phone.machine(phone.machineID))
-  let toA = try await a.dial(Hello(role: .device, machine: device, appVersion: appVersion))
+  let toA = try await a.dial(Hello(role: .device, machine: device, appVersion: "older", libraryShape: Schema.shape))
   let following = Task { try await phone.follow(toA, machineID: a.server.machineID) }
   defer { following.cancel() }
 
   // The device's chat reaches A, and from A a second server.
-  #expect(try await eventually { try await a.server.library.items(sessionID: chat.id).count == 7 })
-  #expect(try await eventually { try await b.server.library.items(sessionID: chat.id).count == 7 })
+  let saved = try await phone.items(sessionID: chat.id).count
+  #expect(try await eventually { try await a.server.library.items(sessionID: chat.id).count == saved })
+  #expect(try await eventually { try await b.server.library.items(sessionID: chat.id).count == saved })
   #expect(try await b.server.library.session(chat.id)?.machineID == phone.machineID)
 
   // A note written on a server reaches the device.
@@ -151,10 +173,12 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let unreachable = await refusal { _ = try await onA.call(SendTurn(sessionID: chat.id, text: "more")) }
   #expect(unreachable?.code == .ownerUnreachable && unreachable?.machineID == phone.machineID)
 
-  // Only a device on the same release hands rows to a server.
-  let stale = try await a.dial(Hello(role: .device, machine: device, appVersion: "older"))
-  #expect(await refusal { _ = try await stale.call(SyncCursor()) }?.code == .versionMismatch)
-  #expect(await refusal { _ = try await stale.call(SyncPull(after: 0)) }?.code == .versionMismatch)
+  // A device on any release syncs with a server while their libraries have
+  // one shape (the device above runs another release); with another shape
+  // it hands nothing over and pulls nothing.
+  let reshaped = try await a.dial(Hello(role: .device, machine: device, appVersion: appVersion, libraryShape: "other"))
+  #expect(await refusal { _ = try await reshaped.call(SyncCursor()) }?.code == .librariesDiffer)
+  #expect(await refusal { _ = try await reshaped.call(SyncPull(after: 0)) }?.code == .librariesDiffer)
   let empty = SyncPage(rows: [], next: 0, more: false)
   #expect(await refusal { _ = try await onA.call(SyncPush(page: empty)) }?.code == .refused)
 
@@ -163,7 +187,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let far = SyncPage(rows: [], next: 1_000_000, more: false)
   for claimed in [Machine(id: b.server.machineID, name: "Laptop", platform: .iPhone),
                   Machine(id: b.server.machineID, name: "Laptop", platform: .mac)] {
-    let impostor = try await a.dial(Hello(role: .device, machine: claimed, appVersion: appVersion))
+    let impostor = try await a.dial(Hello(role: .device, machine: claimed, appVersion: appVersion, libraryShape: Schema.shape))
     #expect(await refusal { _ = try await impostor.call(SyncPush(page: far)) }?.code == .refused)
   }
   #expect(try await a.server.library.cursor(for: b.server.machineID) < far.next)

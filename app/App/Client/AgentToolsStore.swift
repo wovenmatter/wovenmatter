@@ -66,11 +66,19 @@ final class AgentToolsStore {
         sessions[sessionID].map(policy) ?? WorkspaceSessionTools(enabled: settings.enabledByDefault)
     }
 
+    /// This store has read the session's own choice, so a change to it keeps the rest of it.
+    func hasPolicy(for sessionID: String) -> Bool { sessions[sessionID] != nil }
+
     private func policy(_ session: Session) -> WorkspaceSessionTools {
         if let tools = session.tools { return WorkspaceSessionTools(enabled: tools) }
+        return defaults(runtime: session.runtime, machineID: session.machineID)
+    }
+
+    /// The tools a new chat with `runtime` on `machineID` may use.
+    private func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
         let values = settingsStore?.values ?? [:]
-        let runtime = session.runtime.rawValue
-        let defaults = values["agentDefaults.\(runtime).\(session.machineID)"] ?? values["agentDefaults.\(runtime)"]
+        let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
+            ?? values[RuntimeChoices.defaultsSetting(runtime)]
         if let names = defaults?["tools"]?.array { return WorkspaceSessionTools(enabled: Self.groups(names)) }
         return WorkspaceSessionTools(enabled: settings.enabledByDefault)
     }
@@ -97,6 +105,10 @@ final class AgentToolsStore {
     func setEnabledFromUI(_ group: WorkspaceToolGroup, enabled: Bool, sessionID: String,
                           confirmedPausingTimers: Bool = false) async throws {
         guard let workspace else { throw ClientError.notConnected }
+        // Written whole, so never from a guess at what the session allows.
+        guard hasPolicy(for: sessionID) else {
+            throw ProtocolError(.busy, "This chat's tools are still being read. Try again in a moment.")
+        }
         let active = timers.filter { $0.sessionID == sessionID && !$0.isPaused }
         if group == .timers, !enabled, !active.isEmpty {
             guard confirmedPausingTimers else { throw WorkspaceToolError.timerPauseConfirmation }

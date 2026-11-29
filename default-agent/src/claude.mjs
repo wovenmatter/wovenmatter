@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
@@ -13,15 +12,20 @@ import { humanMessage } from './rpc.mjs';
 // through the Claude Agent SDK with its default configuration and the Claude
 // Code installed here. Claude keeps its own tokens. Pi keeps the agent loop
 // and runs the tools: each model request replays the transcript into a fresh
-// SDK query that may make exactly one model request, and the tools are
-// declared through an inventory server that refuses to run them.
+// SDK query that may make exactly one model request. The request declares
+// Pi's tools under Pi's own names, so the model sees exactly the names Pi's
+// prompt uses; Claude Code has no tools of its own and runs none.
 
 export const claudeProvider = 'claude-subscription';
+// The most of a request body sent in CLAUDE_CODE_EXTRA_BODY, under Linux's
+// 128 KiB limit for one environment string. A chat's tools are about 31 KB.
+export const maxExtraBody = 120 * 1024;
 const api = 'claude-agent-sdk';
-const prefix = 'mcp__woven__';
-const inventoryProgram = fileURLToPath(new URL('./claude-inventory.mjs', import.meta.url));
 const execute = promisify(execFile);
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+// Claude Code's own failure when it has no sign-in ("Not logged in · Please run /login").
+const notSignedIn = /not logged in|please run \/login|authentication_failed/i;
+const notSignedInMessage = 'Claude Code is not signed in on this machine. Sign in with Claude in Settings → Subscriptions & API Keys.';
 
 // The installed Claude Code: the first executable `claude` on PATH, looked up at each use.
 export function claudeExecutable(path = process.env.PATH ?? '') {
@@ -35,7 +39,7 @@ export function claudeExecutable(path = process.env.PATH ?? '') {
 
 // The caller's environment, without anything that would switch Claude away from its own sign-in.
 function claudeEnvironment(extra = {}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANTHROPIC_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$)/.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(ANTHROPIC_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|CLAUDE_CODE_OAUTH_TOKEN$)/.test(key)));
   return { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', ...extra };
 }
 
@@ -45,20 +49,23 @@ async function sdkQuery(options) {
   return query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });
 }
 
-// Whether Claude Code on this machine is signed in with a Claude subscription.
+// Whether Claude Code on this machine is signed in with a Claude subscription. `signedIn` is
+// undefined when Claude Code gave no answer (it timed out or printed something unreadable),
+// which says nothing either way.
 export async function claudeStatus() {
   let executable, stdout;
   try { executable = claudeExecutable(); } catch { return { signedIn: false }; }
   try {
     ({ stdout } = await execute(executable, ['auth', 'status', '--json'], { env: claudeEnvironment(), timeout: 10000, maxBuffer: 65536 }));
   } catch (error) {
-    if (!error.stdout) return { signedIn: false };
+    // Signed out, it exits 1 and still prints its status.
+    if (!error.stdout) return {};
     stdout = error.stdout;
   }
   try {
     const value = JSON.parse(stdout);
     return { signedIn: value.loggedIn === true && value.authMethod === 'claude.ai', account: typeof value.email === 'string' ? value.email : undefined };
-  } catch { return { signedIn: false }; }
+  } catch { return {}; }
 }
 
 function modelName(model) {
@@ -94,14 +101,19 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     getModels: definitions, getAllModels: definitions, stream, streamSimple: stream,
   });
   return {
-    // The models Claude Code offers this sign-in, cached in the data folder.
-    loadModels() {
-      if (state.models.length) return Promise.resolve();
+    // The models Claude Code offers this sign-in, cached in the data folder. `refresh` asks
+    // Claude Code again; a list it could not give keeps the one there was.
+    async loadModels({ refresh = false } = {}) {
+      // A refresh asks Claude Code itself, after any load already on its way.
+      if (refresh) await state.loading;
+      if (state.models.length && !refresh) return;
       state.loading ??= (async () => {
-        try {
-          const saved = JSON.parse(await readFile(cacheFile, 'utf8'));
-          if (Array.isArray(saved) && saved.length) { state.models = saved; return; }
-        } catch {}
+        if (!refresh) {
+          try {
+            const saved = JSON.parse(await readFile(cacheFile, 'utf8'));
+            if (Array.isArray(saved) && saved.length) { state.models = saved; return; }
+          } catch {}
+        }
         try {
           state.models = await discoverModels(workspace);
           await writeFile(cacheFile, JSON.stringify(state.models), { mode: 0o600 });
@@ -147,7 +159,7 @@ export function claudeRequest(context, model) {
     if (role === 'assistant') {
       content = message.content.flatMap(block => {
         if (block.type === 'text') return block.text ? [{ type: 'text', text: block.text }] : [];
-        if (block.type === 'toolCall') return [{ type: 'tool_use', id: toolID(block.id), name: prefix + block.name, input: block.arguments }];
+        if (block.type === 'toolCall') return [{ type: 'tool_use', id: toolID(block.id), name: block.name, input: block.arguments }];
         // Signed thinking is valid only for the model that produced it.
         if (block.type === 'thinking' && block.thinkingSignature && message.api === api && message.model === model.id) {
           return [block.redacted ? { type: 'redacted_thinking', data: block.thinkingSignature } : { type: 'thinking', thinking: block.thinking, signature: block.thinkingSignature }];
@@ -188,18 +200,21 @@ function claudeStream(model, context, options, workspace) {
     options.signal?.addEventListener('abort', abort, { once: true });
     if (options.signal?.aborted) controller.abort();
     await mkdir(workspace, { recursive: true, mode: 0o700 });
-    const toolsFile = join(workspace, `tools-${randomUUID()}.json`);
     let query, timer, acknowledge, started = false, failure;
     const response = { message: undefined, complete: false, json: new Map() }, indices = new Map();
     const resetTimer = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), 180000); timer.unref?.(); };
     try {
-      await writeFile(toolsFile, JSON.stringify(request.inventory), { mode: 0o600 });
-      const body = { tools: request.inventory.map(tool => ({ name: prefix + tool.name, description: tool.description, input_schema: tool.inputSchema })) };
+      const body = { tools: request.inventory.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema })) };
       if (options.maxTokens) body.max_tokens = options.maxTokens;
       if (options.reasoning) {
         if (model.reasoning) body.thinking = { type: 'adaptive' };
         body.output_config = { effort: options.reasoning };
       } else body.thinking = { type: 'disabled' };
+      const extraBody = JSON.stringify(body);
+      // Claude Code takes the tools in one environment variable, which Linux caps at 128 KiB.
+      if (Buffer.byteLength(extraBody) > maxExtraBody) {
+        throw new Error(`This chat's tools are too large to send through Claude Code (${Math.round(Buffer.byteLength(extraBody) / 1024)} KB). Turn code mode to Only, or turn some tools off.`);
+      }
       // Earlier user frames are appended without a model request; each waits for its zero-turn result.
       async function* input() {
         for (const [index, frame] of request.frames.entries()) {
@@ -215,8 +230,8 @@ function claudeStream(model, context, options, workspace) {
         cwd: workspace, model: model.id, tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
         systemPrompt: { type: 'custom', prompt: request.system, snapshot: false },
         maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, abortController: controller, stderr: () => {},
-        mcpServers: { woven: { command: process.execPath, args: [inventoryProgram, toolsFile] } },
-        env: claudeEnvironment({ CLAUDE_CODE_EXTRA_BODY: JSON.stringify(body), ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_MAX_RETRIES: '0',
+        mcpServers: {},
+        env: claudeEnvironment({ CLAUDE_CODE_EXTRA_BODY: extraBody, ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_MAX_RETRIES: '0',
           CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1',
           ...(options.maxTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(options.maxTokens) } : {}) }),
       } });
@@ -236,6 +251,7 @@ function claudeStream(model, context, options, workspace) {
         }
       }
       controller.signal.throwIfAborted();
+      if (!response.complete && failure && notSignedIn.test(failure)) throw new Error(notSignedInMessage);
       if (!response.complete) throw new Error(failure || 'Claude stopped before completing its response.');
       finish();
     } finally {
@@ -244,7 +260,6 @@ function claudeStream(model, context, options, workspace) {
       controller.abort();
       query?.close?.();
       options.signal?.removeEventListener('abort', abort);
-      await rm(toolsFile, { force: true });
     }
 
     // One Messages API streaming event of the first response.
@@ -295,8 +310,8 @@ function claudeStream(model, context, options, workspace) {
         if (block.type === 'text') return { type: 'text', text: block.text };
         if (block.type === 'thinking') return { type: 'thinking', thinking: block.thinking, thinkingSignature: block.signature };
         if (block.type === 'redacted_thinking') return { type: 'thinking', thinking: '', redacted: true, thinkingSignature: block.data };
-        if (block.type === 'tool_use' && block.name.startsWith(prefix) && names.has(block.name.slice(prefix.length))) {
-          return { type: 'toolCall', id: block.id, name: block.name.slice(prefix.length), arguments: block.input ?? {} };
+        if (block.type === 'tool_use' && names.has(block.name)) {
+          return { type: 'toolCall', id: block.id, name: block.name, arguments: block.input ?? {} };
         }
         throw new Error('Claude returned a tool or block outside this conversation.');
       });

@@ -15,7 +15,7 @@ package func registerFolders(_ router: inout Router, library: Library, root: URL
     if let given = request.path {
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: given, isDirectory: &isDirectory), isDirectory.boolValue else {
-        throw ProtocolError(.notFound, "There is no directory \(given) on this machine.")
+        throw ProtocolError(.notFound, "There is no directory \(given).")
       }
       return try await library.createFolder(name: name, path: given)
     }

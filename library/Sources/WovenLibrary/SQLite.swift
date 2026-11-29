@@ -63,6 +63,10 @@ public final class ReadOnlyDatabase: @unchecked Sendable {
   public init(path: String) throws { connection = try Connection(path: path, readOnly: true) }
 
   public func query(_ sql: String, _ values: [SQLValue] = []) throws -> [Row] { try connection.query(sql, values) }
+
+  /// Runs `body` in one read transaction: everything it reads is from the
+  /// same moment of the file.
+  public func snapshot<T>(_ body: () throws -> T) throws -> T { try connection.snapshot(body) }
 }
 
 /// A thin wrapper over one SQLite connection. Not thread-safe: its owner
@@ -124,6 +128,23 @@ final class Connection: @unchecked Sendable {
       rows.append(Row(columns: columns, values: (0..<count).map { column(statement, $0) }))
     }
     return rows
+  }
+
+  /// A query's rows, each read as `keep` asks for the next: it holds the
+  /// ones it is given and says whether to read on, so a large result is
+  /// never all in memory at once.
+  func query(_ sql: String, _ values: [SQLValue] = [], while keep: (Row) throws -> Bool) throws {
+    let statement = try prepare(sql, values)
+    defer { sqlite3_reset(statement) }
+    let count = sqlite3_column_count(statement)
+    var columns: [String: Int] = [:]
+    for index in 0..<count { columns[String(cString: sqlite3_column_name(statement, index))] = Int(index) }
+    while true {
+      let status = sqlite3_step(statement)
+      if status == SQLITE_DONE { return }
+      guard status == SQLITE_ROW else { throw DatabaseError(lastError) }
+      guard try keep(Row(columns: columns, values: (0..<count).map { column(statement, $0) })) else { return }
+    }
   }
 
   /// Runs `body` in one transaction that holds the write lock from the start.

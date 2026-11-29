@@ -139,7 +139,7 @@ final class PiDurableRuntimeTests: XCTestCase {
     PiDurableStart(conversationID: id, resume: resume, modelJSON: model, instructions: "Work on this device.", tools: tools)
   }
 
-  func testATurnStreamsTextAndEndsWithOneMessageAndItsUsage() async throws {
+  func testATurnStreamsTextAndEndsWithOneMessage() async throws {
     let standIn = StandIn([{ $0.text("Hel", "lo") }])
     let session = try await runtime(standIn).open(start())
     let recorder = Recorder(session)
@@ -148,7 +148,7 @@ final class PiDurableRuntimeTests: XCTestCase {
     XCTAssertEqual(recorder.text, "Hello")
     XCTAssertEqual(recorder.items, [
       .userMessage(text: "hello"), .messageFinished(text: "Hello"),
-      .turnFinished(failure: nil, usage: PiTokenUsage(model: "stand-in/test-model", input: 10, output: 5, cacheRead: 2, cacheWrite: 0)),
+      .turnFinished(failure: nil),
     ])
     await session.close()
   }
@@ -173,7 +173,7 @@ final class PiDurableRuntimeTests: XCTestCase {
     XCTAssertTrue(input.contains("saved through native inference"))
     XCTAssertEqual(output, #"Note saved: {"text":"saved through native inference"}"#)
     XCTAssertEqual(Array(recorder.items.dropFirst(3)), [.messageFinished(text: "Saved using native inference."),
-                                                       .turnFinished(failure: nil, usage: recorder.usage)])
+                                                       .turnFinished(failure: nil)])
     let second = await fixture.bodies.last ?? ""
     XCTAssertTrue(second.contains("Note saved"), "The model did not get the tool's result")
     await session.close()
@@ -219,7 +219,7 @@ final class PiDurableRuntimeTests: XCTestCase {
 
     XCTAssertEqual(recorder.items.count, 3)
     XCTAssertEqual(Array(recorder.items.prefix(2)), [.userMessage(text: "write a long essay"), .messageFinished(text: "Partial")])
-    guard case .turnFinished(nil, _) = recorder.items[2] else { return XCTFail("The turn did not end cleanly: \(recorder.items)") }
+    guard case .turnFinished(nil) = recorder.items[2] else { return XCTFail("The turn did not end cleanly: \(recorder.items)") }
     await session.close()
   }
 
@@ -277,7 +277,7 @@ final class PiDurableRuntimeTests: XCTestCase {
     await first.close()
     try await recorder.turnFinished()
     XCTAssertEqual(recorder.items, [.userMessage(text: "answer slowly"),
-                                    .turnFinished(failure: "The conversation was closed during the turn.", usage: nil)])
+                                    .turnFinished(failure: "The conversation was closed during the turn.")])
 
     // The host saved that turn as stopped, so it does not run again by itself.
     let second = try await runtime(standIn).open(start("cut", resume: true))
@@ -287,18 +287,11 @@ final class PiDurableRuntimeTests: XCTestCase {
     try await second.send("and now?")
     try await reopened.turnFinished()
     XCTAssertEqual(Array(reopened.items.prefix(2)), [.userMessage(text: "and now?"), .messageFinished(text: "Here now.")])
-    guard case .turnFinished(nil, _) = reopened.items.last else { return XCTFail("The new turn did not end: \(reopened.items)") }
+    guard case .turnFinished(nil) = reopened.items.last else { return XCTFail("The new turn did not end: \(reopened.items)") }
     let requests = await standIn.requests
     XCTAssertEqual(requests.count, 2)
     XCTAssertTrue(requests[1].contains("and now?"))
     await second.close()
-  }
-}
-
-private extension Recorder {
-  var usage: PiTokenUsage? {
-    for case .turnFinished(_, let usage) in events { return usage }
-    return nil
   }
 }
 

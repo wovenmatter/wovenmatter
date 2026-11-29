@@ -98,7 +98,10 @@ final class BotsStore {
     private var status: BotsStatus?
 
     /// The machine the bots live on; nil until one is chosen.
-    var hostMachineID: String? { status?.hostMachineID ?? settings?.values[botsHostSetting]?.string }
+    var hostMachineID: String? {
+        // An empty or unset setting is no host.
+        (status?.hostMachineID ?? settings?.values[botsHostSetting]?.string).flatMap { $0.isEmpty ? nil : $0 }
+    }
     var hostMachine: Machine? { hostMachineID.flatMap { id in machines?.machines.first { $0.id == id } } }
 
     /// The bots runtime on the host.
@@ -128,6 +131,8 @@ final class BotsStore {
         } catch {
             transferError = (error as? ProtocolError)?.message ?? error.localizedDescription
         }
+        // The old host removes its engine last, by itself unless sudo there asks for a password.
+        await loadLeftEngines()
     }
 
     /// Why the runtime is in its state, when the server says.
@@ -159,6 +164,68 @@ final class BotsStore {
         }
     }
 
+    // MARK: Container engine
+
+    /// What the host's container engine needs: installing before the bots can start, or
+    /// updating while they run.
+    var engineSetup: BotsEngineSetup? { hostMachineID == nil ? nil : status?.engineSetup }
+    /// Why the last install, update or removal failed.
+    private(set) var engineError: String?
+    /// Machines the bots moved away from whose engine is still there, with what removing it needs.
+    private(set) var leftEngines: [String: BotsEngineSetup] = [:]
+    /// Machines whose engine is being removed from here.
+    private(set) var removingEngines: Set<String> = []
+
+    /// Installs or updates the engine on `machineID` with that machine's own server, which
+    /// replies once that is done: the host, or a machine the bots are about to move to. A
+    /// password sudo asks for or refuses is thrown for the password sheet; any other failure
+    /// is also kept to show on the page.
+    func setUpEngine(_ action: BotsEngineSetup.Action, password: String?, on machineID: String) async throws {
+        engineError = nil
+        do {
+            _ = try await engineConnection(machineID).call(SetUpBotsEngine(action: action, password: password))
+        } catch let error as ProtocolError where error.code == .passwordNeeded || error.code == .wrongPassword {
+            throw error
+        } catch {
+            engineError = (error as? ProtocolError)?.message ?? error.localizedDescription
+            throw error
+        }
+    }
+
+    /// What the engine on `machineID` needs, from its own server; nil when nothing. Fails
+    /// when that server cannot be asked, which is never taken for ready.
+    func engineSetup(on machineID: String) async throws -> BotsEngineSetup? {
+        try await engineConnection(machineID).call(ReadBotsEngine())
+    }
+
+    /// Asks every other connected machine whether the bots left their engine there.
+    func loadLeftEngines() async {
+        guard let machines else { return }
+        var found: [String: BotsEngineSetup] = [:]
+        for machine in machines.machines where machine.id != hostMachineID {
+            guard let setup = (try? await engineSetup(on: machine.id)) ?? nil, setup.action == .remove else { continue }
+            found[machine.id] = setup
+        }
+        leftEngines = found
+    }
+
+    /// Removes the engine the bots left on `machineID`, with its server.
+    func removeLeftEngine(on machineID: String, password: String?) async throws {
+        removingEngines.insert(machineID)
+        defer { removingEngines.remove(machineID) }
+        _ = try await engineConnection(machineID).call(SetUpBotsEngine(action: .remove, password: password))
+        leftEngines[machineID] = nil
+    }
+
+    /// The connection to `machineID`'s own server, and to no other: a password goes only
+    /// to the machine it was typed for.
+    private func engineConnection(_ machineID: String) throws -> ServerConnection {
+        guard let connection = machines?.connection(for: machineID), connection.remote?.machine.id == machineID else {
+            throw ClientError.notConnected
+        }
+        return connection
+    }
+
     // MARK: Resources
 
     private static let resourcesSetting = "bots.resources"
@@ -180,26 +247,46 @@ final class BotsStore {
 
     // MARK: Bot access
 
-    /// Every bot's Woven tools are paused.
-    var toolsPaused: Bool { wovenTools["paused"]?.bool ?? false }
-    private var deniedBots: [String] { (wovenTools["denied"]?.array ?? []).compactMap(\.string) }
-    private var wovenTools: [String: JSONValue] { settings?.values[botsWovenToolsSetting]?.objectValue ?? [:] }
+    /// The setting `bots.wovenTools`: which bots may use the Woven tools, and which groups of
+    /// them. Nil until the settings are read on the connection open now, so nothing is changed
+    /// from defaults that were never saved or from a copy a reconnect left stale. As on the
+    /// server, unset is the defaults and a value that cannot be read pauses.
+    var wovenTools: BotsWovenTools? {
+        guard let settings, settings.isCurrent else { return nil }
+        guard let stored = settings.values[botsWovenToolsSetting] else { return BotsWovenTools() }
+        return (try? stored.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
+    }
 
-    func mayUseWovenTools(_ botID: String) -> Bool { !deniedBots.contains(botID) }
+    /// Every bot's Woven tools are paused.
+    var toolsPaused: Bool { wovenTools?.paused ?? false }
+
+    func mayUseWovenTools(_ botID: String) -> Bool { wovenTools?.denied.contains(botID) != true }
 
     func setToolsPaused(_ paused: Bool) async throws {
-        try await setWovenTools(paused: paused, denied: deniedBots)
+        try await updateWovenTools { $0.paused = paused }
     }
 
     func setMayUseWovenTools(botID: String, _ allowed: Bool) async throws {
-        var denied = deniedBots.filter { $0 != botID }
-        if !allowed { denied.append(botID) }
-        try await setWovenTools(paused: toolsPaused, denied: denied)
+        try await updateWovenTools { tools in
+            tools.denied.removeAll { $0 == botID }
+            if !allowed { tools.denied.append(botID) }
+        }
     }
 
-    private func setWovenTools(paused: Bool, denied: [String]) async throws {
-        guard let settings else { throw ClientError.notConnected }
-        try await settings.set(botsWovenToolsSetting, to: .object(["paused": .bool(paused), "denied": .array(denied.map(JSONValue.string))]))
+    /// The groups every bot without its own set may use.
+    func setDefaultToolGroups(_ groups: Set<ToolGroup>) async throws {
+        try await updateWovenTools { $0.groups = groups }
+    }
+
+    /// A bot's own groups; nil has it follow the groups for every bot.
+    func setToolGroups(botID: String, _ groups: Set<ToolGroup>?) async throws {
+        try await updateWovenTools { $0.botGroups[botID] = groups }
+    }
+
+    private func updateWovenTools(_ change: (inout BotsWovenTools) -> Void) async throws {
+        guard let settings, var tools = wovenTools else { throw ClientError.notConnected }
+        change(&tools)
+        try await settings.set(botsWovenToolsSetting, to: try JSONValue(encoding: tools))
     }
 
     // MARK: Bots runtime

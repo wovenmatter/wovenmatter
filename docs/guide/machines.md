@@ -14,8 +14,7 @@ is offline sync when it is back.
 
 The sidebar shows this Mac under **Local workspace**, then one section for each
 other machine, online or offline, under its name. Each section lists that
-machine's agents and folders. A chat started from a machine's section runs on
-that machine.
+machine's folders. A chat started in a folder runs on that folder's machine.
 
 **Settings → Workspaces** lists your other machines under **Remote workspaces**
 with their status. A machine that is switched off stays listed as **Offline**.
@@ -79,8 +78,10 @@ chat shows its saved messages and you cannot send until it is back.
 
 ## Keep versions level
 
-Two machines on different Woven Matter releases do not sync. When that
-happens, Settings shows **Versions don't match**, which opens Settings →
-Updates; it lists the release each machine runs. See [Updates](updates.md).
+Machines on different Woven Matter releases still show online to each other,
+and most releases keep syncing. When a release changes the library, the
+machines say **Can't sync right now** until the one behind is updated; in
+Settings that line opens Settings → Updates, which lists the release each
+machine runs. See [Updates](updates.md).
 
 Next: [Bots](bots.md) or [Updates](updates.md).

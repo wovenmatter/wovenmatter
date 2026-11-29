@@ -327,13 +327,7 @@ public final class PiDurableSession {
     case "toolFinished":
       return .toolFinished(callID: string("callID"), name: string("name"), input: string("input"), output: string("output"),
                            failed: value["failed"] as? Bool ?? false)
-    case "turnFinished":
-      let usage = (value["usage"] as? [String: Any]).map { usage in
-        func count(_ key: String) -> Int64 { Int64((usage[key] as? NSNumber)?.doubleValue ?? 0) }
-        return PiTokenUsage(model: usage["model"] as? String, input: count("input"), output: count("output"),
-                            cacheRead: count("cacheRead"), cacheWrite: count("cacheWrite"))
-      }
-      return .turnFinished(failure: value["failure"] as? String, usage: usage)
+    case "turnFinished": return .turnFinished(failure: value["failure"] as? String)
     default: return nil
     }
   }

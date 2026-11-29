@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 struct PanelControlButton: View {
-    static let size: CGFloat = 36
+    /// As wide as the margin beside the transcript's column, which it sits in.
+    static let size: CGFloat = 32
 
     let glyph: LucideGlyph
     let accessibilityLabel: String
@@ -43,6 +44,8 @@ struct ConversationComposer: View {
     let attachedNoteTitle: String?
     let attachments: [AgentMessageAttachmentDraft]
     let agentTools: AgentToolsStore?
+    /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
+    var toolsDisabled = false
     let sessionID: String?
     let supportsGoals: Bool
     let showsSessionControls: Bool
@@ -50,6 +53,9 @@ struct ConversationComposer: View {
     let sessionMetadataLoading: Bool
     let sessionMetadata: SessionSettings?
     let sessionControlsDisabled: Bool
+    /// The chat is still being started: its controls show what it will
+    /// start with, as they will look, and take no clicks until it exists.
+    var sessionControlsPending = false
     let sendDisabled: Bool
     let startsCollapsed: Bool
     @Binding var collapseOverride: Bool?
@@ -200,6 +206,7 @@ struct ConversationComposer: View {
                 style: .continuous
             )
         )
+        .conversationGlassSnapshot(radius: WovenMetrics.composerRadius)
         .overlay {
             RoundedRectangle(cornerRadius: WovenMetrics.composerRadius, style: .continuous)
                 .stroke(
@@ -459,10 +466,13 @@ struct ConversationComposer: View {
         .help(accessibilityLabel)
     }
 
+    /// Shown for every chat with tools, and opens once the chat can be changed.
     @ViewBuilder
     private var toolsControl: some View {
-        if let agentTools, let sessionID {
+        if let agentTools {
+            let unavailable = toolsDisabled || sessionControlsPending || sessionID == nil
             Button {
+                guard !unavailable else { return }
                 onActivate()
                 focused = false
                 openMenu = openMenu == .tools ? nil : .tools
@@ -473,12 +483,14 @@ struct ConversationComposer: View {
                 }.padding(.horizontal, 6).frame(height: 36)
             }
             .buttonStyle(ComposerControlButtonStyle())
+            .disabled(unavailable)
             .accessibilityLabel("Session tools")
             .accessibilityValue(openMenu == .tools ? "Expanded" : "Collapsed")
-            .popover(isPresented: Binding(get: { openMenu == .tools }, set: { if !$0, openMenu == .tools { openMenu = nil } })) {
-                WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID)
+            .popover(isPresented: Binding(get: { openMenu == .tools && sessionID != nil },
+                                          set: { if !$0, openMenu == .tools { openMenu = nil } })) {
+                if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
             }
-            .debugRequest("tools-menu") { openMenu = .tools }
+            .debugRequest("tools-menu") { if !unavailable { openMenu = .tools } }
         }
     }
 
@@ -498,18 +510,20 @@ struct ConversationComposer: View {
                     optionMetadata: sessionMetadata?.modelOptionMetadata ?? [:],
                     action: onSelectModel
                 )
-                sessionMenu(
-                    kind: .thinking,
-                    icon: .brain,
-                    title: sessionMetadata?.thinking.map { sessionMetadata?.thinkingOptionMetadata[$0]?.name ?? sessionThinkingLabel($0) } ?? "Thinking",
-                    menuTitle: "Thinking Level",
-                    accessibilityLabel: "Choose thinking level",
-                    options: sessionMetadata?.selectableThinkingLevels ?? [],
-                    selection: sessionMetadata?.thinking,
-                    optionMetadata: sessionMetadata?.thinkingOptionMetadata ?? [:],
-                    capitalizeOptions: true,
-                    action: onSelectThinking
-                )
+                if showsThinkingControl {
+                    sessionMenu(
+                        kind: .thinking,
+                        icon: .brain,
+                        title: sessionMetadata?.thinking.map { sessionMetadata?.thinkingOptionMetadata[$0]?.name ?? sessionThinkingLabel($0) } ?? "Thinking",
+                        menuTitle: "Thinking Level",
+                        accessibilityLabel: "Choose thinking level",
+                        options: sessionMetadata?.selectableThinkingLevels ?? [],
+                        selection: sessionMetadata?.thinking,
+                        optionMetadata: sessionMetadata?.thinkingOptionMetadata ?? [:],
+                        capitalizeOptions: true,
+                        action: onSelectThinking
+                    )
+                }
                 if showsPermissionControl {
                     permissionMenu(label: permissionLabel)
                 }
@@ -544,18 +558,20 @@ struct ConversationComposer: View {
                         optionMetadata: sessionMetadata?.modelOptionMetadata ?? [:],
                         action: onSelectModel
                     )
-                    compactSessionMenu(
-                        kind: .thinking,
-                        icon: .brain,
-                        title: sessionMetadata?.thinking.map { sessionMetadata?.thinkingOptionMetadata[$0]?.name ?? sessionThinkingLabel($0) } ?? "Thinking",
-                        menuTitle: "Thinking Level",
-                        accessibilityLabel: "Choose thinking level",
-                        options: sessionMetadata?.selectableThinkingLevels ?? [],
-                        selection: sessionMetadata?.thinking,
-                        optionMetadata: sessionMetadata?.thinkingOptionMetadata ?? [:],
-                        capitalizeOptions: true,
-                        action: onSelectThinking
-                    )
+                    if showsThinkingControl {
+                        compactSessionMenu(
+                            kind: .thinking,
+                            icon: .brain,
+                            title: sessionMetadata?.thinking.map { sessionMetadata?.thinkingOptionMetadata[$0]?.name ?? sessionThinkingLabel($0) } ?? "Thinking",
+                            menuTitle: "Thinking Level",
+                            accessibilityLabel: "Choose thinking level",
+                            options: sessionMetadata?.selectableThinkingLevels ?? [],
+                            selection: sessionMetadata?.thinking,
+                            optionMetadata: sessionMetadata?.thinkingOptionMetadata ?? [:],
+                            capitalizeOptions: true,
+                            action: onSelectThinking
+                        )
+                    }
                     if showsPermissionControl {
                         permissionMenu(label: .icon)
                     }
@@ -725,8 +741,13 @@ struct ConversationComposer: View {
         if sessionControlsDisabled { return true }
         // Keep unsupported permission controls discoverable without inventing choices.
         if kind == .permission { return sessionMetadataLoading }
-        let canChange = action != nil && (options.count > 1 || options.first != selection)
-        return options.isEmpty || !canChange
+        return options.isEmpty || action == nil
+    }
+
+    /// A model without thinking levels has no thinking control.
+    /// A saved level shows by its name while the model's levels are not known yet.
+    private var showsThinkingControl: Bool {
+        sessionMetadataLoading || sessionMetadata?.selectableThinkingLevels.isEmpty == false || sessionMetadata?.thinking != nil
     }
 
     private func compactSessionMenu(
@@ -804,8 +825,9 @@ struct ConversationComposer: View {
             kind: kind, options: options, selection: selection, action: action
         )
         let menuLabel = label()
+        let pending = sessionControlsPending
         return Button {
-            guard !unavailable else { return }
+            guard !unavailable, !pending else { return }
             onActivate()
             focused = false
             openMenu = openMenu == kind ? nil : kind
@@ -813,7 +835,7 @@ struct ConversationComposer: View {
             menuLabel
         }
         .buttonStyle(ComposerControlButtonStyle())
-        .disabled(unavailable)
+        .disabled(unavailable || pending)
         .opacity(unavailable ? 0.4 : 1)
     }
 

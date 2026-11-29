@@ -29,9 +29,6 @@ struct ChatTab: View {
             app.workspace.markConversationRead(id: id)
             await app.sessions.follow(id)
         }
-        // A new chat's model and thinking choices, read again once its machine
-        // answers or Quick Chat's sign-ins change.
-        .task(id: newChatOptionsKey) { await chat.loadNewChatOptions() }
         .sheet(isPresented: $chooserPresented) {
             ChatChooser(model: model).sheetTheme(theme)
         }
@@ -50,14 +47,6 @@ struct ChatTab: View {
         if target.isQuickChat { return chat.sessionID == nil ? folder : "Quick Chat" }
         let agent = AgentRuntimeKind(runtime: target.runtime)?.displayName ?? chat.conversation?.runtimeName ?? target.runtime.rawValue
         return (["\(agent) · \(chat.machineName(target))"] + [folder].compactMap { $0 }).joined(separator: " · ")
-    }
-
-    private var newChatOptionsKey: String {
-        let target = chat.target
-        let machineID = target.machineID ?? model.deviceID ?? ""
-        let runtimes = app.machines.machineRuntimes[machineID]?.map { "\($0.runtime.rawValue):\(String(describing: $0.signedIn))" } ?? []
-        return [target.runtime.rawValue, machineID, chat.sessionID == nil ? "new" : "open",
-                app.machineConnections?.isConnected(machineID) == true ? "up" : "down"].joined(separator: "|") + runtimes.joined(separator: ",")
     }
 
     @ViewBuilder private var content: some View {

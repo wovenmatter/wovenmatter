@@ -57,7 +57,8 @@ public final class OpenCodeRuntime: Runtime {
                                     generation: generation)
       await host.register(session, generation: generation)
       if start.nativeHandle != nil && !start.choices.isEmpty {
-        _ = try await session.configure(start.choices)
+        // A saved choice it refuses leaves it as it is; the session still opens.
+        if (try? await session.configure(start.choices)) == nil { try await session.reloadConfiguration() }
       } else {
         try await session.reloadConfiguration()
       }
@@ -192,10 +193,14 @@ actor OpenCodeHost {
     sessions[session.nativeHandle] = session
   }
 
-  /// One user is done; the process ends when none is left.
-  func release(_ handle: String?, generation: Int) {
+  /// One user is done; the process ends when none is left. Its session's
+  /// registration goes only if it is still that session's: a newer session
+  /// of the same chat (opened while this one stopped) keeps its own. The
+  /// generation is the process's, which both share, so it cannot tell.
+  func release(_ session: OpenCodeSession?, generation: Int) {
     guard generation == server?.generation else { return }
-    if let handle {
+    if let session, sessions[session.nativeHandle] === session {
+      let handle = session.nativeHandle
       sessions[handle] = nil
       parents = parents.filter { $0.value != handle }
     }
@@ -232,6 +237,8 @@ actor OpenCodeHost {
     process.currentDirectoryURL = folder
     var environment = environment(password: password)
     if let tools {
+      // Under the name `woven`, so scripts call `tools.woven.<tool>(…)` in
+      // OpenCode's Code Mode, as Woven's instructions for it say.
       let config: JSONValue = .object(["mcp": .object(["woven": .object([
         "type": .string("local"), "command": .array(([tools.command] + tools.arguments).map(JSONValue.string)),
         "environment": .object(tools.environment.mapValues(JSONValue.string)),
@@ -391,6 +398,7 @@ final class OpenCodeSession: RuntimeSession {
     self.host = host
     self.generation = generation
     (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
+    state.withLock { $0.projection.session = handle }
   }
 
   var configuration: SessionConfiguration {
@@ -437,37 +445,53 @@ final class OpenCodeSession: RuntimeSession {
     }
   }
 
+  /// Applies the permission mode and the model on their own, so one OpenCode
+  /// refuses leaves the other applied; the first refusal is then thrown.
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    var refusal: (any Error)?
     if let agent = choices.permission {
-      try await client.call("POST", path + "/agent", body: .object(["agent": .string(agent)]))
+      do {
+        try await client.call("POST", path + "/agent", body: .object(["agent": .string(agent)]))
+      } catch {
+        refusal = error
+      }
     }
     if choices.model != nil || choices.thinking != nil {
-      if state.withLock({ $0.variants.isEmpty }) { try await reloadConfiguration() }
-      let (current, variants) = state.withLock { ($0.configuration, $0.variants) }
-      if let model = choices.model ?? current.model {
-        let offered = variants[model] ?? []
-        var variant = choices.thinking ?? (model == current.model ? current.thinking : nil)
-        if let chosen = variant, !offered.contains(chosen) { variant = nil }
-        if let reference = Self.modelReference(model, variant: variant) {
-          try await client.call("POST", path + "/model", body: .object(["model": reference]))
+      do {
+        if state.withLock({ $0.variants.isEmpty }) { try await reloadConfiguration() }
+        let (current, variants) = state.withLock { ($0.configuration, $0.variants) }
+        if let model = choices.model ?? current.model {
+          let offered = variants[model] ?? []
+          var variant = choices.thinking ?? (model == current.model ? current.thinking : nil)
+          if let chosen = variant, !offered.contains(chosen) { variant = nil }
+          if let reference = Self.modelReference(model, variant: variant) {
+            try await client.call("POST", path + "/model", body: .object(["model": reference]))
+          }
         }
+      } catch {
+        refusal = refusal ?? error
       }
     }
     try await reloadConfiguration()
+    if let refusal { throw refusal }
     return await configuration
   }
 
   func answer(promptID: String, with answer: PromptAnswer) async throws {
     guard let pending = state.withLock({ $0.prompts[promptID] }) else { return }
-    let asker = "/api/session/" + OpenCodeClient.segment(pending.sessionID)
     if let form = pending.form {
-      if answer == .declined {
-        try await client.call("POST", asker + "/form/" + OpenCodeClient.segment(promptID))
-      } else {
-        try await client.call("POST", asker + "/form/" + OpenCodeClient.segment(promptID) + "/reply",
-                              body: try OpenCodeProjection.formReply(form, answer: answer))
+      let request = try OpenCodeProjection.formAnswer(sessionID: pending.sessionID, form: form, answer: answer)
+      do {
+        try await client.call(request.method, request.path, body: request.body)
+      } catch let error as OpenCodeHTTPError where error.status == 404 {
+        // OpenCode stopped waiting (a tool's question can time out), so the
+        // question is closed rather than left open with no way to answer.
+        resolve(promptID)
+        if answer == .declined { return }
+        throw RuntimeError.failed("OpenCode stopped waiting for that answer.")
       }
     } else {
+      let asker = "/api/session/" + OpenCodeClient.segment(pending.sessionID)
       try await client.call("POST", asker + "/permission/" + OpenCodeClient.segment(promptID) + "/reply",
                             body: OpenCodeProjection.permissionReply(answer))
     }
@@ -482,7 +506,7 @@ final class OpenCodeSession: RuntimeSession {
     // The process may serve other sessions, so a running turn is stopped first.
     if state.withLock({ $0.running }) { try? await interrupt() }
     guard end() else { return }
-    await host.release(nativeHandle, generation: generation)
+    await host.release(self, generation: generation)
     emit.yield(.exited)
     emit.finish()
   }
@@ -510,12 +534,14 @@ final class OpenCodeSession: RuntimeSession {
       case "session.model.selected", "session.agent.selected":
         reloadSoon()
       default:
-        let events = state.withLock { state in
-          var events = state.projection.receive(event)
+        let events = state.withLock { state -> [RuntimeEvent] in
           // An execution OpenCode started by itself runs and ends the same
-          // way. Only its start marks it running: an event of an execution
-          // already ended (a tool closing after an interrupt) can come later.
-          if event["type"]?.string == "session.execution.started" { state.running = true }
+          // way. An event of an execution already ended (a tool closing after
+          // an interrupt) is dropped by the projection, before it changes
+          // anything; any other output starts a turn, even when the stream
+          // missed the execution's start.
+          var events = state.projection.receive(event, running: state.running)
+          if event["type"]?.string == "session.execution.started" || !events.isEmpty { state.running = true }
           if let end = events.firstIndex(where: { if case .turnFinished = $0 { true } else { false } }) {
             // Whatever the turn still asked is withdrawn with it.
             events.insert(contentsOf: state.prompts.keys.sorted().map { RuntimeEvent.promptResolved(id: $0) }, at: end)
@@ -597,6 +623,15 @@ final class OpenCodeSession: RuntimeSession {
     func reference(_ entry: JSONValue) -> String {
       (entry["providerID"]?.string ?? "") + "/" + (entry["id"]?.string ?? "")
     }
+    func providers(_ entries: [JSONValue]) -> [[JSONValue]] {
+      var order: [String] = [], groups: [String: [JSONValue]] = [:]
+      for entry in entries {
+        let provider = entry["providerID"]?.string ?? ""
+        if groups[provider] == nil { order.append(provider) }
+        groups[provider, default: []].append(entry)
+      }
+      return order.compactMap { groups[$0] }
+    }
     let current = model["id"]?.string.map { _ in reference(model) }
     var variants: [String: [String]] = [:]
     for entry in available {
@@ -608,9 +643,9 @@ final class OpenCodeSession: RuntimeSession {
       model: current,
       thinking: session["model"]?["variant"]?.string,
       permission: agent,
-      models: available.map { entry in
-        SessionOption(id: reference(entry), name: entry["name"]?.string ?? "", detail: entry["providerID"]?.string)
-      },
+      // Each provider's models together, in OpenCode's order of providers, newest first.
+      models: providers(available).flatMap { ModelOrder.newestFirst($0, id: { $0["id"]?.string ?? "" }, name: { $0["name"]?.string ?? "" }) }
+        .map { entry in SessionOption(id: reference(entry), name: entry["name"]?.string ?? "", detail: entry["providerID"]?.string) },
       thinkingLevels: (current.flatMap { variants[$0] } ?? []).map { SessionOption(id: $0, name: $0.capitalized) },
       permissionModes: primary.map {
         SessionOption(id: $0["id"]?.string ?? "", name: $0["name"]?.string ?? "", detail: $0["description"]?.string)

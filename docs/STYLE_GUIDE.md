@@ -40,7 +40,10 @@ when an intentional design change is accepted.
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
-  area above this row.
+  area above this row. A chat's composer draws its model, thinking level,
+  permission, Tools and folder controls in its first frame, with the values
+  it starts with; a control that cannot be used yet shows disabled, never
+  appears later.
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text at footnote
   size, allow wrapping, and open Pi Durable settings in the relevant workspace
@@ -56,8 +59,11 @@ when an intentional design change is accepted.
   Quick Chat comes first in the New Chat chooser and in the Folders tab, and the
   workspaces follow it, each once under its own name. Every machine is listed,
   online or offline; an offline machine's agents are off and its saved chats stay
-  readable. Never add an "Unavailable workspace" group: folders whose workspace
-  is not listed stay in All Workspaces. A message sent to a Mac or Linux session
+  readable. On a Mac, Settings → Workspaces keeps every saved workspace with its
+  connection state; each workspace's page, the local one included, shows its
+  status, then **Appears as**: its name under Remote workspaces in every Mac's
+  sidebar, which leaves the machine's name as it is. Never add an "Unavailable
+  workspace" group: folders whose workspace is not listed stay in All Workspaces. A message sent to a Mac or Linux session
   shows at once with quiet caption progress ("Sending to …", "Starting on …"),
   never a spinner. A chat starts with its first message, wherever it is begun; a
   chat not started yet already offers its model and thinking level. Quick Chat
@@ -91,7 +97,7 @@ when an intentional design change is accepted.
   opened from a remote workspace's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
   Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Workspaces, Apple
-  Devices, Background Server, then Dictation. Subscriptions & API Keys, Permissions &
+  Devices, Background Server, Dictation, then Analytics and Privacy. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
 - **Updates:** the one home for versions and updates.
   - **The top row:** "This Mac · Woven Matter X" ("Woven Matter development
@@ -117,13 +123,19 @@ when an intentional design change is accepted.
   - **No update counts:** each row says "Update available" itself.
   Work an update would stop is named in one alert before anything starts; Linux
   harness downloads are reviewed in one confirmation per update. Other pages
-  show only a "Versions don't match" link here.
+  show only a "Can't sync right now" link here, while a machine runs a release
+  whose library has another shape.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
-  there. Then Appearance, Conversation titles, and Privacy. Other
+  there. Then Appearance and Conversation titles. Other
   settings live on the page for what they affect. Summary rows whose value would be
   unclear before opening (Sidebar sections, Agent icons) show a one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
+- **Analytics and Privacy:** the last Settings page. It is the app part of the
+  privacy policy at wovenmatter.com/privacy in the policy's own words, without
+  the website parts, then the contact and policy links, and at the bottom the
+  one switch, which applies to the library. Change the page and the policy
+  together.
 - **Bots:** the Bots section sits above New chat in the navigation rail, using the
   rail's own disclosure headings and rows. There is one "Bots" heading, for the one
   machine that runs bots; machines still running bots from before that rule are named
@@ -140,7 +152,7 @@ when an intentional design change is accepted.
   Wording: only the Forum is ever "paused". A bot whose models are all at a usage limit is
   "out of usage" everywhere (its sidebar row, the banner in its channel, the profile
   editor), one on a fallback model says "Fallback". Woven MCP access is "revoked" and
-  "reinstated", for one bot (its key) or for every bot on a machine (the older hold,
+  "reinstated", for one bot or for every bot on a machine (the older hold,
   "Woven MCP revoked"), never paused. Text says "bots" or "your bots", not "bots on this
   Mac": a machine is named only where the user picks it, goes to it, or it is the thing
   that is unavailable. A bot in the Forum "sees" posts; one switched out sees none.
@@ -151,12 +163,16 @@ when an intentional design change is accepted.
   view under each bot's reply (copy, and Start thread or Reply in thread), a thread opens as
   its own page, and the Bots tab lists the Forum and bots in the rail's order. Bots run on one machine.
   **Settings → Bots** holds one "Run bots on" choice (Off, This Mac, or another Mac or
-  Linux machine), the chosen machine's row, Install on another machine, and a
-  "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns bots off
+  Linux machine), the chosen machine's row, Install on another machine, a
+  "Bots' engine on …" row with **Remove** for each machine the bots left their
+  container engine on, and a
+  "Can't sync right now" link to Settings → Updates. Choosing a machine asks first, then turns bots off
   everywhere else; bots and their files stay where they were made. Below it, for the
   chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
   "Bots in the Forum" summary row that opens one switch per bot. The machine opens
-  its own page: a status row with a Manage menu, then summary links to Profiles, Bots
+  its own page: a status row with a Manage menu (and **Install**, the page's one
+  primary button, or a quiet **Update** when its container engine needs it, with
+  one note under the row saying what that does), then summary links to Profiles, Bots
   and teams, Resources, and that machine's Subscriptions & API Keys. Profiles and bots
   are summary rows that open for editing. Bots' Woven MCP access lives in Settings →
   Woven MCP, with no pause switch; Bots shows it as one summary link. Apple Devices
@@ -218,6 +234,13 @@ when an intentional design change is accepted.
   rather than an off-looking inheritance switch. Composer controls retain Tools.
   **Settings → Woven MCP** holds tool defaults, connected apps, bots, and outside
   agents; agent pages show one Woven MCP summary row for their own defaults.
+  Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
+  row with the same group switches as the tools for new chats, and one summary
+  link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
+  bot's page is the one home for its access (**Revoke**, **Reinstate**) and its
+  own tools, behind one "Use the tools for every bot" switch. While the master
+  switch is off everything stays editable, with one note that it applies when
+  bots get Woven MCP again.
 - **Permissions & Access:** Keychain and every macOS permission Woven Matter uses
   live on this one Settings page, directly after General. It opens with one sentence:
   agents on this Mac or the user's other machines stop at a prompt here without
@@ -342,11 +365,11 @@ when an intentional design change is accepted.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   workspaces; do not add per-machine workspace permissions or
   execution-sharing switches.
-- **Workspace sidebar:** group Agents and Folders within each owning workspace.
-  Pinned agents and folders lead their respective lists without a separate Pinned
-  section. Each Folders section starts with New folder, scoped to that workspace.
-  Remote workspace names align with the local workspace heading; both use the same
-  child indentation. All Workspaces sits above the workspaces, Trash below them,
+- **Workspace sidebar:** each workspace lists only its folders, starting with New
+  folder, scoped to that workspace. Pinned folders lead the list without a separate
+  Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
+  level in under Remote workspaces; every workspace's New folder row and folders
+  share that same single level, with no second level of nesting. All Workspaces sits above the workspaces, Trash below them,
   and Recents remains global. Never add an Unassigned workspace section: folderless
   chats appear in All Workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
@@ -416,7 +439,7 @@ when an intentional design change is accepted.
   control, except a small status menu when it is assigned to the person; show what
   the assignee wrote below the line. Assigning never sends; a primary **Send**
   appears while someone waits to be sent. The Assign dropdown lists who has the
-  task with their actions, then Me, agents by workspace as the sidebar names them,
+  task with their actions, then Me, agents by machine,
   then bots. A Mac Page has no component details panel. Agent dispatch uses the existing chat admission and permissions.
   Mark embeds **Original**. Notes, Sheets and Apps edit the same library artifact
   wherever it is embedded. Use the original editor and database-link refresh path.
@@ -427,19 +450,159 @@ when an intentional design change is accepted.
   this is not distributed live editing.
 - **Conversation progress:** use the shared elapsed work header and static semantic
   icons with meaningful live text. Do not show busy spinners in tool-call rows,
-  work-group headers, reasoning indicators, or tool-detail loading. Thinking and
-  assistant messages stay visible in chronological order, including after a run
-  completes. Live tool calls append as separate rows in the conversation; never
-  replace the preceding tool with the latest call. A new thinking, commentary,
+  work-group headers, reasoning indicators, or tool-detail loading. A turn's
+  thinking, commentary and tool calls start folded behind its elapsed header
+  (with a chevron), while it runs and once it ends, leaving the reply, an
+  error, a proposed plan or an inline page in view; the header opens them, and
+  open they stream in chronological order. While a turn runs with its work
+  folded, the newest note the agent wrote stays where the reply goes, with the
+  running dots under it, until its next note or its answer takes that place;
+  the earlier notes go into the fold. Opened, the note shows in its place in
+  the work. A failed turn's
+  header keeps the compact red status; the error's own words under it are
+  reading text, in a reply's size and ink. A finished turn's header shows its
+  saved time, the same in every view. A turn in which the
+  reader opened a row, group or thought while it ran stays open when it ends. Live tool calls append as
+  separate rows in the conversation; never replace the preceding tool with the
+  latest call. A new thinking, commentary,
   or other standalone event condenses only the preceding tool list into a
   reopenable disclosure. Show supplied subagent rows at their event position.
   Preserve the reader's position; follow new work
-  or reasoning only from the live edge. Between a tool and the next visible output,
-  use a static Thinking label. Thinking is marked with a static brain, in chats
+  or reasoning only from the live edge. Only the reader decides whether the
+  transcript follows: scrolling away, opening or selecting something stops it,
+  and scrolling back to the end or Latest reply resumes it; layout never does.
+  A chat opens at its end, with the end of its last reply clear of the composer. Between a tool and the next visible output,
+  use a static Thinking label, also while a delegated task still runs above
+  the last finished row. Thinking is marked with a static brain, in chats
   and bot chats. While a turn runs, one row of three small dots sits under the
-  last thing it shows, its strong dot stepping left to right, still under
-  Reduce Motion. Keep detail-loading text quiet ("Loading details…")
-  and never add a separate mobile running spinner below the transcript.
+  last thing it shows, starting where that thing's text starts, its strong dot
+  stepping left to right, still under Reduce Motion: at the work lane's text edge, or at the reply's. The
+  turn's fold at its end is instantaneous. Keep detail-loading text quiet ("Loading details…")
+  and never add a separate mobile running spinner below the transcript. A turn opened before
+  its tool calls have come whole shows that line, a row's height at the rows' text inset, in
+  each tool group's place (in a running turn's live list, in each such call's place beside the
+  calls already whole), with its commentary and thoughts around it as they will stay.
+- **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
+  from `ConversationMetrics`; keep exact values there. Everything in an assistant
+  turn starts at one left edge, and user messages, the assistant turn and the
+  composer share one column and so one right edge. A long user message
+  collapses to six lines only when that hides at least three more at its width;
+  otherwise it shows whole, with no control. In a narrow column a user message
+  keeps a smaller space on its left. Gaps come from roles: one gap
+  between turns in both directions; work, reply, files and the changed-files card
+  are sections; work-log entries sit closer, and rows inside a group closer
+  still. Commentary sits close to the tools it introduces and further from the
+  work before it. The work log is a secondary lane: everything in it is one
+  size below the reply, commentary a step quieter than the reply's ink, tool
+  labels quieter, reasoning quietest; a row whose call is still running, and
+  the waiting Thinking row, take a step stronger ink until they finish, in
+  place; its text starts at one inset, with only
+  icons left of it, and open work ends a section and a half above the reply. A
+  visual reply and the reply that explains it are one answer, a section apart;
+  among work rows a visual reply keeps a reply's distance from the rows on
+  either side, so none reads as its caption.
+  Under the header, work, a visual reply or a reply that opens with a box
+  starts a section below it, and reply text an entry gap, in every state; the
+  work divider is drawn in the middle of that gap over foldable work that is
+  showing, never over a Thinking row with nothing in it yet or the dots, so it
+  never adds or removes height. A unit of work is a sentence of commentary and
+  the tools it introduces, a section above it and a label gap inside; once
+  the turn has settled, a thought row after a tool starts a section the same
+  way (while it runs, rows keep the place of the "Thinking" row they replace); a
+  thought that led to the sentence, untitled or only its title, has no row of
+  its own: the sentence stays commentary, at the lane's text inset with no
+  icon, and a chevron after it opens the reasoning. Elsewhere a thought that is
+  only its title is its line in reasoning's ink at the text inset, with no icon
+  and nothing to open; one that opens keeps the brain and a chevron, in
+  reasoning's ink and regular weight. Anywhere else a thought keeps
+  its row; none is ever lost. Tool rows are one line across the row, cut at the
+  end, with the chevron right after the label; the
+  full text is in their details, which open at the rows' text inset and wrap
+  rather than scroll sideways. Every harness's tool rows use one grammar: a
+  verb and a short object (Read docs/README.md, Listed sample, Searched for
+  “x” in docs), paths relative to the folder the tool ran in, or else to the folder of the
+  turn's first path (fixed, so a shown row never changes), or else their last
+  two components, and commands without the folder plumbing in front of them. A
+  command shows as written only when its runtime titled the row with it;
+  under a tool's name ("Bash") the row names only the program. A
+  plain read-only shell search, listing or file read takes the same words as the
+  file tool, since a row never claims what its command did not do: an option
+  it does not know, or a search a runtime describes only in its own words,
+  names no pattern or place ("Searched files"). An interpreter fed only a
+  script reads as that ("Ran a Python script"); any other command shows its
+  first line that does something (not a comment or `set`), every part of it,
+  with an ellipsis only for the lines after it, and before the command is
+  known, "Running a command", never a tool's name. A harness's own helper is
+  named for what it does ("Looked up tools", "Loaded the dataviz skill"), a
+  delegated task is one row named by its task ("Delegated “Fetch release
+  notes”"); any other tool keeps its name. Verbs are past tense once done.
+  Woven's visual tools have one label each, previewed or shown (shown only once
+  the chat shows it), and a group
+  names every kind of step in the rows' words ("Listed 1 folder and read 2
+  files"), each file once, failures with the kind that failed ("1 edit failed",
+  "Ran 2 commands, 1 failed", "2 commands failed") and a warning on the group
+  when any row failed, two kinds of search each by name, a web search as one
+  whatever its row's detail, and one or two tools by name when their rows show
+  plain names (a step whose row is a phrase is counted, never quoted), never
+  an unnamed action; one step of a kind is said in its own words where they
+  are short ("searched palette.md"), two or more are counted by a noun ("ran 3
+  searches"), never "1 time"; a
+  narrow column takes the same facts in short ("1 folder listed · 2 files read"). Thinking looks the same everywhere.
+  Live reasoning shows its last three lines as plain lines of one pitch, with
+  no space between paragraphs or blocks, its cut top line fading out, under
+  its title once it has one (the title is never prose in the trace); afterwards a
+  thought with text is one closed row named by its title or leading heading,
+  else "Thought", never by its raw text; one with no text draws nothing. A
+  record such as an approval is named by status and action, with its own glyph. A visual
+  reply shows its page alone, with no outline around it, the column wide or
+  as wide as it asked to be; its title, unless the page starts with that same
+  heading, is a caption above it, 14-point semibold, a label gap above
+  it, one line cut at its end. Its controls float in its top corner and show
+  on hover, while zoomed, or with focus. Copy takes the whole answer: the
+  visual reply's text, then the reply's. Under the reply, Copy and the files it
+  refers to share one wrapping row, as tall as a file chip in every state;
+  Copy's hover box is the size of the panel buttons' and starts a label gap
+  below the text (the row an entry gap below it when it holds files); a link in the text to one
+  of those files opens it as its chip does, and one to a file without a chip
+  stays plain text. In reply text,
+  lists sit tighter than paragraphs but clearly looser than a line: 8 under a
+  top-level item of one line and 10 under one that wraps, 6 and 8 within a
+  nested list, decided by the item above alone; two different lists in a row
+  stand a section gap apart,
+  every item keeps its marker, an item's later blocks (after its
+  nested list too) start at its text indent, its level's item gap below what
+  precedes them (a line of only links after a nested list, a citation, sits a
+  label gap and a little raised under what it cites, with the wrapped-item gap
+  below it), quoted text is a step quieter than the text around it (the
+  step commentary takes), a task's box is one drawn square,
+  filled with a check or outlined, headings attach to what follows them, and
+  code, tables and quotes keep the same space on each side and start at their
+  block's indent. A code line that wraps continues two cells right of its own
+  indent, never past half the box, after a quiet wrap mark drawn in that
+  indent. Short inline code in prose, and a short link with the brackets and
+  punctuation around it, moves to the next line whole rather
+  than break, unless it would take more than two thirds of that line. Inline code is shaded around its own text on each line, a
+  little smaller than the text it sits in, in a table cell too. Table
+  columns fit their content, never narrower than short code or a short value
+  they keep whole; a table nearly as wide as the text fills it, and one too
+  wide gives the rest to its widest column; when even their least does not
+  fit, the widest give way and break, so no cell is cut off. A table too
+  narrow for its content breaks code of several words between its words
+  only where that makes it shorter, as laid out, and otherwise takes the
+  room from its prose columns, moving a few points between its two widest
+  prose columns when that saves a line. In a narrow column
+  cells keep less padding. Each block's spacing depends only on the block before it, so streamed
+  text never moves. Nothing moves when a turn settles: the dots hold the row
+  Copy then takes, and parts with nothing to show draw nothing. In agent chats,
+  bot chats and the Forum alike, the transcript uses the panel's whole height:
+  rows scroll up to the top edge, fading out over its last 6 points only, and
+  down behind the glass composer, which shows them through it. At the ends of a
+  chat the first row clears the floating buttons and the last rests above the
+  composer. The button back to the latest reply or post is a small round one
+  centred above the composer, on its own background. The composer is exactly
+  as wide as the messages' column in every chat, bot chat and the Forum; the
+  panel buttons sit centred in the margins beside it, on its bottom row, and
+  the rightmost floating header button sits directly above the right one.
 - **Scrolling:** hide scrollbars throughout the app while preserving scrolling. Set
   `.scrollIndicators(.never)` on SwiftUI scroll views and editors, including
   sheets and popovers. Disable both scrollers on AppKit `NSScrollView` editors.
@@ -496,7 +659,9 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
   the version. Machines is the connect screen until a Mac is connected (Scan code,
   the typed code and Connect), then lists every machine with its status,
   Connect with a new code, and Disconnect, which asks first. It is "Connect" and a
-  "code", never pairing.
+  "code", never pairing. Machines on any releases connect; one whose library has
+  another shape reads "Can't sync right now", as on a Mac, and the landing list
+  shows one "Can't sync right now" link to Machines.
 
 The iOS app keeps Dynamic Type, including the shared transcript and user bubble,
 and a 44-point minimum for shared touch controls; desktop sizing is unchanged.

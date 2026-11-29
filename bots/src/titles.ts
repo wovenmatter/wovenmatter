@@ -1,9 +1,5 @@
 import type { Api, AssistantMessage, Model, Models } from "@earendil-works/pi-ai";
-import type { ModelRef } from "./config.ts";
-
-/** `[models.titles]` reasoning levels (pi-ai's simple-stream levels). */
-export const TITLE_REASONING = ["minimal", "low", "medium", "high", "xhigh"] as const;
-export type TitleReasoning = (typeof TITLE_REASONING)[number];
+import type { ModelRef, Reasoning } from "./config.ts";
 
 /**
  * Woven Matter's title prompt, verbatim
@@ -80,7 +76,7 @@ export type TitleGeneratorOptions = {
    */
   readonly model: ModelRef | undefined | (() => ModelRef | undefined);
   /** `[models.titles].reasoning`. */
-  readonly reasoning: TitleReasoning | (() => TitleReasoning);
+  readonly reasoning: Reasoning | (() => Reasoning);
   /** Per-request timeout; titles are best-effort. */
   readonly timeoutMs?: number;
 };
@@ -101,21 +97,33 @@ export class TitleGenerator {
     return typeof model === "function" ? model() : model;
   }
 
-  /** Title `firstPrompt` with the global title model (`[models.titles]`). */
-  generate(firstPrompt: string, signal?: AbortSignal): Promise<string> {
+  /**
+   * Title `firstPrompt` with the global title model (`[models.titles]`). `onReply` is given the
+   * model's reply, also one that failed, so its usage can be saved.
+   */
+  generate(firstPrompt: string, signal?: AbortSignal, onReply?: (reply: AssistantMessage) => void): Promise<string> {
     if (signal?.aborted) return Promise.reject(new TitleError("title request aborted"));
     const model = this.model;
     if (!model) return Promise.reject(new TitleError("no title model: choose a main model first"));
-    return this.#generateOn(model, firstPrompt, signal);
+    return this.#generateOn(model, firstPrompt, signal, onReply);
   }
 
-  async #generateOn(ref: ModelRef, firstPrompt: string, signal?: AbortSignal): Promise<string> {
+  async #generateOn(
+    ref: ModelRef,
+    firstPrompt: string,
+    signal?: AbortSignal,
+    onReply?: (reply: AssistantMessage) => void,
+  ): Promise<string> {
     const source = this.#options.models;
     const models = typeof source === "function" ? source() : source;
     const { provider, modelId } = ref;
     const model: Model<Api> | undefined = models.getModel(provider, modelId);
     if (!model) throw new TitleError(`unknown title model ${provider}/${modelId}`);
     const timeout = AbortSignal.timeout(this.#options.timeoutMs ?? 60_000);
+    const reasoning =
+      typeof this.#options.reasoning === "function"
+        ? this.#options.reasoning()
+        : this.#options.reasoning;
     const reply = await models
       .streamSimple(
         model,
@@ -125,14 +133,12 @@ export class TitleGenerator {
           ],
         },
         {
-          reasoning:
-            typeof this.#options.reasoning === "function"
-              ? this.#options.reasoning()
-              : this.#options.reasoning,
+          reasoning,
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         },
       )
       .result();
+    onReply?.(reply);
     if (reply.stopReason === "error" || reply.stopReason === "aborted") {
       throw new TitleError(reply.errorMessage ?? `title request ${reply.stopReason}`);
     }

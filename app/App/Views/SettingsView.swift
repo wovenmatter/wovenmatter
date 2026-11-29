@@ -30,10 +30,13 @@ private enum SettingsRoute: Equatable {
     case piDurable(String, HarnessSettingsOrigin)
     case harness(AgentRuntimeKind, String?, HarnessSettingsOrigin)
     case wovenMCP
+    /// A bot's own Woven MCP page.
+    case wovenMCPBot(String)
     case workspaces(String?)
     case appleDevices
     case backgroundServer
     case dictation
+    case analytics
     case bots
     case botsMachine(String)
     case botsSection(machineID: String, PiBotSettingsSection)
@@ -129,7 +132,16 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(.wovenMCP),
                     onBack: { back(from: .wovenMCP) },
-                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) }
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) },
+                    onOpenBot: { route = .wovenMCPBot($0) }
+                )
+            case .wovenMCPBot(let botID):
+                SettingsBotWovenMCPView(
+                    bots: model.bots,
+                    botID: botID,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .wovenMCP },
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
                 )
             case .workspaces(let machineID):
                 SettingsWorkspacesView(
@@ -150,6 +162,8 @@ struct SettingsView: View {
                 SettingsDictationView(model: model,
                     reservesRailControlSpace: reservesRailControlSpace, onBack: { route = .landing },
                     onOpenPermissions: { open(.permissions, .permissions, from: .dictation) })
+            case .analytics:
+                SettingsAnalyticsView(model: model, reservesRailControlSpace: reservesRailControlSpace, onBack: { route = .landing })
             case .bots:
                 SettingsBotsView(
                     model: model,
@@ -239,6 +253,7 @@ struct SettingsView: View {
         case "pi-durable": route = harnessRoute(.defaultAgent, machineID: nil, origin: .agents)
         case "github": route = .github
         case "dictation": route = .dictation
+        case "analytics": route = .analytics
         case "workspaces": route = .workspaces(nil)
         case "apple-devices": route = .appleDevices
         case "background-server": route = .backgroundServer
@@ -276,10 +291,12 @@ struct SettingsView: View {
         case .piDurable: "Pi Durable"
         case .harness(let kind, _, _): kind.displayName
         case .wovenMCP: "Woven MCP"
+        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
         case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Workspaces"
         case .appleDevices: "Apple Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
+        case .analytics: "Analytics and Privacy"
         case .bots: "Bots"
         case .botsMachine(let id): machineTitle(id)
         case .botsSection(_, let section): section.title
@@ -393,6 +410,12 @@ struct SettingsView: View {
                     icon: { LucideIcon(glyph: .mic, size: 15) },
                     action: { route = .dictation }
                 )
+                SettingsDestinationRow(
+                    title: "Analytics and Privacy",
+                    detail: "How Woven Matter handles app analytics.",
+                    icon: { LucideIcon(glyph: .chartLine, size: 15) },
+                    action: { route = .analytics }
+                )
             }
         }
         .task {
@@ -443,13 +466,7 @@ private struct SettingsAgentsView: View {
             }
         }
         .task {
-            guard let thisMachineID else { return }
-            model.machines.refreshHarnesses(on: thisMachineID)
-            await withTaskGroup(of: Void.self) { group in
-                for runtime in runtimes where runtime != .defaultAgent {
-                    group.addTask { await model.machines.refreshSignIn(runtime, on: thisMachineID) }
-                }
-            }
+            if let thisMachineID { model.machines.refreshHarnessesIfStale(on: thisMachineID) }
         }
     }
 
@@ -462,15 +479,18 @@ private struct SettingsAgentsView: View {
         }
         if machines.isCheckingHarness(runtime, on: thisMachineID) { return ("Checking", .neutral) }
         guard let harness = machines.harness(runtime, on: thisMachineID) else { return ("Checking", .neutral) }
-        guard harness.isInstalled else {
-            return harness.components.contains(where: \.isInstalled) ? ("Adapter required", .warning) : ("Not installed", .neutral)
-        }
         switch harness.state {
-        case .ready, .notInstalled: break
+        case .ready: break
+        case .notInstalled: return ("Not installed", .neutral)
+        case .unavailable: return (harness.state.displayName, .warning)
+        case .settingUp: return (harness.state.displayName, .neutral)
+        case .adapterRequired: return (harness.state.displayName, .warning)
         case .signInRequired: return ("Sign in required", .warning)
-        case .unavailable, .failed: return ("Setup required", .warning)
+        case .failed: return ("Setup required", .warning)
         }
-        guard let signIn = machines.signInStatus(runtime, on: thisMachineID) else { return ("Installed", .neutral) }
+        guard let signIn = machines.signInStatus(runtime, on: thisMachineID), signIn.state != .notChecked else {
+            return ("Installed", .neutral)
+        }
         return (signIn.label, signIn.hasCredentials ? .good : .warning)
     }
 }

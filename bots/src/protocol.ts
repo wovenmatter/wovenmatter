@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import type { DisplayEntry } from "./transcript.ts";
@@ -102,6 +103,8 @@ export const requestSchema = z.discriminatedUnion("type", [
       id: z.string().max(40),
       name: z.string().max(80),
       main: modelRefText,
+      /** The main model's and fallbacks' reasoning level; omitted: unchanged (new: high). */
+      reasoning: z.enum(REASONING).optional(),
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
@@ -238,6 +241,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     botIds: z.array(botId).max(1000).optional(),
   }),
   z.strictObject({ id: requestId, type: z.literal("runtime.status") }),
+  // The server's `bots.wovenTools` changed: every bot asks for its Woven tools again (`tools.list`).
+  z.strictObject({ id: requestId, type: z.literal("tools.refresh") }),
   // The Forum: one group chat of the user and every bot, with threads (`forum.ts`).
   z.strictObject({ id: requestId, type: z.literal("forum.get") }),
   z.strictObject({ id: requestId, type: z.literal("forum.open"), roomId: roomId.optional() }),
@@ -367,6 +372,8 @@ export type ProfileSummary = {
   id: string;
   name: string;
   main: string;
+  /** The main model's and fallbacks' reasoning level. */
+  reasoning: string;
   /** Ordered main-model fallbacks for usage limits (absent: none). */
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
@@ -682,6 +689,7 @@ export type Replies = {
   "bots.stop": { stopped: true };
   "runtime.update": { started: true };
   "runtime.status": RuntimeStatus;
+  "tools.refresh": { refreshing: true };
   "forum.get": ForumState;
   "forum.open": ForumRoomSnapshot;
   "forum.close": { closed: boolean };
@@ -732,7 +740,7 @@ export type MirrorConversation = {
 };
 
 /** A visual reply a bot published with `render_html` (not a Page artifact); its HTML is in the server's content store. */
-export type VisualReply = { title: string; height: number; digest: string; size: number };
+export type VisualReply = { title: string; height: number; width?: number; digest: string; size: number };
 
 export type MirrorItem = {
   /** Stable forever, unique within the bot: `<entryId>` or `<entryId>.<n>`. */
@@ -748,17 +756,6 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: an agent session that sent it (`message_bot`), not the person. */
   from?: { name: string; sessionId: string };
-  /** One model turn's usage, on the first item of that turn (its text when it has any). */
-  usage?: {
-    /** `provider/model`. */
-    model: string;
-    input: number;
-    output: number;
-    cacheRead: number;
-    cacheWrite: number;
-    /** USD. */
-    cost: number;
-  };
 };
 
 /** One bot's conversations and the finished items above the server's checkpoint. */
@@ -782,15 +779,6 @@ export type MirrorBot = {
   upTo: number;
 };
 
-/** One model turn's usage in a bot's Forum seat, keyed like items (`<entryId>` or `<entryId>.<n>`). */
-export type MirrorSeatUsage = {
-  botId: string;
-  key: string;
-  roomId: number;
-  createdAt: number;
-  usage: NonNullable<MirrorItem["usage"]>;
-};
-
 export type MirrorForum = {
   rooms: { roomId: number; parentPostId?: number; title?: string; pinned?: boolean; createdAt: string }[];
   /** Sorted by id. At most 200. */
@@ -812,8 +800,6 @@ export type MirrorForum = {
    * order with the posts, under the bot's name. `conversationId` is the seat's room.
    */
   seatItems?: { botId: string; name: string; item: MirrorItem }[];
-  /** Every model turn of the bots' seats, whatever it said. */
-  seatUsage?: MirrorSeatUsage[];
   /** Each bot's seat entries through this id are covered. */
   seats?: Record<string, number>;
   /** Posts through this id are covered. */
@@ -838,7 +824,10 @@ export type HostMethods = {
   "git.agent": { params: { botId: string; message: string }; data: { message: string } };
   /** Whether the bot may use Woven tools (`bots.wovenTools`). */
   "tools.access": { params: { botId: string }; data: { allowed: boolean } };
-  /** The Woven tool catalog and instructions, when the bot may use them; asked on every connection. */
+  /**
+   * The Woven tools the bot may use (the groups it may not are left out) and their instructions,
+   * when it may use them; asked on every connection and on `tools.refresh`.
+   */
   "tools.list": {
     params: { botId: string };
     data:
@@ -849,7 +838,11 @@ export type HostMethods = {
             name: string;
             description: string;
             inputSchema: Record<string, unknown>;
+            /** The JSON Schema of each success's `structuredContent`, always an object. */
+            outputSchema?: Record<string, unknown>;
             annotations?: { readOnlyHint?: boolean };
+            /** `wovenImages`: its results can hold images beside its value. */
+            _meta?: { wovenImages?: boolean };
           }[];
           instructions: string;
         };
@@ -859,8 +852,11 @@ export type HostMethods = {
   "tools.call": {
     params: { botId: string; name: string; arguments: Record<string, unknown>; forum?: true };
     data: {
+      /** A success's value as JSON text first, then any images; a failure's text. */
       content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
       isError: boolean;
+      /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
+      structuredContent?: Record<string, unknown>;
       /** What the bot is not shown: the visual reply `render_html` published. */
       _meta?: { wovenVisualReply?: VisualReply };
     };

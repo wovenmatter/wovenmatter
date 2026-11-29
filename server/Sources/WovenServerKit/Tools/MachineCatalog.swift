@@ -2,116 +2,172 @@ import Foundation
 import WovenLibrary
 import WovenProtocol
 
-// A machine's own groups in the one Woven tool catalog. Each takes what it
-// needs from the machine when the catalog is built.
+// A machine's own groups in the one Woven tool catalog, beside the core's.
+// Each reaches what it needs of the machine through `ToolRequest.machine`.
 
 /// The whole catalog on a machine, in catalog order.
-func wovenToolCatalog(databases: Databases, peers: PeerSync, bots: BotsHost, ui: UIToolBroker) -> [WovenTool] {
-  coreTools + databaseTools(databases) + placeTools(peers) + botTools(bots) + uiTools(ui) + scheduleTools + goalTools
+func wovenToolCatalog() -> [WovenTool] {
+  coreTools + databaseTools + placeTools + botTools + uiTools + scheduleTools + goalTools
 }
 
 // MARK: Databases
 
-func databaseTools(_ databases: Databases) -> [WovenTool] { [
+private let databaseItem = Shape(["id": Field.string, "name": Field.string, "machineID": Field.string, "machine": Field.string,
+                                   "description": Field.string], required: ["id"])
+private let columnShape = Shape(["name": Field.string, "type": Field.string])
+private let tableShape = Shape(["name": Field.string, "rowCount": Field.integer, "columns": Field.list(columnShape)],
+                               required: ["name"])
+
+/// `describe_database`: every database, or one database's tables.
+private let databaseShape = Shape([
+  "databases": Field.list(databaseItem), "id": Field.string, "name": Field.string, "fromCopy": Field.boolean,
+  "tables": Field.list(tableShape),
+])
+
+/// `query_database`: the rows, each an object of its columns, and whether
+/// they come from the latest copy because another machine owns the database.
+private let rowsShape = Shape(["rows": Field.list(Field.object), "fromCopy": Field.boolean], required: ["rows"])
+
+/// What `execute_database` returns: how many rows it inserted, changed or deleted.
+private let executedShape = Shape(["databaseID": Field.string, "name": Field.string, "changes": Field.integer],
+                                  required: ["databaseID", "changes"])
+private let createdDatabaseShape = Shape(["databaseID": Field.string, "name": Field.string, "machineID": Field.string],
+                                         required: ["databaseID"])
+
+private let databaseTools: [WovenTool] = [
   WovenTool(
     name: "describe_database",
-    description: "Without `databaseID`, list every database (id, name, owning machine, description). With it, its tables, columns and row counts.",
+    description: "List every database (`databases`), or with `databaseID` describe one: its tables, columns and row counts.\nThe list gives each database's id, name, owning machine and description.",
     input: schema(["databaseID": text("The database.")]),
+    output: databaseShape.schema,
     readOnly: true,
     groups: [.notes],
     run: { call in
       let tools = call.tools
       guard let id = call.arguments.optionalString("databaseID") else {
-        var result: [String] = []
-        for database in try await databases.list() {
-          result.append("\(database.id) | \(database.name) | on \(await tools.machineName(database.machineID)) | \(database.description)")
+        var result: [JSONValue] = []
+        for database in try await call.machine.databaseList.list() {
+          result.append(databaseItem(["id": .string(database.id), "name": .string(database.name),
+                                      "machineID": .string(database.machineID),
+                                      "machine": .string(await tools.machineName(database.machineID)),
+                                      "description": .text(database.description)]))
         }
-        return lines(result)
+        return databaseShape.result(["databases": .array(result)])
       }
-      let described = try await databases.describe(DescribeDatabase(databaseID: id))
-      var result = ["\(described.database.name)\(described.fromCopy ? " (latest copy; the owner is elsewhere)" : "")"]
-      for table in described.tables {
-        result.append("\(table.name) (\(table.rowCount) rows): " + table.columns.map { "\($0.name) \($0.type)" }.joined(separator: ", "))
-      }
-      return lines(result)
+      let described = try await call.machine.databaseList.describe(DescribeDatabase(databaseID: id))
+      return databaseShape.result([
+        "id": .string(described.database.id), "name": .string(described.database.name), "fromCopy": .bool(described.fromCopy),
+        "tables": .array(described.tables.map { table in
+          tableShape(["name": .string(table.name), "rowCount": .count(table.rowCount),
+                      "columns": .array(table.columns.map { columnShape(["name": .string($0.name), "type": .string($0.type)]) })])
+        }),
+      ])
     }),
   WovenTool(
     name: "query_database",
-    description: "Run one read-only SQL statement (SELECT) on a database and get the rows as JSON. Reads the latest copy when another machine owns it.",
+    description: "Run one read-only SQL statement (SELECT) on a database and get its `rows`, each an object of its columns' values as text.\nWhen another machine owns the database, they come from its latest copy here (`fromCopy`).",
     input: schema(["databaseID": text("The database."), "sql": text("One SQLite SELECT statement.")], required: ["databaseID", "sql"]),
+    output: rowsShape.schema,
     readOnly: true,
     groups: [.notes],
     run: { call in
-      let rows = try await databases.query(QueryDatabase(databaseID: try call.arguments.string("databaseID"),
+      let rows = try await call.machine.databaseList.query(QueryDatabase(databaseID: try call.arguments.string("databaseID"),
                                                                     sql: try call.arguments.string("sql")))
-      return .text(rows.json + (rows.fromCopy ? "\n(from the latest copy)" : ""))
+      let parsed = (try? JSONDecoder().decode(JSONValue.self, from: Data(rows.json.utf8))) ?? .array([])
+      return rowsShape.result(["rows": parsed, "fromCopy": .bool(rows.fromCopy)])
     }),
   WovenTool(
     name: "execute_database",
-    description: "Run SQL that changes a database: CREATE TABLE, INSERT, UPDATE, DELETE. It is carried out by the machine that owns the database and fails while that machine is offline.",
+    description: "Run SQL that changes a database: CREATE TABLE, INSERT, UPDATE, DELETE; returns the rows `changes`.\nIt is carried out by the machine that owns the database and fails while that machine is offline.",
     input: schema(["databaseID": text("The database."), "sql": text("SQLite statements.")], required: ["databaseID", "sql"]),
+    output: executedShape.schema,
     groups: [.notes],
     run: { call in
       let tools = call.tools
-      let written = try await databases.execute(ExecuteDatabase(databaseID: try call.arguments.string("databaseID"),
+      let written = try await call.machine.databaseList.execute(ExecuteDatabase(databaseID: try call.arguments.string("databaseID"),
                                                                       sql: try call.arguments.string("sql")),
                                                       caller: tools.localCaller)
-      return .text("Done: \(written.changes) rows changed in \(written.database.name).")
+      return executedShape.result(["databaseID": .string(written.database.id), "name": .string(written.database.name),
+                                         "changes": .count(written.changes)])
     }),
   WovenTool(
     name: "create_database",
-    description: "Create an empty database that notes, pages, sheets and apps can link to. It belongs to the machine given (default this one).",
+    description: "Create an empty database that notes, pages, sheets and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
     input: schema(["name": text("Its name."), "description": text("What it holds."),
                    "machineID": text("The machine that owns it.")], required: ["name"]),
+    output: createdDatabaseShape.schema,
     groups: [.notes],
     run: { call in
       let tools = call.tools
-      let database = try await databases.create(
+      let database = try await call.machine.databaseList.create(
         CreateDatabase(name: try call.arguments.string("name"), description: call.arguments.optionalString("description") ?? "",
                        machineID: call.arguments.optionalString("machineID")), caller: tools.localCaller)
-      return .text("Created database \(database.id) (\(database.name)) on \(await tools.machineName(database.machineID)).")
+      return createdDatabaseShape.result(["databaseID": .string(database.id), "name": .string(database.name),
+                                         "machineID": .string(database.machineID)])
     }),
-] }
+]
 
 // MARK: Machines, folders and the library
 
-func placeTools(_ peers: PeerSync) -> [WovenTool] { [
+private let folderShape = Shape(["id": Field.string, "name": Field.string, "path": Field.string, "otherDirectories": Field.strings],
+                                required: ["id"])
+
+/// A machine: `runtimes` is missing while it does not say them.
+private let machineShape = Shape([
+  "id": Field.string, "name": Field.string, "here": Field.boolean, "platform": Field.string, "online": Field.boolean,
+  "runtimes": Field.strings, "folders": Field.list(folderShape),
+], required: ["id"])
+
+/// `list_places`, and as one server asks another, that machine's `runtimes` alone.
+private let placesShape = Shape(["machines": Field.list(machineShape), "runtimes": Field.strings])
+
+private let libraryListing = Listing(name: "items", item: Shape([
+  "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string, "sessionID": Field.string,
+  "sessionTitle": Field.string, "sentAt": Field.string,
+]))
+
+private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use). Use the ids with `start_session` and `create_database`.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`.",
     input: schema([:]),
+    output: placesShape.schema,
     readOnly: true,
     run: { call in
       let tools = call.tools
-      let here = await tools.sessions.allRuntimes.map(\.kind.rawValue).sorted().joined(separator: ", ")
+      let here = await tools.sessions.allRuntimes.map(\.kind.rawValue).sorted()
       // Another machine's server asks only for this machine's runtimes.
-      if call.forwarded { return .text(here) }
-      let statuses = await peers.statuses
-      let linked = await peers.linked()
+      if call.forwarded { return placesShape.result(["runtimes": .array(here.map(JSONValue.string))]) }
+      let statuses = try await call.machine.peers.statuses
+      let linked = try await call.machine.peers.linked()
       let folders = try await tools.library.folders()
-      var result: [String] = []
+      var result: [JSONValue] = []
       for machine in try await tools.library.machines() {
         let isHere = machine.id == tools.machineID
         let online = isHere || statuses[machine.id]?.online == true
-        var runtimes = isHere ? here : "unknown"
+        var runtimes: JSONValue? = isHere ? .array(here.map(JSONValue.string)) : nil
         if !isHere, online, let client = linked[machine.id],
            let answer = try? await client.call(CallTool(name: call.name, arguments: .object([:]), caller: call.caller),
                                                timeout: .seconds(5)),
-           !answer.isError, case .text(let text)? = answer.content.first {
-          runtimes = text
+           !answer.isError, let theirs = answer.structuredContent?["runtimes"] {
+          runtimes = theirs
         }
-        result.append("machine \(machine.id) | \(machine.name)\(isHere ? " (this machine)" : "") | \(machine.platform.rawValue) | \(online ? "online" : "offline") | runtimes: \(runtimes)")
-        for folder in folders where folder.machineID == machine.id {
-          result.append("  folder \(folder.id) | \(folder.name) | \(folder.path)")
-          for reference in folder.references { result.append("    other directory | \(reference)") }
-        }
+        result.append(machineShape([
+          "id": .string(machine.id), "name": .string(machine.name), "here": .bool(isHere),
+          "platform": .string(machine.platform.rawValue), "online": .bool(online), "runtimes": runtimes,
+          "folders": .array(folders.filter { $0.machineID == machine.id }.map { folder in
+            folderShape(["id": .string(folder.id), "name": .string(folder.name), "path": .string(folder.path),
+                         "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
+          }),
+        ]))
       }
-      return lines(result)
+      return placesShape.result(["machines": .array(result)])
     }),
   WovenTool(
     name: "search_library",
     description: "Search the library of links and files sent in every chat: title, address or file name, the chat it was in, when.",
     input: schema(["query": text("Words to look for."), "kind": choice(["file", "link", "photo"], "Only this kind.")]),
+    output: libraryListing.shape.schema,
     readOnly: true,
     groups: [.library],
     run: { call in
@@ -120,52 +176,64 @@ func placeTools(_ peers: PeerSync) -> [WovenTool] { [
       if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
         items = items.filter { "\($0.title) \($0.source) \($0.sessionTitle)".lowercased().contains(query) }
       }
-      return lines(items.prefix(100).map {
-        "\($0.kind.rawValue) | \($0.title) | \($0.source) | in “\($0.sessionTitle)” (\($0.sessionID)) | \($0.sentAt.formatted(.iso8601))"
+      return libraryListing.result(items.prefix(100).map {
+        libraryListing.item(["kind": .string($0.kind.rawValue), "title": .text($0.title), "source": .text($0.source),
+                             "sessionID": .string($0.sessionID), "sessionTitle": .text($0.sessionTitle), "sentAt": .time($0.sentAt)])
       })
     }),
-] }
+]
 
 // MARK: Bots and the Forum
 
-func botTools(_ bots: BotsHost) -> [WovenTool] { [
+private let botListing = Listing(name: "bots", item: Shape([
+  "id": Field.string, "name": Field.string, "admin": Field.boolean, "manager": Field.boolean, "orchestrator": Field.boolean,
+], required: ["id"]))
+
+private let botMessageShape = Shape(["botID": Field.string, "newThread": Field.boolean], required: ["botID"])
+
+private let botTools: [WovenTool] = [
   WovenTool(
     name: "list_bots",
-    description: "The person's bots: id, name, role. Their chats and the Forum are sessions you can read with `read_session` (see `list_sessions`).",
+    description: "The person's bots: id, name, role.\nTheir chats and the Forum are sessions you can read with `read_session` (see `list_sessions`).",
     input: schema([:]),
+    output: botListing.shape.schema,
     readOnly: true,
     forBots: false,
     run: { call in
-      lines(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        "\($0.id) | \($0.name)\($0.isAdmin ? " | admin" : "")\($0.manager ? " | manager" : "")\($0.orchestrator ? " | orchestrator" : "")"
+      botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
+        botListing.item(["id": .string($0.id), "name": .string($0.name), "admin": .bool($0.isAdmin),
+                         "manager": .bool($0.manager), "orchestrator": .bool($0.orchestrator)])
       })
     }),
   WovenTool(
     name: "message_bot",
-    description: "Send a message to a bot's main chat (or a new thread). The bot answers in its own time; read its chat later. Fails while the machine that runs the bots is offline.",
+    description: "Send a message to a bot's main chat (or a new thread).\nThe bot answers in its own time; read its chat later. Fails while the machine that runs the bots is offline.",
     input: schema(["botID": text("The bot."), "text": text("The message."), "newThread": flag("Start a new thread for it.")],
                   required: ["botID", "text"]),
+    output: botMessageShape.schema,
     forBots: false,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
       let author = try await tools.author(call.caller)
+      let botID = try call.arguments.string("botID")
       var request: [String: JSONValue] = [
-        "type": .string("message.send"), "botId": .string(try call.arguments.string("botID")),
+        "type": .string("message.send"), "botId": .string(botID),
         "text": .string(try call.arguments.string("text")),
         "context": .string(author.sessionID.map {
           "This message is from the agent session “\(author.name)” (\($0)), not the person; `send_to_session` reaches it."
         } ?? "This message is from an agent outside Woven Matter, not the person."),
       ]
-      if call.arguments.bool("newThread") == true { request["newThread"] = .bool(true) }
+      let newThread = call.arguments.bool("newThread") == true
+      if newThread { request["newThread"] = .bool(true) }
       // Saved in the bot's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
       }
-      _ = try await bots.call(.object(request), caller: tools.localCaller)
-      return .text("Sent.")
+      _ = try await call.machine.bots.call(.object(request), caller: tools.localCaller)
+      return botMessageShape.result(["botID": .string(botID), "newThread": .bool(newThread)])
     }),
-] }
+]
 
 // MARK: Carried out by the UI on this Mac
 
@@ -180,12 +248,12 @@ private func number(_ description: String) -> JSONValue {
   .object(["type": .string("number"), "description": .string(description)])
 }
 
-func uiTools(_ ui: UIToolBroker) -> [WovenTool] { [
+private let uiTools: [WovenTool] = [
   WovenTool(
     name: "browser",
     description: """
-      Use the browser in the Woven Matter window on this Mac; the person sees your tabs. Start with `tabs` or `open` \
-      (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
+      Use the browser in the Woven Matter window on this Mac, which the person sees: open pages, read them, act on them.
+      Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
       (selector, value), check (selector, checked), drag (selector, destination), evaluate (code), upload (selector, \
@@ -202,15 +270,18 @@ func uiTools(_ ui: UIToolBroker) -> [WovenTool] { [
                    "frame": text("A frame selector."), "name": text("Upload file name."), "mimeType": text("Upload type."),
                    "data": text("Upload content, base64."), "id": text("A download id."), "offset": integer("Byte offset.")],
                   required: ["action"]),
+    output: browserShape.schema,
+    images: true,
     groups: [.browser],
     run: { call in
-      await ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID)
+      automationResult(try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID),
+                       action: call.arguments.optionalString("action") ?? "")
     }),
   WovenTool(
     name: "computer",
     description: """
-      Control this Mac's apps, when the person has given Woven Matter Screen Recording and Accessibility (you cannot \
-      grant them; `status` says). Start with apps, then windows (pid), then snapshot (pid, windowID) for the \
+      Control this Mac's apps, when the person has given Woven Matter Screen Recording and Accessibility.
+      You cannot grant them; `status` says. Start with apps, then windows (pid), then snapshot (pid, windowID) for the \
       accessibility tree with element tokens and an image. Act with click, type (text), press (key such as Return or \
       cmd+a), scroll (x, y, direction, amount), drag (x, y, toX, toY), move (x, y), each with pid and windowID; prefer \
       elementToken to x and y, and give click the captureID of its snapshot. Input goes to the window in the \
@@ -231,48 +302,97 @@ func uiTools(_ ui: UIToolBroker) -> [WovenTool] { [
                    "includeScreenshot": flag("Include an image with the snapshot."),
                    "treeFormat": choice(["markdown", "elements", "both"], "How the tree is shown.")],
                   required: ["action"]),
+    output: computerShape.schema,
+    images: true,
     groups: [.computer],
     run: { call in
-      await ui.carryOut("computer", arguments: call.arguments.value, sessionID: call.caller.sessionID)
+      automationResult(try await call.machine.ui.carryOut("computer", arguments: call.arguments.value, sessionID: call.caller.sessionID),
+                       action: call.arguments.optionalString("action") ?? "")
     }),
   WovenTool(
     name: "preview_html",
     description: """
-      Check a visual reply before publishing it with `render_html`. Returns a PNG of it as the chat shows it, its \
-      console messages, its content height, and `missingImages`: local image paths it refers to that are missing, \
-      unreadable or not images. Width defaults to 728 CSS pixels; use 390 for a phone. Appearance defaults to dark. \
+      Check a visual reply before publishing it with `render_html`: get a PNG of it as the chat shows it.
+      Give the same `html` or `path`. With the image come its console messages, its content height, and \
+      `missingImages`: local image paths it refers to that are missing, \
+      unreadable or not images. Width defaults to 720 CSS pixels, the width of the chat's frame, and a wider one is shown at 720 \
+      as in the chat; when you will pass \
+      `render_html` a `width`, pass the same one here. Use 390 for a phone. Appearance defaults to dark. \
       Nothing is saved. Needs the Woven Matter app open on this machine; `render_html` does not.
       """,
-    input: schema(["html": text("The whole self-contained HTML document, at most 512,000 characters."),
-                   "width": integer("240 to 1600 CSS pixels; default 728."),
-                   "appearance": choice(["light", "dark"], "Default dark.")], required: ["html"]),
+    input: schema(["html": text("The whole self-contained HTML document, at most 512,000 characters. Give this or `path`."),
+                   "path": text("Instead of `html`: the absolute path of an HTML file on this machine, written with your own tools."),
+                   "width": integer("240 to 1600 CSS pixels; default 720."),
+                   "appearance": choice(["light", "dark"], "Default dark.")]),
+    output: previewShape.schema,
+    images: true,
     readOnly: true,
     run: { call in
       // A bot runs in its own machine: nothing on this one is read for it.
-      let prepared = try VisualReplies.prepare(call.arguments.optionalString("html") ?? "", readingDisk: call.caller.botID == nil)
-      let width = call.arguments.int("width") ?? 728
+      let fromBot = call.caller.botID != nil
+      let prepared = try VisualReplies.prepare(try VisualReplies.authored(call.arguments, fromBot: fromBot), readingDisk: !fromBot)
+      let width = call.arguments.int("width") ?? 720
       guard call.arguments["width"] == nil || call.arguments.int("width") != nil, (240...1600).contains(width) else {
         throw ToolFailure("Give `width` from 240 to 1600.")
       }
       let appearance = call.arguments.optionalString("appearance") ?? "dark"
       guard ["light", "dark"].contains(appearance) else { throw ToolFailure("Give `appearance` as light or dark.") }
-      let result = await ui.carryOut(
+      let result = try await call.machine.ui.carryOut(
         "preview_html",
         arguments: .object(["html": .string(prepared.html), "width": .integer(Int64(width)), "appearance": .string(appearance)]),
         sessionID: call.caller.sessionID,
         absent: "A preview needs the Woven Matter app open on this machine, and it is not. `render_html` still works without it.")
       return adding(missingImages: prepared.missingImages, to: result)
     }),
-] }
+]
 
-/// The preview's measurements with the local images the server could not
-/// embed, which only the server knows.
+/// What `browser` returns beside its images: the JSON object an action
+/// answers with (`{url, title}`, `{tabId}`), its list under the action's
+/// name (`tabs`, `downloads`), an evaluated `value`, or its `text` (a
+/// snapshot's tree).
+private let browserShape = Shape([
+  "text": Field.string, "tabs": Field.list(Field.object), "downloads": Field.list(Field.object), "items": Field.list(.object([:])),
+  "value": .object([:]), "tabId": Field.string, "url": Field.string, "title": Field.string,
+])
+
+/// What `computer` returns beside its images: the JSON object an action
+/// answers with (`status` gives the permissions), a list as `items`, or its
+/// `text` (a snapshot's tree).
+private let computerShape = Shape([
+  "text": Field.string, "items": Field.list(.object([:])), "screenRecording": Field.boolean, "accessibility": Field.boolean,
+])
+
+/// A UI's answer to `browser` or `computer`, with its value made from its
+/// text, and its images kept after it.
+private func automationResult(_ result: ToolResult, action: String) -> ToolResult {
+  guard !result.isError else { return result }
+  let images = result.content.filter { if case .image = $0 { true } else { false } }
+  let text = result.textContent
+  let parsed = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+  let value: JSONValue
+  switch parsed {
+  // An evaluated script's value is the page's own, whatever its shape.
+  case let parsed? where action == "evaluate": value = .object(["value": parsed])
+  case .object(let fields)?: value = .object(fields)
+  case .array(let items)?: value = .object([["tabs", "downloads"].contains(action) ? action : "items": .array(items)])
+  default: value = .object(text.isEmpty || text == "undefined" ? [:] : ["text": .string(text)])
+  }
+  return .structured(value, images: images, meta: result.meta)
+}
+
+/// What `preview_html` returns beside its image: the measurements the UI
+/// took, with the local images the server could not embed, which only the
+/// server knows.
+private let previewShape = Shape([
+  "width": Field.integer, "contentHeight": Field.integer, "capturedHeight": Field.integer, "screenshotWidth": Field.integer,
+  "screenshotHeight": Field.integer, "consoleMessages": Field.list(Field.object), "loaded": Field.boolean,
+  "missingImages": Field.strings,
+], required: ["missingImages"])
+
 private func adding(missingImages: [String], to result: ToolResult) -> ToolResult {
-  guard !result.isError, let index = result.content.firstIndex(where: { if case .text = $0 { true } else { false } }),
-        case .text(let text) = result.content[index],
-        case .object(var fields)? = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else { return result }
+  guard !result.isError else { return result }
+  let images = result.content.filter { if case .image = $0 { true } else { false } }
+  var fields = (try? JSONDecoder().decode(JSONValue.self, from: Data(result.textContent.utf8)))?.objectValue ?? [:]
   fields["missingImages"] = .array(missingImages.map(JSONValue.string))
-  var result = result
-  result.content[index] = .text(json(JSONValue.object(fields)))
-  return result
+  return .structured(.object(fields), images: images, meta: result.meta)
 }

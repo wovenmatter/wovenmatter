@@ -11,7 +11,8 @@ import WovenProtocol
 // - The agent says the goal is met with the Woven tool `goal_met`, which
 //   clears it; the person can clear it at any time.
 // - It does not continue after an interrupted or failed turn, nor while a
-//   question or approval waits. The person's next message resumes it.
+//   question or approval waits or after the person dismissed one. The
+//   person's next message resumes it.
 
 package enum Goals {
   package static let author = ItemAuthor(botID: nil, name: "Goal", source: .goal)
@@ -51,7 +52,7 @@ package enum Goals {
     if let value {
       // A turn already running is not steered; it continues toward the goal when it ends.
       do {
-        try await host.send(value, attachments: [], delivered: start(value), steers: false)
+        try await host.send(value, attachments: [], delivered: start(value), steers: false, goal: value)
       } catch let error as ProtocolError where error.code == .busy {}
     }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }

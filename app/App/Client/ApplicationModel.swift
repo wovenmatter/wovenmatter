@@ -35,6 +35,8 @@ final class ApplicationModel {
     /// This Mac's connection and one to each other machine's server.
     private(set) var machineConnections: MachineConnections?
     @ObservationIgnored private var following: Task<Void, Never>?
+    /// Other machines whose server the UI was connected to when last looked at.
+    @ObservationIgnored private var connectedRemotes: Set<String> = []
 
     let navigation = NavigationStore()
     let machines = MachinesStore()
@@ -97,6 +99,15 @@ final class ApplicationModel {
         self.server = server
         let machineConnections = MachineConnections(local: server)
         self.machineConnections = machineConnections
+        // The schedules' last runs and the databases' owners are read from each
+        // owner while it is connected: a machine that connects after the first
+        // read, as one on the tailnet usually does, has them read again.
+        machineConnections.whenChanged { [weak self, weak machineConnections] in
+            guard let self, let machineConnections else { return }
+            let connected = Set(machineConnections.remotes.filter { $0.value.isConnected }.map(\.key))
+            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules", "databases"]) }
+            connectedRemotes = connected
+        }
         machines.attach(machineConnections)
         devices.attach(server)
         usage.attach(server, machines: machines)
@@ -105,7 +116,7 @@ final class ApplicationModel {
         #if os(macOS)
         updates.attach(machines)
         #endif
-        sessions.attach(server, workspace: workspace)
+        sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
         library.attach(server, machines: machines)
@@ -115,11 +126,15 @@ final class ApplicationModel {
         server.start()
         #if os(macOS)
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
+        DesktopUpdater.shared.report = { [weak server] event, version in
+            _ = try? await server?.call(RecordAppEvent(event, targetVersion: version))
+        }
         #endif
         following = Task { [weak self] in
             await server.follow(SubscribeLibrary(), reply: { [weak self] event in
                 #if os(macOS)
                 self?.restartIfAnotherRelease(server.remote)
+                self?.reportOpened(server)
                 #endif
                 self?.requestReload(event.tables)
             }, event: { [weak self] event in
@@ -151,13 +166,21 @@ final class ApplicationModel {
     /// Reads again only the areas whose tables changed.
     private func reload(_ tables: Set<String>) async {
         func any(_ names: String...) -> Bool { !tables.isDisjoint(with: names) }
-        if any("machines") { await machines.reload(); await devices.reload() }
-        if any("machines", "sessions", "folders", "session_items", "artifacts") { await workspace.refresh() }
+        // The machines and the folders and chats under them are read together.
+        let readsMachines = any("machines")
+        let readsWorkspace = any("machines", "sessions", "folders", "session_items", "artifacts")
+        // Read with them, so a chat opened as soon as they show draws its saved choices.
+        let readsSettings = any("settings", "sealed_secrets")
+        async let machinesRead: Void = readsMachines ? machines.reload() : ()
+        async let devicesRead: Void = readsMachines ? devices.reload() : ()
+        async let workspaceRead: Void = readsWorkspace ? workspace.refresh() : ()
+        async let settingsRead: Void = readsSettings ? settings.reload() : ()
+        _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("settings", "sealed_secrets") { await settings.reload() }
         if any("schedules", "sessions") { await calendar.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
+        if any("usage_hours") { usage.usageChanged() }
     }
 
     #if os(macOS)
@@ -171,5 +194,16 @@ final class ApplicationModel {
     }
 
     @ObservationIgnored private var restarted = false
+
+    /// Tells this Mac's server once per launch that the app opened, for its
+    /// anonymous usage statistics: the app's own release, not one about to be restarted.
+    private func reportOpened(_ server: ServerConnection) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        guard !reportedOpening, server.remote?.appVersion == version else { return }
+        reportedOpening = true
+        Task { _ = try? await server.call(RecordAppEvent(.opened)) }
+    }
+
+    @ObservationIgnored private var reportedOpening = false
     #endif
 }

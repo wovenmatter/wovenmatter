@@ -3,18 +3,25 @@ import SwiftUI
 
 struct ConversationEmptyState: View {
     let icon: LucideGlyph
+    /// Shown in place of `icon` for a harness's chat.
+    var harnessLogo: HarnessLogo? = nil
     let title: String
     var detail: String? = nil
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Circle()
-                    .fill(WovenPalette.primaryFill)
+            if let harnessLogo {
+                HarnessLogoIcon(logo: harnessLogo, size: 48)
                     .frame(width: 56, height: 56)
-                    .shadow(color: WovenPalette.primaryFill.opacity(0.30), radius: 15, y: 8)
-                LucideIcon(glyph: icon, size: 22)
-                    .foregroundStyle(WovenPalette.primaryForeground)
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(WovenPalette.primaryFill)
+                        .frame(width: 56, height: 56)
+                        .shadow(color: WovenPalette.primaryFill.opacity(0.30), radius: 15, y: 8)
+                    LucideIcon(glyph: icon, size: 22)
+                        .foregroundStyle(WovenPalette.primaryForeground)
+                }
             }
             Text(title)
                 .font(.system(size: 15, weight: .medium))
@@ -49,6 +56,8 @@ struct InlineError: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(WovenPalette.danger.opacity(0.07))
+        // Shown above the composer too, where the chat scrolls beneath it.
+        .background(WovenPalette.background)
         .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
     }
 }
@@ -164,21 +173,24 @@ extension View {
 
 struct FolderNamePopover: View {
     let title: String
+    var placeholder = "Folder name"
     let actionTitle: String
     @Binding var name: String
+    /// An empty name may be committed, to go back to a default.
+    var allowsEmpty = false
     let onCancel: () -> Void
     let onCommit: () -> Void
     @FocusState private var nameFocused: Bool
 
     private var canCommit: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        allowsEmpty || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-            TextField("Folder name", text: $name)
+            TextField(placeholder, text: $name)
                 .focused($nameFocused)
                 .quietTextInput()
                 .onSubmit {
@@ -990,5 +1002,76 @@ struct FolderHoverCard: View {
             .font(.system(size: 12.5))
             .foregroundStyle(WovenPalette.foreground.opacity(0.92))
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Lays its subviews out in rows, wrapping to a new row when one is full.
+struct FlowLayout: Layout {
+    let horizontalSpacing: CGFloat
+    let verticalSpacing: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let result = layout(subviews: subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? result.width, height: result.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = Self.size(of: subview, within: bounds.width)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: x, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(size)
+            )
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+
+    private func layout(subviews: Subviews, width: CGFloat) -> CGSize {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var contentWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = Self.size(of: subview, within: width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            contentWidth = max(contentWidth, x + size.width)
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
+
+        return CGSize(width: contentWidth, height: y + lineHeight)
+    }
+
+    /// A subview's own size, or, when that is wider than a row, its size
+    /// within the row, so it shrinks rather than running out of view.
+    private static func size(of subview: LayoutSubview, within width: CGFloat) -> CGSize {
+        let size = subview.sizeThatFits(.unspecified)
+        guard width.isFinite, size.width > width else { return size }
+        return subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 }

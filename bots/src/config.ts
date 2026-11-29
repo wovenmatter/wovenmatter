@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
+import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import { isCronExpression } from "./cron.ts";
-import { TITLE_REASONING } from "./titles.ts";
 
 /** `provider/model-id`, e.g. `openai/gpt-6-sol`. The model id may contain further slashes. */
 export type ModelRef = { readonly provider: string; readonly modelId: string };
@@ -109,6 +109,27 @@ export async function loadRuntimeConfig(path: string): Promise<RuntimeConfig> {
   return validateRuntimeConfig(json, absolute);
 }
 
+/**
+ * Reasoning levels a profile, a title or a subagent runs at: pi-ai's thinking levels. There is no
+ * "off": every bot request reasons. Only pi-ai's type is imported here: `cli.ts` loads this module
+ * before it switches to Pi Durable's SDK copy, and packaged bots have no SDK of their own.
+ */
+export const REASONING = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly ThinkingLevel[];
+export type Reasoning = (typeof REASONING)[number];
+
+/** A profile's main-model level until the user picks another. */
+export const DEFAULT_REASONING: Reasoning = "high";
+
+export const isReasoning = (value: unknown): value is Reasoning =>
+  (REASONING as readonly unknown[]).includes(value);
+
 /** `profiles.<id>` keys. */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -131,6 +152,8 @@ export const settingsSchema = z.strictObject({
         name: z.string().trim().min(1).max(80),
         // Unset until the user picks one: no model is assumed for a provider they may not have.
         main: modelRef.optional(),
+        // The main model's and fallbacks' reasoning level.
+        reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
         fallbacks: z.array(modelRef).max(5, "at most 5 fallbacks").default([]),
         memoryModel: modelRef.optional(),
         guidance: z.string().max(4000).optional(),
@@ -143,6 +166,7 @@ export const settingsSchema = z.strictObject({
     .default({
       default: {
         name: "Default",
+        reasoning: DEFAULT_REASONING,
         fallbacks: [],
         pool: [],
       },
@@ -151,7 +175,7 @@ export const settingsSchema = z.strictObject({
     .strictObject({
       // Unset: the default profile's main model titles threads.
       model: modelRef.optional(),
-      reasoning: z.enum(TITLE_REASONING).default("high"),
+      reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
     })
     .prefault({}),
   extraction: z
@@ -208,6 +232,8 @@ export type Profile = {
   readonly name: string;
   /** `provider/model-id` of the main channel and every thread; unset until the user picks one. */
   readonly main?: string;
+  /** The reasoning level of the main model and its fallbacks (each runs its nearest supported level). */
+  readonly reasoning: Reasoning;
   /** Ordered main-model fallbacks for usage limits (0–5); none: the bot is out of usage at a limit. */
   readonly fallbacks?: readonly string[];
   /** Memory extraction model. Unset: the main model the bot runs at that moment. */
@@ -240,6 +266,7 @@ export function normalizeProfiles(raw: RawSettings): ProfileSet {
     id,
     name: value.name,
     ...(value.main ? { main: value.main } : {}),
+    reasoning: value.reasoning,
     ...(value.fallbacks.length ? { fallbacks: checkFallbacks(id, value.main, value.fallbacks) } : {}),
     ...(value.memoryModel ? { memoryModel: value.memoryModel } : {}),
     ...(value.guidance?.trim() ? { guidance: value.guidance.trim() } : {}),
@@ -262,6 +289,7 @@ export function profilesToRaw(set: ProfileSet): Pick<RawSettings, "defaultProfil
         {
           name: profile.name,
           ...(profile.main ? { main: profile.main } : {}),
+          reasoning: profile.reasoning,
           fallbacks: [...(profile.fallbacks ?? [])],
           ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
           ...(profile.guidance ? { guidance: profile.guidance } : {}),

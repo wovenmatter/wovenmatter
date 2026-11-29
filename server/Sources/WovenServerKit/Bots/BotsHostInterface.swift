@@ -45,23 +45,29 @@ struct BotsHostInterface: Sendable {
       return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
-      return .object(["allowed": .bool(await toolsAllowed(botID))])
+      return .object(["allowed": .bool(await library.botsWovenToolsOrRefused().allows(botID))])
     case "tools.list":
-      // Asked again on every connection, so a changed setting applies then.
+      // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
+      // so a changed setting applies then. The groups the bot may not use are left out. A
+      // setting that cannot be read now fails the ask, so the bot drops its tools and asks again.
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.list needs a botId.") }
-      guard await toolsAllowed(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
-      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true)),
+      let access = try await library.botsWovenTools()
+      guard access.allows(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
+      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true, enabled: access.groups(for: botID))),
                       "instructions": .string(WovenInstructions.forBots)])
     case "tools.call":
       guard let botID = params["botId"]?.string, let name = params["name"]?.string else {
         throw RuntimeError.failed("tools.call needs a botId and a name.")
       }
-      guard await toolsAllowed(botID), let tools = tools.current else {
+      // One read decides both whether the bot may call and which groups it may use.
+      let access = await library.botsWovenToolsOrRefused()
+      guard access.allows(botID), let tools = tools.current else {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
       let caller = ToolCaller(machineID: host, botID: botID, inForum: params["forum"]?.bool == true ? true : nil)
-      return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller))
+      return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
+                                                      botGroups: access.groups(for: botID)))
     case "mirror.checkpoints":
       var bots: [String: JSONValue] = [:], seats: [String: JSONValue] = [:]
       var forum: Int64 = 0
@@ -132,13 +138,6 @@ struct BotsHostInterface: Sendable {
     guard access.allows(botID), let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
     return try? OpenSSHKey(text: String(decoding: stored, as: UTF8.self))
   }
-
-  /// The setting `bots.wovenTools`: allowed unless paused for all or denied for this bot.
-  private func toolsAllowed(_ botID: String) async -> Bool {
-    guard let value = (try? await library.setting(botsWovenToolsSetting))?.value else { return true }
-    if value["paused"]?.bool == true { return false }
-    return !(value["denied"]?.array ?? []).contains(.string(botID))
-  }
 }
 
 // MARK: The runtime's mirror pushes
@@ -172,15 +171,6 @@ struct MirrorBot: Decodable, Sendable {
       var failed: Bool
     }
 
-    struct Usage: Decodable, Sendable {
-      var model: String
-      var input: Int64
-      var output: Int64
-      var cacheRead: Int64
-      var cacheWrite: Int64
-      var cost: Double
-    }
-
     var key: String
     var conversationId: Int
     var createdAt: Double
@@ -191,7 +181,6 @@ struct MirrorBot: Decodable, Sendable {
     var visualReply: VisualReply?
     /// A message an agent session sent (`message_bot`).
     var from: From?
-    var usage: Usage?
 
     struct From: Decodable, Sendable {
       var name: String
@@ -233,19 +222,9 @@ struct MirrorForum: Decodable, Sendable {
     var item: MirrorBot.Item
   }
 
-  /// One model turn of a bot's seat.
-  struct SeatUsage: Decodable, Sendable {
-    var botId: String
-    var key: String
-    var roomId: Int
-    var createdAt: Double
-    var usage: MirrorBot.Item.Usage
-  }
-
   var rooms: [Room]
   var posts: [Post]
   var seatItems: [SeatItem]?
-  var seatUsage: [SeatUsage]?
   /// Each bot's seat entries through this one are covered.
   var seats: [String: Int64]?
   var upTo: Int64
@@ -314,28 +293,11 @@ enum BotsMirrorMapping {
                             author: item.from.map { ItemAuthor(botID: nil, name: $0.name, sessionID: $0.sessionId) },
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
-    let usage = push.items.compactMap { item in
-      item.usage.map {
-        record(bot: bot.id, key: item.key, botSession(host: host, botID: bot.id, conversationID: item.conversationId),
-               item.createdAt, $0)
-      }
-    }
     return BotMirror(
       bot: BotMirror.Bot(id: bot.id, name: bot.name, isAdmin: bot.kind == "admin", manager: bot.manager,
                          managerID: bot.managerId, orchestrator: bot.orchestrator, trashed: bot.deleted,
                          createdAt: date(bot.createdAt)),
-      chats: chats, items: items, usage: usage, checkpoint: "bot:" + bot.id, upTo: push.upTo)
-  }
-
-  /// One model turn's usage. Keyed by the bot and its entry, not the host:
-  /// after a transfer the new host pushes the same turns again and
-  /// records none twice.
-  private static func record(bot: String, key: String, _ session: String, _ createdAt: Double,
-                             _ usage: MirrorBot.Item.Usage) -> BotMirror.UsageRecord {
-    BotMirror.UsageRecord(id: "bot:\(bot):\(key):usage", sessionID: session,
-                          createdAt: Date(timeIntervalSince1970: createdAt / 1000),
-                          usage: BotMirror.Usage(model: usage.model, input: usage.input, output: usage.output,
-                                                 cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, cost: usage.cost))
+      chats: chats, items: items, checkpoint: "bot:" + bot.id, upTo: push.upTo)
   }
 
   /// The rooms, their posts, and what bots did in their seats for them, in
@@ -376,10 +338,7 @@ enum BotsMirrorMapping {
     let items = (posts.map { ($0, 0) } + work.map { ($0, 1) })
       .enumerated().sorted { ($0.element.0.createdAt, $0.element.1, $0.offset) < ($1.element.0.createdAt, $1.element.1, $1.offset) }
       .map(\.element.0)
-    let usage = (push.seatUsage ?? []).map {
-      record(bot: $0.botId, key: $0.key, forumSession(host: host, roomID: $0.roomId), $0.createdAt, $0.usage)
-    }
-    return BotMirror(bot: nil, chats: chats, items: items, usage: usage, checkpoint: "forum", upTo: push.upTo,
+    return BotMirror(bot: nil, chats: chats, items: items, checkpoint: "forum", upTo: push.upTo,
                      checkpoints: Dictionary(uniqueKeysWithValues: (push.seats ?? [:]).map { ("seat:" + $0.key, $0.value) }))
   }
 

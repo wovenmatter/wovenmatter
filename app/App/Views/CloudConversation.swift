@@ -14,15 +14,20 @@ struct CloudConversation: View {
     @Bindable var model: ApplicationModel
     let agent: WorkspaceAgent?
     let conversation: WorkspaceConversationRecord?
+    /// The agent of a chat being started: it shows as a new chat until its first view arrives.
+    var startingAgent: WorkspaceAgent? = nil
+    /// The folder a chat being started is started in, which its composer shows until it exists.
+    var startingFolderID: String? = nil
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
     let sendInProgress: Bool
     let startsComposerCollapsed: Bool
-    let usesCompactPanelSpacing: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool
     let focusRequestGeneration: Int?
+    /// The panel debug requests that act on one chat (`send:`, `status:`) go to.
+    var isActivePanel = true
     let onActivatePanel: () -> Void
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
@@ -49,11 +54,31 @@ struct CloudConversation: View {
     @State private var scrollPositionOwner: TranscriptIdentity?
     @State private var composerCollapseOverride: Bool?
     @State private var bottomStackHeight: CGFloat = 0
+    /// The transcript's visible height, the least its content takes.
+    @State private var viewportHeight: CGFloat = 0
+    /// This transcript's own scope for Copy reading its visual replies.
+    @State private var copyScope = UUID()
+    /// Rows lie below what shows (measured; it never changes whether the transcript follows).
+    @State private var hasContentBelow = false
+    /// Raw scroll measurements, read in callbacks and never observed: a value
+    /// that changes with every scroll tick must not rebuild the transcript.
+    @State private var measured = TranscriptMeasurements()
+    /// Counts the reader's and the app's explicit scroll actions (Latest
+    /// reply, send, opening a chat, the reader's own scroll): positioning
+    /// begun before the latest one (a Library source, a page-in's held row)
+    /// gives way to it.
+    @State private var scrollGeneration = 0
     @State private var isUserScrolling = false
+    /// Counts put-back requests that have waited for the layout that queued
+    /// them to end; each runs against whatever the transcript is then.
+    @State private var endRepairs = 0
     @State private var libraryHighlightID: String?
     @State private var attachmentOpenError: String?
     @State private var choosingFolder = false
     @State private var folderSelectionError: String?
+    /// What the rows and the transcript's views ask this chat to do; one
+    /// object for the view's life, its actions set again on every pass.
+    @State private var rowActions = ConversationRowActions()
 
     /// The open chat's live state; nil before a chat is chosen.
     private var session: SessionStore? {
@@ -73,9 +98,10 @@ struct CloudConversation: View {
     }
 
     @ViewBuilder var body: some View {
+        let actions = refreshedRowActions()
         let runsByAssistantMessageID = self.runsByAssistantMessageID
         let activitiesByRunID = self.activitiesByRunID
-        let visibleMessages = self.visibleMessages
+        let visibleMessages = self.visibleMessages(runs: runsByAssistantMessageID)
         let rows = visibleMessages.flatMap { message in
             ConversationMessageLayout.rows(messageID: message.id, role: message.role)
                 .map { ConversationMessageRow(message: message, layout: $0) }
@@ -88,7 +114,9 @@ struct CloudConversation: View {
                     // estimates can strand the bottom anchor in blank space
                     // before those rows are measured.
                     VStack(spacing: 0) {
-                        if conversation == nil {
+                        if let startingAgent, session?.hasLoaded != true {
+                            newChatEmptyState(runtimeKind: startingAgent.runtimeKind)
+                        } else if conversation == nil {
                             ConversationEmptyState(
                                 icon: .messageSquare,
                                 title: agent.map { "New conversation with \(agentDisplayName($0))" } ?? "Choose a conversation",
@@ -100,22 +128,22 @@ struct CloudConversation: View {
                             // Its first view has not arrived: nothing yet, then the chat whole.
                             Color.clear.frame(height: 1)
                         } else if visibleMessages.isEmpty {
-                            ConversationEmptyState(
-                                icon: conversation?.runtimeKind == nil
-                                    ? (agent.map { agentIconGlyph($0) } ?? .messageSquare)
-                                    : .terminal,
-                                title: conversation?.title ?? "Conversation",
-                                detail: conversation?.runtimeKind == nil
-                                    ? "This conversation has no messages yet."
-                                    : "Send a message to start this chat."
-                            )
+                            if let runtimeKind = conversation?.runtimeKind {
+                                newChatEmptyState(runtimeKind: runtimeKind)
+                            } else {
+                                ConversationEmptyState(
+                                    icon: agent.map { agentIconGlyph($0) } ?? .messageSquare,
+                                    title: conversation?.title ?? "Conversation",
+                                    detail: "This conversation has no messages yet."
+                                )
+                            }
                         } else {
                             if session?.hasOlderMessages == true,
                                let oldestMessageID = messages.first?.id {
                                 let loaderID = historyLoaderID(oldestMessageID: oldestMessageID)
                                 Color.clear
                                     .frame(height: 1)
-                                    .padding(.bottom, 32)
+                                    .padding(.bottom, ConversationMetrics.turnGap)
                                     .id(loaderID)
                                     .accessibilityIdentifier("conversation-history-loader")
                                     .onScrollVisibilityChange(threshold: 0.01) { visible in
@@ -130,7 +158,7 @@ struct CloudConversation: View {
                             }
                             ForEach(rows) { row in
                                 VStack(spacing: 0) {
-                                    messageRow(row, runs: runsByAssistantMessageID, activities: activitiesByRunID)
+                                    messageRow(row, runs: runsByAssistantMessageID, activities: activitiesByRunID, actions: actions)
                                 }
                                 .id(row.id)
                                 .background {
@@ -148,14 +176,20 @@ struct CloudConversation: View {
                         }
                         Color.clear
                             .frame(height: bottomScrollClearance)
-                            .padding(.top, 32)
+                            // Which scroll view and window are this transcript's, for the reader's input.
+                            .background(ConversationScrollViewReader { measured.scrollView = $0 })
                             .id(chatEndID)
                     }
                     .coordinateSpace(.named(Self.contentSpace))
-                    .frame(maxWidth: 768)
+                    .frame(maxWidth: ConversationMetrics.column)
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 32)
-                    .padding(.top, 24)
+                    .padding(.horizontal, ConversationMetrics.sideInset)
+                    .padding(.top, ConversationMetrics.topInset)
+                    // Never shorter than the viewport: the transcript first
+                    // growing past the window then keeps the bottom through
+                    // the size-change anchor in the same pass, as any later
+                    // growth does, instead of a scroll after the layout.
+                    .frame(minHeight: viewportHeight, alignment: .top)
                     .scrollTargetLayout()
                 }
                 // Each chat gets its own scroll view, which opens at the bottom
@@ -167,68 +201,131 @@ struct CloudConversation: View {
                     await scrollToLibraryMessage(using: proxy)
                 }
                 .debugRequest("scroll-top") {
-                    guard let first = rows.first?.id else { return }
                     transcriptOwnsScroll = true
                     scrollState.setNearBottom(false)
-                    scrollWithoutAnimation(proxy, to: first, anchor: .top)
+                    // The very top, with the transcript's inset above the first row.
+                    scroll { $0.scrollTo(edge: .top) }
                 }
-                .environment(\.conversationTranscriptInteraction) {
+                // `scroll-end` goes to the end as Latest reply does, and follows it again.
+                .debugRequest("scroll-end") {
+                    takeOverScrolling()
+                    transcriptOwnsScroll = false
+                    scrollState.setNearBottom(true)
+                    scrollToEnd()
+                }
+                // `work:open` and `work:fold` open or fold the work of every turn, as
+                // its header does.
+                .debugCommand("work:") { action in
+                    guard let session else { return }
+                    for run in session.runs {
+                        let running = run.status == .running
+                        session.transcriptState.setExpanded(
+                            ConversationTranscriptState.disclosureKey(runID: run.id, itemID: running ? "turn:running" : "turn"),
+                            action == "open")
+                    }
+                }
+                // `send:TEXT` sends TEXT from this chat's composer.
+                .debugCommand("send:") { text in
+                    // Only the active panel's chat, and only if it is still that chat.
+                    guard isActivePanel, let target = conversation?.id else { return }
+                    draft = text
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard isActivePanel, conversation?.id == target else { return }
+                        sendFromComposer()
+                    }
+                }
+                // `stop` stops this chat's running turn, as the composer's stop button does.
+                .debugRequest("stop") {
+                    guard isActivePanel, let session, session.isRunning else { return }
+                    Task { await session.stop() }
+                }
+                // `status:PATH` writes whether this chat's turn is still running.
+                .debugCommand("status:") { path in
+                    guard isActivePanel else { return }
+                    let running = session?.isRunning == true
+                    // How far the end is below what shows, and whether the transcript follows it.
+                    let text = "{\"chat\":\"\(conversation?.id ?? "")\",\"running\":\(running)," +
+                        "\"endDistance\":\(Int(measured.endDistance)),\"following\":\(followsBottom)}"
+                    try? text.write(toFile: path.trimmingCharacters(in: .whitespaces), atomically: true, encoding: .utf8)
+                }
+                // `scroll-y:POINTS` sets the offset, as a reader scrolling away would.
+                .debugCommand("scroll-y:") { value in
+                    guard let y = Double(value.trimmingCharacters(in: .whitespaces)) else { return }
                     transcriptOwnsScroll = true
-                    scrollPosition = ScrollPosition(idType: String.self)
                     scrollState.setNearBottom(false)
+                    scroll { $0.scrollTo(y: y) }
                 }
-                .environment(\.conversationActivityDetails) { runID, activityID in
-                    guard let session else { return nil }
-                    return try await session.activityDetails(runID: runID, activityID: activityID)
-                }
+                // The same two closures on every pass, so the views reading
+                // them are not drawn again for it; each calls this pass's action.
+                .environment(\.conversationTranscriptInteraction, actions.forwardedInteraction)
+                .environment(\.conversationActivityDetails, actions.forwardedActivityDetails)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 // Following the latest reply, growth keeps the bottom in place
                 // in the same layout pass; a later scroll would show each
                 // chunk below the edge for a frame and then jump.
                 .defaultScrollAnchor(followsBottom ? .bottom : .top, for: .sizeChanges)
-                .scrollPosition(transcriptPosition, anchor: .bottom)
-                .onScrollPhaseChange { _, phase in
+                // Away from the live edge, what the reader sees stays put when
+                // something above or below it opens, folds or grows.
+                .scrollPosition(transcriptPosition, anchor: followsBottom ? .bottom : .top)
+                .onScrollPhaseChange { _, phase, context in
+                    let wasScrolling = isUserScrolling
                     isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
-                    if isUserScrolling {
-                        transcriptOwnsScroll = false
+                    let end = TranscriptEnd(context.geometry)
+                    if isUserScrolling, !wasScrolling {
+                        measured.readerScrollStart = end.offset
+                        // The reader's scroll outranks a pending Library jump;
+                        // a page-in they scrolled to keeps holding their row.
+                        scrollGeneration += 1
+                    } else if wasScrolling, !isUserScrolling, end.offset != measured.readerScrollStart {
+                        // Where the reader's own scroll stopped decides whether
+                        // the latest reply stays in view; a tap that moved
+                        // nothing decides nothing.
+                        readerMoved(to: end)
+                    } else if wasScrolling, !isUserScrolling {
+                        // A touch that moved nothing leaves following as it was,
+                        // and the end it may have kept from being put back.
+                        restoreEndAfterLayout()
                     }
                 }
-                .onScrollGeometryChange(for: ConversationGeometry.self) { geometry in
-                    ConversationGeometry(
-                        contentHeight: geometry.contentSize.height,
-                        isNearBottom: geometry.visibleRect.maxY >= geometry.contentSize.height - 80
-                    )
-                } action: { _, newGeometry in
-                    geometryChanged(to: newGeometry)
+                .onChange(of: endRepairs) { repairEnd() }
+                .onScrollGeometryChange(for: TranscriptEnd.self) { geometry in
+                    TranscriptEnd(geometry)
+                } action: { before, after in
+                    endChanged(from: before, to: after)
                 }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+                    viewportHeight = height
+                }
+                // Back from paging history, a library jump or a reader's
+                // scroll, still following: make up for anything missed meanwhile.
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     // The offset as `scrollTo(y:)` takes it.
                     geometry.contentOffset.y + geometry.contentInsets.top
                 } action: { _, offset in
                     scrolled(to: offset)
                 }
+                .onAppear { ConversationReaderInput.start() }
+                .onDisappear { ConversationReaderInput.stop() }
                 .onChange(of: conversation?.id, initial: true) { _, conversationID in
                     conversationChanged(to: conversationID)
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if !scrollState.isNearBottom, conversation != nil {
-                        Button("Latest reply", systemImage: "arrow.down") {
-                            releaseHeldRow()
-                            transcriptOwnsScroll = false
-                            scrollState.setNearBottom(true)
-                            scrollToConversationBottom(using: proxy)
-                        }
-                        .buttonStyle(WovenQuietButtonStyle())
-                        .padding(.trailing, 32)
-                        .padding(.bottom, bottomScrollClearance)
-                    }
+                .onChange(of: transcriptIdentity, initial: true) { _, identity in measured.shown = identity }
+                .conversationEdges(stackHeight: bottomStackHeight,
+                                   jumpLabel: !scrollState.isNearBottom && hasContentBelow && conversation != nil
+                                       ? "Latest reply" : nil) {
+                    takeOverScrolling()
+                    transcriptOwnsScroll = false
+                    scrollState.setNearBottom(true)
+                    scrollToEnd()
                 }
             }
             .simultaneousGesture(TapGesture().onEnded(onActivatePanel))
 
             bottomStack
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, usesCompactPanelSpacing ? 12 : 32)
+                .padding(.horizontal, ConversationMetrics.sideInset)
+                .conversationPanelControls { leadingPanelControl } trailing: { trailingPanelControl }
                 .padding(.top, 8)
                 .onGeometryChange(for: CGFloat.self) { geometry in
                     geometry.size.height
@@ -238,7 +335,16 @@ struct CloudConversation: View {
                 .padding(.bottom, ConversationBottomOverlayLayout.bottomOffset)
         }
         .background(theme.palette.workspace)
+        // The row actions hold this view, whose state holds them: let them go
+        // while it is not shown, and set them again when it shows.
+        .onAppear {
+            rowActions.reinstate()
+            _ = refreshedRowActions()
+        }
+        .onDisappear { rowActions.retire() }
+        .environment(\.conversationCopyScope, copyScope)
         .environment(\.conversationTranscriptState, session?.transcriptState)
+        .environment(\.conversationFolder, sessionFolder)
         .environment(\.conversationTaskProgress, interaction == nil ? session?.taskProgress : nil)
         .onChange(of: interaction?.id) { _, _ in session?.transcriptState.tasksExpanded = false }
         .alert("Could not open attachment", isPresented: Binding(
@@ -255,21 +361,48 @@ struct CloudConversation: View {
     private func messageRow(
         _ fragment: ConversationMessageRow,
         runs: [String: WorkspaceRunRecord],
-        activities: [String: [WorkspaceRunActivityRecord]]
+        activities: [String: [WorkspaceRunActivityRecord]],
+        actions: ConversationRowActions
     ) -> some View {
         let message = fragment.message
         let run = runs[message.id]
+        // A row whose data is the same as in the last pass is not drawn again.
         MessageRow(
             message: message,
             run: run.flatMap { $0.status == .queued ? nil : $0 },
             activities: run.map { activities[$0.id] ?? [] } ?? [],
-            onOpenAttachment: openAttachment,
-            resolveFile: { source in
-                try await model.library.fileURL(id: WorkspaceLibraryItem.identifier(messageID: message.libraryItemID, source: source))
-            },
             layout: fragment.layout,
-            onNewSession: message.id == session?.goneNoticeID && conversation?.isArchived == false ? onNewSession : nil
+            offersNewSession: message.id == session?.goneNoticeID && conversation?.isArchived == false && onNewSession != nil,
+            actions: actions
         )
+        .equatable()
+    }
+
+    /// `rowActions`, set to act for the chat as it is in this pass, unless
+    /// the view is not shown.
+    private func refreshedRowActions() -> ConversationRowActions {
+        let actions = rowActions
+        guard !actions.isRetired else { return actions }
+        actions.openAttachment = { attachment in openAttachment(attachment) }
+        // Only the library, never this view: a file dragged out finishes resolving
+        // after its panel has closed (`retire` keeps it).
+        let library = model.library
+        actions.resolveFile = { libraryItemID, source in
+            try await library.fileURL(id: WorkspaceLibraryItem.identifier(messageID: libraryItemID, source: source))
+        }
+        actions.newSession = { onNewSession?() }
+        actions.transcriptInteraction = {
+            transcriptOwnsScroll = true
+            // Pin where the reader is now, so what they opened or chose
+            // stays where it is while it changes size.
+            scroll { $0.scrollTo(y: hold.offset) }
+            scrollState.setNearBottom(false)
+        }
+        actions.activityDetails = { runID, activityID in
+            guard let session else { return nil }
+            return try await session.activityDetails(runID: runID, activityID: activityID)
+        }
+        return actions
     }
 
     // MARK: Bottom stack
@@ -284,34 +417,28 @@ struct CloudConversation: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(WovenPalette.mutedForeground)
                 }
-                .frame(maxWidth: 768, alignment: .leading)
+                .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
             if let error = session?.error {
                 InlineError(text: error)
-                    .frame(maxWidth: 768)
+                    .frame(maxWidth: ConversationMetrics.column)
             }
             if let interaction, let session {
                 SessionInteractionCard(interaction: interaction) { response in
                     Task { await session.answer(interaction.id, with: response) }
                 }
                 .disabled(!session.isOwnerReachable)
+                .conversationCoverSnapshot()
                 .id(interaction.id)
             }
-            // Side buttons sit on the composer's bottom control row; the
-            // composer grows upward with its draft and Tasks badge.
-            HStack(alignment: .bottom, spacing: 8) {
-                leadingPanelControl
-                    .padding(.bottom, ConversationComposer.verticalPadding)
-                VStack(spacing: 8) {
-                    notices
-                    composer
-                }
-                trailingPanelControl
-                    .padding(.bottom, ConversationComposer.verticalPadding)
+            // The transcript's column, so the composer and the messages share
+            // edges; the panel buttons sit in the margins beside it.
+            VStack(spacing: 8) {
+                notices
+                composer
             }
-            // Animate the whole row so the outside buttons follow the
-            // composer height in the same layout transaction.
+            .frame(maxWidth: ConversationMetrics.column)
             .animation(
                 reduceMotion ? nil : .easeOut(duration: 0.15),
                 value: composerCollapseOverride ?? startsComposerCollapsed
@@ -328,21 +455,6 @@ struct CloudConversation: View {
                 help: "Remove panel",
                 action: onClosePanel
             )
-        } else if let conversation, !conversation.isArchived, conversation.runtimeKind == .defaultAgent,
-                  model.devices.device(id: conversation.machineID) == nil {
-            // A device's Quick Chat is set up on that device, not here.
-            PanelControlButton(
-                glyph: .settings,
-                accessibilityLabel: "Pi Durable settings",
-                help: "Pi Durable settings"
-            ) {
-                model.navigation.pendingDefaultAgentSettingsScope = conversation.machineID
-            }
-        } else if showsAddPanel {
-            Color.clear
-                .frame(width: PanelControlButton.size, height: PanelControlButton.size)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
     }
 
@@ -355,11 +467,6 @@ struct CloudConversation: View {
                 help: "Add panel",
                 action: onAddPanel
             )
-        } else if showsClosePanel {
-            Color.clear
-                .frame(width: PanelControlButton.size, height: PanelControlButton.size)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
     }
 
@@ -368,7 +475,7 @@ struct CloudConversation: View {
         if let conversation, let notice = model.macAccessNotice(for: conversation) {
             MacAccessNotice(message: notice, openSettings: { model.navigation.pendingConnectionsScope = "permissions" })
         }
-        if let conversation, !conversation.isArchived, session?.isOwnerReachable == false {
+        if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             // A machine never reaches a device: its Quick Chat continues there.
             MacAccessNotice(message: model.devices.device(id: conversation.machineID).map { "Continue this Quick Chat on \($0.device.name)." }
@@ -377,7 +484,7 @@ struct CloudConversation: View {
                 .accessibilityIdentifier("remote-conversation-offline")
         }
         if let conversation, !conversation.isArchived, conversation.runtimeKind == .defaultAgent,
-           session?.settings?.selectableModels.isEmpty == true {
+           session?.settings?.selectableModels.isEmpty == true, session?.optionsLoading != true {
             Button {
                 model.navigation.pendingDefaultAgentSettingsScope =
                     model.connections.settings.machines[conversation.machineID] == nil ? "global" : conversation.machineID
@@ -400,6 +507,8 @@ struct CloudConversation: View {
             .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
             .background(theme.palette.themeWhisper,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            .background(WovenPalette.background,
+                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .help("Open Pi Durable settings")
         }
         if let conversation, !conversation.isArchived, WorkspaceGoal.supports(conversation.runtimeKind),
@@ -410,22 +519,31 @@ struct CloudConversation: View {
     }
 
     private var composer: some View {
-        let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? false
-        let settingsBusy = session?.isUpdatingSettings ?? false
+        // A chat being started shows its controls from the start, with what
+        // its owner will start it with, until it exists.
+        let starting = conversation == nil ? startingAgent : nil
+        let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? (starting != nil)
+        let settings = session?.settings ?? starting.flatMap {
+            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
+        }
+        let arriving = model.workspace.isArriving(conversation?.id)
         return ConversationComposer(
             placeholder: composerPlaceholder(agent: agent, runtimeKind: conversation?.runtimeKind),
             draft: $draft,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
-            agentTools: conversation == nil ? nil : model.agentTools,
+            agentTools: hasRuntime ? model.agentTools : nil,
+            // A chat whose own tool choice this Mac has not read yet has none to change.
+            toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
             sessionID: conversation?.id,
-            supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind),
+            supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind ?? starting?.runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime,
-            sessionMetadataLoading: hasRuntime && session?.settings == nil,
-            sessionMetadata: hasRuntime ? session?.settings : nil,
-            sessionControlsDisabled: !hasRuntime || isReadOnly || settingsBusy || session?.isRunning == true,
-            sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime || settingsBusy)),
+            sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
+            sessionMetadata: hasRuntime ? settings : nil,
+            sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
+            sessionControlsPending: starting != nil,
+            sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)),
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
             focusRequestGeneration: focusRequestGeneration,
@@ -443,26 +561,20 @@ struct CloudConversation: View {
                 return onDropFiles(urls)
             },
             onCommandNavigation: onCommandNavigation,
-            onSend: {
-                guard conversation?.isArchived != true else { return }
-                releaseHeldRow()
-                transcriptOwnsScroll = false
-                isUserScrolling = false
-                scrollState.setNearBottom(true)
-                scroll { $0.scrollTo(id: chatEndID, anchor: .bottom) }
-                onSend()
-            },
+            onSend: { sendFromComposer() },
             onStop: session.flatMap { session in
                 guard !isReadOnly, session.isRunning else { return nil }
                 return { Task { await session.stop() } }
             },
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All Workspaces"
-            },
+            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All Workspaces" },
             availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
             selectedFolderID: conversation?.folderID,
             folderMachineID: conversation?.machineID,
-            folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false,
+            // This Mac's server moves it, once its library holds the chat.
+            folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
+                || arriving,
             onSelectFolder: { folderID in
                 guard let session, !isReadOnly, !choosingFolder else { return }
                 choosingFolder = true
@@ -483,8 +595,14 @@ struct CloudConversation: View {
         }
     }
 
+    /// The chat's choices can be changed: it is not in Trash or gone, and
+    /// its owner is connected, though its live view may still be on its way.
+    private var canChangeChoices: Bool {
+        conversation?.isArchived == false && session?.isNativeSessionGone != true && session?.canChangeChoices == true
+    }
+
     private func updateSettings(_ change: SessionSettingsChange) {
-        guard let session, !isReadOnly else { return }
+        guard let session, canChangeChoices else { return }
         Task { await session.updateSettings(change) }
     }
 
@@ -525,13 +643,56 @@ struct CloudConversation: View {
         let identity = transcriptIdentity
         return Binding(
             get: { scrollPositionOwner == identity ? scrollPosition : ScrollPosition(idType: String.self) },
-            set: { scrollPosition = $0; scrollPositionOwner = identity })
+            set: { position in
+                // A scroll view that no longer shows the current transcript writes nothing back.
+                guard identity == measured.shown else { return }
+                if scrollPosition != position { scrollPosition = position }
+                if scrollPositionOwner != identity { scrollPositionOwner = identity }
+            })
     }
 
     private func scroll(_ change: (inout ScrollPosition) -> Void) {
+        // The app scrolls only the transcript it shows now.
+        measured.shown = transcriptIdentity
         var position = transcriptPosition.wrappedValue
         change(&position)
         transcriptPosition.wrappedValue = position
+    }
+
+    /// The one way the app puts the view at the end (Latest reply, send,
+    /// following): the bottom edge, asked again whenever the end has moved
+    /// while following. One request per action: a second scroll target set
+    /// inside the update the first one started (as a change of follow intent
+    /// used to) left SwiftUI resolving between them forever, and the app
+    /// hung. No end row or proxy scroll beside it, and no measured offset,
+    /// which chases a lazy stack's estimate of its own height.
+    private func scrollToEnd() {
+        scroll { $0.scrollTo(edge: .bottom) }
+    }
+
+    /// An explicit jump takes over: a Library source jump or a page-in still
+    /// positioning the view gives way, and the Library target it replaces is
+    /// dropped.
+    private func takeOverScrolling() {
+        scrollGeneration += 1
+        historyGeneration += 1
+        isPrependingHistory = false
+        releaseHeldRow()
+        if model.navigation.libraryMessageTarget?.conversationID == conversation?.id {
+            model.navigation.libraryMessageTarget = nil
+            libraryHighlightID = nil
+        }
+    }
+
+    /// What the composer's Send does, and the debug `send:` with it.
+    private func sendFromComposer() {
+        guard conversation?.isArchived != true else { return }
+        takeOverScrolling()
+        transcriptOwnsScroll = false
+        isUserScrolling = false
+        scrollState.setNearBottom(true)
+        scrollToEnd()
+        onSend()
     }
 
     private var chatEndID: String {
@@ -543,21 +704,16 @@ struct CloudConversation: View {
     }
 
     private var runsByAssistantMessageID: [String: WorkspaceRunRecord] {
-        (session?.runs ?? []).reduce(into: [:]) {
-            if let assistantMessageID = $1.assistantMessageID {
-                $0[assistantMessageID] = $1
-            }
-        }
+        session?.runsByAssistantMessageID ?? [:]
     }
 
     private var activitiesByRunID: [String: [WorkspaceRunActivityRecord]] {
-        Dictionary(grouping: session?.runActivities ?? [], by: \.runID)
+        session?.activitiesByRunID ?? [:]
     }
 
     /// An empty reply to a run that has not started yet is not shown.
-    private var visibleMessages: [WorkspaceMessageRecord] {
-        let runs = runsByAssistantMessageID
-        return messages.filter { message in
+    private func visibleMessages(runs: [String: WorkspaceRunRecord]) -> [WorkspaceMessageRecord] {
+        messages.filter { message in
             message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
         }
     }
@@ -574,14 +730,26 @@ struct CloudConversation: View {
 
     private static let contentSpace = "conversation-content"
 
+    /// A harness chat with no messages: its logo, and whom a message goes to.
+    private func newChatEmptyState(runtimeKind: AgentRuntimeKind) -> some View {
+        ConversationEmptyState(
+            icon: .terminal,
+            harnessLogo: HarnessLogo(runtimeKind: runtimeKind),
+            title: conversation?.title ?? "New Chat",
+            detail: "Send a message to \(agent.map(agentDisplayName) ?? runtimeKind.displayName) to start this chat."
+        )
+    }
+
     private func conversationChanged(to conversationID: String?) {
         session?.transcriptState.tasksExpanded = false
         isUserScrolling = false
-        let targetsLibraryMessage = model.navigation.libraryMessageTarget?.conversationID == conversationID
+        let targetsLibraryMessage = conversationID != nil
+            && model.navigation.libraryMessageTarget?.conversationID == conversationID
         transcriptOwnsScroll = targetsLibraryMessage
         scrollState.conversationChanged(to: conversationID)
         if transcriptOwnsScroll { scrollState.setNearBottom(false) }
         scrollPosition = ScrollPosition(idType: String.self)
+        scrollGeneration += 1
         // A page-in begun in the last chat ends there.
         historyGeneration += 1
         isPrependingHistory = false
@@ -589,17 +757,102 @@ struct CloudConversation: View {
         releaseHeldRow()
     }
 
-    /// Growth and shrinking at the live edge keep the bottom through the
-    /// size-change anchor, in the same layout pass. A scroll a turn later
-    /// would move the view against a document AppKit has not resized yet.
-    private func geometryChanged(to newGeometry: ConversationGeometry) {
-        scrollState.setNearBottom(newGeometry.isNearBottom && !transcriptOwnsScroll)
+    /// The folder the session works in, when it has one.
+    private var sessionFolder: String? {
+        model.workspace.folder(id: conversation?.folderID)?.rootPath
+    }
+
+    private static let liveEdgeTolerance = ConversationEnd.liveEdge
+    /// How long after a viewport change the scroll view's own moves belong to
+    /// it (its follow-up pass came about 8 to 13 ms after).
+    private static let viewportSettle: CFTimeInterval = 0.1
+
+    /// Geometry is only measured here. Whether the transcript follows the end
+    /// is the reader's: their own scroll, Latest reply, or opening or
+    /// selecting something decide it, never a layout pass. Growth and
+    /// shrinking at the live edge keep the bottom through the size-change
+    /// anchor in the same pass; when a resize leaves the end out of view
+    /// anyway, it is put back. Keyboard, wheel and accessibility
+    /// scrolls report no scroll phase, so the view moving right after the
+    /// reader's own input is the reader too when it leaves the end or arrives
+    /// at it; with no such input it is the layout (a resize can move the view
+    /// again a pass later), and only puts the end back.
+    private func endChanged(from before: TranscriptEnd, to after: TranscriptEnd) {
+        // Only what changes something visible is published.
+        let obscured = ConversationEnd.isObscured(distance: after.distance)
+        if obscured != hasContentBelow { hasContentBelow = obscured }
+        measured.endDistance = after.distance
+        let resized = after.contentHeight != before.contentHeight || after.viewportHeight != before.viewportHeight
+        if resized { measured.resizes += 1 }
+        // The view moving with no scroll phase is the reader only when the
+        // reader just used a wheel, a navigation key or the pointer on this
+        // transcript, or VoiceOver is on: the scroll view also moves on its
+        // own (after a window resize it can put back an offset it had before,
+        // in a pass with no size change), and a layout never changes
+        // following. With that input: when nothing resized, any move away
+        // from the end or onto it; when something resized in the same
+        // update, one that left the end further away (keeping the bottom
+        // never does), or one that reached the end.
+        // The scroll view's own move in the passes right after a viewport
+        // change is the layout's, even with VoiceOver on.
+        let now = CACurrentMediaTime()
+        if after.viewportHeight != before.viewportHeight { measured.viewportChangedAt = now }
+        let readerInput = ConversationReaderInput.isRecent(for: measured.scrollView, isActivePanel: isActivePanel,
+            countsVoiceOver: now - measured.viewportChangedAt > Self.viewportSettle)
+        let movedAway = after.distance > max(before.distance, Self.liveEdgeTolerance)
+        let arrived = after.distance <= Self.liveEdgeTolerance && before.distance > Self.liveEdgeTolerance
+        let moved = after.offset != before.offset
+        if !isUserScrolling, !isPrependingHistory, moved, readerInput,
+           resized ? movedAway || arrived : after.distance > before.distance || after.distance <= Self.liveEdgeTolerance {
+            readerMoved(to: after)
+        }
+        // The scroll view moved on its own and left the end out of view while following: put it back.
+        if !resized, moved, !readerInput, followsBottom, after.distance > 0 {
+            measured.restoredResize = nil
+            restoreEndAfterLayout()
+        }
         // Back at the live edge, the bottom holds instead.
-        if newGeometry.isNearBottom, !isPrependingHistory, heldRowID != nil { releaseHeldRow() }
+        if after.distance <= Self.liveEdgeTolerance, !isPrependingHistory, heldRowID != nil { releaseHeldRow() }
+        if followsBottom, resized, after.distance > 0 { restoreEndAfterLayout() }
+    }
+
+    /// Puts the end back after this layout, not inside it. The request only
+    /// waits for the layout to end; what it does is decided then, from the
+    /// transcript as it is (see `repairEnd`), never from the one that asked.
+    private func restoreEndAfterLayout() {
+        guard !measured.restoreQueued else { return }
+        measured.restoreQueued = true
+        Task { @MainActor in
+            measured.restoreQueued = false
+            endRepairs &+= 1
+        }
+    }
+
+    /// Puts the end back if the transcript showing now follows it, has it out
+    /// of view and is not being scrolled by the reader: at most once for each
+    /// change of content or viewport size, so it cannot repeat itself. A
+    /// request that finds the reader scrolling does nothing; their scroll
+    /// ending asks again.
+    private func repairEnd() {
+        guard followsBottom, measured.endDistance > 0, measured.restoredResize != measured.resizes else { return }
+        measured.restoredResize = measured.resizes
+        scrollToEnd()
+    }
+
+    /// The reader moved the view: at the live edge it follows again, away from it it stays where they put it.
+    private func readerMoved(to end: TranscriptEnd) {
+        transcriptOwnsScroll = false
+        let atLiveEdge = end.distance <= Self.liveEdgeTolerance
+        // A move with no scroll phase leaves the last position the app set (the
+        // end, while following) in place, and that would keep pulling the view
+        // down: hold it where the reader put it instead.
+        if !atLiveEdge, scrollState.isNearBottom { scroll { $0.scrollTo(y: end.offset) } }
+        scrollState.setNearBottom(atLiveEdge)
     }
 
     private func scrolled(to offset: CGFloat) {
         hold.offset = offset
+        measured.offset = offset
         // The reader moved the held row; it holds where they put it.
         if isUserScrolling, heldRowID != nil, let top = hold.top { hold.screenTop = top - offset }
     }
@@ -622,7 +875,7 @@ struct CloudConversation: View {
     /// Holds the topmost row whose identity survives older rows arriving: a
     /// reply's first part can join a turn that starts above it.
     private func holdTopRow() {
-        let shown = visibleMessages
+        let shown = visibleMessages(runs: runsByAssistantMessageID)
         let message = shown.first { $0.role != .assistant } ?? shown.first
         hold.top = nil
         hold.screenTop = nil
@@ -639,6 +892,7 @@ struct CloudConversation: View {
     private func scrollToLibraryMessage(using proxy: ScrollViewProxy) async {
         guard let item = model.navigation.libraryMessageTarget, item.conversationID == conversation?.id,
               let session else { return }
+        let generation = scrollGeneration
         transcriptOwnsScroll = true
         scrollState.setNearBottom(false)
         await session.refresh()
@@ -652,8 +906,9 @@ struct CloudConversation: View {
         guard !Task.isCancelled, conversation?.id == item.conversationID else { return }
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(100))
+        // Anything the reader or the app did meanwhile wins over this jump.
         guard !Task.isCancelled, model.navigation.libraryMessageTarget?.id == item.id,
-              conversation?.id == item.conversationID else { return }
+              conversation?.id == item.conversationID, generation == scrollGeneration else { return }
         // A run's reply shows several of its items.
         guard let shownID = session.messages.first(where: { $0.shows(item.messageID) })?.id else {
             session.setError("This source message is no longer available.")
@@ -664,6 +919,11 @@ struct CloudConversation: View {
         scrollState.sourceMessagePositioned(in: item.conversationID)
         scrollPosition = ScrollPosition(idType: String.self)
         scrollWithoutAnimation(proxy, to: shownID, anchor: .top)
+        // Clear of the floating buttons over the top edge, where it can be
+        // seen; in a later update, so it is never a second target beside the first.
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !Task.isCancelled, generation == scrollGeneration else { return }
+        scroll { $0.scrollTo(y: max(0, measured.offset - ConversationMetrics.topInset)) }
         try? await Task.sleep(for: .seconds(2))
         if libraryHighlightID == shownID { libraryHighlightID = nil }
         if !Task.isCancelled, model.navigation.libraryMessageTarget?.id == item.id {
@@ -703,33 +963,39 @@ struct CloudConversation: View {
         }
     }
 
-    private func scrollToConversationBottom(using proxy: ScrollViewProxy) {
-        scroll { $0.scrollTo(id: chatEndID, anchor: .bottom) }
-        scrollWithoutAnimation(proxy, to: chatEndID, anchor: .bottom)
-    }
 }
 
 /// A session on a Mac that is missing a permission it needs. Full-width quiet
 /// notice above the composer, matching the composer setup notices.
+/// Notices above the composer sit on the window's colour under their tint:
+/// the chat scrolls beneath them and must not show through.
 private struct MacAccessNotice: View {
     @Environment(\.wovenTheme) private var theme
     let message: String
     let openSettings: (() -> Void)?
 
     var body: some View {
-        if let openSettings {
-            Button(action: openSettings) { label(showsArrow: true) }
-                .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
-                .background(theme.palette.themeWhisper,
-                    in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                .help("Open Settings → Permissions & Access")
-        } else {
-            label(showsArrow: false)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .background(theme.palette.themeWhisper,
-                    in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        // Opaque over the chat, so a debug still draws it over web pictures too.
+        Group {
+            if let openSettings {
+                Button(action: openSettings) { label(showsArrow: true) }
+                    .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
+                    .background(theme.palette.themeWhisper,
+                        in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    .background(WovenPalette.background,
+                        in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    .help("Open Settings → Permissions & Access")
+            } else {
+                label(showsArrow: false)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(theme.palette.themeWhisper,
+                        in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    .background(WovenPalette.background,
+                        in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            }
         }
+        .conversationCoverSnapshot(radius: WovenMetrics.controlRadius)
     }
 
     private func label(showsArrow: Bool) -> some View {
@@ -752,6 +1018,28 @@ private struct MacAccessNotice: View {
     }
 }
 
+/// Scroll measurements read in callbacks, and so not observed.
+private final class TranscriptMeasurements {
+    /// How far the end is below what shows.
+    var endDistance: CGFloat = 0
+    /// The offset, as `scrollTo(y:)` takes it.
+    var offset: CGFloat = 0
+    /// Where the reader's own scroll began.
+    var readerScrollStart: CGFloat = 0
+    /// How many times the content or viewport has changed size, the change
+    /// the end was last put back for, and whether a put-back is queued.
+    var resizes = 0
+    /// When the viewport last changed size.
+    var viewportChangedAt: CFTimeInterval = 0
+    var restoredResize: Int?
+    var restoreQueued = false
+    /// The transcript the scroll view on screen shows; a position written
+    /// back for any other is ignored.
+    var shown: TranscriptIdentity?
+    /// The scroll view that shows this transcript.
+    weak var scrollView: NSScrollView?
+}
+
 /// Where the held row is, read in layout callbacks and so not observed.
 private final class HeldRowPosition {
     /// The scroll offset, as `scrollTo(y:)` takes it.
@@ -764,7 +1052,100 @@ private final class HeldRowPosition {
 
 /// A transcript's scroll view: one per chat, made again when its first view
 /// arrives, so each opens at the bottom in its first layout.
+/// The end of a transcript as its scroll view measures it: how far the end
+/// is below what shows, where the view is, and the sizes that move them.
+private struct TranscriptEnd: Equatable {
+    let distance: CGFloat
+    let offset: CGFloat
+    let contentHeight: CGFloat
+    let viewportHeight: CGFloat
+
+    init(_ geometry: ScrollGeometry) {
+        distance = max(0, geometry.contentSize.height - geometry.visibleRect.maxY).rounded()
+        // As `scrollTo(y:)` takes it.
+        offset = (geometry.contentOffset.y + geometry.contentInsets.top).rounded()
+        contentHeight = geometry.contentSize.height.rounded()
+        viewportHeight = geometry.containerSize.height.rounded()
+    }
+}
+
 private struct TranscriptIdentity: Hashable {
     let conversationID: String?
     let hasLoaded: Bool
+}
+
+/// When the reader last scrolled by wheel or key, and where: a transcript move
+/// in the same moment is theirs, even when the content resized in the same
+/// update. A wheel counts for the transcript under the pointer, a navigation
+/// key for the active panel of the key window.
+@MainActor enum ConversationReaderInput {
+    private static var lastWheel = Date.distantPast
+    private static var wheelScrollViews: [ObjectIdentifier] = []
+    private static var lastKey = Date.distantPast
+    private static weak var keyWindow: NSWindow?
+    private static var monitor: Any?
+    private static var users = 0
+
+    /// A wheel or the pointer over this transcript, or a navigation key in its
+    /// window while it is the active panel, within the last half second; or
+    /// VoiceOver, whose scrolls come with no event the app sees.
+    static func isRecent(for scrollView: NSScrollView?, isActivePanel: Bool, countsVoiceOver: Bool = true) -> Bool {
+        guard let scrollView else { return false }
+        if countsVoiceOver, NSWorkspace.shared.isVoiceOverEnabled { return true }
+        let now = Date()
+        if now.timeIntervalSince(lastWheel) < 0.5, wheelScrollViews.contains(ObjectIdentifier(scrollView)) { return true }
+        return isActivePanel && now.timeIntervalSince(lastKey) < 0.5 && keyWindow != nil && keyWindow === scrollView.window
+    }
+
+    /// A move of these scroll views (and those around them) as a wheel makes.
+    static func noteWheel(over view: NSView?) {
+        var scrollViews: [ObjectIdentifier] = []
+        var current = view
+        while let next = current {
+            if let scroll = next as? NSScrollView { scrollViews.append(ObjectIdentifier(scroll)) }
+            current = next.superview
+        }
+        wheelScrollViews = scrollViews
+        lastWheel = Date()
+    }
+
+    /// Watches the app's own wheel and navigation-key events while any
+    /// transcript is shown. A key counts only outside text editing: a space
+    /// typed in the composer is not the reader scrolling; one with a reply's
+    /// read-only text focused is.
+    static func start() {
+        users += 1
+        guard monitor == nil else { return }
+        let keys: Set<UInt16> = [115, 116, 119, 121, 125, 126, 49]   // home, page up, end, page down, down, up, space
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged]) { event in
+            // A drag on the scroller, or one selecting text past the edge, scrolls
+            // too; one resizing the window does not.
+            if event.type != .keyDown, let content = event.window?.contentView, event.window?.inLiveResize != true {
+                // `hitTest` takes a point in the receiver's superview's coordinates.
+                let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+                noteWheel(over: content.hitTest(point))
+            } else if event.type == .keyDown, keys.contains(event.keyCode), let window = NSApp.keyWindow,
+                      (window.firstResponder as? NSText)?.isEditable != true {
+                keyWindow = window
+                lastKey = Date()
+            }
+            return event
+        }
+    }
+
+    static func stop() {
+        users = max(0, users - 1)
+        guard users == 0, let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+    }
+}
+
+/// Hands back the scroll view a transcript's content sits in.
+private struct ConversationScrollViewReader: NSViewRepresentable {
+    let found: (NSScrollView?) -> Void
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { found(view.enclosingScrollView) }
+    }
 }

@@ -386,6 +386,7 @@ class Connection {
             id: profile.id,
             name: profile.name,
             main: profile.main,
+            ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
             ...(profile.fallbacks ? { fallbacks: profile.fallbacks } : {}),
             ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
             pool: profile.pool,
@@ -462,6 +463,9 @@ class Connection {
         });
         return { started: true };
       }
+      case "tools.refresh":
+        this.#server.host.toolsChanged();
+        return { refreshing: true };
       case "runtime.status": {
         const image = await this.#operations().imageStatus();
         return {

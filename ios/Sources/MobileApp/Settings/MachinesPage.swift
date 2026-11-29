@@ -70,24 +70,22 @@ private struct MachineRow: View {
     let machine: Machine
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
 
-    private var otherRelease: String? {
-        guard let version = machine.appVersion, version != ThisDevice.appVersion else { return nil }
-        return version
-    }
+    /// Online, but its library has another shape than this device's.
+    private var cannotSync: Bool { machine.isOnline && !machine.syncs }
 
     var body: some View {
         HStack(spacing: 12) {
             LucideIcon(glyph: machine.platform == .linux ? .container : .monitor, size: iconSize)
                 .frame(width: iconSize + 4)
-            SettingsRowLayout(title: machine.name, detail: otherRelease.map {
-                "\(machine.name) runs Woven Matter \($0) — update it or this \(ThisDevice.kind) so they match."
-            } ?? machine.platform.displayName) {
-                if otherRelease != nil {
-                    SettingsStatusLabel(text: "Update needed", tone: .warning)
+            SettingsRowLayout(title: machine.name, detail: cannotSync
+                ? "It runs another release, with a different library. Update the one that's behind and they sync again."
+                : machine.platform.displayName) {
+                if cannotSync {
+                    SettingsStatusLabel(text: "Can't sync right now", tone: .warning)
                 } else if machine.isOnline {
                     SettingsStatusLabel(text: "Connected", tone: .good)
                 } else {
-                    SettingsStatusLabel(text: "Offline")
+                    SettingsStatusLabel(text: machine.connection.displayName)
                 }
             }
         }
@@ -103,14 +101,13 @@ extension MachinesStore {
     /// core remembers an address for. After Disconnect the library may still
     /// hold their rows, but they are no longer the device's machines.
     var connectedMachines: [Machine] {
-        machines.filter { serverStatus(on: $0.id)?.hostName != nil }
+        machines.filter { address(of: $0.id) != nil }
     }
 
     /// The device remembers where at least one machine is.
     var isConnected: Bool { !connectedMachines.isEmpty }
 
-    /// A machine runs another release, so the two do not sync.
-    var releaseMismatch: Bool {
-        machines.contains { $0.appVersion.map { $0 != ThisDevice.appVersion } ?? false }
-    }
+    /// An online machine's library has another shape than this device's, so
+    /// the two do not sync until the one behind is updated.
+    var cannotSync: Bool { connectedMachines.contains { $0.isOnline && !$0.syncs } }
 }

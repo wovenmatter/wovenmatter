@@ -21,8 +21,14 @@ struct ChatTranscript: View {
     @State private var isLoadingOlder = false
     @State private var preview: URL?
     @State private var previewError: String?
+    /// What the rows ask the chat to do, one object for the view's life so
+    /// rows compare equal from pass to pass.
+    @State private var rowActions = ConversationRowActions()
+    /// This transcript's own scope for Copy reading its visual replies.
+    @State private var copyScope = UUID()
 
     var body: some View {
+        let actions = refreshedRowActions()
         let runs = runsByAssistantMessageID
         let activities = Dictionary(grouping: session.runActivities, by: \.runID)
         let rows = visibleMessages.flatMap { message in
@@ -44,22 +50,21 @@ struct ChatTranscript: View {
                     }
                     ForEach(rows) { row in
                         let run = runs[row.message.id]
+                        // A row whose data is the same as in the last pass is not drawn again.
                         MessageRow(
                             message: row.message,
                             run: run.flatMap { $0.status == .queued ? nil : $0 },
                             activities: run.map { activities[$0.id] ?? [] } ?? [],
-                            onOpenAttachment: openAttachment,
-                            resolveFile: { source in
-                                try await app.library.fileURL(id: WorkspaceLibraryItem.identifier(
-                                    messageID: row.message.libraryItemID, source: source))
-                            },
-                            layout: row.layout)
+                            layout: row.layout,
+                            offersNewSession: false,
+                            actions: actions)
+                        .equatable()
                         .id(row.id)
                         .padding(.top, row.id == rows.first?.id ? 0 : row.layout.spacingBefore)
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
-                .frame(maxWidth: 768)
+                .frame(maxWidth: ConversationMetrics.column)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
@@ -68,10 +73,10 @@ struct ChatTranscript: View {
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .sizeChanges)
-            .environment(\.conversationTranscriptInteraction) { takeScroll() }
-            .environment(\.conversationActivityDetails) { runID, activityID in
-                try await session.activityDetails(runID: runID, activityID: activityID)
-            }
+            // The same two closures on every pass, so the views reading
+            // them are not drawn again for it; each calls this pass's action.
+            .environment(\.conversationTranscriptInteraction, actions.forwardedInteraction)
+            .environment(\.conversationActivityDetails, actions.forwardedActivityDetails)
             .onScrollPhaseChange { _, phase in
                 isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
                 if isUserScrolling {
@@ -79,11 +84,7 @@ struct ChatTranscript: View {
                     scrollRevision += 1
                 }
             }
-            .onScrollGeometryChange(for: ConversationGeometry.self) { geometry in
-                ConversationGeometry(contentHeight: geometry.contentSize.height,
-                                     isNearBottom: geometry.visibleRect.maxY >= geometry.contentSize.height - 80,
-                                     viewportHeight: geometry.visibleRect.height)
-            } action: { old, new in
+            .onScrollGeometryChange(for: ConversationGeometry.self) { ConversationGeometry($0) } action: { old, new in
                 if scrollState.geometryChanged(from: old, to: new, isUserScrolling: isUserScrolling,
                                                transcriptOwnsScroll: transcriptOwnsScroll, isPrependingHistory: isLoadingOlder) {
                     followBottom(proxy)
@@ -104,7 +105,16 @@ struct ChatTranscript: View {
                 }
             }
         }
+        // The row actions hold this view, whose state holds them: let them go
+        // while it is not shown, and set them again when it shows.
+        .onAppear {
+            rowActions.reinstate()
+            _ = refreshedRowActions()
+        }
+        .onDisappear { rowActions.retire() }
+        .environment(\.conversationCopyScope, copyScope)
         .environment(\.conversationTranscriptState, session.transcriptState)
+        .environment(\.conversationFolder, app.workspace.folder(id: app.workspace.conversation(id: session.sessionID)?.folderID)?.rootPath)
         .quickLookPreview($preview)
         .alert("Could not open attachment", isPresented: Binding(
             get: { previewError != nil }, set: { if !$0 { previewError = nil } })) {
@@ -113,6 +123,19 @@ struct ChatTranscript: View {
     }
 
     private static let end = "chat-end"
+
+    /// `rowActions`, set to act for the chat as it is in this pass, unless
+    /// the view is not shown.
+    private func refreshedRowActions() -> ConversationRowActions {
+        let actions = rowActions
+        guard !actions.isRetired else { return actions }
+        actions.openAttachment = { attachment in openAttachment(attachment) }
+        actions.transcriptInteraction = { takeScroll() }
+        actions.activityDetails = { [session] runID, activityID in
+            try await session.activityDetails(runID: runID, activityID: activityID)
+        }
+        return actions
+    }
 
     private var runsByAssistantMessageID: [String: WorkspaceRunRecord] {
         session.runs.reduce(into: [:]) { if let id = $1.assistantMessageID { $0[id] = $1 } }
@@ -137,7 +160,7 @@ struct ChatTranscript: View {
         takeScroll()
         isLoadingOlder = true
         Task {
-            await session.loadOlderMessages()
+            _ = await session.loadOlderMessages()
             try? await Task.sleep(for: .milliseconds(300))
             isLoadingOlder = false
         }

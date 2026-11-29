@@ -8,7 +8,10 @@ type CatalogTool = {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** The JSON Schema of each success's value (`structuredContent`). */
+  outputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean };
+  _meta?: { wovenImages?: boolean };
 };
 
 const WOVEN = "woven";
@@ -30,35 +33,71 @@ export type WovenForumSeats = {
   publish(conversationId: number, visualReply: VisualReply): Promise<void>;
 };
 
+/** How long a failed ask waits before it is tried again, while the server stays connected. */
+const RETRY_MS = [1_000, 5_000, 15_000];
+
 /**
  * A bot's Woven tools: the server's one catalog, carried out by the server. The server says
- * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off), and
- * it is asked again every time the server connects, not only when the bot opens: a bot that was
- * off when it opened gets the tools once a later connection allows them. The server checks the
- * same setting on every call, so a bot turned off later is refused.
+ * whether the bot may use them (`bots.wovenTools`: paused for all, or this bot switched off) and
+ * which of them (the groups the bot may use), and it is asked again every time the server
+ * connects and whenever that setting changes (`tools.refresh`): what it lists then replaces what
+ * the bot was offered, and none at all leaves the empty slot. A failed ask (the server could not
+ * read the setting) empties the slot and is tried again a few times. The server checks the same setting on every call, so a call a bot may no longer make is
+ * refused even before its list changes. Returns what stops it, for when the bot's harness closes:
+ * no ask is made after that, and a reply that arrives late is dropped.
  */
 export function wovenTools(
   botId: string,
   host: HostChannel,
   install: (extension: Extension) => void,
   seats: WovenForumSeats,
-): void {
-  let installed = false;
-  const ask = async () => {
-    if (installed || !host.connected) return;
-    const reply = await host.call("tools.list", { botId });
-    if (!reply.allowed || installed) return;
-    installed = true;
-    install(extension(botId, host, reply.tools, reply.instructions, seats));
+): () => void {
+  // What is installed, as the server listed it ("" for nothing); the latest ask wins.
+  let offered = "";
+  let asks = 0;
+  let closed = false;
+  let retry: NodeJS.Timeout | undefined;
+  const ask = async (attempt = 0): Promise<void> => {
+    clearTimeout(retry);
+    if (closed || !host.connected) return;
+    const asked = ++asks;
+    try {
+      const reply = await host.call("tools.list", { botId });
+      if (closed || asked !== asks) return;
+      const listing = reply.allowed ? JSON.stringify([reply.tools, reply.instructions]) : "";
+      if (listing === offered) return;
+      install(reply.allowed ? extension(botId, host, reply.tools, reply.instructions, seats) : wovenToolsSlot);
+      offered = listing;
+    } catch {
+      if (closed || asked !== asks) return;
+      // What the server could not confirm is not offered meanwhile; the server refuses its calls too.
+      if (offered !== "") {
+        install(wovenToolsSlot);
+        offered = "";
+      }
+      const delay = RETRY_MS[attempt];
+      if (delay === undefined) return;
+      retry = setTimeout(() => void ask(attempt + 1), delay);
+      retry.unref?.();
+    }
   };
-  host.onConnected(() => void ask().catch(() => {}));
-  void ask().catch(() => {});
+  const stopConnected = host.onConnected(() => void ask());
+  const stopChanged = host.onToolsChanged(() => void ask());
+  void ask();
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    stopConnected();
+    stopChanged();
+  };
 }
 
 /**
  * A call says when it comes from the bot's Forum seat (`forum`), and its result's `_meta` becomes the
  * result's details: a visual reply `render_html` published (`wovenVisualReply`), which the chat and the
- * library copy show in its place. One published from a seat is posted to the seat's room.
+ * library copy show in its place. One published from a seat is posted to the seat's room. A success's
+ * value (`structuredContent`) comes as its first text block too, which is what the bot reads: bots
+ * have no code mode to hand the value to.
  */
 function extension(
   botId: string,

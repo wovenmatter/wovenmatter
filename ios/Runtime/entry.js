@@ -4,7 +4,7 @@ import { forwardInferenceStream } from './inference-stream.js';
 import { Turns } from './turns.js';
 import { Projection } from '../../default-agent/src/projection.mjs';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
-import { AssistantEntry, ConversationIdle, Harness, UsageDoc, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable';
+import { AssistantEntry, ConversationIdle, Harness, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable';
 import { JsonlStorage } from '@earendil-works/pi-durable/storage/jsonl';
 import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
@@ -86,33 +86,21 @@ function tool(descriptor) {
   });
 }
 
-const usageTotals = state => {
-  const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  for (const usage of [...Object.values(state?.models ?? {}), ...Object.values(state?.tools ?? {})]) {
-    for (const key of Object.keys(total)) total[key] += usage[key] ?? 0;
-  }
-  return total;
-};
-const usageNow = async () => usageTotals(await harness.snapshot(UsageDoc, root.id, context));
-
 // Ends the turn once its run has settled: whatever is still open is finished first.
 async function settle(running, settled) {
   if (settled?.status === 'done') await projection.through(settled.answer); else await projection.through(-1, 0);
   if (turn !== running) return;
   turn = undefined;
-  const after = await usageNow();
-  const usage = Object.fromEntries(Object.entries(after).map(([key, value]) => [key, value - running.before[key]]));
-  let failure = running.failure ?? null, model = `${configuration.model.provider}/${configuration.model.modelId}`;
+  let failure = running.failure ?? null;
   if (settled?.status === 'done') {
     const answer = (await root.commit(tx => tx.entry(AssistantEntry, settled.answer), context))?.model?.[0];
-    if (answer) model = `${answer.provider}/${answer.model}`;
     if (answer?.stopReason === 'length') failure = 'The reply reached its length limit.';
     else if (answer?.rawStopReason === 'refusal') failure = 'The model declined to answer.';
   } else if (settled && settled.reason !== 'aborted') {
     const detail = typeof settled.detail === 'string' ? settled.detail : settled.detail?.message;
     failure = humanMessage(detail ?? `The model did not answer (${settled.reason}).`);
   }
-  turns.end(failure, { model, ...usage });
+  turns.end(failure);
 }
 
 function track(running, waiting) {
@@ -148,7 +136,7 @@ const methods = {
   },
   async send({ text }) {
     if (turn) throw new Error('A turn is already running. Steer it or interrupt it first.');
-    const running = { before: await usageNow() };
+    const running = {};
     turns.user(text);
     try {
       const submission = await root.submit({ type: 'input', content: text, requestId: crypto.randomUUID(), whenBusy: 'reject' }, context);

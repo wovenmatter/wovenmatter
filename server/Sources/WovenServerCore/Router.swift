@@ -34,12 +34,16 @@ public struct Router: Sendable {
 
   package typealias Handler = @Sendable (JSONValue, Caller) async throws -> Outcome
   private var handlers: [String: Handler] = [:]
+  /// Told of each request from a connection that succeeded, after its reply.
+  package var handled: (@Sendable (String, JSONValue, Caller) -> Void)?
 
   public init() {}
 
-  /// Adds `other`'s handlers; one for a method already here replaces it.
+  /// Adds `other`'s handlers, and its `handled` when it has one; one for a
+  /// method already here replaces it.
   package mutating func add(_ other: Router) {
     handlers.merge(other.handlers) { _, replacement in replacement }
+    if let handled = other.handled { self.handled = handled }
   }
 
   public mutating func on<R: Request>(_ type: R.Type, _ handle: @escaping @Sendable (R, Caller) async throws -> R.Reply) {
@@ -175,6 +179,7 @@ package actor ServerConnection {
       switch try await router.handle(method, params, caller) {
       case .reply(let value):
         reply(id, .success(value))
+        router.handled?(method, params, caller)
       case .subscription(let value, let events):
         reply(id, .success(value))
         do {

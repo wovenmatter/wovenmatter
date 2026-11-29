@@ -68,8 +68,8 @@ struct SettingsRoot: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("settings-version")
-                if machines.releaseMismatch {
-                    SettingsLinkRow(title: "Versions don’t match", page: .machines)
+                if machines.cannotSync {
+                    SettingsLinkRow(title: "Can't sync right now", page: .machines)
                 }
             } header: {
                 SettingsHeader(title: "About")
@@ -116,7 +116,7 @@ struct SettingsRoot: View {
 
     private var machinesSummary: (text: String, tone: SettingsTone?) {
         guard machines.isConnected else { return ("Not connected", nil) }
-        if machines.releaseMismatch { return ("Update needed", .warning) }
+        if machines.cannotSync { return ("Can't sync right now", .warning) }
         let connected = machines.connectedMachines
         return (connected.count == 1 ? "1 machine" : "\(connected.count) machines", connected.contains(where: \.isOnline) ? .good : nil)
     }

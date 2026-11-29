@@ -1,9 +1,10 @@
 {
-  "sdkVersion": "1.6.0",
+  "sdkVersion": "1.7.0",
   "entry": "ios/Runtime/entry.js",
   "packages": [
     "@earendil-works/chord",
     "@earendil-works/pi-ai",
+    "@earendil-works/pi-codemode",
     "@earendil-works/pi-durable",
     "@earendil-works/pi-schema",
     "@earendil-works/pi-telemetry"

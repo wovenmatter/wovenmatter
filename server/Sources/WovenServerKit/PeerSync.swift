@@ -8,9 +8,13 @@ import WovenProtocol
 actor PeerSync {
   struct Status: Sendable {
     var online: Bool
+    /// Its library has this one's shape, so the two sync.
+    var syncs: Bool
     var appVersion: String
     /// The tailnet address its server answered on.
     var machine: TailnetMachine
+    /// The machine as its server described itself, for one not yet synced here.
+    var described: Machine
   }
 
   private struct SelfLink: Error {}
@@ -23,8 +27,20 @@ actor PeerSync {
   private let interval: Duration
   private var discovery: Task<Void, Never>?
   private var links: [TailnetMachine: Task<Void, Never>] = [:]
+  /// The wait of each link asleep between attempts.
+  private var naps: [TailnetMachine: Task<Void, Never>] = [:]
   private var clients: [String: Client] = [:]
-  private(set) var statuses: [String: Status] = [:]
+  private(set) var statuses: [String: Status] = [:] {
+    didSet { for watcher in watchers.values { watcher.yield() } }
+  }
+  private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
+  /// The machines the first look at the tailnet found and has not yet
+  /// pulled from or failed to reach; nil before that look.
+  private var firstRound: Set<TailnetMachine>?
+  /// The first look at the tailnet has run, and every machine it found has
+  /// been pulled from once or could not be: the library holds what the other
+  /// machines had when this server started.
+  private(set) var firstRoundDone = false
 
   init(library: Library, tailnet: any Tailnet, hello: Hello, interval: Duration) {
     self.library = library
@@ -57,15 +73,36 @@ actor PeerSync {
   /// drops links to addresses the tailnet no longer lists (a renamed or
   /// readdressed machine), so no dead duplicate stays behind.
   func discover() async {
-    guard let machines = try? await tailnet.machines() else { return }
+    guard let machines = try? await tailnet.machines() else {
+      if firstRound == nil { firstRound = [] }
+      reached(nil)
+      return
+    }
     let listed = Set(machines)
     for (machine, task) in links where !listed.contains(machine) {
       task.cancel()
       links[machine] = nil
     }
-    for machine in machines where links[machine] == nil {
+    let new = machines.filter { links[$0] == nil }
+    for machine in new {
       links[machine] = Task { [weak self] in await self?.link(machine) }
     }
+    if firstRound == nil { firstRound = Set(new) }
+    reached(nil)
+  }
+
+  /// Looks at the tailnet now, and every link asleep between attempts tries
+  /// again at once, its delay started afresh. A connect under way is left to
+  /// finish.
+  func retryNow() async {
+    await discover()
+    for nap in naps.values { nap.cancel() }
+  }
+
+  /// That machine has been pulled from once, or could not be.
+  private func reached(_ machine: TailnetMachine?) {
+    if let machine { firstRound?.remove(machine) }
+    if firstRound?.isEmpty == true { firstRoundDone = true }
   }
 
   /// The connection to another machine's server, while it is linked.
@@ -83,6 +120,19 @@ actor PeerSync {
     statuses[machineID]?.machine
   }
 
+  /// Yields whenever another machine is linked or lost, until the stream ends.
+  func statusChanges() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let id = UUID()
+    watchers[id] = continuation
+    continuation.onTermination = { [weak self] _ in Task { await self?.unwatch(id) } }
+    return stream
+  }
+
+  private func unwatch(_ id: UUID) {
+    watchers[id] = nil
+  }
+
   /// Whether this server is linked to that machine's server now.
   func isOnline(_ machineID: String) -> Bool {
     statuses[machineID]?.online == true
@@ -94,7 +144,7 @@ actor PeerSync {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
       if statuses[machineID]?.online == true { return true }
-      await discover()
+      await retryNow()
       try? await Task.sleep(for: .seconds(2))
     }
     return false
@@ -147,14 +197,21 @@ actor PeerSync {
         try await follow(machine)
         delay = .seconds(1)
       } catch is SelfLink {
+        reached(machine)
         return
       } catch is DuplicateLink {
         // The other link serves that machine; discovery may try this address again later.
+        reached(machine)
         unlinked(machine)
         return
       } catch {}
-      try? await Task.sleep(for: delay)
-      delay = min(delay * 2, .seconds(60))
+      reached(machine)
+      // A task of its own, so `retryNow` can end it early.
+      let nap = Task { [delay] in _ = try? await Task.sleep(for: delay) }
+      naps[machine] = nap
+      await withTaskCancellationHandler { await nap.value } onCancel: { nap.cancel() }
+      if naps[machine] == nap { naps[machine] = nil }
+      delay = nap.isCancelled ? .seconds(1) : min(delay * 2, .seconds(60))
     }
   }
 
@@ -183,19 +240,27 @@ actor PeerSync {
       await client.close()
       throw DuplicateLink()
     }
-    statuses[peerID] = Status(online: true, appVersion: remote.appVersion, machine: machine)
+    // Machines on any releases link and show online; they sync only while
+    // their libraries have the same shape.
+    let syncs = remote.libraryShape != nil && remote.libraryShape == hello.libraryShape
+    statuses[peerID] = Status(online: true, syncs: syncs, appVersion: remote.appVersion, machine: machine,
+                              described: remote.machine)
     defer {
       statuses[peerID]?.online = false
       if clients[peerID] === client { clients[peerID] = nil }
       Task { await client.close() }
     }
-    // Two machines on different app releases do not sync.
-    guard remote.appVersion == hello.appVersion else {
-      throw ProtocolError(.versionMismatch, "\(remote.machine.name) runs \(remote.appVersion).", machineID: peerID)
-    }
     clients[peerID] = client
     let changes = try await client.subscribe(SubscribeLibrary())
+    guard syncs else {
+      // Kept linked, so it stays online and is noticed when it goes, but
+      // nothing is pulled until both run the same release.
+      reached(machine)
+      for try await _ in changes.events {}
+      return
+    }
     try await library.pull(from: client, machineID: peerID)
+    reached(machine)
     for try await _ in changes.events {
       try await library.pull(from: client, machineID: peerID)
     }
@@ -204,6 +269,11 @@ actor PeerSync {
 
 extension PeerSync: Peers {
   func reached() -> [String: PeerStatus] {
-    statuses.mapValues { PeerStatus(online: $0.online, appVersion: $0.appVersion, address: $0.machine.host, port: $0.machine.port) }
+    statuses.mapValues {
+      PeerStatus(online: $0.online, syncs: $0.syncs, appVersion: $0.appVersion, address: $0.machine.host,
+                 port: $0.machine.port, machine: $0.described)
+    }
   }
+
+  func changes() -> AsyncStream<Void> { statusChanges() }
 }

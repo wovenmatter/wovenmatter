@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -30,11 +31,11 @@ private func fakeAgent() throws -> String {
 }
 
 /// An ACP runtime that runs the fake agent, keeping its native sessions in `store`.
-private func fakeRuntime(store: URL) throws -> ACPRuntime {
+private func fakeRuntime(store: URL, kind: RuntimeKind = .codex) throws -> ACPRuntime {
   let executable = try fakeAgent()
-  return ACPRuntime(kind: .codex, profile: { _ in
-    ACPProfile(kind: .codex, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path])
-  }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: {})
+  return ACPRuntime(kind: kind, profile: { _ in
+    ACPProfile(kind: kind, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path])
+  }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: {})
 }
 
 private struct TestMachine {
@@ -95,7 +96,7 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
 
   let configured = try await client.call(ConfigureSession(sessionID: session.id, model: "fake-large"))
   #expect(configured.model == "fake-large")
-  #expect(configured.models.map(\.id) == ["fake-small", "fake-large"])
+  #expect(configured.models.map(\.id) == ["fake-large", "fake-small"])
 
   let first = try await turn(client, session.id, "one")
   #expect(first.contains { if case .text = $0 { true } else { false } })
@@ -113,8 +114,23 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
   #expect(Set(items.map(\.id)).count == items.count)
 
   // Codex keeps its own history, which is where its usage is counted from.
-  let usage = try await machine.server.library.rows("usage_records", where: "session_id", is: .text(session.id))
-  #expect(usage.isEmpty)
+  let usage = try await machine.server.library.usage(from: .distantPast, to: .distantFuture, periodSeconds: 86_400)
+  #expect(usage.totals == UsageAmounts())
+}
+
+/// A Pi Durable turn's reply reports what it used, which is not saved: its
+/// usage is read from Pi Durable's own store.
+@Test(.timeLimit(.minutes(1)))
+func aPiDurableTurnSavesNoUsageOfItsOwn() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .piDurable))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .piDurable, title: "Chat"))
+  try await turn(client, session.id, "one")
+  let usage = try await machine.server.library.usage(from: .distantPast, to: .distantFuture, periodSeconds: 86_400)
+  #expect(usage.totals == UsageAmounts())
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -137,6 +153,27 @@ func aRuntimesQuestionReachesTheChatAndItsAnswerReturns() async throws {
   #expect(events.contains(.answered(promptID: asked?.id ?? "")))
   let items = try await client.call(SessionItems(sessionID: session.id))
   #expect(assistantTexts(items).last?.hasSuffix("a question (blue)") == true)
+}
+
+/// Thinking that streams no text, which Claude Code only counts, is kept as
+/// one empty thought before the reply.
+@Test(.timeLimit(.minutes(1)))
+func thinkingWithoutTextIsKeptAsAnEmptyThought() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
+
+  try await turn(client, session.id, "thinks first")
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  let thoughts = items.compactMap { if case .toolCall(let call) = $0.content, call.kind == .thinking { call } else { nil } }
+  #expect(thoughts.count == 1)
+  #expect(thoughts.first?.output == "")
+  let thought = items.firstIndex { if case .toolCall(let call) = $0.content { call.kind == .thinking } else { false } }
+  let reply = items.firstIndex { if case .assistantMessage = $0.content { true } else { false } }
+  #expect(thought != nil && reply != nil && thought! < reply!)
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -164,7 +201,7 @@ func acpSessionResumesAfterRestartAndSaysWhenTheRuntimeLostIt() async throws {
   // Resumed with its history, which the replay did not add to the library again.
   #expect(assistantTexts(keptItems).map { $0.split(separator: " ").dropFirst(2).joined(separator: " ") }
           == ["turn 1: one", "turn 2: two"])
-  #expect(keptItems.map(\.sequence) == Array(1...6))
+  #expect(keptItems.map(\.sequence) == Array(1...8))
 
   let refused = await #expect(throws: ProtocolError.self) {
     _ = try await again.call(SendTurn(sessionID: lost.id, text: "two"))
@@ -196,7 +233,7 @@ func serverStoppedMidTurnLeavesOneNotice() async throws {
   defer { second.server.stopLater() }
   let items = try await (try await second.connect()).call(SessionItems(sessionID: session.id))
   let notices = items.compactMap { if case .notice(let notice) = $0.content { notice.kind } else { nil } }
-  #expect(notices == [.interrupted])
+  #expect(notices.filter { $0 != .turnEnded } == [.interrupted])
 }
 
 @Test func onlyTheAddressedMachineCanOpenASealedSecret() throws {
@@ -257,4 +294,291 @@ func apiKeyIsSealedForEachMachineAndContentIsFetchedByDigest() async throws {
   _ = try await onB.call(SetAPIKey(provider: "openai", key: nil))
   for _ in 0..<200 where try await !a.server.secretsForTests.apiKeys().isEmpty { try await Task.sleep(for: .milliseconds(25)) }
   #expect(try await a.server.secretsForTests.apiKeys().isEmpty)
+}
+
+/// A runtime with two models, two thinking levels and two permission modes,
+/// which takes a change at any time and refuses a model it does not offer.
+/// Each turn waits for `release`. With `permissionAtStart`, like Grok Build,
+/// it takes its permission mode only as it starts. With an opening gate,
+/// each open waits until it is opened.
+private final class PickyRuntime: Runtime {
+  static let kind = RuntimeKind(rawValue: "picky")
+  var kind: RuntimeKind { Self.kind }
+  /// What the runtime has in effect, and how many times it was opened.
+  let state = Mutex<(choices: SessionChoices, opened: Int)>((SessionChoices(model: "small", thinking: "low", permission: "ask"), 0))
+  let release = StandInRuntime.Gate()
+  let permissionAtStart: Bool
+  let opening: StandInRuntime.Gate?
+
+  init(permissionAtStart: Bool = false, opening: StandInRuntime.Gate? = nil) {
+    self.permissionAtStart = permissionAtStart
+    self.opening = opening
+  }
+
+  func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    await opening?.wait()
+    state.withLock { state in
+      state.choices = state.choices.merging(start.choices)
+      state.opened += 1
+    }
+    return PickySession(runtime: self)
+  }
+
+  var configuration: SessionConfiguration {
+    let choices = state.withLock { $0.choices }
+    return SessionConfiguration(model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                models: [SessionOption(id: "small", name: "Small"), SessionOption(id: "large", name: "Large")],
+                                thinkingLevels: [SessionOption(id: "low", name: "Low"), SessionOption(id: "high", name: "High")],
+                                permissionModes: [SessionOption(id: "ask", name: "Ask"), SessionOption(id: "auto", name: "Auto")])
+  }
+}
+
+private final class PickySession: RuntimeSession {
+  let nativeHandle = "picky"
+  let events: AsyncStream<RuntimeEvent>
+  private let emit: AsyncStream<RuntimeEvent>.Continuation
+  private let runtime: PickyRuntime
+
+  init(runtime: PickyRuntime) {
+    self.runtime = runtime
+    (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
+  }
+
+  var configuration: SessionConfiguration { runtime.configuration }
+
+  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    if let model = choices.model, !["small", "large"].contains(model) { throw RuntimeError.failed("That model is not available.") }
+    if runtime.permissionAtStart, let permission = choices.permission, permission != runtime.state.withLock({ $0.choices.permission }) {
+      throw RuntimeError.takenAtStart
+    }
+    runtime.state.withLock { $0.choices = $0.choices.merging(choices) }
+    return runtime.configuration
+  }
+
+  func send(_ turn: Turn) async throws {
+    Task { [self] in
+      emit.yield(.text("Working"))
+      await runtime.release.wait()
+      emit.yield(.messageFinished)
+      emit.yield(.turnFinished(failure: nil))
+    }
+  }
+
+  func steer(_ turn: Turn) async throws -> Bool { false }
+  func answer(promptID: String, with answer: PromptAnswer) async throws {}
+  func interrupt() async throws {}
+  func stop() async {
+    emit.yield(.exited)
+    emit.finish()
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChoiceDuringATurnIsTakenAtOnceOrRefusedAtOnce() async throws {
+  let runtime = PickyRuntime()
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Chat"))
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "work"))
+  for try await event in subscription.events { if case .text = event { break } }
+
+  let changed = try await client.call(ConfigureSession(sessionID: session.id, model: "large"))
+  #expect(changed.model == "large")
+  #expect(runtime.state.withLock { $0.choices.model } == "large")
+  await #expect(throws: (any Error).self) { try await client.call(ConfigureSession(sessionID: session.id, model: "huge")) }
+  #expect(try await machine.server.library.session(session.id)?.model == "large")
+  await runtime.release.open()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aReopenedSessionOffersItsRuntimesOptionsBeforeTheRuntimeStarts() async throws {
+  let first = try await TestMachine.start(runtime: PickyRuntime())
+  let session = try await (try await first.connect()).call(CreateSession(runtime: PickyRuntime.kind, title: "Chat"))
+  // The runtime starts once the session is created, and reports its options.
+  while first.server.sessions.configurations.configuration(PickyRuntime.kind) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  await first.server.stop()
+
+  let runtime = PickyRuntime()
+  let second = try await TestMachine.start(folder: first.folder, runtime: runtime)
+  defer { second.server.stopLater() }
+  let client = try await second.connect()
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  let shown = subscription.reply.configuration
+  #expect(runtime.state.withLock { $0.opened } == 0)
+  #expect(shown.model == "small")
+  #expect(shown.models.map(\.id) == ["small", "large"])
+  #expect(shown.thinkingLevels.map(\.id) == ["low", "high"])
+
+  let changed = try await client.call(ConfigureSession(sessionID: session.id, thinking: "high"))
+  #expect(changed.thinking == "high")
+  #expect(runtime.state.withLock { $0.choices.thinking } == "high")
+}
+
+/// What `PickyRuntime` was last used with, as `machine`'s library holds it.
+private func lastChoices(_ machine: TestMachine) async -> RuntimeChoices {
+  RuntimeChoices((try? await machine.server.library.setting(RuntimeChoices.lastUsedSetting(PickyRuntime.kind)))?.value)
+}
+
+private func choices(_ session: Session) -> RuntimeChoices {
+  RuntimeChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewSessionStartsWithItsDefaultsAndOtherwiseWhatItsRuntimeWasLastUsedWith() async throws {
+  let machine = try await TestMachine.start(runtime: PickyRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let first = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "First"))
+  _ = try await client.call(ConfigureSession(sessionID: first.id, model: "large", thinking: "high", permission: "auto"))
+  let second = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Second"))
+  #expect(choices(second) == RuntimeChoices(model: "large", thinking: "high", permission: "auto"))
+
+  // Field by field: this machine's default, then every machine's, then the
+  // last used, whose thinking level belongs to its own model only.
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(PickyRuntime.kind),
+                                       value: .object(["permission": .string("ask")])))
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(PickyRuntime.kind, machineID: machine.server.machineID),
+                                       value: .object(["model": .string("small")])))
+  let third = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Third"))
+  #expect(choices(third) == RuntimeChoices(model: "small", permission: "ask"))
+  // Only servers say what a runtime was last used with.
+  await #expect(throws: (any Error).self) {
+    try await client.call(SetSetting(key: RuntimeChoices.lastUsedSetting(PickyRuntime.kind), value: .object([:])))
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aModelUsedElsewhereCarriesOverOnlyWhereTheMachinesOwnCatalogHasIt() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .piDurable))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  _ = try await machine.server.library.setSetting(RuntimeChoices.lastUsedSetting(.piDurable),
+                                                  to: RuntimeChoices(model: "fake-large", permission: "auto").json)
+  // Pi Durable's models are the machine's own: one it has not offered here is left to it.
+  let first = try await client.call(CreateSession(runtime: .piDurable, title: "First"))
+  #expect(choices(first) == RuntimeChoices(permission: "auto"))
+  while machine.server.sessions.configurations.own(.piDurable) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  let second = try await client.call(CreateSession(runtime: .piDurable, title: "Second"))
+  #expect(choices(second) == RuntimeChoices(model: "fake-large", permission: "auto"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChoiceTheRuntimeRefusesLeavesTheOthersApplied() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
+  // The fake agent has no thinking levels, so the level is refused; the mode after it still takes.
+  await #expect(throws: (any Error).self) {
+    try await client.call(ConfigureSession(sessionID: session.id, thinking: "high", permission: "auto"))
+  }
+  for _ in 0..<200 where try await machine.server.library.session(session.id)?.permission != "auto" {
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(try await machine.server.library.session(session.id)?.permission == "auto")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewSessionOnAMachineThatNeverRanItsRuntimeShowsWhatAnotherUsedAndOffered() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestMachine.start(runtime: PickyRuntime(), tailnet: tailnetA, listen: true)
+  let opening = StandInRuntime.Gate()
+  let b = try await TestMachine.start(runtime: PickyRuntime(opening: opening), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+  let onA = try await a.connect(), onB = try await b.connect()
+
+  let used = try await onA.call(CreateSession(runtime: PickyRuntime.kind, title: "On A"))
+  _ = try await onA.call(ConfigureSession(sessionID: used.id, model: "large", thinking: "high", permission: "auto"))
+  let last = RuntimeChoices(model: "large", thinking: "high", permission: "auto")
+  let options = RuntimeOptions.setting(PickyRuntime.kind)
+  for _ in 0..<400 {
+    let offered = ((try? await b.server.library.setting(options))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }
+    if await lastChoices(b) == last, offered?.modelThinkingLevels["large"] != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+
+  let session = try await onB.call(CreateSession(runtime: PickyRuntime.kind, title: "On B"))
+  #expect(choices(session) == last)
+  // B's runtime is held as it opens for the first time there.
+  for _ in 0..<200 where await opening.waiting == 0 { try await Task.sleep(for: .milliseconds(25)) }
+  let shown = try await onB.subscribe(SubscribeSession(sessionID: session.id)).reply.configuration
+  #expect(shown.awaitingOptions == nil)
+  #expect(shown.model == "large" && shown.thinking == "high" && shown.permission == "auto")
+  #expect(shown.models.map(\.id) == ["small", "large"])
+  #expect(shown.thinkingLevels.map(\.id) == ["low", "high"])
+  #expect(shown.permissionModes.map(\.id) == ["ask", "auto"])
+  await opening.open()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aPermissionTheRuntimeTakesOnlyAtStartRestartsItWithTheNewMode() async throws {
+  let runtime = PickyRuntime(permissionAtStart: true)
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: PickyRuntime.kind, title: "Chat"))
+  // The runtime starts once the session is created.
+  while runtime.state.withLock({ $0.opened }) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+  #expect(runtime.state.withLock { $0.opened } == 1)
+
+  let changed = try await client.call(ConfigureSession(sessionID: session.id, permission: "auto"))
+  #expect(changed.permission == "auto")
+  #expect(runtime.state.withLock { ($0.opened, $0.choices.permission) } == (2, "auto"))
+  #expect(try await machine.server.library.session(session.id)?.permission == "auto")
+
+  // During a turn it shows at once, and the runtime starts again once the turn ends.
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "work"))
+  while let event = try await events.next() { if case .text = event { break } }
+  let shown = try await client.call(ConfigureSession(sessionID: session.id, permission: "ask"))
+  #expect(shown.permission == "ask")
+  #expect(runtime.state.withLock { $0.opened } == 2)
+  // Choosing the mode in effect again undoes it, and choosing it again redoes it.
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, permission: "auto")).permission == "auto")
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, permission: "ask")).permission == "ask")
+  await runtime.release.open()
+  while let event = try await events.next() {
+    if case .configuration(let configuration) = event, configuration.permission == "ask", runtime.state.withLock({ $0.opened }) == 3 { break }
+  }
+  #expect(runtime.state.withLock { $0.choices.permission } == "ask")
+}
+
+/// A turn of a runtime that keeps its own history asks, once, for its usage
+/// to be read soon when it ends, also when the session is stopped during
+/// it; one of a runtime that records its own usage does not.
+@Test(.timeLimit(.minutes(1)))
+func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  for (runtime, kind, expected) in [(try fakeRuntime(store: store) as any Runtime, RuntimeKind.codex, 1),
+                                    (StandInRuntime() as any Runtime, StandInRuntime.kind, 0)] {
+    let machine = try await TestMachine.start(runtime: runtime)
+    defer { machine.server.stopLater() }
+    let told = Mutex(0)
+    machine.server.sessions.historyTurns.set { told.withLock { $0 += 1 } }
+    let client = try await machine.connect()
+    let session = try await client.call(CreateSession(runtime: kind, title: "Chat"))
+    try await turn(client, session.id, "one")
+    #expect(told.withLock { $0 } == expected)
+    guard kind == .codex else { continue }
+    // A turn stopped while it waits for an approval ends once too.
+    let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+    _ = try await client.call(SendTurn(sessionID: session.id, text: "needs permission"))
+    for try await event in subscription.events { if case .awaiting = event { break } }
+    _ = try await client.call(StopSession(sessionID: session.id))
+    try await client.unsubscribe(subscription.id)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(told.withLock { $0 } == 2)
+  }
 }

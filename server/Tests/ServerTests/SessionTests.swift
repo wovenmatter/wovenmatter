@@ -79,6 +79,129 @@ private func assistantTexts(_ items: [SessionItem]) -> [String] {
   items.compactMap { if case .assistantMessage(let text) = $0.content { text } else { nil } }
 }
 
+/// Waits until `condition` holds; the test's time limit ends a wait that never does.
+private func waitUntil(_ condition: () async -> Bool) async throws {
+  while !(await condition()) { try await Task.sleep(for: .milliseconds(5)) }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aNewSessionShowsItsSavedChoicesWhileItsRuntimeOpensAndItsOwnOnceItHas() async throws {
+  let opening = StandInRuntime.Gate()
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store, opening: opening))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  _ = try await client.call(SetSetting(key: "agentDefaults.\(StandInRuntime.kind.rawValue)",
+                                       value: .object(["model": .string("quick"), "thinking": .string("high")])))
+
+  // The reply does not wait for the runtime, which is held as it opens.
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  #expect(session.model == "quick" && session.thinking == "high")
+  try await waitUntil { await opening.waiting == 1 }
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  #expect(subscription.reply.configuration.model == "quick")
+  #expect(subscription.reply.configuration.thinking == "high")
+  // This machine has never seen the runtime, so its options are still to come.
+  #expect(subscription.reply.configuration.models.isEmpty)
+  #expect(subscription.reply.configuration.awaitingOptions == true)
+  #expect(store.started == 0)
+
+  await opening.open()
+  var reported: SessionConfiguration?
+  for try await event in subscription.events {
+    if case .configuration(let configuration) = event, configuration.awaitingOptions == nil {
+      reported = configuration
+      break
+    }
+  }
+  #expect(reported?.models.map(\.id) == ["stand-in"])
+  #expect(store.started == 1 && store.running == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChatOpensAtOnceWhileItsRuntimeResumesForAMessage() async throws {
+  let store = StandInRuntime.NativeStore()
+  let first = try await TestServer.start(runtime: StandInRuntime(store: store))
+  let earlier = try await first.connect()
+  let session = try await earlier.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(earlier, session.id, "one")
+  await first.server.stop()
+
+  let opening = StandInRuntime.Gate()
+  let second = try await TestServer.start(folder: first.folder, runtime: StandInRuntime(store: store, opening: opening))
+  defer { second.server.stopLater() }
+  let client = try await second.connect()
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  let sent = Task { try await client.call(SendTurn(sessionID: session.id, text: "two")) }
+  try await waitUntil { await opening.waiting == 1 }
+  // Another view opens the chat while the runtime resumes for the message.
+  let other = try await second.connect()
+  let later = try await other.subscribe(SubscribeSession(sessionID: session.id))
+  #expect(later.reply.items == subscription.reply.items)
+  #expect(later.reply.configuration.models.map(\.id) == ["stand-in"])
+  #expect(store.resumed == 0)
+
+  await opening.open()
+  _ = try await sent.value
+  for try await event in later.events where event == .runState(.idle) { break }
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(assistantTexts(items) == ["Turn 1: one", "Turn 2: two"])
+  #expect(store.started == 1 && store.resumed == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aMessageSentWhileTheRuntimeOpensGoesOnceItHasOpened() async throws {
+  let opening = StandInRuntime.Gate()
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store, opening: opening))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await waitUntil { await opening.waiting == 1 }
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  let sent = Task { try await client.call(SendTurn(sessionID: session.id, text: "hello")) }
+  // The send waits for the open already under way rather than starting one.
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(await opening.waiting == 1)
+
+  await opening.open()
+  _ = try await sent.value
+  for try await event in subscription.events where event == .runState(.idle) { break }
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(items.filter { $0.content == .userMessage(text: "hello") }.count == 1)
+  #expect(assistantTexts(items) == ["Turn 1: hello"])
+  #expect(store.started == 1 && store.running == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRuntimeThatOpensAsItsSessionIsDeletedOrItsServerStopsIsStopped() async throws {
+  let opening = StandInRuntime.Gate()
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store, opening: opening))
+  let client = try await machine.connect()
+  let deleted = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Deleted"))
+  try await waitUntil { await opening.waiting == 1 }
+  let deletion = Task { try await client.call(DeleteSession(sessionID: deleted.id)) }
+  // Room for the deletion to reach the opening before it is let through.
+  try await Task.sleep(for: .milliseconds(500))
+  await opening.open()
+  _ = try await deletion.value
+  #expect(store.started == 1 && store.running == 0)
+  #expect(try await machine.server.library.nativeSession(for: deleted.id) == nil)
+
+  let held = StandInRuntime.Gate()
+  let second = try await TestServer.start(runtime: StandInRuntime(store: store, opening: held))
+  let kept = try await (try await second.connect()).call(CreateSession(runtime: StandInRuntime.kind, title: "Kept"))
+  try await waitUntil { await held.waiting == 1 }
+  let stopping = Task { await second.server.stop() }
+  try await Task.sleep(for: .milliseconds(100))
+  await held.open()
+  await stopping.value
+  #expect(store.started == 2 && store.running == 0)
+  #expect(!kept.id.isEmpty)
+  await machine.server.stop()
+}
+
 @Test(.timeLimit(.minutes(1)))
 func streamedSessionIsSavedOnceAndALateSubscriberSeesAConsistentView() async throws {
   let gate = StandInRuntime.Gate()
@@ -115,12 +238,148 @@ func streamedSessionIsSavedOnceAndALateSubscriberSeesAConsistentView() async thr
   }
 
   let saved = try await late.call(SessionItems(sessionID: session.id))
-  #expect(saved.count == 3)
-  #expect(Set(saved.map(\.id)).count == 3)
+  #expect(saved.count == 4)
+  #expect(Set(saved.map(\.id)).count == 4)
+  // The turn's end is saved last, so the view that joined mid-turn, the one
+  // that watched it and the saved chat all time it the same.
+  #expect(saved.last?.content == .notice(Notice(kind: .turnEnded, text: "")))
+  #expect(saved.dropLast().allSatisfy { $0.createdAt <= saved.last!.createdAt })
   #expect(assistantTexts(saved) == ["Turn 1: hello"])
   #expect(lateView.items == saved)
   #expect(earlyView.items == saved)
   #expect(lateView.inProgress.isEmpty && earlyView.inProgress.isEmpty)
+}
+
+/// A chat opens with its messages and its work log abridged, a page by
+/// messages at a time, each from the start of a turn; its tool calls come
+/// whole by id, and live ones are whole as they finish.
+@Test(.timeLimit(.minutes(1)))
+func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  // Turns as a runtime saves them: the message, a thought, a review and a
+  // task its runtime reports as thinking, a call with a long output, a
+  // script that called a tool, the reply and the turn's end. The fifth turn
+  // the runtime starts by itself; the person's last message has no reply yet.
+  let library = machine.server.library
+  let turns = SessionItems.pageMessages * 3 / 4
+  for number in 1...turns {
+    let contents: [ItemContent] = [
+      .userMessage(text: "Question \(number)"),
+      .toolCall(ToolCall(name: "thinking", input: "", output: "**Planning**\n\nStep \(number)", title: "Thinking", kind: .thinking)),
+      .toolCall(ToolCall(name: "think", input: #"{"review":"rm -rf build"}"#, output: "Approved", title: "Review", kind: .thinking)),
+      .toolCall(ToolCall(name: "think", input: #"{"description":"Fetch notes","prompt":"Read the notes"}"#,
+                         output: String(repeating: "r", count: 20_000), title: "Fetch notes", kind: .thinking)),
+      .toolCall(ToolCall(name: "Read", input: #"{"path":"/tmp/\#(number).txt"}"#, output: String(repeating: "x", count: 20_000),
+                         title: "Read \(number).txt", kind: .read)),
+      .toolCall(ToolCall(name: "execute", input: "await tools.read()", output: "done", kind: .code,
+                         calls: [ToolCall(name: "read", input: "{}", output: "")])),
+      .assistantMessage(text: "Answer \(number)"),
+      .notice(Notice(kind: .turnEnded, text: "")),
+    ]
+    for content in number == 5 ? Array(contents.dropFirst()) : contents {
+      _ = try await library.appendItem(sessionID: session.id, content: content)
+    }
+  }
+  _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: "Question \(turns + 1)"))
+  let saved = try await client.call(SessionItems(sessionID: session.id))
+  let whole = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
+  func messages(_ items: [SessionItem]) -> Int {
+    items.filter { if case .userMessage = $0.content { true } else if case .assistantMessage = $0.content { true } else { false } }.count
+  }
+  /// Each item as a page carries it: a tool call other than a thought
+  /// without its input, output and script calls, everything else whole.
+  func expectAbridged(_ page: [SessionItem]) throws {
+    for item in page {
+      let full = try #require(whole[item.id])
+      guard case .toolCall(let call) = full.content, call.kind != .thinking || call.input.contains("prompt") else {
+        #expect(item == full)
+        continue
+      }
+      var abridged = call
+      abridged.input = ""
+      abridged.output = nil
+      abridged.calls = nil
+      abridged.abridged = true
+      #expect(item.content == .toolCall(abridged))
+    }
+  }
+
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  let snapshot = subscription.reply.items
+  // The newest messages, from the start of the oldest one's turn: that is
+  // a reply, so its question comes too.
+  #expect(messages(snapshot) == SessionItems.pageMessages + 1)
+  let first = try #require(snapshot.first)
+  #expect(first.content == .userMessage(text: "Question \(turns - SessionItems.pageMessages / 2 + 1)"))
+  #expect(snapshot.map(\.sequence) == Array(first.sequence...saved.count))
+  try expectAbridged(snapshot)
+
+  // A page back holds what is left, from the session's first item, and a
+  // smaller one starts where the turn the runtime started by itself does.
+  let older = try await client.call(SessionItems(sessionID: session.id, beforeSequence: first.sequence,
+                                                 messages: SessionItems.pageMessages))
+  #expect(older.map(\.sequence) == Array(1..<first.sequence))
+  try expectAbridged(older)
+  let ownTurn = try #require(saved.first { $0.content == .assistantMessage(text: "Answer 5") })
+  let sinceOwnTurn = messages(saved.filter { $0.sequence >= ownTurn.sequence && $0.sequence < first.sequence })
+  let fromOwnTurn = try await client.call(SessionItems(sessionID: session.id, beforeSequence: first.sequence,
+                                                       messages: sinceOwnTurn))
+  #expect(fromOwnTurn.map(\.sequence) == Array((ownTurn.sequence - 5)..<first.sequence))
+
+  // The calls of the work log, whole by id, in order, a reply's size at a time.
+  let calls = snapshot.filter { if case .toolCall(let call) = $0.content { call.abridged == true } else { false } }
+  let fetched = try await client.call(SessionItems(sessionID: session.id, ids: calls.map(\.id).reversed() + ["no-such-item"]))
+  #expect(fetched == calls.map { whole[$0.id]! })
+  #expect(try await library.items(sessionID: session.id, ids: calls.map(\.id), byteBudget: 1) == [whole[calls[0].id]!])
+
+  // A call that finishes live is whole.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "live"))
+  var finished: [SessionItem] = []
+  for try await event in subscription.events {
+    if case .itemFinished(let item) = event { finished.append(item) }
+    if event == .runState(.idle) { break }
+  }
+  let echo = try #require(finished.lazy.compactMap { if case .toolCall(let call) = $0.content { call } else { nil } }.first)
+  #expect(echo.input == #"{"text":"live"}"# && echo.output == "live" && echo.abridged == nil)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aStoppedTurnIsSavedAsStopped() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime(gate: StandInRuntime.Gate()))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "held"))
+  while let event = try await events.next() { if case .text = event { break } }
+  _ = try await client.call(InterruptTurn(sessionID: session.id))
+  while let event = try await events.next() { if event == .runState(.idle) { break } }
+
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(items.last?.content == .notice(Notice(kind: .turnEnded, text: "stopped")))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aTurnStillRunningAtARestartIsSaidToBeCutShortAfterAnEndedOne() async throws {
+  let store = StandInRuntime.NativeStore()
+  let first = try await TestServer.start(runtime: StandInRuntime(store: store))
+  let client = try await first.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "one")
+  #expect(try await first.server.library.sessionsStoppedMidTurn().isEmpty)
+  // A turn the runtime started by itself was running, nothing of it saved yet, when the server stopped.
+  try await first.server.library.setTurnRunning(session.id, true)
+  await first.server.stop()
+
+  let second = try await TestServer.start(folder: first.folder, runtime: StandInRuntime(store: store))
+  defer { second.server.stopLater() }
+  let items = try await (try await second.connect()).call(SessionItems(sessionID: session.id))
+  guard case .notice(let notice)? = items.last?.content else { Issue.record("no notice"); return }
+  #expect(notice.kind == .interrupted)
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -147,7 +406,7 @@ func aMessageSentDuringATurnSteersItAndIsSavedOnceInOrder() async throws {
 
   let items = try await client.call(SessionItems(sessionID: session.id))
   #expect(runStates == [.idle])
-  #expect(items.count == 5 && Set(items.map(\.id)).count == 5)
+  #expect(items.count == 6 && Set(items.map(\.id)).count == 6)
   #expect(Array(items.prefix(4).map(\.content)) == [
     .userMessage(text: "one"), .assistantMessage(text: "Turn 1: "), .userMessage(text: "two"), .assistantMessage(text: "one + two"),
   ])
@@ -173,6 +432,37 @@ func aSteerTheRuntimeAnswersAfterAWovenToolCallLetsThatCallThrough() async throw
   let reply = items.firstIndex { if case .visualReply = $0 { true } else { false } }
   let steered = items.indices.filter { items[$0] == .userMessage(text: "two") }
   #expect(steered.count == 1 && reply != nil && reply! < steered[0])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aCallIsSavedWithWhereItStartedEvenWhenWhatItMadeIsSavedFirst() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let arguments = String(decoding: try Wire.encoder.encode(JSONValue.object(["html": .string("<title>Chart</title><p>bars</p>")])),
+                         as: UTF8.self)
+  try await turn(client, session.id, "code woven render_html \(arguments)")
+
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  let reply = items.first { if case .visualReply = $0.content { true } else { false } }
+  let script = items.first { if case .toolCall(let call) = $0.content { call.kind == .code } else { false } }
+  guard let reply, let script, case .toolCall(let call) = script.content else { Issue.record("no reply or script"); return }
+  // Saved when it finished, after the reply it made, and counted as started
+  // after the person's message, before that reply.
+  #expect(reply.sequence < script.sequence)
+  #expect(call.start?.after == items.first?.sequence)
+  #expect((call.start?.after ?? .max) < reply.sequence)
+}
+
+@Test func anUpdateKeepsWhereACallStartedAndAThoughtsTitle() {
+  let start = ToolCallStart(after: 3, order: 2)
+  let named = ToolCall(name: "thinking", input: "", title: "Planning the fix", kind: .thinking, start: start)
+  let generic = ToolCall(name: "thinking", input: "", output: "more", title: "Thinking", kind: .thinking)
+  let update = SessionHost.updated(generic, from: named)
+  #expect(update.start == start && update.title == "Planning the fix" && update.output == "more")
+  let renamed = ToolCall(name: "thinking", input: "", title: "Weighing options", kind: .thinking)
+  #expect(SessionHost.updated(renamed, from: named).title == "Weighing options")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -258,7 +548,7 @@ func restartResumesTheSameNativeSession() async throws {
   try await turn(again, session.id, "two")
 
   let items = try await again.call(SessionItems(sessionID: session.id))
-  #expect(items.map(\.sequence) == Array(1...6))
+  #expect(items.map(\.sequence) == Array(1...8))
   #expect(assistantTexts(items) == ["Turn 1: one", "Turn 2: two"])
   #expect(store.started == 1)
   #expect(store.resumed == 1)
@@ -285,7 +575,7 @@ func lostNativeSessionGivesANoticeAndNeverAFreshSession() async throws {
   }
 
   let items = try await again.call(SessionItems(sessionID: session.id))
-  #expect(items.count == 4)
+  #expect(items.count == 5)
   guard case .notice(let notice) = items.last?.content else {
     Issue.record("The last item is not a notice")
     return

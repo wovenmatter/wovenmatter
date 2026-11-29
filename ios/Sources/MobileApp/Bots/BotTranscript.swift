@@ -34,11 +34,7 @@ struct BotTranscriptScroll<Content: View>: View {
             .onScrollPhaseChange { _, phase in
                 isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
             }
-            .onScrollGeometryChange(for: ConversationGeometry.self) { geometry in
-                ConversationGeometry(contentHeight: geometry.contentSize.height,
-                                     isNearBottom: geometry.visibleRect.maxY >= geometry.contentSize.height - 80,
-                                     viewportHeight: geometry.containerSize.height)
-            } action: { old, new in
+            .onScrollGeometryChange(for: ConversationGeometry.self) { ConversationGeometry($0) } action: { old, new in
                 let resized = old.contentHeight != new.contentHeight || old.viewportHeight != new.viewportHeight
                 if startsAtTop {
                     // A new thread stays at its top, with its starting message in view.
@@ -46,7 +42,7 @@ struct BotTranscriptScroll<Content: View>: View {
                     jumpToEnd(proxy)
                 } else if !resized || isUserScrolling {
                     // The reader's own movement decides whether the newest message stays in view.
-                    following = new.isNearBottom
+                    following = new.isAtLiveEdge
                 }
             }
             .onChange(of: loading) { _, loading in

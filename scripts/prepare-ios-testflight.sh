@@ -150,7 +150,7 @@ archive_and_export() {
   ipa="${ipas[0]}"
 }
 
-# A release passes its version, as it does to the Mac build, so both apps match.
+# A release passes its version, as it does to the Mac build, so both apps carry it.
 release_version=
 if [[ "${1:-}" == --version ]]; then
   [[ $# -ge 2 && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 64 'Give --version as X.Y.Z, the release being built.'

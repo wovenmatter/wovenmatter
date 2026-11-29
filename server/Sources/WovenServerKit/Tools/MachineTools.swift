@@ -3,10 +3,13 @@ import WovenLibrary
 import WovenProtocol
 
 /// The Woven tools on a machine: forwarding to the other machines' servers,
-/// their run states, and this machine's databases.
+/// their run states, and what this machine's own tools reach: its
+/// databases, the bots and the UI on this Mac.
 struct MachineToolsHost: ToolsHost {
   let peers: PeerSync
   let databaseList: Databases
+  let bots: BotsHost
+  let ui: UIToolBroker
 
   func forward(_ call: ToolRequest, to owner: String, named name: String) async throws -> ToolResult {
     guard let client = await peers.client(for: owner) else {
@@ -39,6 +42,16 @@ struct MachineToolsHost: ToolsHost {
   }
 }
 
+extension ToolRequest {
+  /// What this machine adds, for the tools only a machine has.
+  var machine: MachineToolsHost {
+    get throws {
+      guard let host = tools.host as? MachineToolsHost else { throw ToolFailure("Only a machine's server has this tool.") }
+      return host
+    }
+  }
+}
+
 func registerTools(_ router: inout Router, tools: WovenTools, ui: UIToolBroker) {
   router.on(CallTool.self) { request, caller in
     guard caller.hello.role == .server else { throw ProtocolError(.refused, "Only another machine's server calls tools here.") }
@@ -53,6 +66,13 @@ func registerTools(_ router: inout Router, tools: WovenTools, ui: UIToolBroker) 
   router.on(AnswerUITool.self) { request, caller in
     guard case .local = caller.origin else { throw ProtocolError(.refused, "Only the UI on this Mac answers these.") }
     ui.answer(request.id, request.result)
+    return Done()
+  }
+  router.on(UpdateApp.self) { _, _ in
+    guard MachinePlatform.current == .mac else {
+      throw ProtocolError(.badRequest, "A Linux machine's server is updated from a Mac, over SSH.")
+    }
+    try await ui.updateApp()
     return Done()
   }
 }
