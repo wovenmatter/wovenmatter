@@ -50,10 +50,15 @@ extension Library {
   }
 
   /// Deletes a machine with its sessions (and their transcripts) and its
-  /// folders, schedules, databases and sealed secrets, in every library.
+  /// folders, schedules, databases and sealed secrets, and unsets its
+  /// workspace name, in every library.
   public func removeMachine(_ id: String) async throws {
     guard id != machineID else { throw LibraryError(.invalid, "A machine cannot remove itself.") }
-    try await delete("machines", id: id)
+    try await write { writer in
+      try writer.delete("machines", id: id)
+      // Written even when no name has arrived here, so a name given before the removal loses to it.
+      _ = try writer.put("settings", id: workspaceNameSetting(id), ["value": .text("null")])
+    }
   }
 
   // MARK: Sessions

@@ -72,26 +72,15 @@ enum AgentDisclosureStore {
     }
 }
 
-/// The sidebar's own names and order for remote workspaces. Presentation only:
-/// the machine keeps its name everywhere else.
+/// The sidebar's order for remote workspaces, kept on this Mac. Their names
+/// are synced settings (`SettingsStore.sidebarName(of:)`).
 enum RemoteWorkspaceSidebarStore {
-    static let namesKey = "wovenmatter.sidebar.remote-workspace-names"
     static let orderKey = "wovenmatter.sidebar.remote-workspace-order"
-
-    static func names(_ raw: String) -> [String: String] {
-        guard let data = raw.data(using: .utf8),
-              let names = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return names
-    }
 
     static func order(_ raw: String) -> [String] {
         guard let data = raw.data(using: .utf8),
               let order = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return order
-    }
-
-    static func name(of machine: Machine, in raw: String) -> String {
-        names(raw)[machine.id] ?? machine.name
     }
 
     /// Machines the person moved keep their place; the rest follow in the order given.
@@ -100,14 +89,6 @@ enum RemoteWorkspaceSidebarStore {
         return machines.enumerated().sorted { lhs, rhs in
             (rank[lhs.element.id] ?? Int.max, lhs.offset) < (rank[rhs.element.id] ?? Int.max, rhs.offset)
         }.map(\.element)
-    }
-
-    /// An empty name, or the machine's own, removes the sidebar name.
-    static func rename(_ machine: Machine, to name: String, in raw: inout String) {
-        var names = names(raw)
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        names[machine.id] = name.isEmpty || name == machine.name ? nil : name
-        raw = encode(names)
     }
 
     static func move(_ machineID: String, by offset: Int, among ordered: [Machine], in raw: inout String) {

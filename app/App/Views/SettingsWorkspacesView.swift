@@ -49,7 +49,10 @@ struct SettingsWorkspacesView: View {
                 }
             }
         ) {
-            if let selectedMachine {
+            if let selectedMachine, selectedMachine.isThisMachine {
+                localSection(selectedMachine)
+                detailsSection(selectedMachine)
+            } else if let selectedMachine {
                 machineSection(selectedMachine)
                 agentsSection(selectedMachine)
                 detailsSection(selectedMachine)
@@ -183,11 +186,20 @@ struct SettingsWorkspacesView: View {
 
     @ViewBuilder private var machineList: some View {
         SettingsSection(title: "This Mac", detail: "Create a blank project or link an existing directory from the sidebar.") {
-            SettingsRow(title: "Local workspace", detail: model.thisMachine?.name) {
-                let running = model.thisMachine?.isOnline == true
-                let starting = model.thisMachine?.connection == .starting
-                SettingsStatus(running ? "Ready" : starting ? "Starting" : "Setup required",
-                               tone: running ? .good : starting ? .neutral : .warning)
+            if let thisMachine = model.thisMachine {
+                SettingsDestinationRow(
+                    title: "Local workspace",
+                    detail: thisMachine.name,
+                    status: localStatus.label,
+                    statusTone: localStatus.tone,
+                    icon: { MachineConnectionIcon(platform: thisMachine.platform, size: 15) },
+                    action: { selectedMachineID = thisMachine.id }
+                )
+            } else {
+                // Until this Mac's server answers, there is no page to open.
+                SettingsRow(title: "Local workspace") {
+                    SettingsStatus(localStatus.label, tone: localStatus.tone)
+                }
             }
         }
         SettingsSection(title: "Remote workspaces", detail: "Agents and files on your other machines.") {
@@ -200,6 +212,24 @@ struct SettingsWorkspacesView: View {
             }
             Button("Add workspace") { addingMachine = true }
                 .buttonStyle(SettingsQuietButtonStyle())
+        }
+    }
+
+    /// This Mac's server: ready, starting, or not set up yet.
+    private var localStatus: (label: String, tone: SettingsStatusTone) {
+        let running = model.thisMachine?.isOnline == true
+        let starting = model.thisMachine?.connection == .starting
+        return (running ? "Ready" : starting ? "Starting" : "Setup required", running ? .good : starting ? .neutral : .warning)
+    }
+
+    /// This Mac's page: its status, then how it appears on the other Macs.
+    private func localSection(_ machine: Machine) -> some View {
+        SettingsSection {
+            SettingsRow(title: "Status") {
+                SettingsStatus(localStatus.label, tone: localStatus.tone)
+            }
+            WorkspaceNameRow(settings: application.settings, machine: machine,
+                             detail: "How this workspace appears under Remote workspaces on your other Macs.")
         }
     }
 
@@ -261,6 +291,8 @@ struct SettingsWorkspacesView: View {
                 .buttonStyle(SettingsQuietButtonStyle())
                 .disabled(busy)
             }
+            WorkspaceNameRow(settings: application.settings, machine: machine,
+                             detail: "How this workspace appears under Remote workspaces in the sidebar.")
             if maintaining {
                 SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this workspace waits until they finish.")
             }
@@ -466,5 +498,64 @@ struct SettingsWorkspacesView: View {
         let free = ByteCountFormatter.string(fromByteCount: max(available, 0), countStyle: .file)
         let total = ByteCountFormatter.string(fromByteCount: max(capacity, 0), countStyle: .file)
         return "\(free) available of \(total)"
+    }
+}
+
+/// What a workspace is called under Remote workspaces in every Mac's sidebar. The machine
+/// keeps its own name; an empty field goes back to it.
+private struct WorkspaceNameRow: View {
+    let settings: SettingsStore
+    let machine: Machine
+    let detail: String
+    /// The field's text while it differs from what is saved.
+    @State private var draft: String?
+    @State private var saving = false
+    @State private var error: String?
+
+    private var saved: String { settings.workspaceName(of: machine.id) ?? "" }
+    private var text: String { draft ?? saved }
+    private var changed: Bool { stored(text) != saved }
+
+    /// What saving `text` stores: nothing for an empty field or the machine's own name.
+    private func stored(_ text: String) -> String {
+        let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SettingsStore.maximumWorkspaceNameLength))
+        return name == machine.name ? "" : name
+    }
+
+    var body: some View {
+        SettingsRow(title: "Appears as", detail: error ?? detail) {
+            TextField(text: Binding(get: { text }, set: { draft = $0 }),
+                      prompt: Text(verbatim: machine.name)) { Text("Appears as") }
+                .labelsHidden()
+                .wovenInput()
+                .frame(width: 220)
+                .disabled(saving)
+                .onSubmit { save() }
+            Button("Save") { save() }
+                .buttonStyle(SettingsQuietButtonStyle())
+                .disabled(!changed || saving)
+        }
+        // Whatever is saved, here or on another Mac, replaces the field, so Save never undoes
+        // a name unseen. The field is locked while its own save is under way.
+        .onChange(of: saved) { _, _ in
+            draft = nil
+            error = nil
+        }
+    }
+
+    private func save() {
+        guard changed, !saving else { return }
+        let name = stored(text)
+        saving = true
+        Task {
+            do {
+                try await settings.setWorkspaceName(name, for: machine)
+                draft = nil
+                error = nil
+            } catch {
+                self.error = "Couldn't save the name. \(error.localizedDescription)"
+            }
+            saving = false
+        }
     }
 }

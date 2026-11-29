@@ -28,6 +28,11 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
+/// The setting that holds what a machine's workspace is called under Remote
+/// workspaces in every Mac's sidebar. Unset, it goes by the machine's name,
+/// which stays as it is.
+public func workspaceNameSetting(_ machineID: String) -> String { "workspace.name.\(machineID)" }
+
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
   public var machine: Machine
@@ -40,7 +45,8 @@ public struct MachineStatus: Codable, Sendable, Hashable {
   /// The app release it last reported, when it has been reached.
   public var appVersion: String?
   /// Where its server listens on the tailnet, once this server has reached it;
-  /// a UI connects there directly for what runs on that machine.
+  /// a UI connects there directly for what runs on that machine. For this
+  /// machine, only where it listens, to show.
   public var address: String?
   public var port: Int?
 

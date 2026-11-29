@@ -64,6 +64,28 @@ final class SettingsStore {
         if case .string(let value) = values[key] { value } else { nil }
     }
 
+    // MARK: Workspace names
+
+    static let maximumWorkspaceNameLength = 100
+
+    /// What a machine's workspace is called under Remote workspaces in the sidebar, on every
+    /// Mac; nil while it goes by the machine's name.
+    func workspaceName(of machineID: String) -> String? {
+        string(workspaceNameSetting(machineID)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The name a remote workspace shows in the sidebar.
+    func sidebarName(of machine: Machine) -> String {
+        workspaceName(of: machine.id) ?? machine.name
+    }
+
+    /// Names a workspace for every Mac's sidebar. An empty name, or the machine's own, goes
+    /// back to the machine's name. The machine's name never changes.
+    func setWorkspaceName(_ name: String, for machine: Machine) async throws {
+        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumWorkspaceNameLength))
+        try await set(workspaceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
+    }
+
     // MARK: Conversation titles
 
     private enum Key {

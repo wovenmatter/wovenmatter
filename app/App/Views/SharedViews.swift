@@ -176,12 +176,14 @@ struct FolderNamePopover: View {
     var placeholder = "Folder name"
     let actionTitle: String
     @Binding var name: String
+    /// An empty name may be committed, to go back to a default.
+    var allowsEmpty = false
     let onCancel: () -> Void
     let onCommit: () -> Void
     @FocusState private var nameFocused: Bool
 
     private var canCommit: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        allowsEmpty || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {

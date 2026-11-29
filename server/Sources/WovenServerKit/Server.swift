@@ -118,7 +118,7 @@ public final class WovenServer: Sendable {
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
-                            libraryShape: options.libraryShape)
+                            libraryShape: options.libraryShape, thisAddress: options.listen?.host)
     registerFolders(&routes, library: library, root: options.foldersRoot)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
@@ -326,7 +326,7 @@ private final class PendingServer: Sendable {
 // MARK: Handlers
 
 private func makeRouter(library: Library, sessions: SessionManager, peers: PeerSync, appVersion: String,
-                        libraryShape: String) -> Router {
+                        libraryShape: String, thisAddress: String?) -> Router {
   var router = Router()
   let thisMachine = library.machineID
 
@@ -343,7 +343,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     linkedOnly.sort { $0.name < $1.name }
     return (known + linkedOnly).map { machine in
       if machine.id == thisMachine {
-        return MachineStatus(machine: machine, isThisMachine: true, online: true, appVersion: appVersion)
+        return MachineStatus(machine: machine, isThisMachine: true, online: true, appVersion: appVersion, address: thisAddress)
       }
       let status = statuses[machine.id]
       return MachineStatus(machine: machine, isThisMachine: false, online: status?.online ?? false,

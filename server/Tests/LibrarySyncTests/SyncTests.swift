@@ -107,6 +107,34 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   }
 }
 
+@Test func aRemovedMachinesWorkspaceNameIsUnsetEverywhere() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), c = try await makeLibrary("c")
+  try await sync(a, from: c)
+  try await b.setSetting(workspaceNameSetting(c.machineID), to: .string("Studio"))
+  try await sync(a, from: b)
+  #expect(try await a.setting(workspaceNameSetting(c.machineID))?.value == .string("Studio"))
+
+  try await a.removeMachine(c.machineID)
+  try await sync(b, from: a)
+  #expect(try await a.setting(workspaceNameSetting(c.machineID)) == nil)
+  #expect(try await b.setting(workspaceNameSetting(c.machineID)) == nil)
+}
+
+@Test func aNameGivenBeforeTheRemovalArrivesAfterItAndStaysUnset() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b"), c = try await makeLibrary("c")
+  try await sync(a, from: c)
+  try await sync(b, from: c)
+  // B names C; A, not having heard, removes C; then they meet.
+  try await b.setSetting(workspaceNameSetting(c.machineID), to: .string("Studio"))
+  try await Task.sleep(for: .milliseconds(5))
+  try await a.removeMachine(c.machineID)
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+
+  #expect(try await a.setting(workspaceNameSetting(c.machineID)) == nil)
+  #expect(try await b.setting(workspaceNameSetting(c.machineID)) == nil)
+}
+
 @Test func machineRemovedWhileAwayLearnsItAndStartsAgainEmpty() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
   let a = try await makeLibrary("a"), b = try await makeLibrary("b", folder: folder)
