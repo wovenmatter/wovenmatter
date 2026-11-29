@@ -64,20 +64,61 @@ async function perform(request, { data, write, ask, closed }) {
   if (request.provider === 'claude-subscription') throw new Error('Claude signs in through Claude Code.');
   const deviceID = await installationID(data);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+  // A sign-in gives up after 20 minutes, and a device code gets its full 15 from when it is issued,
+  // so the code's own expiry is what the person sees.
+  let timer;
+  const giveUpIn = minutes => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), minutes * 60 * 1000); };
+  giveUpIn(20);
   void closed.then(() => controller.abort());
+  let method;
   try {
     const credential = await runtime.login(request.provider, 'oauth', {
       signal: controller.signal,
-      prompt: prompt => prompt.type === 'select' ? Promise.resolve(prompt.options[0].id) : ask(prompt.message),
+      prompt: prompt => {
+        if (prompt.type !== 'select') return ask(prompt.message);
+        method = loginMethod(prompt, { browser: request.browser === true });
+        return Promise.resolve(method);
+      },
       notify: event => {
         if (event.type === 'auth_url') void write({ event: { url: event.url, instructions: event.instructions ?? 'Open this link to sign in.' } });
-        else if (event.type === 'device_code') void write({ event: { url: event.verificationUri, code: event.userCode, instructions: 'Open this link and enter the code.' } });
+        else if (event.type === 'device_code') {
+          giveUpIn(16);
+          void write({ event: { url: event.verificationUri, code: event.userCode, instructions: 'Open this link and enter the code.' } });
+        }
         else if (event.message) void write({ event: { instructions: event.message } });
       },
     }, { getDeviceId: () => deviceID, agentName: 'Woven Matter' });
     return { credential: toWire(credential) };
+  } catch (error) {
+    throw method === 'device_code' ? deviceCodeFailure(error) : error;
   } finally { clearTimeout(timer); }
+}
+
+// ChatGPT's sign-in offers two methods. The browser one returns to a listener on this
+// machine, so it is only for a browser here; from anywhere else the device code one runs.
+export function loginMethod(prompt, { browser }) {
+  const wanted = browser ? 'browser' : 'device_code';
+  if (prompt.options?.some(option => option.id === wanted)) return wanted;
+  throw new Error(`This sign-in no longer offers the ${browser ? 'browser' : 'device code'} method Woven Matter uses (${prompt.message}).`);
+}
+
+// OpenAI turns ChatGPT's device code sign-in on per account (security settings) or per
+// workspace (an admin's permissions), and doesn't say how a refusal looks. So a clear refusal
+// (pi-ai's "not enabled", a 401 or 403, or an answer saying denied, disabled or not enabled)
+// and a code that expires name that setting. Any other failure keeps pi-ai's own explanation.
+const deviceCodeSetting = 'Turn on device code sign-in in ChatGPT\'s security settings, or for a workspace account ask its admin to allow it in the workspace permissions. Then sign in again.';
+export function deviceCodeFailure(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const status = Number(/status (\d{3})/.exec(message)?.[1]);
+  const refused = /device code login is not enabled/i.test(message)
+    || (/device (code request|auth) failed/i.test(message) && (status === 401 || status === 403 || /denied|disabled|not[ _]enabled/i.test(message)));
+  if (refused) {
+    return new Error(`ChatGPT refused the one-time code${status ? ` (status ${status})` : ''}. ${deviceCodeSetting}`, { cause: error });
+  }
+  if (message === 'Device flow timed out') {
+    return new Error(`The one-time code expired before ChatGPT confirmed the sign-in. If ChatGPT wouldn't accept it, device code sign-in may be off. ${deviceCodeSetting}`, { cause: error });
+  }
+  return error;
 }
 
 // A stable identifier for this installation, which some sign-ins send.

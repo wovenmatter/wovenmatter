@@ -596,6 +596,13 @@ transfer.
   runs `claude auth logout`.
   A Claude API key is the separate Anthropic provider, which never runs
   Claude Code.
+- The ChatGPT subscription's regular browser sign-in returns to a listener on
+  the server's own machine, so the server runs it only for a request on its
+  own socket, which comes from that machine. A request over the tailnet runs
+  ChatGPT's device code sign-in: a link and a one-time code. ChatGPT accepts that only where the account's security settings, or a
+  workspace admin, allow it; when it is refused or the code expires, the
+  sign-in says so and names that setting. Grok's sign-in is a device code
+  everywhere.
 - API keys for Pi Durable and bots, and the GitHub key, sync. Each is sealed
   separately for each machine with that machine's public key, so only that
   machine can open its copy.

@@ -5,7 +5,8 @@ import WovenProtocol
 @testable import WovenServerKit
 
 /// A stand-in for Pi Durable's control process: one provider, and a login that
-/// shows a link, asks for a code and returns it as the credential.
+/// shows a link (saying which sign-in it was asked for), asks for a code and
+/// returns it as the credential.
 private let fakeControl = """
 import { createInterface } from 'node:readline';
 const lines = createInterface({ input: process.stdin });
@@ -15,7 +16,7 @@ lines.on('line', line => {
   const message = JSON.parse(line);
   if (message.answerTo === 'code') return answered(message.answer);
   if (message.action === 'providers') { write({ result: { providers: [{ id: 'openai-codex', name: 'ChatGPT', kind: 'subscription' }] } }); process.exit(0); }
-  write({ event: { url: 'https://example.invalid/sign-in', code: 'ABCD' } });
+  write({ event: { url: 'https://example.invalid/sign-in', code: 'ABCD', instructions: message.browser ? 'browser' : 'headless' } });
   write({ event: { prompt: { id: 'code', message: 'Paste the code.' } } });
   new Promise(resolve => { answered = resolve; }).then(code => {
     write({ result: { credential: { type: 'oauth', access: code } } });
@@ -25,7 +26,7 @@ lines.on('line', line => {
 """
 
 @Test(.enabled(if: Resources.node != nil))
-func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() async throws {
+func subscriptionSignInRelaysItsPromptStoresTheCredentialOnThisMachineOnlyAndFitsWhereTheBrowserIs() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sign-in-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
@@ -33,9 +34,9 @@ func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() 
   try fakeControl.write(to: agent.appendingPathComponent("src/main.mjs"), atomically: true, encoding: .utf8)
 
   let socket = "/tmp/wvs-\(UUID().uuidString.prefix(8)).sock"
-  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
-                                    tailnet: StandInTailnet(), runtimes: [PiDurableRuntime(dataFolder: folder, agent: agent)],
-                                    discoveryInterval: .seconds(3600))
+  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: ("127.0.0.1", 0), appVersion: "test",
+                                    machineName: "test", tailnet: StandInTailnet(),
+                                    runtimes: [PiDurableRuntime(dataFolder: folder, agent: agent)], discoveryInterval: .seconds(3600))
   options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
   let server = try await WovenServer.start(options)
   defer { server.stopLater() }
@@ -52,7 +53,8 @@ func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() 
     if case .finished = event { break }
     if case .failed(let message) = event { Issue.record("The sign-in failed: \(message)"); break }
   }
-  #expect(events.first == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: nil))
+  // The UI on this machine's socket gets the browser sign-in, which returns to a listener here.
+  #expect(events.first == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: "browser"))
   #expect(events.last == .finished(SignIn(provider: "openai-codex", name: "ChatGPT", kind: .subscription, connected: true)))
 
   // The credential stays in this machine's secret store, never in the library.
@@ -61,6 +63,17 @@ func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() 
   #expect(try await client.call(ListSignIns()).first?.connected == true)
   _ = try await client.call(SignOut(provider: "openai-codex"))
   #expect(try await client.call(ListSignIns()).first?.connected == false)
+
+  // Another machine, reaching this server over the tailnet, gets the headless (device code) sign-in.
+  let remote = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: try #require(server.port))))
+  _ = try await remote.open(Hello(role: .ui, machine: Machine(id: "elsewhere", name: "Elsewhere"), appVersion: "test"))
+  let fromElsewhere = try await remote.subscribe(StartSignIn(provider: "openai-codex"))
+  var first: SignInEvent?
+  for try await event in fromElsewhere.events {
+    first = event
+    break
+  }
+  #expect(first == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: "headless"))
 }
 
 /// A stand-in for Pi Durable's control process whose `providers` reports
