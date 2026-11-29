@@ -1336,6 +1336,9 @@
       "outdatedBots": 2
     }
   },
+  "reply.tools.refresh": {
+    "refreshing": true
+  },
   "reply.forum.get": {
     "mainRoomId": 1,
     "paused": false,

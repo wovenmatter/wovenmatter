@@ -11,19 +11,36 @@ struct WorkspaceToolDefaultsCard: View {
     var body: some View {
         SettingsSection(title: "Tools for new chats", detail: "Agents use these by default. You can change them in each chat or on an agent’s page.") {
             SettingsSummaryRow("Tools", value: "\(enabledCount) of \(WorkspaceToolGroup.allCases.count) on") {
-                ForEach(WorkspaceToolGroup.allCases) { group in
-                    Toggle(group.title, isOn: Binding(get: { tools.settings.enabledByDefault.contains(group) }, set: { enabled in
-                        var settings = tools.settings
-                        if enabled { settings.enabledByDefault.insert(group) } else { settings.enabledByDefault.remove(group) }
-                        tools.saveSettingsFromUI(settings)
-                    }))
-                    if group == .browser {
-                        SettingsNote("Controls the browser inside Woven Matter.").padding(.leading, 12)
-                    }
-                    if group == .computer { WorkspaceComputerUseExplanation(onOpenPermissions: onOpenPermissions).padding(.leading, 12) }
+                WovenToolGroupToggles(enabled: tools.settings.enabledByDefault, onOpenPermissions: onOpenPermissions) { group, enabled in
+                    var settings = tools.settings
+                    if enabled { settings.enabledByDefault.insert(group) } else { settings.enabledByDefault.remove(group) }
+                    tools.saveSettingsFromUI(settings)
                 }
             }
             if let error = tools.error { SettingsError(error) }
+        }
+    }
+}
+
+/// One switch per group of Woven tools, with what Browser Use and Computer Use reach: the
+/// defaults for new chats, and the tools for bots.
+struct WovenToolGroupToggles: View {
+    let enabled: Set<WorkspaceToolGroup>
+    /// What Computer Use controls; nil: this Mac, with its permissions.
+    var computerUse: String?
+    var onOpenPermissions: () -> Void = MacAccessSetupModel.openSettings
+    let set: (WorkspaceToolGroup, Bool) -> Void
+
+    var body: some View {
+        ForEach(WorkspaceToolGroup.allCases) { group in
+            Toggle(group.title, isOn: Binding(get: { enabled.contains(group) }, set: { set(group, $0) }))
+            if group == .browser {
+                SettingsNote("Controls the browser inside Woven Matter.").padding(.leading, 12)
+            }
+            if group == .computer {
+                if let computerUse { SettingsNote(computerUse).padding(.leading, 12) }
+                else { WorkspaceComputerUseExplanation(onOpenPermissions: onOpenPermissions).padding(.leading, 12) }
+            }
         }
     }
 }

@@ -463,6 +463,9 @@ class Connection {
         });
         return { started: true };
       }
+      case "tools.refresh":
+        this.#server.host.toolsChanged();
+        return { refreshing: true };
       case "runtime.status": {
         const image = await this.#operations().imageStatus();
         return {

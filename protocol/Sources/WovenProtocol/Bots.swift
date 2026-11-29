@@ -11,9 +11,89 @@ import Foundation
 
 /// The setting that names the bots' host.
 public let botsHostSetting = "bots.host"
-/// The setting that says which bots may use the Woven tools:
-/// `{"paused": Bool, "denied": [bot identifier]}`.
+/// The setting that says which bots may use the Woven tools, and which
+/// groups of them: a `BotsWovenTools`.
 public let botsWovenToolsSetting = "bots.wovenTools"
+
+/// The setting `bots.wovenTools`: `{"paused": Bool, "denied": [bot identifier],
+/// "groups": [group], "botGroups": {bot identifier: [group]}}`, each part
+/// optional. Every bot may use the Woven tools unless they are paused for all
+/// or denied to it. A bot may use the groups it has its own set of, else the
+/// groups every bot may use, else `ToolGroup.standard`.
+public struct BotsWovenTools: Codable, Sendable, Hashable {
+  /// No bot may use the Woven tools.
+  public var paused: Bool
+  /// The bots that may not.
+  public var denied: [String]
+  /// What every bot without its own set may use; nil means `ToolGroup.standard`.
+  public var groups: Set<ToolGroup>?
+  /// A bot's own set, in place of `groups`.
+  public var botGroups: [String: Set<ToolGroup>]
+
+  public init(paused: Bool = false, denied: [String] = [], groups: Set<ToolGroup>? = nil,
+              botGroups: [String: Set<ToolGroup>] = [:]) {
+    self.paused = paused
+    self.denied = denied
+    self.groups = groups
+    self.botGroups = botGroups
+  }
+
+  /// The bot may use the Woven tools.
+  public func allows(_ botID: String) -> Bool { !paused && !denied.contains(botID) }
+
+  /// What every bot without its own set may use.
+  public var defaultGroups: Set<ToolGroup> { groups ?? ToolGroup.standard }
+
+  /// The groups the bot may use.
+  public func groups(for botID: String) -> Set<ToolGroup> { botGroups[botID] ?? defaultGroups }
+
+  private enum CodingKeys: String, CodingKey { case paused, denied, groups, botGroups }
+
+  /// Each part is read on its own, and a part that is there but not as written grants nothing,
+  /// while the valid parts beside it keep their meaning; only a part that is absent (or null)
+  /// takes its default. A `paused` that is not a Bool, or a `denied` that is not a list of
+  /// names, pauses every bot. A `groups` that is not a list of names is no group, and so is a
+  /// bot's own entry that is not; a `botGroups` that is not an object leaves every bot with no
+  /// group. A group name this release does not know is left out. A value that is not an object
+  /// fails to decode.
+  public init(from decoder: any Decoder) throws {
+    let fields = try [String: JSONValue](from: decoder)
+    func present(_ key: CodingKeys) -> JSONValue? {
+      guard let value = fields[key.rawValue], value != .null else { return nil }
+      return value
+    }
+    func names(_ value: JSONValue) -> [String]? {
+      guard let list = value.array else { return nil }
+      let names = list.compactMap(\.string)
+      return names.count == list.count ? names : nil
+    }
+    func groups(_ value: JSONValue) -> Set<ToolGroup> {
+      Set((names(value) ?? []).compactMap(ToolGroup.init(rawValue:)))
+    }
+    var paused = false
+    if let value = present(.paused) { paused = value.bool ?? true }
+    var denied: [String] = []
+    if let value = present(.denied) {
+      if let list = names(value) { denied = list } else { paused = true }
+    }
+    self.paused = paused
+    self.denied = denied
+    self.groups = present(.groups).map(groups)
+    botGroups = [:]
+    if let value = present(.botGroups) {
+      if let entries = value.objectValue { botGroups = entries.mapValues(groups) } else { self.groups = [] }
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    func names(_ groups: Set<ToolGroup>) -> [String] { groups.map(\.rawValue).sorted() }
+    try container.encode(paused, forKey: .paused)
+    try container.encode(denied, forKey: .denied)
+    try container.encodeIfPresent(groups.map(names), forKey: .groups)
+    if !botGroups.isEmpty { try container.encode(botGroups.mapValues(names), forKey: .botGroups) }
+  }
+}
 
 /// What the bots runtime on the host is doing.
 public enum BotsState: String, Codable, Sendable, Hashable {

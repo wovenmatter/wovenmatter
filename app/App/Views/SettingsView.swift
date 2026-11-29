@@ -30,6 +30,8 @@ private enum SettingsRoute: Equatable {
     case piDurable(String, HarnessSettingsOrigin)
     case harness(AgentRuntimeKind, String?, HarnessSettingsOrigin)
     case wovenMCP
+    /// A bot's own Woven MCP page.
+    case wovenMCPBot(String)
     case workspaces(String?)
     case backgroundServer
     case dictation
@@ -129,7 +131,16 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(.wovenMCP),
                     onBack: { back(from: .wovenMCP) },
-                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) }
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) },
+                    onOpenBot: { route = .wovenMCPBot($0) }
+                )
+            case .wovenMCPBot(let botID):
+                SettingsBotWovenMCPView(
+                    bots: model.bots,
+                    botID: botID,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .wovenMCP },
+                    onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
                 )
             case .workspaces(let machineID):
                 SettingsWorkspacesView(
@@ -276,6 +287,7 @@ struct SettingsView: View {
         case .piDurable: "Pi Durable"
         case .harness(let kind, _, _): kind.displayName
         case .wovenMCP: "Woven MCP"
+        case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
         case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Workspaces"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"

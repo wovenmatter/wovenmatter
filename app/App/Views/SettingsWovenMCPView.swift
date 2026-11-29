@@ -8,6 +8,8 @@ struct SettingsWovenMCPView: View {
     var backTitle = "Settings"
     var onBack: () -> Void
     var onOpenPermissions: () -> Void = MacAccessSetupModel.openSettings
+    /// Opens a bot's own Woven MCP page.
+    var onOpenBot: (String) -> Void = { _ in }
 
     var body: some View {
         SettingsPage(
@@ -18,7 +20,9 @@ struct SettingsWovenMCPView: View {
             onBack: onBack
         ) {
             WorkspaceToolDefaultsCard(tools: model.agentTools, onOpenPermissions: onOpenPermissions)
-            if model.bots.hostMachine != nil { SettingsBotsMCPAccessSection(bots: model.bots) }
+            if model.bots.hostMachine != nil {
+                SettingsBotsMCPAccessSection(bots: model.bots, onOpenBot: onOpenBot, onOpenPermissions: onOpenPermissions)
+            }
             SettingsMCPAccessSection(settings: model.settings)
         }
     }

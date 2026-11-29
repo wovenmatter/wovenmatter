@@ -94,8 +94,8 @@ export type BotAgentOptions = {
   /** `web_search` and `fetch_url` (the app always passes it); omitted: no web tools. */
   readonly web?: WebToolsOptions;
   readonly env?: BotEnvironmentAdapter;
-  /** The bot's Woven tools, when the server allows them (`woven-tools.ts`). */
-  readonly wovenTools?: (install: (extension: Extension) => void) => void;
+  /** The bot's Woven tools, when the server allows them (`woven-tools.ts`); returns what stops them. */
+  readonly wovenTools?: (install: (extension: Extension) => void) => () => void;
   readonly onReport?: (error: unknown, info: unknown) => void;
   readonly compaction?: CompactionConfig;
   /** Saves a model call made outside the conversation's entries (compaction), for that conversation. */
@@ -368,7 +368,9 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     },
     attach: (harness) => {
       native.harness.attach(harness);
-      options.wovenTools?.((woven) => registry.install(woven));
+      const stop = options.wovenTools?.((woven) => registry.install(woven));
+      // A closed harness asks for nothing more: a reopened bot's new one asks for itself.
+      if (stop) void harness.closed.then(stop, stop);
     },
     conversationCreated: (tx, conversation) => {
       // Without a main model the conversation starts unconfigured; choosing one applies it.

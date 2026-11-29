@@ -688,3 +688,170 @@ func aSessionMessagesABotAsItself() async throws {
   #expect(sent["from"] == .object(["name": .string("Build"), "sessionId": .string(session.id)]))
   #expect(sent["context"]?.string?.contains(session.id) == true)
 }
+
+// MARK: Woven tools for bots
+
+/// The names of the Woven tools a bot is offered, or nil when it may use none.
+private func offered(_ runtime: StandInBotsRuntime, _ botID: String) async throws -> Set<String>? {
+  let reply = try await runtime.host("tools.list", .object(["botId": .string(botID)]))
+  guard reply["allowed"]?.bool == true else { return nil }
+  return Set((reply["tools"]?.array ?? []).compactMap { $0["name"]?.string })
+}
+
+/// A bot's call, as the runtime makes it.
+private func botCall(_ runtime: StandInBotsRuntime, _ botID: String, _ name: String,
+                     _ arguments: [String: JSONValue] = [:]) async throws -> ToolResult {
+  try await runtime.host("tools.call", .object(["botId": .string(botID), "name": .string(name), "arguments": .object(arguments)]))
+    .decode(ToolResult.self)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotIsOfferedTheStandardGroupsWithoutComputerUse() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.makeHost(try await host.connect(), runtime)
+
+  let names = try #require(try await offered(runtime, "b1"))
+  // A tool in no group is always offered; tools not meant for bots never are.
+  #expect(names.isSuperset(of: ["list_places", "render_html", "browser", "start_session", "list_artifacts"]))
+  #expect(!names.contains("computer"))
+  #expect(!names.contains("set_timer"))
+  let refused = try await botCall(runtime, "b1", "computer")
+  #expect(refused.isError)
+  #expect(refused.textContent == "Computer Use is disabled for this bot.")
+
+  // The groups the host's one read found decide the call; it does not read them again.
+  let tools = try #require(await host.server.bots.toolsForTests)
+  let bot = ToolCaller(machineID: host.server.machineID, botID: "b1")
+  let given = await tools.call("computer", arguments: .object([:]), caller: bot, botGroups: [.computer])
+  #expect(given.textContent != "Computer Use is disabled for this bot.")
+  let none = await tools.call("list_artifacts", arguments: .object([:]), caller: bot, botGroups: [])
+  #expect(none.textContent == "Notes is disabled for this bot.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotsWovenToolsSettingThatCannotBeReadPausesEveryBot() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: .string("broken")))
+  #expect(try await offered(runtime, "b1") == nil)
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+
+  // A part that is not as written grants nothing, and leaves the valid parts beside it.
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": true, "botGroups": {"b1": 5}}"#)))
+  #expect(try await offered(runtime, "b1") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"denied": ["b1", 3]}"#)))
+  #expect(try await offered(runtime, "b2") == nil)
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
+    #"{"groups": ["notes"], "botGroups": {"b1": 5, "b2": ["computer"]}}"#)))
+  let b1 = try #require(try await offered(runtime, "b1"))
+  #expect(b1.contains("list_places") && !b1.contains("list_artifacts") && !b1.contains("browser"))
+  #expect(try await botCall(runtime, "b1", "list_artifacts").textContent == "Notes is disabled for this bot.")
+  #expect(try #require(try await offered(runtime, "b2")).contains("computer"))
+  #expect(try #require(try await offered(runtime, "b3")).contains("list_artifacts"))
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"groups": "notes"}"#)))
+  let b3 = try #require(try await offered(runtime, "b3"))
+  #expect(b3.contains("list_places") && !b3.contains("list_artifacts") && !b3.contains("browser"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aLibraryThatCannotBeReadFailsTheListAndRefusesTheCall() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  try await host.makeHost(try await host.connect(), runtime)
+  #expect(try await offered(runtime, "b1") != nil)
+
+  // Closed, every read fails: the list is an error the runtime tries again, not "not allowed".
+  await host.server.library.close()
+  await #expect(throws: (any Error).self) { _ = try await offered(runtime, "b1") }
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotFollowsTheGroupsForEveryBotUnlessItHasItsOwn() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json("""
+    {"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": ["computer", "sessions"]}}
+    """)))
+  let b1 = try #require(try await offered(runtime, "b1"))
+  #expect(b1.contains("list_artifacts") && b1.contains("list_places"))
+  #expect(!b1.contains("browser") && !b1.contains("start_session") && !b1.contains("computer"))
+  #expect(try await botCall(runtime, "b1", "start_session").textContent == "Session management is disabled for this bot.")
+
+  // Its own set, in place of the one for every bot.
+  let b2 = try #require(try await offered(runtime, "b2"))
+  #expect(b2.contains("computer") && b2.contains("start_session"))
+  #expect(!b2.contains("list_artifacts") && !b2.contains("browser"))
+  #expect(try await botCall(runtime, "b2", "list_sessions").textContent == "Conversation history is disabled for this bot.")
+  #expect(try await botCall(runtime, "b2", "computer").textContent != "Computer Use is disabled for this bot.")
+
+  // The runtime is told, so every bot asks for its tools again.
+  for _ in 0..<400 where !runtime.received.contains(where: { $0["type"]?.string == "tools.refresh" }) {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(runtime.received.contains { $0["type"]?.string == "tools.refresh" })
+
+  // A session a bot starts follows the defaults for new chats, not the bot's groups.
+  _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: json(#"["history"]"#)))
+  let started = try await botCall(runtime, "b2", "start_session", [
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Build"), "message": .string("Build it."),
+  ])
+  let sessionID = try #require(started.structuredContent?["sessionID"]?.string, "\(started.textContent)")
+  let tools = try #require(await host.server.bots.toolsForTests)
+  #expect(await tools.enabledGroups(sessionID: sessionID) == [.history])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func pausedAndDeniedBotsGetNoWovenToolsAndTheEarlierShapeKeepsItsMeaning() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  // Only `paused` and `denied`: every other bot gets the standard groups.
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(#"{"paused": false, "denied": ["b1"]}"#)))
+  #expect(try await offered(runtime, "b1") == nil)
+  #expect(try await botCall(runtime, "b1", "list_places").textContent == "Woven tools are turned off for this bot in Settings.")
+  let b2 = try #require(try await offered(runtime, "b2"))
+  #expect(b2.contains("browser") && !b2.contains("computer"))
+
+  _ = try await client.call(SetSetting(key: botsWovenToolsSetting, value: json(
+    #"{"paused": true, "denied": [], "botGroups": {"b2": ["computer"]}}"#)))
+  #expect(try await offered(runtime, "b2") == nil)
+  #expect(try await botCall(runtime, "b2", "computer").textContent == "Woven tools are turned off for this bot in Settings.")
+}
+
+@Test
+func botsWovenToolsReadsEachPartAndWritesWhatWasSet() throws {
+  let earlier = try json(#"{"paused": true, "denied": ["b1"]}"#).decode(BotsWovenTools.self)
+  #expect(earlier == BotsWovenTools(paused: true, denied: ["b1"]))
+  #expect(earlier.groups(for: "b2") == ToolGroup.standard)
+  let full = try json(#"{"groups": ["notes", "later"], "botGroups": {"b2": []}}"#).decode(BotsWovenTools.self)
+  #expect(full.groups(for: "b1") == [.notes])
+  #expect(full.groups(for: "b2").isEmpty)
+  #expect(try JSONValue(encoding: full) == json(#"{"paused": false, "denied": [], "groups": ["notes"], "botGroups": {"b2": []}}"#))
+
+  // Each part is read on its own, and one that is there but not as written grants nothing.
+  let badGroups = try json(#"{"denied": ["b1"], "groups": "notes", "botGroups": {"b1": 5, "b2": ["notes"], "b3": ["notes", 1]}}"#)
+    .decode(BotsWovenTools.self)
+  #expect(badGroups == BotsWovenTools(denied: ["b1"], groups: [], botGroups: ["b1": [], "b2": [.notes], "b3": []]))
+  #expect(badGroups.groups(for: "b4").isEmpty)
+  #expect(try json(#"{"groups": ["notes"], "botGroups": 5}"#).decode(BotsWovenTools.self).groups(for: "b1").isEmpty)
+  #expect(try json(#"{"paused": "yes"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": "b1"}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"denied": ["b1", 3]}"#).decode(BotsWovenTools.self).paused)
+  #expect(try json(#"{"paused": null, "groups": null}"#).decode(BotsWovenTools.self) == BotsWovenTools())
+  #expect(throws: (any Error).self) { try json(#""broken""#).decode(BotsWovenTools.self) }
+}

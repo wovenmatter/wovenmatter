@@ -15,7 +15,7 @@ final class ServerConnection {
 
     @ObservationIgnored private var client: Client?
     /// Counts connections, so a follower can tell a new one from the one it lost.
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private let hello: Hello
 

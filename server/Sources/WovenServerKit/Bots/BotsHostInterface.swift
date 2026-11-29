@@ -45,23 +45,29 @@ struct BotsHostInterface: Sendable {
       return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
-      return .object(["allowed": .bool(await toolsAllowed(botID))])
+      return .object(["allowed": .bool(await library.botsWovenToolsOrRefused().allows(botID))])
     case "tools.list":
-      // Asked again on every connection, so a changed setting applies then.
+      // Asked again on every connection and when `bots.wovenTools` changes (`tools.refresh`),
+      // so a changed setting applies then. The groups the bot may not use are left out. A
+      // setting that cannot be read now fails the ask, so the bot drops its tools and asks again.
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.list needs a botId.") }
-      guard await toolsAllowed(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
-      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true)),
+      let access = try await library.botsWovenTools()
+      guard access.allows(botID), let tools = tools.current else { return .object(["allowed": .bool(false)]) }
+      return .object(["allowed": .bool(true), "tools": .array(tools.listing(forBots: true, enabled: access.groups(for: botID))),
                       "instructions": .string(WovenInstructions.forBots)])
     case "tools.call":
       guard let botID = params["botId"]?.string, let name = params["name"]?.string else {
         throw RuntimeError.failed("tools.call needs a botId and a name.")
       }
-      guard await toolsAllowed(botID), let tools = tools.current else {
+      // One read decides both whether the bot may call and which groups it may use.
+      let access = await library.botsWovenToolsOrRefused()
+      guard access.allows(botID), let tools = tools.current else {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
       let caller = ToolCaller(machineID: host, botID: botID, inForum: params["forum"]?.bool == true ? true : nil)
-      return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller))
+      return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
+                                                      botGroups: access.groups(for: botID)))
     case "mirror.checkpoints":
       var bots: [String: JSONValue] = [:], seats: [String: JSONValue] = [:]
       var forum: Int64 = 0
@@ -132,12 +138,19 @@ struct BotsHostInterface: Sendable {
     guard access.allows(botID), let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
     return try? OpenSSHKey(text: String(decoding: stored, as: UTF8.self))
   }
+}
 
-  /// The setting `bots.wovenTools`: allowed unless paused for all or denied for this bot.
-  private func toolsAllowed(_ botID: String) async -> Bool {
-    guard let value = (try? await library.setting(botsWovenToolsSetting))?.value else { return true }
-    if value["paused"]?.bool == true { return false }
-    return !(value["denied"]?.array ?? []).contains(.string(botID))
+extension Library {
+  /// The setting `bots.wovenTools`. Only when it is unset may every bot use the standard groups:
+  /// one that is not an object pauses every bot. Throws when the library cannot be read.
+  func botsWovenTools() async throws -> BotsWovenTools {
+    guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
+    return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
+  }
+
+  /// `botsWovenTools`, with every bot paused when the library cannot be read.
+  func botsWovenToolsOrRefused() async -> BotsWovenTools {
+    (try? await botsWovenTools()) ?? BotsWovenTools(paused: true)
   }
 }
 

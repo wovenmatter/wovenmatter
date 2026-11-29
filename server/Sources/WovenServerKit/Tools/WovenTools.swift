@@ -20,7 +20,7 @@ struct WovenTool: Sendable {
   var readOnly = false
   /// Offered to bots too; bots have their own tools for bots and the Forum.
   var forBots = true
-  /// A session may use it when it may use one of these; none means always.
+  /// A session or a bot may use it when it may use one of these; none means always.
   var groups: Set<ToolGroup> = []
   var run: @Sendable (ToolRequest) async throws -> ToolResult
 }
@@ -102,14 +102,21 @@ final class WovenTools: Sendable {
     }
   }
 
-  /// Carries out one call. Every failure comes back as an error result.
-  func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false) async -> ToolResult {
+  /// Carries out one call. Every failure comes back as an error result. `botGroups` are the
+  /// groups a bot caller may use, as the read that let it call found them; nil reads them here.
+  func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
+            botGroups: Set<ToolGroup>? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
-    if !forwarded, let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)),
-       let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
-      return .error("\(group.title) is disabled for this session.")
+    if !forwarded, let group = tool.groups.min(by: { $0.rawValue < $1.rawValue }) {
+      if let sessionID = caller.sessionID, !Self.allowed(tool, await enabledGroups(sessionID: sessionID)) {
+        return .error("\(group.title) is disabled for this session.")
+      }
+      if caller.sessionID == nil, let botID = caller.botID {
+        let enabled = if let botGroups { botGroups } else { await enabledGroups(botID: botID) }
+        if !Self.allowed(tool, enabled) { return .error("\(group.title) is disabled for this bot.") }
+      }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded)
@@ -144,6 +151,13 @@ final class WovenTools: Sendable {
     if let names = (own ?? shared)?.value["tools"]?.array { return Self.groups(names) }
     if let names = (try? await library.setting(ToolGroup.defaultsSetting))?.value.array { return Self.groups(names) }
     return ToolGroup.standard
+  }
+
+  /// The groups a bot may use: its own set, else the set for every bot
+  /// (`bots.wovenTools`), else `ToolGroup.standard`.
+  func enabledGroups(botID: String) async -> Set<ToolGroup> {
+    let access = await library.botsWovenToolsOrRefused()
+    return access.allows(botID) ? access.groups(for: botID) : []
   }
 
   static func allowed(_ tool: WovenTool, _ enabled: Set<ToolGroup>?) -> Bool {

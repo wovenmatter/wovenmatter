@@ -15,6 +15,14 @@ final class SettingsStore {
     private(set) var error: String?
     /// The server has answered at least once.
     private(set) var isLoaded = false
+    /// The connection whose answer `values` are.
+    private var loadedOn: Int?
+    /// `values` were read on the connection open now, so an edit built from them changes only
+    /// what it means to. Until they are read again after a reconnect, they may be stale.
+    var isCurrent: Bool {
+        guard let server, server.isConnected, let loadedOn else { return false }
+        return loadedOn == server.generation
+    }
     @ObservationIgnored weak var server: ServerConnection?
 
     init() {}
@@ -26,12 +34,14 @@ final class SettingsStore {
     /// Reads every setting again.
     func reload() async {
         guard let server else { return }
+        let connection = server.generation
         do {
             values = Dictionary(try await server.call(ListSettings()).map { ($0.key, $0.value) },
                                 uniquingKeysWith: { _, newest in newest })
             let options = Self.runtimeOptions(in: values, keeping: runtimeOptions)
             if options != runtimeOptions { runtimeOptions = options }
             isLoaded = true
+            loadedOn = connection
             error = nil
             applyDictationLanguage()
         } catch {

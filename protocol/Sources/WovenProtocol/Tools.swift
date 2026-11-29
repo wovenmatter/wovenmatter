@@ -94,8 +94,8 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   }
 }
 
-/// A group of Woven tools a session may be allowed or refused. Tools in no
-/// group (goals, places, bots) are always offered.
+/// A group of Woven tools a session or a bot may be allowed or refused. Tools
+/// in no group (goals, places, bots) are always offered.
 public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
   case notes, history, sessions, timers, calendar, library, browser, computer
 
@@ -114,7 +114,7 @@ public enum ToolGroup: String, Codable, Sendable, Hashable, CaseIterable, Identi
     }
   }
 
-  /// What a session may use when neither it nor any setting says otherwise.
+  /// What a session or a bot may use when neither it nor any setting says otherwise.
   public static let standard: Set<ToolGroup> = Set(allCases).subtracting([.computer])
 
   /// The synced setting holding the groups new chats may use, as an array of names.
