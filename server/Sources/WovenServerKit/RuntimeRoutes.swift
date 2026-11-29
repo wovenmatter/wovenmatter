@@ -112,7 +112,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     continuation.onTermination = { _ in relay.cancel() }
     return (flowID, relayed)
   }
-  router.subscription(StartSignIn.self) { request, _ in
+  router.subscription(StartSignIn.self) { request, caller in
     if request.runtime != nil {
       let flowID = UUID().uuidString.lowercased()
       let events = try harnessSignIn(request, answers: flows.open(flowID))
@@ -136,7 +136,9 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     let answers = flows.open(flowID)
     let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
     let provider = request.provider
-    let browser = request.browserOnServer == true
+    // A browser sign-in returns to a listener on this machine, which only a browser here can reach.
+    // A request on this machine's socket comes from here; one over the tailnet gets the device code.
+    let browser = if case .local = caller.origin { true } else { false }
     let task = Task {
       defer { flows.close(flowID) }
       do {

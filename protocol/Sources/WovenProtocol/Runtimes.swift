@@ -313,23 +313,15 @@ public enum SignInEvent: Codable, Sendable, Hashable {
 /// `signInMethod` and, for a key method, the `key`). The reply is the flow's
 /// identifier (for `AnswerSignIn`); events follow until it finishes or fails.
 /// Unsubscribing cancels it.
-///
-/// `browserOnServer` is true when the person signing in opens the link in a
-/// browser on the server's own machine, so a subscription's regular browser
-/// sign-in can return to it there. Otherwise the provider's headless sign-in runs.
 public struct StartSignIn: Subscription {
   public static let method = "signIns.start"
   public typealias Reply = String
   public typealias Event = SignInEvent
   public var provider: String
-  public var browserOnServer: Bool?
   public var runtime: RuntimeKind?
   public var signInMethod: String?
   public var key: String?
-  public init(provider: String, browserOnServer: Bool = false) {
-    self.provider = provider
-    self.browserOnServer = browserOnServer
-  }
+  public init(provider: String) { self.provider = provider }
   public init(runtime: RuntimeKind, signInMethod: String, key: String? = nil) {
     self.provider = runtime.rawValue
     self.runtime = runtime

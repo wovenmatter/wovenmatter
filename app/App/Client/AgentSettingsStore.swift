@@ -264,11 +264,9 @@ final class AgentSettingsStore {
         notice = nil
         busy = true
         signInServer = server
-        // The browser sign-in returns to the server's own machine, so only this Mac's server uses it.
-        let request = StartSignIn(provider: provider, browserOnServer: server === machines?.server)
         var openings = 0
         signInTask = Task { [weak self] in
-            await server.follow(request, reply: { [weak self] flowID in
+            await server.follow(StartSignIn(provider: provider), reply: { [weak self] flowID in
                 openings += 1
                 // A reconnect would start the sign-in again; it ends instead.
                 guard openings == 1 else { self?.finishSignIn(provider, on: machineID, error: ClientError.notConnected.localizedDescription); return }
