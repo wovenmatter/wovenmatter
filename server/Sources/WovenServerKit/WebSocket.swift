@@ -200,7 +200,16 @@ private func addAggregator(_ channel: any Channel) throws {
     minNonFinalFragmentSize: 0, maxAccumulatedFrameCount: 1 << 16, maxAccumulatedFrameSize: maximumMessageSize))
 }
 
-/// A listening socket that hands each accepted WebSocket to `accept`.
+/// Whether an upgrade request comes from a web page. A browser names the page's
+/// origin whenever a page opens a WebSocket (`Sec-WebSocket-Origin` in early
+/// drafts), and no Woven client does. Without this, a page in a browser on any
+/// machine of the tailnet would pass the tailnet check as that machine.
+func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
+  headers.contains(name: "Origin") || headers.contains(name: "Sec-WebSocket-Origin")
+}
+
+/// A listening socket that hands each accepted WebSocket to `accept`. An
+/// upgrade from a web page (`isFromWebPage`) is refused and its connection closed.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -220,7 +229,9 @@ final class Listener: Sendable {
       return channel.eventLoop.makeCompletedFuture {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
           maxFrameSize: maximumMessageSize,
-          shouldUpgrade: { channel, _ in channel.eventLoop.makeSucceededFuture(HTTPHeaders()) },
+          shouldUpgrade: { channel, head in
+            channel.eventLoop.makeSucceededFuture(isFromWebPage(head.headers) ? nil : HTTPHeaders())
+          },
           upgradePipelineHandler: { channel, _ in
             channel.eventLoop.makeCompletedFuture {
               try addAggregator(channel)

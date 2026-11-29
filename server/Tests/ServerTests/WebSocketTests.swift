@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 #if canImport(CryptoKit)
 import CryptoKit
@@ -70,4 +71,64 @@ func aMessageThatArrivesWithTheUpgradeReplyIsKept() async throws {
     return first
   }
   #expect(first == "hello")
+}
+
+// MARK: Upgrades from web pages
+
+/// The server's reply to an upgrade request on the Unix socket at `path`
+/// carrying `extra` header lines: its head, or "" when it closed without one.
+private func upgradeReply(_ path: String, extra: [String]) -> String {
+  #if canImport(Glibc)
+  let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+  #else
+  let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+  #endif
+  defer { close(fd) }
+  var address = sockaddr_un()
+  address.sun_family = sa_family_t(AF_UNIX)
+  withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+    for (index, byte) in Array(path.utf8).enumerated() { buffer[index] = byte }
+  }
+  let connected = withUnsafePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+  }
+  guard connected == 0 else { return "not connected" }
+  var timeout = timeval(tv_sec: 10, tv_usec: 0)
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+  let request = (["GET / HTTP/1.1", "Host: woven", "Upgrade: websocket", "Connection: Upgrade",
+                  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"] + extra)
+    .joined(separator: "\r\n") + "\r\n\r\n"
+  _ = Array(request.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+  var reply = Data()
+  var chunk = [UInt8](repeating: 0, count: 4096)
+  while !String(decoding: reply, as: UTF8.self).contains("\r\n\r\n") {
+    let count = read(fd, &chunk, chunk.count)
+    if count <= 0 { break }
+    reply.append(contentsOf: chunk[0..<count])
+  }
+  return String(decoding: reply, as: UTF8.self)
+}
+
+/// A page in a browser on a machine of the tailnet would otherwise pass the
+/// tailnet check as that machine. Woven's own clients send no `Origin`.
+@Test(.timeLimit(.minutes(1)))
+func anUpgradeFromAWebPageIsRefused() async throws {
+  let path = "/tmp/wvo-\(UUID().uuidString.prefix(8)).sock"
+  let accepted = Mutex(0)
+  let listener = try await Listener.start(.unix(path: path)) { transport, _ in
+    accepted.withLock { $0 += 1 }
+    transport.close()
+  }
+  defer { unlink(path) }
+
+  let fromPage = await Task.detached { upgradeReply(path, extra: ["Origin: http://example.com"]) }.value
+  let fromOldPage = await Task.detached { upgradeReply(path, extra: ["Sec-WebSocket-Origin: http://example.com"]) }.value
+  let fromLocalPage = await Task.detached { upgradeReply(path, extra: ["origin: null"]) }.value
+  let acceptedFromPages = accepted.withLock { $0 }
+  let fromWoven = await Task.detached { upgradeReply(path, extra: []) }.value
+  await listener.stop()
+
+  for reply in [fromPage, fromOldPage, fromLocalPage] { #expect(reply.isEmpty) }
+  #expect(acceptedFromPages == 0)
+  #expect(fromWoven.hasPrefix("HTTP/1.1 101 "))
 }
