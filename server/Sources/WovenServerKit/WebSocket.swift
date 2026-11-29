@@ -191,7 +191,7 @@ final class WebSocketTransport: MessageTransport {
 }
 
 private enum Upgrade: Sendable {
-  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, peer: String?)
+  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, caller: String?)
   case notUpgraded
 }
 
@@ -222,10 +222,15 @@ func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
     && offers.count == 1 && offers[0].lowercased() == "websocket"
     && connection.contains("upgrade")
     && versions == ["13"]
-    && head.headers[canonicalForm: "Sec-WebSocket-Key"].count == 1
+    && isWebSocketKey(head.headers[canonicalForm: "Sec-WebSocket-Key"])
     && length.allSatisfy { $0.trimmingCharacters(in: .whitespaces) == "0" }
     && !head.headers.contains(name: "Transfer-Encoding")
     && !isFromWebPage(head.headers)
+}
+
+/// Whether `values` is one WebSocket key: sixteen bytes in base64.
+private func isWebSocketKey(_ values: [Substring]) -> Bool {
+  values.count == 1 && Data(base64Encoded: String(values[0]))?.count == 16
 }
 
 /// Closes a connection that sends more than `limit` bytes before it is
@@ -277,9 +282,9 @@ private final class HandshakeGate: ChannelInboundHandler, RemovableChannelHandle
   }
 }
 
-/// The most handshakes one TCP address may have unfinished at once. A caller
-/// is identified only once upgraded, so without this a machine shared into the
-/// tailnet, which is then refused, could first take every descriptor.
+/// The most handshakes one TCP address may have unfinished at once, its
+/// identification included, so that a caller that is then refused (a machine
+/// shared into the tailnet) cannot first take every descriptor.
 let maximumPendingHandshakes = 16
 
 /// A listening socket that hands each accepted WebSocket to `accept`. Only a
@@ -288,6 +293,9 @@ let maximumPendingHandshakes = 16
 /// closed. A connection that has not been upgraded within `handshakeTimeout`,
 /// or sends more than `HandshakeSizeLimit.limit` bytes first, is closed, and a
 /// TCP address with `maximumPendingHandshakes` unfinished is refused more.
+///
+/// A TCP caller is upgraded only once `identify` names it, and `accept` is
+/// given that name (the address, without `identify`); a Unix caller is given nil.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -301,7 +309,8 @@ final class Listener: Sendable {
   }
 
   static func start(_ endpoint: Endpoint, handshakeTimeout: Duration = .seconds(10),
-                    accept: @escaping @Sendable (WebSocketTransport, _ peerAddress: String?) async -> Void) async throws -> Listener {
+                    identify: (@Sendable (_ address: String) async -> String?)? = nil,
+                    accept: @escaping @Sendable (WebSocketTransport, _ caller: String?) async -> Void) async throws -> Listener {
     let handshakeTimeout = TimeAmount.nanoseconds(Int64(handshakeTimeout / .nanoseconds(1)))
     let pending = Mutex<[String: Int]>([:])
     let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<Upgrade>> = { channel in
@@ -319,6 +328,7 @@ final class Listener: Sendable {
       }
       // A timer already due still runs after `cancel()`, so it checks.
       let upgraded = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+      let caller = NIOLoopBoundBox(peer, eventLoop: channel.eventLoop)
       let counted = NIOLoopBoundBox(peer != nil, eventLoop: channel.eventLoop)
       let finished: @Sendable () -> Void = {
         guard counted.value, let peer else { return }
@@ -338,7 +348,16 @@ final class Listener: Sendable {
       return channel.eventLoop.makeCompletedFuture {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
           maxFrameSize: maximumMessageSize,
-          shouldUpgrade: { channel, _ in channel.eventLoop.makeSucceededFuture(HTTPHeaders()) },
+          // Refusing here is safe: the gate leaves NIO a single offer to try.
+          shouldUpgrade: { channel, _ in
+            guard let identify, let peer else { return channel.eventLoop.makeSucceededFuture(HTTPHeaders()) }
+            let named = channel.eventLoop.makePromise(of: String?.self)
+            named.completeWithTask { await identify(peer) }
+            return named.futureResult.map { name in
+              caller.value = name
+              return name == nil ? nil : HTTPHeaders()
+            }
+          },
           upgradePipelineHandler: { channel, _ in
             channel.eventLoop.makeCompletedFuture {
               upgraded.value = true
@@ -347,7 +366,7 @@ final class Listener: Sendable {
               let limit = try channel.pipeline.syncOperations.context(handlerType: HandshakeSizeLimit.self)
               channel.pipeline.syncOperations.removeHandler(context: limit, promise: nil)
               try addAggregator(channel)
-              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), peer: peer)
+              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), caller: caller.value)
             }
           })
         let upgrade = try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
@@ -377,8 +396,8 @@ final class Listener: Sendable {
         try await withThrowingDiscardingTaskGroup { group in
           for try await upgrade in inbound {
             group.addTask {
-              guard case .websocket(let channel, let peer) = try? await upgrade.get() else { return }
-              await accept(WebSocketTransport(channel: channel, isClient: false), peer)
+              guard case .websocket(let channel, let caller) = try? await upgrade.get() else { return }
+              await accept(WebSocketTransport(channel: channel, isClient: false), caller)
             }
           }
         }

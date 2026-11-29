@@ -150,6 +150,14 @@ private func exchange(_ fd: Int32, _ request: String) -> (reply: String, closed:
   }
 }
 
+/// Runs blocking socket work on a thread of its own, so that many at once do
+/// not hold up Swift's shared threads.
+private func onThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+  await withCheckedContinuation { continuation in
+    Thread { continuation.resume(returning: body()) }.start()
+  }
+}
+
 /// `exchange` on the Unix socket at `path`.
 private func reply(_ path: String, to request: String) -> (reply: String, closed: Bool) {
   exchange(connectUnix(path), request)
@@ -198,13 +206,13 @@ func anUpgradeFromAWebPageIsRefused() async throws {
   defer { unlink(path) }
 
   for extra in ["Origin: http://example.com", "Sec-WebSocket-Origin: http://example.com", "origin: null"] {
-    let refused = await Task.detached { reply(path, to: handshake([extra])) }.value
+    let refused = await onThread { reply(path, to: handshake([extra])) }
     #expect(refused.reply.hasPrefix("HTTP/1.1 403 "), "\(extra)")
     #expect(refused.closed, "\(extra)")
   }
   #expect(accepted.now == 0)
 
-  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  let woven = await onThread { reply(path, to: handshake()) }
   #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(1) == 1)
   await listener.stop()
@@ -230,6 +238,7 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
     handshake(connection: nil) + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
     handshake(connection: "keep-alive") + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
     handshake(key: nil),
+    handshake(key: "not-a-websocket-key"),
     handshake(key: "dGhlIHNhbXBsZSBub25jZQ==, YW5vdGhlciBzYW1wbGUgbm8="),
     handshake(version: "8"),
     handshake(method: "POST", ["Content-Length: 0"]),
@@ -237,18 +246,18 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
     handshake(["Transfer-Encoding: chunked"]) + "5\r\nhello\r\n0\r\n\r\n",
   ]
   for (index, request) in refusedRequests.enumerated() {
-    let refused = await Task.detached { reply(path, to: request) }.value
+    let refused = await onThread { reply(path, to: request) }
     #expect(refused.reply.hasPrefix("HTTP/1.1 403 ") || refused.reply.hasPrefix("HTTP/1.1 400 "), "request \(index)")
     #expect(refused.closed, "request \(index)")
   }
   #expect(accepted.now == 0)
 
   // As `connectWebSocket` sends it.
-  let fromServer = await Task.detached { reply(path, to: handshake(["Content-Length: 0"])) }.value
+  let fromServer = await onThread { reply(path, to: handshake(["Content-Length: 0"])) }
   #expect(fromServer.reply.hasPrefix("HTTP/1.1 101 "))
-  let fromMac = await Task.detached { reply(path, to: handshake(upgrade: "WebSocket", connection: "keep-alive, Upgrade")) }.value
+  let fromMac = await onThread { reply(path, to: handshake(upgrade: "WebSocket", connection: "keep-alive, Upgrade")) }
   #expect(fromMac.reply.hasPrefix("HTTP/1.1 101 "))
-  let paddedVersion = await Task.detached { reply(path, to: handshake(version: "13 ")) }.value
+  let paddedVersion = await onThread { reply(path, to: handshake(version: "13 ")) }
   #expect(paddedVersion.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(3) == 3)
   await listener.stop()
@@ -259,10 +268,10 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
 func aStalledHandshakeIsClosed() async throws {
   let (listener, path, accepted) = try await countingListener(handshakeTimeout: .milliseconds(200))
   defer { unlink(path) }
-  let stalled = await Task.detached { reply(path, to: "GET / HTTP/1.1\r\nHost: woven\r\n") }.value
+  let stalled = await onThread { reply(path, to: "GET / HTTP/1.1\r\nHost: woven\r\n") }
   #expect(stalled.closed)
   #expect(stalled.reply.isEmpty)
-  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  let woven = await onThread { reply(path, to: handshake()) }
   #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(1) == 1)
   await listener.stop()
@@ -275,9 +284,9 @@ func aHandshakeThatNeverEndsIsClosedOnceItIsTooBig() async throws {
   let (listener, path, accepted) = try await countingListener()
   defer { unlink(path) }
   let endless = "GET / HTTP/1.1\r\nHost: woven\r\nX-Padding:" + String(repeating: " ", count: 2 << 20)
-  let refused = await Task.detached { reply(path, to: endless) }.value
+  let refused = await onThread { reply(path, to: endless) }
   #expect(refused.closed)
-  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  let woven = await onThread { reply(path, to: handshake()) }
   #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(1) == 1)
   await listener.stop()
@@ -304,29 +313,83 @@ func anUpgradedConnectionOutlivesTheHandshakeDeadline() async throws {
   await listener.stop()
 }
 
-/// A caller is identified only once upgraded, so one address may hold only a
-/// few unfinished handshakes; others still get in.
+/// Whether `fd` is still open: nothing to read yet, and not closed.
+private func isOpen(_ fd: Int32) -> Bool {
+  var byte: UInt8 = 0
+  #if canImport(Glibc)
+  let count = recv(fd, &byte, 1, Int32(MSG_DONTWAIT) | Int32(MSG_PEEK))
+  #else
+  let count = recv(fd, &byte, 1, MSG_DONTWAIT | MSG_PEEK)
+  #endif
+  return count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+}
+
+/// One address may hold only a few unfinished handshakes; once they finish
+/// or time out, it may connect again.
 @Test(.timeLimit(.minutes(1)))
 func oneAddressMayHoldOnlyAFewUnfinishedHandshakes() async throws {
   let accepted = Accepted()
-  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .seconds(2)) { transport, _ in
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .seconds(3)) { transport, _ in
     accepted.add()
     transport.close()
   }
   let port = try #require(listener.port)
   let held = (0..<maximumPendingHandshakes).map { _ in connectTCP(port) }
   defer { for fd in held { close(fd) } }
-  #expect(held.allSatisfy { $0 >= 0 })
-  try await Task.sleep(for: .milliseconds(200))
+  try await Task.sleep(for: .milliseconds(300))
+  // Every one was admitted, and is waiting for its handshake.
+  #expect(held.allSatisfy { $0 >= 0 && isOpen($0) })
 
-  let over = await Task.detached { exchange(connectTCP(port), handshake()) }.value
+  let over = await onThread { exchange(connectTCP(port), handshake()) }
   #expect(over.closed)
   #expect(over.reply.isEmpty)
 
-  // The held ones time out, and the address may finish handshakes again.
-  try await Task.sleep(for: .seconds(3))
-  let after = await Task.detached { exchange(connectTCP(port), handshake()) }.value
+  try await Task.sleep(for: .seconds(4))
+  #expect(held.allSatisfy { !isOpen($0) })
+  let after = await onThread { exchange(connectTCP(port), handshake()) }
   #expect(after.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(1) == 1)
+  await listener.stop()
+}
+
+/// A TCP caller is upgraded only once it is identified, and the slot it holds
+/// counts until then, so a slow identification cannot pile connections up.
+@Test(.timeLimit(.minutes(1)))
+func aTCPCallerIsIdentifiedBeforeItIsUpgraded() async throws {
+  let names = Mutex<[String?]>([])
+  let identifying = Accepted()
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), identify: { _ in
+    identifying.add()
+    // The first callers wait; later ones are told apart by count.
+    let turn = identifying.now
+    if turn <= maximumPendingHandshakes { try? await Task.sleep(for: .seconds(1)) }
+    return turn == maximumPendingHandshakes + 2 ? nil : "machine-\(turn)"
+  }) { transport, name in
+    names.withLock { $0.append(name) }
+    transport.close()
+  }
+  let port = try #require(listener.port)
+
+  // These pass the gate and wait for their identification.
+  let waiting = (0..<maximumPendingHandshakes).map { _ in
+    Task { await onThread { exchange(connectTCP(port), handshake()) } }
+  }
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(identifying.now == maximumPendingHandshakes)
+  let over = await onThread { exchange(connectTCP(port), handshake()) }
+  #expect(over.closed)
+  #expect(over.reply.isEmpty)
+  for task in waiting { #expect(await task.value.reply.hasPrefix("HTTP/1.1 101 ")) }
+
+  let known = await onThread { exchange(connectTCP(port), handshake()) }
+  #expect(known.reply.hasPrefix("HTTP/1.1 101 "))
+  let unknown = await onThread { exchange(connectTCP(port), handshake()) }
+  #expect(!unknown.reply.contains(" 101 "))
+  #expect(unknown.closed)
+
+  try await Task.sleep(for: .milliseconds(300))
+  let given = names.withLock { $0 }
+  #expect(given.count == maximumPendingHandshakes + 1)
+  #expect(given.allSatisfy { $0?.hasPrefix("machine-") == true })
   await listener.stop()
 }
