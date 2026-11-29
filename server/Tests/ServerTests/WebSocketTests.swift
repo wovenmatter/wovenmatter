@@ -94,6 +94,8 @@ private func reply(_ path: String, to request: String) -> (reply: String, closed
     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
   }
   guard connected == 0 else { return ("not connected", false) }
+  // The server may close before the whole request is written.
+  signal(SIGPIPE, SIG_IGN)
   var timeout = timeval(tv_sec: 5, tv_usec: 0)
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
   let bytes = Array(request.utf8)
@@ -118,9 +120,11 @@ private func reply(_ path: String, to request: String) -> (reply: String, closed
 }
 
 /// A WebSocket handshake offering `upgrade`, with `extra` header lines.
-private func handshake(upgrade: String? = "websocket", _ extra: [String] = []) -> String {
-  (["GET / HTTP/1.1", "Host: woven"] + (upgrade.map { ["Upgrade: \($0)", "Connection: Upgrade"] } ?? [])
-    + ["Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"] + extra)
+private func handshake(upgrade: String? = "websocket", connection: String? = "Upgrade",
+                       key: String? = "dGhlIHNhbXBsZSBub25jZQ==", version: String = "13", _ extra: [String] = []) -> String {
+  (["GET / HTTP/1.1", "Host: woven"] + (upgrade.map { ["Upgrade: \($0)"] } ?? [])
+    + (connection.map { ["Connection: \($0)"] } ?? []) + (key.map { ["Sec-WebSocket-Key: \($0)"] } ?? [])
+    + ["Sec-WebSocket-Version: \(version)"] + extra)
     .joined(separator: "\r\n") + "\r\n\r\n"
 }
 
@@ -186,12 +190,17 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
     handshake(upgrade: Array(repeating: "a", count: 20000).joined(separator: ",")),
     handshake(upgrade: "h2c"),
     handshake(upgrade: nil),
+    // NIO's parser would read the second request as HTTP after the upgrade began.
+    handshake(connection: nil) + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
+    handshake(connection: "keep-alive") + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
+    handshake(key: nil),
+    handshake(version: "8"),
     handshake(["Content-Length: 5"]) + "hello",
     handshake(["Transfer-Encoding: chunked"]) + "5\r\nhello\r\n0\r\n\r\n",
   ]
   for (index, request) in refusedRequests.enumerated() {
     let refused = await Task.detached { reply(path, to: request) }.value
-    #expect(!refused.reply.hasPrefix("HTTP/1.1 101 "), "request \(index)")
+    #expect(refused.reply.hasPrefix("HTTP/1.1 403 ") || refused.reply.hasPrefix("HTTP/1.1 400 "), "request \(index)")
     #expect(refused.closed, "request \(index)")
   }
   #expect(accepted.now == 0)
@@ -199,7 +208,7 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
   // As `connectWebSocket` sends it.
   let fromServer = await Task.detached { reply(path, to: handshake(["Content-Length: 0"])) }.value
   #expect(fromServer.reply.hasPrefix("HTTP/1.1 101 "))
-  let fromMac = await Task.detached { reply(path, to: handshake(upgrade: "WebSocket")) }.value
+  let fromMac = await Task.detached { reply(path, to: handshake(upgrade: "WebSocket", connection: "keep-alive, Upgrade")) }.value
   #expect(fromMac.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(2) == 2)
   await listener.stop()
@@ -216,5 +225,41 @@ func aStalledHandshakeIsClosed() async throws {
   let woven = await Task.detached { reply(path, to: handshake()) }.value
   #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
   #expect(await accepted.reaching(1) == 1)
+  await listener.stop()
+}
+
+/// NIO keeps an unfinished request head, so one connection could otherwise
+/// make the server hold any amount until its handshake deadline.
+@Test(.timeLimit(.minutes(1)))
+func aHandshakeThatNeverEndsIsClosedOnceItIsTooBig() async throws {
+  let (listener, path, accepted) = try await countingListener()
+  defer { unlink(path) }
+  let endless = "GET / HTTP/1.1\r\nHost: woven\r\nX-Padding:" + String(repeating: " ", count: 2 << 20)
+  let refused = await Task.detached { reply(path, to: endless) }.value
+  #expect(refused.closed)
+  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(1) == 1)
+  await listener.stop()
+}
+
+/// The handshake deadline never closes a connection once it is upgraded.
+@Test(.timeLimit(.minutes(1)))
+func anUpgradedConnectionOutlivesTheHandshakeDeadline() async throws {
+  let path = "/tmp/wvl-\(UUID().uuidString.prefix(8)).sock"
+  let listener = try await Listener.start(.unix(path: path), handshakeTimeout: .milliseconds(100)) { transport, _ in
+    try? await Task.sleep(for: .milliseconds(500))
+    try? transport.send("still here")
+    do { for try await _ in transport.incoming {} } catch {}
+  }
+  defer { unlink(path) }
+  let transport = try await connectWebSocket(.unix(path: path))
+  defer { transport.close() }
+  var first: String?
+  for try await text in transport.incoming {
+    first = text
+    break
+  }
+  #expect(first == "still here")
   await listener.stop()
 }

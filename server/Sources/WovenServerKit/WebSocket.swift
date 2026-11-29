@@ -208,15 +208,44 @@ func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
   headers.contains(name: "Origin") || headers.contains(name: "Sec-WebSocket-Origin")
 }
 
-/// Whether a request is a WebSocket handshake a Woven client makes: it offers
-/// only `websocket`, has no body and does not come from a web page.
+/// Whether a request is the WebSocket handshake a Woven client makes: it asks
+/// to upgrade (`Connection: upgrade`) to only `websocket`, version 13, with a
+/// key, has no body and does not come from a web page. Without
+/// `Connection: upgrade`, NIO's HTTP parser would go on reading what follows
+/// as HTTP after the upgrade had begun.
 func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
   let offers = head.headers[canonicalForm: "Upgrade"]
+  let connection = head.headers[canonicalForm: "Connection"].map { $0.lowercased() }
   let length = head.headers["Content-Length"]
   return offers.count == 1 && offers[0].lowercased() == "websocket"
+    && connection.contains("upgrade")
+    && head.headers["Sec-WebSocket-Version"] == ["13"]
+    && head.headers["Sec-WebSocket-Key"].count == 1
     && length.allSatisfy { $0.trimmingCharacters(in: .whitespaces) == "0" }
     && !head.headers.contains(name: "Transfer-Encoding")
     && !isFromWebPage(head.headers)
+}
+
+/// Closes a connection that sends more than `limit` bytes before it is
+/// upgraded. NIO's HTTP decoder keeps an unfinished request head, so without
+/// this one connection could make the server hold any amount until its
+/// handshake deadline. Removed once the connection is upgraded.
+private final class HandshakeSizeLimit: ChannelInboundHandler, RemovableChannelHandler {
+  typealias InboundIn = ByteBuffer
+  typealias InboundOut = ByteBuffer
+
+  /// Far more than any handshake, with room for a client's first messages.
+  static let limit = 1 << 20
+  private var received = 0
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    received += unwrapInboundIn(data).readableBytes
+    guard received <= Self.limit else {
+      context.close(promise: nil)
+      return
+    }
+    context.fireChannelRead(data)
+  }
 }
 
 /// Lets only a Woven handshake (`isWovenHandshake`) reach the upgrade, then
@@ -248,8 +277,9 @@ private final class HandshakeGate: ChannelInboundHandler, RemovableChannelHandle
 
 /// A listening socket that hands each accepted WebSocket to `accept`. Only a
 /// Woven handshake (`isWovenHandshake`) is upgraded; anything else, a web page
-/// included, is answered `403 Forbidden` and closed. A connection that has not
-/// finished its handshake within `handshakeTimeout` is closed.
+/// included, is answered `403 Forbidden` (NIO answers malformed HTTP `400`) and
+/// closed. A connection that has not been upgraded within `handshakeTimeout`,
+/// or sends more than `HandshakeSizeLimit.limit` bytes first, is closed.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -267,7 +297,11 @@ final class Listener: Sendable {
     let handshakeTimeout = TimeAmount.nanoseconds(Int64(handshakeTimeout / .nanoseconds(1)))
     let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<Upgrade>> = { channel in
       let peer: String? = if case .unixDomainSocket = channel.remoteAddress { nil } else { channel.remoteAddress?.ipAddress ?? "" }
-      let deadline = channel.eventLoop.scheduleTask(in: handshakeTimeout) { channel.close(promise: nil) }
+      // A timer already due still runs after `cancel()`, so it checks.
+      let upgraded = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
+      let deadline = channel.eventLoop.scheduleTask(in: handshakeTimeout) {
+        if !upgraded.value { channel.close(promise: nil) }
+      }
       channel.closeFuture.whenComplete { _ in deadline.cancel() }
       return channel.eventLoop.makeCompletedFuture {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
@@ -275,7 +309,10 @@ final class Listener: Sendable {
           shouldUpgrade: { channel, _ in channel.eventLoop.makeSucceededFuture(HTTPHeaders()) },
           upgradePipelineHandler: { channel, _ in
             channel.eventLoop.makeCompletedFuture {
+              upgraded.value = true
               deadline.cancel()
+              let limit = try channel.pipeline.syncOperations.context(handlerType: HandshakeSizeLimit.self)
+              channel.pipeline.syncOperations.removeHandler(context: limit, promise: nil)
               try addAggregator(channel)
               return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), peer: peer)
             }
@@ -287,6 +324,7 @@ final class Listener: Sendable {
           })))
         let upgradeHandler = try channel.pipeline.syncOperations.handler(type: NIOTypedHTTPServerUpgradeHandler<Upgrade>.self)
         try channel.pipeline.syncOperations.addHandler(HandshakeGate(), position: .before(upgradeHandler))
+        try channel.pipeline.syncOperations.addHandler(HandshakeSizeLimit(), position: .first)
         return upgrade
       }
     }
