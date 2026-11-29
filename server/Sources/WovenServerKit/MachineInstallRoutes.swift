@@ -107,6 +107,10 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
       }
     }
     try await library.removeMachine(machine.id)
+    // The bots ran there: no machine is their host now, so a new one can be chosen.
+    if try await library.setting(botsHostSetting)?.value.string == machine.id {
+      _ = try await library.setSetting(botsHostSetting, to: .null)
+    }
     return Done()
   }
 }

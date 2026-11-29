@@ -272,18 +272,31 @@ final class MachinesStore {
         await reload()
     }
 
-    /// Stops and uninstalls the server there, then deletes the machine, its sessions
-    /// and its folders from every library.
-    func remove(_ machineID: String) {
+    /// Removes the bots' container engine there first, with its own server, then stops and
+    /// uninstalls the server and deletes the machine, its sessions and its folders from every
+    /// library. Only a machine this Mac's server reports offline is removed without that,
+    /// keeping whatever engine it has; one that is online but cannot be asked is not removed.
+    /// A password sudo there asks for or refuses is thrown for the password sheet, and the
+    /// machine stays; any other failure shows on the machine's page.
+    func remove(_ machineID: String, enginePassword: String? = nil) async throws {
         serverErrors[machineID] = nil
-        guard let server else { return serverErrors[machineID] = ClientError.notConnected.localizedDescription }
-        Task {
-            do {
-                _ = try await server.call(RemoveMachine(machineID: machineID))
-                await reload()
-            } catch {
-                serverErrors[machineID] = error.localizedDescription
+        do {
+            guard let server else { throw ClientError.notConnected }
+            // The server's link decides, not this window's connection, which may be reconnecting.
+            if let status = statuses.first(where: { $0.machine.id == machineID }), !status.isThisMachine, status.online {
+                let machine = status.machine
+                guard let connection = connection(for: machineID), connection.remote?.machine.id == machineID else {
+                    throw ProtocolError(.ownerUnreachable, "\(machine.name) is online but not connected here yet, so the bots' engine there can't be removed. Try again in a moment.")
+                }
+                _ = try await connection.call(SetUpBotsEngine(action: .remove, password: enginePassword, removingMachine: true))
             }
+            _ = try await server.call(RemoveMachine(machineID: machineID))
+            await reload()
+        } catch let error as ProtocolError where error.code == .passwordNeeded || error.code == .wrongPassword {
+            throw error
+        } catch {
+            serverErrors[machineID] = (error as? ProtocolError)?.message ?? error.localizedDescription
+            throw error
         }
     }
 

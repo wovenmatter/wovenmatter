@@ -163,6 +163,10 @@ public struct ProtocolError: Error, Codable, Sendable, Hashable {
     public static let busy = Code(rawValue: "busy")
     /// The subscriber fell too far behind and its subscription ended; subscribe again.
     public static let tooSlow = Code(rawValue: "tooSlow")
+    /// sudo on that machine asks for the account's password; send it again with one.
+    public static let passwordNeeded = Code(rawValue: "passwordNeeded")
+    /// sudo on that machine refused the password given.
+    public static let wrongPassword = Code(rawValue: "wrongPassword")
     /// Anything else that went wrong on the server.
     public static let failed = Code(rawValue: "failed")
   }

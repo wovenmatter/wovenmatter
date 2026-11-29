@@ -23,7 +23,8 @@ import WovenProtocol
 //              waits for it however long that takes.
 //  removing    The target is the host. The old host removes every container
 //              and volume of the bots in its engine, the bots folder, and the
-//              bot chats it owned, retrying until it has.
+//              bot chats it owned, retrying until it has; then the engine
+//              itself (`BotsEngineSetup.swift`).
 //
 // The target (`IncomingTransfer.Phase`):
 //  receiving   Files arrive in `D/bots-incoming`.
@@ -197,11 +198,18 @@ extension BotsHost {
       if setting == thisMachine { throw ProtocolError(.busy, "The bots are already moving.") }
       throw ProtocolError(.notOwner, "This machine does not run the bots.", machineID: setting)
     }
+    guard engineWork == nil, !machineGone else {
+      throw ProtocolError(.busy, "The bots' container engine is being changed. Move the bots once that is done.")
+    }
     guard target != thisMachine, let machine = try await library.machine(target) else {
       throw ProtocolError(.badRequest, "Choose another of your machines.")
     }
     guard let client = await peers.client(for: target) else {
       throw ProtocolError(.ownerUnreachable, "\(machine.name) is not reachable.", machineID: target)
+    }
+    // Checked again with nothing waited on until `outgoing` is set.
+    guard engineWork == nil, !machineGone, outgoing == nil, hold == nil, incoming == nil, ending == nil else {
+      throw ProtocolError(.busy, "The bots or their container engine are being changed. Try again shortly.")
     }
     let id = UUID().uuidString.lowercased()
     let work = Task { try await self.sendBots(id, to: target, client: client) }
@@ -403,6 +411,8 @@ extension BotsHost {
     do {
       try await prepareEngine()
       try await hosting.files.run(.remove, configURL, nil)
+      // Recorded before the transfer's own record goes, so a restart still offers it.
+      try await markEngineLeft()
     } catch {
       // Tried again in a minute, and at the next start.
       FileHandle.standardError.write(Data("woven-server: the bots' old copy was not removed yet: \(ProtocolError(error).message)\n".utf8))
@@ -421,6 +431,8 @@ extension BotsHost {
     remove(outgoingMarker)
     hold = nil
     await reconcileHost()
+    // Last, once nothing would start it again: the engine they ran in.
+    await removeEngineLeftBehind()
   }
 
   // MARK: The target
@@ -446,6 +458,9 @@ extension BotsHost {
     guard incoming == nil, ending == nil, hold == nil, outgoing == nil,
           readMarker(outgoingMarker, as: OutgoingStep.self) == nil else {
       throw ProtocolError(.busy, "This machine is still removing its old copy of the bots. Try again shortly.")
+    }
+    guard engineWork == nil, !machineGone else {
+      throw ProtocolError(.busy, "\(await name(of: thisMachine))'s container engine for the bots is being changed. Try again once that is done.")
     }
     for file in request.files {
       guard Self.safe(file.path) else { throw ProtocolError(.badRequest, "Not a transfer path: \(file.path)") }
@@ -543,7 +558,13 @@ extension BotsHost {
     // No bot has files when none was sent.
     let archives = incomingFolder.appendingPathComponent("files", isDirectory: true)
     try FileManager.default.createDirectory(at: archives, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try await prepareEngine()
+    do {
+      try await prepareEngine()
+    } catch {
+      guard await engine.needs() == .install else { throw error }
+      let here = await name(of: thisMachine)
+      throw ProtocolError(.failed, "\(here) has no container engine for the bots yet. Install it there, then move the bots again.")
+    }
     try stillCurrent(id)
     try await hosting.files.run(.import, configURL, archives)
     try stillCurrent(id)
@@ -603,6 +624,8 @@ extension BotsHost {
     remove(incomingFolder)
     remove(incomingMarker)
     hold = nil
+    // The committed host: its engine is the bots', not left for removal.
+    engineInUse()
     await usage.release()
     await reconcileHost()
   }

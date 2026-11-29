@@ -70,6 +70,15 @@ struct MacVMBotsEngine: BotsEngine {
     await vm.stop()
   }
 
+  func isInstalled() async -> Bool { vm.isInstalled }
+
+  /// Nothing is installed on a Mac: the VM sets itself up when the bots
+  /// start. Removing deletes it, with everything the bots stored in it.
+  func perform(_ action: BotsEngineSetup.Action, password: String?, resources: BotsResources) async throws {
+    guard action == .remove else { return }
+    do { try await vm.remove() } catch let error as WovenVMError { throw RuntimeError.failed(Self.sentence(error)) }
+  }
+
   // MARK: -
 
   /// The helper limits each setup step itself; this only ends a wait that
