@@ -161,10 +161,6 @@ public struct TailscaleTailnet: Tailnet {
         process.standardError = FileHandle.nullDevice
         do {
           try process.run()
-          // A caller waits on this before it is let in, so it may not hang.
-          DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(10)) {
-            if process.isRunning { process.terminate() }
-          }
           let data = output.fileHandleForReading.readDataToEndOfFile()
           process.waitUntilExit()
           guard process.terminationStatus == 0 else {

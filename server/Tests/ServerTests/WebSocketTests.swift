@@ -248,6 +248,7 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
     handshake(key: "dGhlIHNhbXBsZSBub25jZQ==,"),
     handshake(key: "dGhlIHNhbXBsZSBub25jZQ==, YW5vdGhlciBzYW1wbGUgbm8="),
     handshake(version: "8"),
+    handshake(version: "13,"),
     handshake(method: "POST", ["Content-Length: 0"]),
     handshake(["Content-Length: 5"]) + "hello",
     handshake(["Transfer-Encoding: chunked"]) + "5\r\nhello\r\n0\r\n\r\n",
@@ -360,33 +361,35 @@ private final class Barrier: Sendable {
 /// it has every one back.
 @Test(.timeLimit(.minutes(1)))
 func oneAddressMayHoldOnlyAFewUnfinishedHandshakes() async throws {
-  let accepted = Accepted()
-  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .seconds(5)) { transport, _ in
-    accepted.add()
-    transport.close()
-  }
+  let identifying = Accepted()
+  let barrier = Barrier()
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .seconds(2), identify: { _ in
+    identifying.add()
+    await barrier.wait()
+    return "machine"
+  }) { transport, _ in transport.close() }
   let port = try #require(listener.port)
   let held = (0..<maximumPendingHandshakes).map { _ in connectTCP(port) }
   defer { for fd in held { close(fd) } }
   try await Task.sleep(for: .milliseconds(300))
   // Every one was admitted, and is waiting for its handshake.
   #expect(held.allSatisfy { $0 >= 0 && isOpen($0) })
-
   let over = await onThread { exchange(connectTCP(port), handshake()) }
   #expect(over.closed)
   #expect(over.reply.isEmpty)
 
-  try await Task.sleep(for: .seconds(6))
-  #expect(held.allSatisfy { !isOpen($0) })
-  // All the slots are free again: as many at once as before get in.
-  let after = await withTaskGroup(of: Bool.self) { group in
-    for _ in 0..<maximumPendingHandshakes {
-      group.addTask { await onThread { exchange(connectTCP(port), handshake()) }.reply.hasPrefix("HTTP/1.1 101 ") }
-    }
-    return await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
+  // They time out. Then as many at once as before get in, all held at once
+  // in their identification, and one more does not.
+  for _ in 0..<100 where held.contains(where: isOpen) { try await Task.sleep(for: .milliseconds(100)) }
+  #expect(!held.contains(where: isOpen))
+  let replacing = (0..<maximumPendingHandshakes).map { _ in
+    Task { await onThread { exchange(connectTCP(port), handshake()) } }
   }
-  #expect(after == maximumPendingHandshakes)
-  #expect(await accepted.reaching(maximumPendingHandshakes) == maximumPendingHandshakes)
+  #expect(await identifying.reaching(maximumPendingHandshakes) == maximumPendingHandshakes)
+  let overAgain = await onThread { exchange(connectTCP(port), handshake()) }
+  #expect(overAgain.reply.isEmpty)
+  barrier.open()
+  for task in replacing { #expect(await task.value.reply.hasPrefix("HTTP/1.1 101 ")) }
   await listener.stop()
 }
 
@@ -438,7 +441,7 @@ func aTCPCallerIsIdentifiedBeforeItIsUpgraded() async throws {
 func anIdentificationKeepsItsSlotAfterItsConnectionCloses() async throws {
   let identifying = Accepted()
   let barrier = Barrier()
-  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), identify: { _ in
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .milliseconds(300), identify: { _ in
     if identifying.add() <= maximumPendingHandshakes { await barrier.wait() }
     return "machine"
   }) { transport, _ in transport.close() }
@@ -452,14 +455,19 @@ func anIdentificationKeepsItsSlotAfterItsConnectionCloses() async throws {
     close(fd)
   }
   #expect(await identifying.reaching(maximumPendingHandshakes) == maximumPendingHandshakes)
-  try await Task.sleep(for: .milliseconds(200))
+  // Past the handshake deadline every connection is closed on the server's
+  // side too, so only the lookups can still hold the slots.
+  try await Task.sleep(for: .seconds(1))
   let over = await onThread { exchange(connectTCP(port), handshake()) }
   #expect(over.closed)
   #expect(over.reply.isEmpty)
 
   barrier.open()
-  try await Task.sleep(for: .milliseconds(200))
-  let after = await onThread { exchange(connectTCP(port), handshake()) }
-  #expect(after.reply.hasPrefix("HTTP/1.1 101 "))
+  var after = ""
+  for _ in 0..<50 where !after.hasPrefix("HTTP/1.1 101 ") {
+    after = await onThread { exchange(connectTCP(port), handshake()) }.reply
+    if !after.hasPrefix("HTTP/1.1 101 ") { try await Task.sleep(for: .milliseconds(100)) }
+  }
+  #expect(after.hasPrefix("HTTP/1.1 101 "))
   await listener.stop()
 }

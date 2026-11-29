@@ -216,7 +216,7 @@ func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
 func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
   let offers = head.headers[canonicalForm: "Upgrade"]
   let connection = head.headers[canonicalForm: "Connection"].map { $0.lowercased() }
-  let versions = head.headers[canonicalForm: "Sec-WebSocket-Version"]
+  let versions = head.headers["Sec-WebSocket-Version"].map { $0.trimmingCharacters(in: .whitespaces) }
   let length = head.headers["Content-Length"]
   return head.method == .GET
     && offers.count == 1 && offers[0].lowercased() == "websocket"
@@ -332,6 +332,8 @@ final class Listener: Sendable {
       let caller = NIOLoopBoundBox(peer, eventLoop: channel.eventLoop)
       // The slot is held by the handshake and by an identification still
       // running, which can outlast the connection, and freed when both end.
+      // So one address never has more than its share of lookups running, even
+      // while Tailscale does not answer.
       let holds = NIOLoopBoundBox(1, eventLoop: channel.eventLoop)
       let release: @Sendable () -> Void = {
         holds.value -= 1
