@@ -3,9 +3,9 @@ import JavaScriptCore
 import Security
 
 /// Pi Durable on this device: the bundled SDK in JavaScriptCore, one conversation per session.
-/// Each conversation keeps the SDK's own JSONL log in `directory/<conversation id>`, and
-/// opening it again continues it. Inference and tools are the host's; credentials never
-/// enter JavaScript or the log.
+/// The conversations are kept as a machine's Pi Durable keeps them, in `directory/pi-durable.sqlite`
+/// (`PiDurableConnection`), and opening one again continues it. Inference and tools are the
+/// host's; credentials never enter JavaScript or the store.
 public struct PiDurableRuntime: Sendable {
   /// Takes a pi-ai request (`{model, context, options, scope}` JSON) and emits pi-ai
   /// `AssistantMessageEvent` JSON, ending with `done` or `error`. `MobileInferenceService.stream` is one.
@@ -23,24 +23,26 @@ public struct PiDurableRuntime: Sendable {
     self.tools = tools
   }
 
-  /// Where a conversation keeps its log.
-  public func directory(for conversationID: String) throws -> URL {
-    guard !conversationID.isEmpty, conversationID.count <= 128, !conversationID.hasPrefix("."),
-          conversationID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else {
-      throw PiDurableError.failed("A conversation ID is letters, digits, - and _.")
-    }
-    return directory.appendingPathComponent(conversationID, isDirectory: true)
-  }
+  /// The store's file name in `directory`.
+  public static let storeFile = PiDurableConnection.file
 
   /// Opens a conversation. A run a close or relaunch cut short is settled as aborted, not continued.
   @MainActor
   public func open(_ start: PiDurableStart) async throws -> PiDurableSession {
-    let folder = try directory(for: start.conversationID)
-    let exists = FileManager.default.fileExists(atPath: folder.appendingPathComponent(DurableFileSystem.log).path)
-    if start.resume && !exists { throw PiDurableError.conversationGone }
-    if !start.resume && exists { throw PiDurableError.failed("A conversation with this ID is already on this device.") }
-    let session = try PiDurableSession(conversationID: start.conversationID, filesystem: DurableFileSystem(directory: folder),
-                                       inference: inference, tools: tools)
+    let id = start.conversationID
+    guard !id.isEmpty, id.count <= 64, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+      throw PiDurableError.failed("A conversation ID is ASCII letters, digits and -.")
+    }
+    let connection = try PiDurableConnection(directory: directory, conversationID: id)
+    do {
+      let exists = try connection.exists()
+      if start.resume && !exists { throw PiDurableError.conversationGone }
+      if !start.resume && exists { throw PiDurableError.failed("A conversation with this ID is already on this device.") }
+    } catch {
+      connection.close()
+      throw error
+    }
+    let session = PiDurableSession(conversationID: id, connection: connection, inference: inference, tools: tools)
     try await session.open(start)
     return session
   }
@@ -55,7 +57,7 @@ public final class PiDurableSession {
   public let events: AsyncStream<PiDurableEvent>
 
   private let emit: AsyncStream<PiDurableEvent>.Continuation
-  private let filesystem: DurableFileSystem
+  private let connection: PiDurableConnection
   private let inference: PiDurableRuntime.Inference
   private let tools: PiDurableRuntime.ToolExecutor
   private var context: JSContext?
@@ -66,10 +68,10 @@ public final class PiDurableSession {
   private var lastException: String?
   private var closed = false
 
-  init(conversationID: String, filesystem: DurableFileSystem, inference: @escaping PiDurableRuntime.Inference,
+  init(conversationID: String, connection: PiDurableConnection, inference: @escaping PiDurableRuntime.Inference,
        tools: @escaping PiDurableRuntime.ToolExecutor) {
     self.conversationID = conversationID
-    self.filesystem = filesystem
+    self.connection = connection
     self.inference = inference
     self.tools = tools
     (events, emit) = AsyncStream.makeStream(of: PiDurableEvent.self)
@@ -111,9 +113,8 @@ public final class PiDurableSession {
 
   func open(_ start: PiDurableStart) async throws {
     do {
-      try filesystem.acquire()
       try makeContext()
-      _ = try await invoke("open", ["conversationID": conversationID, "modelJSON": start.modelJSON,
+      _ = try await invoke("open", ["conversationID": conversationID, "prefix": connection.prefix, "modelJSON": start.modelJSON,
                                      "thinkingLevel": start.thinkingLevel, "instructions": start.instructions,
                                      "tools": try start.tools.map { try $0.descriptor() }])
     } catch {
@@ -136,10 +137,7 @@ public final class PiDurableSession {
         let value = try JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])
         return try Self.success(self.synchronous(operation, value: value))
       } catch {
-        let native = error as NSError
-        let missing = (native.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(native.code))
-          || (native.domain == NSPOSIXErrorDomain && native.code == 2)
-        return Self.failure(error.localizedDescription, code: missing ? "not_found" : "unknown")
+        return Self.failure(error.localizedDescription)
       }
     }
     let async: @convention(block) (String, String, String) -> Void = { [weak self] kind, id, json in
@@ -207,18 +205,13 @@ public final class PiDurableSession {
         return decoded
       }
       return String(decoding: bytes, as: UTF8.self)
-    case "filesystem":
-      guard let value = value as? [String: Any], let operation = value["operation"] as? String, let args = value["args"] as? [Any] else {
-        throw PiDurableError.failed("Invalid filesystem request")
-      }
-      return try filesystem.perform(operation, arguments: args)
     default: throw PiDurableError.failed("Unknown host capability")
     }
   }
 
-  /// Inference, a host tool or a question, for JavaScript to await.
+  /// Inference, a host tool, a question or a statement on the store, for JavaScript to await.
   private func start(kind: String, id: String, json: String) {
-    let inference = self.inference, tools = self.tools
+    let inference = self.inference, tools = self.tools, connection = self.connection
     operations[id] = Task { [weak self] in
       let envelope: String
       do {
@@ -243,6 +236,8 @@ public final class PiDurableSession {
           let result = try await tools(PiToolRequest(callID: request["callID"] as? String ?? id, name: request["name"] as? String ?? "",
                                                      arguments: String(decoding: arguments, as: UTF8.self)))
           envelope = try Self.success(["output": result.output, "isError": result.isError])
+        case "sqlite":
+          envelope = try await connection.perform(json)
         case "question":
           guard let self else { throw CancellationError() }
           let answer = try await self.ask(id: request["id"] as? String ?? id, question: request["question"] as? String ?? "")
@@ -307,7 +302,7 @@ public final class PiDurableSession {
     }
     questions.removeAll()
     context = nil
-    filesystem.release()
+    connection.close()
     emit.finish()
   }
 
@@ -336,8 +331,8 @@ public final class PiDurableSession {
     String(decoding: try JSONSerialization.data(withJSONObject: ["ok": true, "value": value], options: [.fragmentsAllowed]), as: UTF8.self)
   }
 
-  private static func failure(_ message: String, code: String = "unknown") -> String {
-    let data = try! JSONSerialization.data(withJSONObject: ["ok": false, "error": message, "errorCode": code])
+  private static func failure(_ message: String) -> String {
+    let data = try! JSONSerialization.data(withJSONObject: ["ok": false, "error": message])
     return String(decoding: data, as: UTF8.self)
   }
 

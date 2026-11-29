@@ -12,7 +12,7 @@ import WovenServerCore
 public final class WovenDevice: Sendable {
   public struct Options: Sendable {
     /// Holds the library, its content store and what only this device keeps:
-    /// the machines' addresses, Quick Chat's conversation logs, the model catalogs.
+    /// the machines' addresses, Quick Chat's Pi Durable store, the model catalogs.
     public var dataFolder: URL
     /// The device's name the first time its library is made; it can be renamed later.
     public var deviceName: String
@@ -117,11 +117,11 @@ public final class WovenDevice: Sendable {
       inference: options.inference)
     let quickChat = QuickChatRuntime(directory: folder.appendingPathComponent("pi-durable", isDirectory: true),
                                      library: library, providers: providers)
-    await removeOrphanedConversations(in: quickChat.directory, library: library)
     let machines = Machines(library: library, appVersion: options.appVersion, libraryShape: options.libraryShape,
                             folder: folder, dial: options.dial ?? { host, port in try await SocketTransport.connect(.tcp(host: host, port: port)) })
     let core = try await ServerCore.start(library: library, appVersion: options.appVersion, runtimes: [quickChat],
                                           dataFolder: folder, peers: machines, titleRuntime: nil,
+                                          piDurableStore: quickChat.store,
                                           routes: signInRoutes(providers, oauth: { InferenceOAuthSession() }))
     await machines.start()
     return Running(library: library, core: core, machines: machines)
@@ -144,8 +144,7 @@ public final class WovenDevice: Sendable {
   /// When another machine removes this device, its library starts again
   /// empty under a new identifier. What the device kept beside it goes too:
   /// the machines' addresses (so it does not join again by itself), how far
-  /// content was handed over, Quick Chat's conversation logs and scratch
-  /// folders. Its sign-ins stay. The UI's connections close, and it connects
+  /// content was handed over, Quick Chat's store and scratch folders. Its sign-ins stay. The UI's connections close, and it connects
   /// again to the new core.
   private func watchForRemoval() {
     let library = running.withLock { $0.library }
@@ -176,19 +175,5 @@ public final class WovenDevice: Sendable {
     values.isExcludedFromBackup = true
     var url = folder
     try url.setResourceValues(values)
-  }
-
-  /// A conversation log whose session is no longer in the library (deleted,
-  /// or a throwaway one that named a chat) is removed at start.
-  private static func removeOrphanedConversations(in directory: URL, library: Library) async {
-    guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
-    for name in names {
-      do {
-        if try await library.session(name) != nil { continue }
-      } catch {
-        continue
-      }
-      try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-    }
   }
 }

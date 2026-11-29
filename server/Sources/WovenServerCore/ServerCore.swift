@@ -58,6 +58,8 @@ public final class ServerCore: Sendable {
   package let listening = Listening()
   private let router: Router
   private let titles: Titles
+  /// Counts the usage of the runtimes' own stores, when the core started alone.
+  private let usage: UsageScanner?
 
   /// Starts the core alone, as a device runs it. `library` is opened by the
   /// caller (on a device with the device's platform) and closed by it after
@@ -65,8 +67,10 @@ public final class ServerCore: Sendable {
   /// `titleRuntime`, new chats are named by that runtime when titles are on.
   /// `routes` are the host's own, served on top of the core's: one for a
   /// method the core also serves replaces the core's, as on a machine.
+  /// `piDurableStore` is the Pi Durable SQLite store the runtimes keep, whose
+  /// usage the core counts as a machine's server does.
   public static func start(library: Library, appVersion: String, runtimes: [any Runtime], dataFolder: URL,
-                           peers: any Peers, titleRuntime: RuntimeKind? = nil,
+                           peers: any Peers, titleRuntime: RuntimeKind? = nil, piDurableStore: URL? = nil,
                            routes: Router = Router()) async throws -> ServerCore {
     guard let machine = try await library.machine(library.machineID) else {
       throw ProtocolError(.failed, "The library has no row for this machine.")
@@ -76,18 +80,24 @@ public final class ServerCore: Sendable {
     // No bridge here: each session's runtime takes the core's tools in this process.
     sessions.inProcessTools.attach(WovenTools(library: library, sessions: sessions, catalog: coreTools + goalTools, host: nil))
     await sessions.start()
+    let usage = piDurableStore.map { UsageScanner(library: library, home: nil, stores: [(.piDurable, $0)]) }
+    if let usage {
+      sessions.historyTurns.set { Task { await usage.nudge() } }
+      await usage.start()
+    }
     return ServerCore(library: library,
                       hello: Hello(role: .server, machine: machine, appVersion: appVersion, libraryShape: Schema.shape),
                       sessions: sessions, peers: peers, scratch: scratch,
                       foldersRoot: dataFolder.appendingPathComponent("folders", isDirectory: true),
-                      titleRuntime: titleRuntime, routes: routes)
+                      titleRuntime: titleRuntime, routes: routes, usage: usage)
   }
 
   /// The core with `routes`, a machine's own, served beside the core's. A
   /// handler in `routes` for a method the core also serves replaces the core's.
   package init(library: Library, hello: Hello, sessions: SessionManager, peers: any Peers, scratch: URL, foldersRoot: URL,
-               titleRuntime: RuntimeKind?, routes: Router) {
+               titleRuntime: RuntimeKind?, routes: Router, usage: UsageScanner? = nil) {
     self.library = library
+    self.usage = usage
     self.hello = hello
     self.sessions = sessions
     var all = Router()
@@ -110,9 +120,10 @@ public final class ServerCore: Sendable {
     await ServerConnection(transport: transport, router: router, origin: origin, hello: hello).run()
   }
 
-  /// Stops every runtime process. The library stays open.
+  /// Stops every runtime process, and the usage counting. The library stays open.
   public func stop() async {
     await sessions.closeAll()
+    await usage?.stop()
   }
 }
 

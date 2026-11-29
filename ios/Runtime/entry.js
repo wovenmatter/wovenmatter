@@ -1,17 +1,22 @@
 // Install JavaScriptCore's host primitives before SDK module initialization.
-import { nativeSync } from './platform.js';
+import './platform.js';
 import { forwardInferenceStream } from './inference-stream.js';
 import { Turns } from './turns.js';
 import { Projection } from '../../default-agent/src/projection.mjs';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import { AssistantEntry, ConversationIdle, Harness, createRegistry, defineExtension, defineTool } from '@earendil-works/pi-durable';
-import { JsonlStorage } from '@earendil-works/pi-durable/storage/jsonl';
+import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
+import { countingSummaries, createUsageTable, saveSummaryUsage } from '../../default-agent/src/usage.mjs';
+import { HostDatabase } from './sqlite.js';
 import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 
 // One conversation per JavaScript context. Everything the host sees goes out as one ordered
-// stream of plain events (`__wmEvent`); the SDK's own log stays in the conversation directory.
-let configuration, harness, root, models, turns, projection;
+// stream of plain events (`__wmEvent`). The conversation is kept as a machine's Pi Durable keeps
+// it: the SDK's stock SQLite tables under the conversation's own prefix in the device's
+// `pi-durable.sqlite`, with each compaction summary's usage in `woven_usage`
+// (default-agent's usage.mjs), where the host counts its usage.
+let configuration, harness, root, models, turns, projection, storage;
 let turn;
 let nextCall = 0;
 const calls = new Map();
@@ -39,21 +44,6 @@ globalThis.__wmComplete = (id, json) => {
   if (result.ok) pending.resolve(result.value); else pending.reject(new Error(result.error));
 };
 globalThis.__wmStreamEvent = (id, json) => calls.get(id)?.onEvent?.(JSON.parse(json));
-
-function filesystem() {
-  const fs = { id: 'wovenmatter-ios-durable', cwd: '/' };
-  for (const operation of ['absolutePath', 'joinPath', 'createDir', 'appendFile', 'writeFile', 'flushFile', 'remove', 'renameFile', 'truncateFile', 'listDir', 'readBinaryFile']) {
-    fs[operation] = async (...args) => {
-      args.pop(); // Chord Context stays in JavaScript; only data crosses the bridge.
-      try {
-        let value = nativeSync('filesystem', { operation, args });
-        if (operation === 'readBinaryFile') value = new Uint8Array(value);
-        return { ok: true, value };
-      } catch (error) { return { ok: false, error: { code: error.code ?? 'unknown', message: error.message } }; }
-    };
-  }
-  return fs;
-}
 
 // The model's provider streams through the native inference closure. Credentials never enter
 // the JavaScript heap, the transcript or the conversation directory.
@@ -116,9 +106,14 @@ const methods = {
     configuration.model = installModel(JSON.parse(config.modelJSON));
     const registry = createRegistry();
     registry.install(defineExtension({ name: 'wovenmatter-ios', tools: config.tools.map(tool) }));
-    const storage = await JsonlStorage.open('/', filesystem(), context, { fsync: true });
-    harness = await Harness.open(storage, { models, registry,
-      onReport: error => globalThis.__wmLog(String(error?.message ?? error)) }, context);
+    const log = line => globalThis.__wmLog(String(line));
+    const database = new HostDatabase(request => hostCall('sqlite', request));
+    storage = await SqliteStorage.open(database, { prefix: config.prefix });
+    // Each compaction summary's usage is saved with its time once it returns.
+    const counted = await createUsageTable(database, log)
+      ? countingSummaries(models, reply => saveSummaryUsage(database, config.conversationID, reply, { log })) : models;
+    harness = await Harness.open(storage, { models: counted, registry,
+      onReport: error => log(error?.message ?? error) }, context);
     root = await harness.root(context, { agent: { model: configuration.model } });
     // Model, thinking and instructions are this device's choice, applied before anything runs.
     await root.configure({ model: configuration.model, instructions: config.instructions, thinkingLevel: config.thinkingLevel }, context);
@@ -171,6 +166,7 @@ const methods = {
     const running = turn; turn = undefined;
     if (running) turns.end('The conversation was closed during the turn.');
     await harness?.close(context); harness = undefined; root = undefined;
+    await storage?.close().catch(() => {}); storage = undefined;
   },
 };
 

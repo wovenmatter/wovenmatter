@@ -20,7 +20,14 @@ if (!check) await mkdir(output,{recursive:true});
 // default-agent's modules are shared with the server's Pi Durable. Node built-ins they import
 // only in code the bundle never reaches stay external; any that survives tree shaking fails the build.
 const builtins = [...builtinModules, ...builtinModules.map(name => `node:${name}`)];
+// default-agent's usage.mjs, shared with the server's Pi Durable, takes `randomUUID` from
+// `node:crypto`; in the app it is the Web Crypto one.
+const nodeCrypto = {name:'node-crypto',setup(build) {
+  build.onResolve({filter:/^node:crypto$/}, args => args.importer.endsWith(path.join('default-agent','src','usage.mjs'))
+    ? {path:path.join(root,'ios/Runtime/node-crypto.js')} : undefined);
+}};
 const result = await build({
+  plugins:[nodeCrypto],
   absWorkingDir:root,entryPoints:['ios/Runtime/entry.js'],bundle:true,platform:'browser',format:'iife',target:'es2022',minify:true,
   nodePaths:[path.join(root,'default-agent/node_modules')],outfile:path.join(output,'pi-durable.js'),write:false,
   external:builtins,legalComments:'linked',metafile:true,charset:'utf8',

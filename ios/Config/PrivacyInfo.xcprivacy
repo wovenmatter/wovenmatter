@@ -27,7 +27,7 @@
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
     </dict>
-    <!-- Metadata of files inside the app container: Pi Durable checkpoints, saved files, rendered images. -->
+    <!-- Metadata of files inside the app container: the Pi Durable store, saved files, rendered images. -->
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array>

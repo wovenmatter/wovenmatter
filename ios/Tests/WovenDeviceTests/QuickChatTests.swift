@@ -215,6 +215,15 @@ func aQuickChatTurnStreamsAndSavesEachItemOnce() async throws {
   let saved = try await phone.ui.call(SessionItems(sessionID: chat.id))
   #expect(saved.map(\.id) == (await watching.finished).map(\.id))
   #expect(content(saved) == ["user: hello", "assistant: Hello"])
+
+  // Its usage is counted from the Pi Durable store, under this device and the chat.
+  let device = phone.device.library.machineID
+  #expect(try await eventually {
+    let report = try await phone.ui.call(ReadUsage(start: Date(timeIntervalSince1970: 0), end: Date().addingTimeInterval(86_400),
+                                                   periodSeconds: 86_400))
+    return report.groups.contains { $0.machineID == device && $0.runtime == .piDurable && $0.sessionID == chat.id
+      && $0.amounts.input == 10 && $0.amounts.output == 5 }
+  })
 }
 
 @Test(.timeLimit(.minutes(1)))

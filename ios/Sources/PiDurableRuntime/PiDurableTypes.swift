@@ -2,9 +2,9 @@ import Foundation
 
 /// What a host tells the runtime when it opens a conversation.
 public struct PiDurableStart: Sendable {
-  /// The conversation, and the name of its directory under the runtime's.
+  /// The conversation, whose tables in the store are named from it.
   public var conversationID: String
-  /// Continue the conversation's saved log, or start a new one. Opening a missing log to
+  /// Continue the conversation the store holds, or start a new one. Opening a missing one to
   /// continue throws `PiDurableError.conversationGone`; a fresh one is never started in its place.
   public var resume: Bool
   /// The pi-ai model descriptor (`InferenceModel.descriptorJSON()`).

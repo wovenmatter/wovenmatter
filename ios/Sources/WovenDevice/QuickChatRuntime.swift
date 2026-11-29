@@ -7,16 +7,20 @@ import WovenProtocol
 import WovenServerCore
 
 /// Quick Chat: Pi Durable run in the app through the one adapter interface.
-/// Each session is one SDK conversation whose log is in
-/// `<data folder>/pi-durable/<session id>/`, its native handle; inference uses
-/// the device's own sign-ins. It offers what a machine's Pi Durable offers,
-/// from the same synced settings read for this device's id.
+/// Each session is one SDK conversation, its native handle the session's id,
+/// kept as a machine's Pi Durable keeps it, in
+/// `<data folder>/pi-durable/pi-durable.sqlite`, whose usage the core counts;
+/// inference uses the device's own sign-ins. It offers what a machine's Pi
+/// Durable offers, from the same synced settings read for this device's id.
 final class QuickChatRuntime: Runtime {
   var kind: RuntimeKind { .piDurable }
 
   let directory: URL
   let library: Library
   let providers: Providers
+
+  /// The Pi Durable store.
+  var store: URL { directory.appendingPathComponent(PiDurableRuntime.storeFile) }
 
   init(directory: URL, library: Library, providers: Providers) {
     self.directory = directory

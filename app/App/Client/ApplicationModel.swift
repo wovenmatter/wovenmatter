@@ -110,7 +110,7 @@ final class ApplicationModel {
         }
         machines.attach(machineConnections)
         devices.attach(server)
-        usage.attach(server, machines: machines)
+        usage.attach(server, machines: machines, devices: devices)
         workspace.attach(server, machines: machines)
         settings.attach(server); connections.attach(machines, settings: settings)
         #if os(macOS)

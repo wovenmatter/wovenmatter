@@ -166,9 +166,11 @@ machine.
   first message, with no model asked. It is not given the session tools by
   default, since a device reaches only its own sessions. A machine shows a
   device's session with its saved items and sending disabled.
-- **Usage.** Quick Chat's usage is not counted. The in-app Pi Durable keeps its
-  conversations in the SDK's JSONL storage in the device's data folder, and
-  nothing reads usage from there, so the Usage page shows none for a device.
+- **Usage.** The in-app Pi Durable keeps its conversations as a machine's
+  does, in `pi-durable/pi-durable.sqlite` in the device's data folder, through
+  the SDK's own SQLite storage over the device's SQLite. The core counts it
+  as a machine's server counts its store, under the device, and the Usage
+  page shows it as the device's Quick Chat.
 
 ## Connections
 
@@ -397,7 +399,7 @@ page on any machine reads its own library and so shows every machine.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data
-  folder. Every assistant response in them counts, a sub-agent's under the
+  folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its

@@ -168,7 +168,7 @@ It declares no tracking and:
 | Required-reason API | Reason | Where |
 | --- | --- | --- |
 | User defaults | `CA92.1`: this app's own preferences | `@AppStorage` settings, dictation preferences |
-| File timestamps | `C617.1`: files inside the app container | Pi Durable checkpoints, saved files, images in rendered HTML |
+| File timestamps | `C617.1`: files inside the app container | The Pi Durable store, saved files, images in rendered HTML |
 | System boot time | `35F9.1`: elapsed time within the app | `systemUptime` behind `performance.now()` in the Pi Durable runtime |
 
 | Data sent off the device | Linked | Purpose | What and where |

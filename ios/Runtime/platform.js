@@ -1,7 +1,7 @@
 // Host capabilities for the bundled SDK. No Node process or downloaded code runs here.
 export function nativeSync(operation, value) {
   const result = JSON.parse(globalThis.__wmNativeSync(operation, JSON.stringify(value)));
-  if (!result.ok) { const error = new Error(result.error); error.code = result.errorCode; throw error; }
+  if (!result.ok) throw new Error(result.error);
   return result.value;
 }
 if (!globalThis.queueMicrotask) globalThis.queueMicrotask = callback => Promise.resolve().then(callback);
