@@ -222,15 +222,16 @@ func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
     && offers.count == 1 && offers[0].lowercased() == "websocket"
     && connection.contains("upgrade")
     && versions == ["13"]
-    && isWebSocketKey(head.headers[canonicalForm: "Sec-WebSocket-Key"])
+    && isWebSocketKey(head.headers["Sec-WebSocket-Key"])
     && length.allSatisfy { $0.trimmingCharacters(in: .whitespaces) == "0" }
     && !head.headers.contains(name: "Transfer-Encoding")
     && !isFromWebPage(head.headers)
 }
 
-/// Whether `values` is one WebSocket key: sixteen bytes in base64.
-private func isWebSocketKey(_ values: [Substring]) -> Bool {
-  values.count == 1 && Data(base64Encoded: String(values[0]))?.count == 16
+/// Whether `values` (as sent, not split at commas) is one WebSocket key:
+/// sixteen bytes in base64.
+private func isWebSocketKey(_ values: [String]) -> Bool {
+  values.count == 1 && Data(base64Encoded: values[0].trimmingCharacters(in: .whitespaces))?.count == 16
 }
 
 /// Closes a connection that sends more than `limit` bytes before it is
@@ -329,14 +330,22 @@ final class Listener: Sendable {
       // A timer already due still runs after `cancel()`, so it checks.
       let upgraded = NIOLoopBoundBox(false, eventLoop: channel.eventLoop)
       let caller = NIOLoopBoundBox(peer, eventLoop: channel.eventLoop)
-      let counted = NIOLoopBoundBox(peer != nil, eventLoop: channel.eventLoop)
-      let finished: @Sendable () -> Void = {
-        guard counted.value, let peer else { return }
-        counted.value = false
+      // The slot is held by the handshake and by an identification still
+      // running, which can outlast the connection, and freed when both end.
+      let holds = NIOLoopBoundBox(1, eventLoop: channel.eventLoop)
+      let release: @Sendable () -> Void = {
+        holds.value -= 1
+        guard holds.value == 0, let peer else { return }
         pending.withLock { counts in
           counts[peer, default: 1] -= 1
           if counts[peer] == 0 { counts[peer] = nil }
         }
+      }
+      let handshaking = NIOLoopBoundBox(true, eventLoop: channel.eventLoop)
+      let finished: @Sendable () -> Void = {
+        guard handshaking.value else { return }
+        handshaking.value = false
+        release()
       }
       let deadline = channel.eventLoop.scheduleTask(in: handshakeTimeout) {
         if !upgraded.value { channel.close(promise: nil) }
@@ -352,6 +361,8 @@ final class Listener: Sendable {
           shouldUpgrade: { channel, _ in
             guard let identify, let peer else { return channel.eventLoop.makeSucceededFuture(HTTPHeaders()) }
             let named = channel.eventLoop.makePromise(of: String?.self)
+            holds.value += 1
+            named.futureResult.whenComplete { _ in release() }
             named.completeWithTask { await identify(peer) }
             return named.futureResult.map { name in
               caller.value = name

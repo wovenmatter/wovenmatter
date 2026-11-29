@@ -97,7 +97,8 @@ run on. The **library** is the synced database, never a workspace. A
   answered `403 Forbidden` (malformed HTTP gets `400`) and closed. A
   connection not upgraded within ten seconds, Tailscale's answer included, or
   that sends more than 1 MiB before it is, is closed. One tailnet address may
-  have at most 16 handshakes unfinished; a further connection from it is
+  have at most 16 handshakes unfinished, counting a Tailscale lookup until it
+  ends (each is stopped after ten seconds); a further connection from it is
   closed at once. A browser names the page's `Origin` when a page opens a
   WebSocket, so a web page is refused; otherwise a page open on one of the
   person's machines would pass the tailnet check as that machine.
