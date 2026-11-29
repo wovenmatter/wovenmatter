@@ -75,16 +75,13 @@ func aMessageThatArrivesWithTheUpgradeReplyIsKept() async throws {
 
 // MARK: Handshakes the listener refuses
 
-/// Sends `request` on the Unix socket at `path` and returns what the server
-/// sends back, and whether it then closed the connection (rather than leaving
-/// it open until the read timed out).
-private func reply(_ path: String, to request: String) -> (reply: String, closed: Bool) {
+/// A socket connected to the Unix socket at `path`, or -1.
+private func connectUnix(_ path: String) -> Int32 {
   #if canImport(Glibc)
   let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
   #else
   let fd = socket(AF_UNIX, SOCK_STREAM, 0)
   #endif
-  defer { close(fd) }
   var address = sockaddr_un()
   address.sun_family = sa_family_t(AF_UNIX)
   withUnsafeMutableBytes(of: &address.sun_path) { buffer in
@@ -93,7 +90,41 @@ private func reply(_ path: String, to request: String) -> (reply: String, closed
   let connected = withUnsafePointer(to: &address) {
     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
   }
-  guard connected == 0 else { return ("not connected", false) }
+  guard connected == 0 else {
+    close(fd)
+    return -1
+  }
+  return fd
+}
+
+/// A socket connected to `port` on 127.0.0.1, or -1.
+private func connectTCP(_ port: Int) -> Int32 {
+  #if canImport(Glibc)
+  let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  #else
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  #endif
+  var address = sockaddr_in()
+  address.sin_family = sa_family_t(AF_INET)
+  address.sin_port = in_port_t(UInt16(port).bigEndian)
+  address.sin_addr.s_addr = inet_addr("127.0.0.1")
+  let connected = withUnsafePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+  }
+  guard connected == 0 else {
+    close(fd)
+    return -1
+  }
+  return fd
+}
+
+/// Sends `request` on `fd`, closes it, and returns what the server sent back
+/// and whether it then closed the connection (rather than leaving it open
+/// until the read timed out). A reset counts as closed: Linux resets a socket
+/// closed with unread bytes.
+private func exchange(_ fd: Int32, _ request: String) -> (reply: String, closed: Bool) {
+  guard fd >= 0 else { return ("not connected", false) }
+  defer { close(fd) }
   // The server may close before the whole request is written.
   signal(SIGPIPE, SIG_IGN)
   var timeout = timeval(tv_sec: 5, tv_usec: 0)
@@ -111,7 +142,7 @@ private func reply(_ path: String, to request: String) -> (reply: String, closed
     let count = read(fd, &chunk, chunk.count)
     if count > 0 {
       reply.append(contentsOf: chunk[0..<count])
-    } else if count == 0 {
+    } else if count == 0 || errno == ECONNRESET {
       return (String(decoding: reply, as: UTF8.self), true)
     } else if errno != EINTR {
       return (String(decoding: reply, as: UTF8.self), false)
@@ -119,10 +150,15 @@ private func reply(_ path: String, to request: String) -> (reply: String, closed
   }
 }
 
+/// `exchange` on the Unix socket at `path`.
+private func reply(_ path: String, to request: String) -> (reply: String, closed: Bool) {
+  exchange(connectUnix(path), request)
+}
+
 /// A WebSocket handshake offering `upgrade`, with `extra` header lines.
-private func handshake(upgrade: String? = "websocket", connection: String? = "Upgrade",
+private func handshake(method: String = "GET", upgrade: String? = "websocket", connection: String? = "Upgrade",
                        key: String? = "dGhlIHNhbXBsZSBub25jZQ==", version: String = "13", _ extra: [String] = []) -> String {
-  (["GET / HTTP/1.1", "Host: woven"] + (upgrade.map { ["Upgrade: \($0)"] } ?? [])
+  (["\(method) / HTTP/1.1", "Host: woven"] + (upgrade.map { ["Upgrade: \($0)"] } ?? [])
     + (connection.map { ["Connection: \($0)"] } ?? []) + (key.map { ["Sec-WebSocket-Key: \($0)"] } ?? [])
     + ["Sec-WebSocket-Version: \(version)"] + extra)
     .joined(separator: "\r\n") + "\r\n\r\n"
@@ -194,7 +230,9 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
     handshake(connection: nil) + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
     handshake(connection: "keep-alive") + "GET / HTTP/1.1\r\nHost: woven\r\n\r\n",
     handshake(key: nil),
+    handshake(key: "dGhlIHNhbXBsZSBub25jZQ==, YW5vdGhlciBzYW1wbGUgbm8="),
     handshake(version: "8"),
+    handshake(method: "POST", ["Content-Length: 0"]),
     handshake(["Content-Length: 5"]) + "hello",
     handshake(["Transfer-Encoding: chunked"]) + "5\r\nhello\r\n0\r\n\r\n",
   ]
@@ -210,7 +248,9 @@ func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
   #expect(fromServer.reply.hasPrefix("HTTP/1.1 101 "))
   let fromMac = await Task.detached { reply(path, to: handshake(upgrade: "WebSocket", connection: "keep-alive, Upgrade")) }.value
   #expect(fromMac.reply.hasPrefix("HTTP/1.1 101 "))
-  #expect(await accepted.reaching(2) == 2)
+  let paddedVersion = await Task.detached { reply(path, to: handshake(version: "13 ")) }.value
+  #expect(paddedVersion.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(3) == 3)
   await listener.stop()
 }
 
@@ -261,5 +301,32 @@ func anUpgradedConnectionOutlivesTheHandshakeDeadline() async throws {
     break
   }
   #expect(first == "still here")
+  await listener.stop()
+}
+
+/// A caller is identified only once upgraded, so one address may hold only a
+/// few unfinished handshakes; others still get in.
+@Test(.timeLimit(.minutes(1)))
+func oneAddressMayHoldOnlyAFewUnfinishedHandshakes() async throws {
+  let accepted = Accepted()
+  let listener = try await Listener.start(.tcp(host: "127.0.0.1", port: 0), handshakeTimeout: .seconds(2)) { transport, _ in
+    accepted.add()
+    transport.close()
+  }
+  let port = try #require(listener.port)
+  let held = (0..<maximumPendingHandshakes).map { _ in connectTCP(port) }
+  defer { for fd in held { close(fd) } }
+  #expect(held.allSatisfy { $0 >= 0 })
+  try await Task.sleep(for: .milliseconds(200))
+
+  let over = await Task.detached { exchange(connectTCP(port), handshake()) }.value
+  #expect(over.closed)
+  #expect(over.reply.isEmpty)
+
+  // The held ones time out, and the address may finish handshakes again.
+  try await Task.sleep(for: .seconds(3))
+  let after = await Task.detached { exchange(connectTCP(port), handshake()) }.value
+  #expect(after.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(1) == 1)
   await listener.stop()
 }
