@@ -64,7 +64,7 @@ func subscriptionSignInRelaysItsPromptStoresTheCredentialOnThisMachineOnlyAndFit
   _ = try await client.call(SignOut(provider: "openai-codex"))
   #expect(try await client.call(ListSignIns()).first?.connected == false)
 
-  // Another device, reaching this server over the tailnet, gets the headless (device code) sign-in.
+  // Another machine, reaching this server over the tailnet, gets the headless (device code) sign-in.
   let remote = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: try #require(server.port))))
   _ = try await remote.open(Hello(role: .ui, machine: Machine(id: "elsewhere", name: "Elsewhere"), appVersion: "test"))
   let fromElsewhere = try await remote.subscribe(StartSignIn(provider: "openai-codex"))
