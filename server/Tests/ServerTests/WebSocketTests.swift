@@ -75,9 +75,10 @@ func aMessageThatArrivesWithTheUpgradeReplyIsKept() async throws {
 
 // MARK: Upgrades from web pages
 
-/// The server's reply to an upgrade request on the Unix socket at `path`
-/// carrying `extra` header lines: its head, or "" when it closed without one.
-private func upgradeReply(_ path: String, extra: [String]) -> String {
+/// What the server sends in reply to an upgrade request on the Unix socket at
+/// `path` carrying `extra` header lines, and whether it then closed the
+/// connection (rather than leaving it open until the read timed out).
+private func upgradeReply(_ path: String, extra: [String]) -> (reply: String, closed: Bool) {
   #if canImport(Glibc)
   let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
   #else
@@ -92,8 +93,8 @@ private func upgradeReply(_ path: String, extra: [String]) -> String {
   let connected = withUnsafePointer(to: &address) {
     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
   }
-  guard connected == 0 else { return "not connected" }
-  var timeout = timeval(tv_sec: 10, tv_usec: 0)
+  guard connected == 0 else { return ("not connected", false) }
+  var timeout = timeval(tv_sec: 5, tv_usec: 0)
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
   let request = (["GET / HTTP/1.1", "Host: woven", "Upgrade: websocket", "Connection: Upgrade",
                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"] + extra)
@@ -101,12 +102,16 @@ private func upgradeReply(_ path: String, extra: [String]) -> String {
   _ = Array(request.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
   var reply = Data()
   var chunk = [UInt8](repeating: 0, count: 4096)
-  while !String(decoding: reply, as: UTF8.self).contains("\r\n\r\n") {
+  while true {
     let count = read(fd, &chunk, chunk.count)
-    if count <= 0 { break }
-    reply.append(contentsOf: chunk[0..<count])
+    if count > 0 {
+      reply.append(contentsOf: chunk[0..<count])
+    } else if count == 0 {
+      return (String(decoding: reply, as: UTF8.self), true)
+    } else if errno != EINTR {
+      return (String(decoding: reply, as: UTF8.self), false)
+    }
   }
-  return String(decoding: reply, as: UTF8.self)
 }
 
 /// A page in a browser on a machine of the tailnet would otherwise pass the
@@ -128,7 +133,10 @@ func anUpgradeFromAWebPageIsRefused() async throws {
   let fromWoven = await Task.detached { upgradeReply(path, extra: []) }.value
   await listener.stop()
 
-  for reply in [fromPage, fromOldPage, fromLocalPage] { #expect(reply.isEmpty) }
+  for refused in [fromPage, fromOldPage, fromLocalPage] {
+    #expect(refused.reply.hasPrefix("HTTP/1.1 403 "))
+    #expect(refused.closed)
+  }
   #expect(acceptedFromPages == 0)
-  #expect(fromWoven.hasPrefix("HTTP/1.1 101 "))
+  #expect(fromWoven.reply.hasPrefix("HTTP/1.1 101 "))
 }

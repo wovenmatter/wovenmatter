@@ -209,7 +209,8 @@ func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
 }
 
 /// A listening socket that hands each accepted WebSocket to `accept`. An
-/// upgrade from a web page (`isFromWebPage`) is refused and its connection closed.
+/// upgrade from a web page (`isFromWebPage`), like any other request, is
+/// answered `403 Forbidden` and its connection closed.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -240,7 +241,11 @@ final class Listener: Sendable {
           })
         return try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
           configuration: .init(upgradeConfiguration: .init(upgraders: [upgrader], notUpgradingCompletionHandler: { channel in
-            channel.close(promise: nil)
+            // A web page, or a request that is not a WebSocket upgrade.
+            let refusal = HTTPResponseHead(version: .http1_1, status: .forbidden,
+                                           headers: ["Connection": "close", "Content-Length": "0"])
+            channel.write(HTTPServerResponsePart.head(refusal), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
             return channel.eventLoop.makeSucceededFuture(Upgrade.notUpgraded)
           })))
       }
