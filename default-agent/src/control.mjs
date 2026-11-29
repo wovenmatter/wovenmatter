@@ -69,7 +69,7 @@ async function perform(request, { data, write, ask, closed }) {
   try {
     const credential = await runtime.login(request.provider, 'oauth', {
       signal: controller.signal,
-      prompt: prompt => prompt.type === 'select' ? Promise.resolve(prompt.options[0].id) : ask(prompt.message),
+      prompt: prompt => prompt.type === 'select' ? Promise.resolve(loginMethod(prompt.options, { browser: request.browser === true })) : ask(prompt.message),
       notify: event => {
         if (event.type === 'auth_url') void write({ event: { url: event.url, instructions: event.instructions ?? 'Open this link to sign in.' } });
         else if (event.type === 'device_code') void write({ event: { url: event.verificationUri, code: event.userCode, instructions: 'Open this link and enter the code.' } });
@@ -78,6 +78,15 @@ async function perform(request, { data, write, ask, closed }) {
     }, { getDeviceId: () => deviceID, agentName: 'Woven Matter' });
     return { credential: toWire(credential) };
   } finally { clearTimeout(timer); }
+}
+
+// A sign-in that offers a choice of method: its regular browser sign-in when the browser
+// runs on this machine, since that sign-in returns to a listener here, and its headless
+// (device code) sign-in from anywhere else.
+export function loginMethod(options, { browser }) {
+  const headless = options.find(option => /device|headless/i.test(`${option.id} ${option.label ?? ''}`));
+  const chosen = browser ? options.find(option => option !== headless) : headless;
+  return (chosen ?? options[0]).id;
 }
 
 // A stable identifier for this installation, which some sign-ins send.

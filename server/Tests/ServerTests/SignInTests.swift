@@ -5,7 +5,8 @@ import WovenProtocol
 @testable import WovenServerKit
 
 /// A stand-in for Pi Durable's control process: one provider, and a login that
-/// shows a link, asks for a code and returns it as the credential.
+/// shows a link (saying which sign-in it was asked for), asks for a code and
+/// returns it as the credential.
 private let fakeControl = """
 import { createInterface } from 'node:readline';
 const lines = createInterface({ input: process.stdin });
@@ -15,7 +16,7 @@ lines.on('line', line => {
   const message = JSON.parse(line);
   if (message.answerTo === 'code') return answered(message.answer);
   if (message.action === 'providers') { write({ result: { providers: [{ id: 'openai-codex', name: 'ChatGPT', kind: 'subscription' }] } }); process.exit(0); }
-  write({ event: { url: 'https://example.invalid/sign-in', code: 'ABCD' } });
+  write({ event: { url: 'https://example.invalid/sign-in', code: 'ABCD', instructions: message.browser ? 'browser' : 'headless' } });
   write({ event: { prompt: { id: 'code', message: 'Paste the code.' } } });
   new Promise(resolve => { answered = resolve; }).then(code => {
     write({ result: { credential: { type: 'oauth', access: code } } });
@@ -52,7 +53,8 @@ func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() 
     if case .finished = event { break }
     if case .failed(let message) = event { Issue.record("The sign-in failed: \(message)"); break }
   }
-  #expect(events.first == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: nil))
+  // With nothing saying the browser is on this machine, the headless sign-in runs.
+  #expect(events.first == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: "headless"))
   #expect(events.last == .finished(SignIn(provider: "openai-codex", name: "ChatGPT", kind: .subscription, connected: true)))
 
   // The credential stays in this machine's secret store, never in the library.
@@ -61,6 +63,13 @@ func subscriptionSignInRelaysItsPromptAndStoresTheCredentialOnThisMachineOnly() 
   #expect(try await client.call(ListSignIns()).first?.connected == true)
   _ = try await client.call(SignOut(provider: "openai-codex"))
   #expect(try await client.call(ListSignIns()).first?.connected == false)
+
+  // A browser on this machine gets the regular browser sign-in.
+  let local = try await client.subscribe(StartSignIn(provider: "openai-codex", browserOnServer: true))
+  for try await event in local.events {
+    #expect(event == .open(url: "https://example.invalid/sign-in", code: "ABCD", instructions: "browser"))
+    break
+  }
 }
 
 /// A stand-in for Pi Durable's control process whose `providers` reports

@@ -136,10 +136,12 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     let answers = flows.open(flowID)
     let (events, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
     let provider = request.provider
+    let browser = request.browserOnServer == true
     let task = Task {
       defer { flows.close(flowID) }
       do {
-        let result = try await pi.control(.object(["action": .string("login"), "provider": .string(provider)]), events: { event in
+        let login: JSONValue = .object(["action": .string("login"), "provider": .string(provider), "browser": .bool(browser)])
+        let result = try await pi.control(login, events: { event in
           if let prompt = event["prompt"], let id = prompt["id"]?.string {
             continuation.yield(.prompt(id: id, message: prompt["message"]?.string ?? ""))
           } else if let url = event["url"]?.string {
