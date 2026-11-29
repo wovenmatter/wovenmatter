@@ -42,6 +42,8 @@ struct SidebarActions {
     /// Name, the machine that will own the folder, and an existing directory to link.
     let onCreateFolder: (String, String, URL?) -> Void
     let onRenameFolder: (String, String) -> Void
+    /// A remote workspace and its new sidebar name, which syncs to every Mac.
+    let onRenameWorkspace: (Machine, String) -> Void
     let onSetFolderPinned: (String, Bool) -> Void
     let onMoveFolder: (String, WorkspaceFolderMoveDirection) -> Void
     let onDeleteFolder: (String, Bool) -> Void
@@ -172,8 +174,6 @@ struct SidebarNavigationPage: View {
     private var showsLocalWorkspace = true
     @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey)
     private var showsRemoteWorkspaces = true
-    @AppStorage(RemoteWorkspaceSidebarStore.namesKey)
-    private var remoteWorkspaceNamesRaw = ""
     @AppStorage(RemoteWorkspaceSidebarStore.orderKey)
     private var remoteWorkspaceOrderRaw = ""
 
@@ -187,6 +187,8 @@ struct SidebarNavigationPage: View {
     @State private var editingReferenceFolderID: String?
     @State private var renamingMachineID: String?
     @State private var renamedMachineName = ""
+    /// The workspace's name when Rename opened: committing it unchanged writes nothing.
+    @State private var renameStartName = ""
 
     private var thisMachine: Machine? { machines.first(where: \.isThisMachine) }
 
@@ -381,9 +383,7 @@ struct SidebarNavigationPage: View {
     ) -> some View {
         let sections = FolderSections(folders: machine.map { machine in folders.filter { $0.machineID == machine.id } } ?? [])
         let counts = folderContentCounts
-        let workspaceTitle = machine.map {
-            $0.isThisMachine ? $0.name : RemoteWorkspaceSidebarStore.name(of: $0, in: remoteWorkspaceNamesRaw)
-        } ?? title
+        let workspaceTitle = machine.map { $0.isThisMachine ? $0.name : model.settings.sidebarName(of: $0) } ?? title
         VStack(alignment: .leading, spacing: 0) {
             newFolderRow(key: key, machine: machine, workspaceTitle: workspaceTitle)
             ForEach(sections.pinned) { folder in
@@ -413,11 +413,12 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    /// Another machine, online or offline, titled by its sidebar name.
+    /// Another machine, online or offline, titled by its workspace name, which
+    /// syncs to every Mac. The machine keeps its own name.
     @ViewBuilder
     private func machineSection(_ machine: Machine, ordered: [Machine]) -> some View {
         let key = AgentDisclosureKey.machine(machine.id)
-        let name = RemoteWorkspaceSidebarStore.name(of: machine, in: remoteWorkspaceNamesRaw)
+        let name = model.settings.sidebarName(of: machine)
         let index = ordered.firstIndex(where: { $0.id == machine.id })
         agentDisclosureHeading(title: name, key: key)
             .contextMenu {
@@ -443,6 +444,7 @@ struct SidebarNavigationPage: View {
                 .disabled(index.map { $0 == ordered.count - 1 } ?? true)
                 Button("Rename") {
                     renamedMachineName = name
+                    renameStartName = name
                     renamingMachineID = machine.id
                 }
             }
@@ -455,13 +457,14 @@ struct SidebarNavigationPage: View {
             ) {
                 FolderNamePopover(
                     title: "Rename workspace",
-                    placeholder: "Workspace name",
+                    placeholder: machine.name,
                     actionTitle: "Rename",
                     name: $renamedMachineName,
+                    allowsEmpty: true,
                     onCancel: { renamingMachineID = nil },
                     onCommit: {
                         renamingMachineID = nil
-                        RemoteWorkspaceSidebarStore.rename(machine, to: renamedMachineName, in: &remoteWorkspaceNamesRaw)
+                        if renamedMachineName != renameStartName { actions.onRenameWorkspace(machine, renamedMachineName) }
                     }
                 )
             }

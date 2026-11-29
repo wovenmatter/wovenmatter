@@ -511,6 +511,7 @@ struct WorkspaceView: View {
                 onCreateNote: openNewNoteChooser,
                 onCreateFolder: createFolder,
                 onRenameFolder: renameFolder,
+                onRenameWorkspace: renameWorkspace,
                 onSetFolderPinned: setFolderPinned,
                 onMoveFolder: moveFolder,
                 onDeleteFolder: deleteFolder,
@@ -861,6 +862,16 @@ struct WorkspaceView: View {
             guard await model.workspace.renameFolder(id: id, name: name) else {
                 showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
                 return
+            }
+        }
+    }
+
+    private func renameWorkspace(_ machine: Machine, to name: String) {
+        Task {
+            do {
+                try await model.settings.setWorkspaceName(name, for: machine)
+            } catch {
+                showNotice("The workspace could not be renamed. \(error.localizedDescription)")
             }
         }
     }

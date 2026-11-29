@@ -431,7 +431,9 @@ A folder is a name plus a directory on one machine. It belongs to that machine.
 A chat's folder is chosen before its first message and stays after that.
 
 The sidebar shows this machine first, then one section for each other machine,
-online or offline, titled by the machine's name. Each section lists that
+online or offline, titled by its workspace name: what Settings → Workspaces
+sets as "Appears as", a setting that syncs, or else the machine's name. The
+machine keeps its own name everywhere else. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 A new folder is created by the machine that will own it.
 

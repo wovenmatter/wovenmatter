@@ -59,7 +59,10 @@ when an intentional design change is accepted.
   A message sent to a Mac or Linux session shows at once with quiet caption
   progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders, New Chat and Calendar list only
   Mac and Linux workspaces that are reachable now; Settings → Workspaces keeps
-  every saved workspace with its connection state. Never add an "Unavailable
+  every saved workspace with its connection state. Each workspace's page, the
+  local one included, shows its status, then **Appears as**: its name under
+  Remote workspaces in every Mac's sidebar, which leaves the machine's name as it
+  is. Never add an "Unavailable
   workspace" group: folders whose workspace is not listed stay in All Workspaces.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
@@ -419,7 +422,7 @@ when an intentional design change is accepted.
   control, except a small status menu when it is assigned to the person; show what
   the assignee wrote below the line. Assigning never sends; a primary **Send**
   appears while someone waits to be sent. The Assign dropdown lists who has the
-  task with their actions, then Me, agents by workspace as the sidebar names them,
+  task with their actions, then Me, agents by machine,
   then bots. A Mac Page has no component details panel. Agent dispatch uses the existing chat admission and permissions.
   Mark embeds **Original**. Notes, Sheets and Apps edit the same library artifact
   wherever it is embedded. Use the original editor and database-link refresh path.
