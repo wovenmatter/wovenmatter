@@ -90,11 +90,13 @@ run on. The **library** is the synced database, never a workspace. A
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
   machine of this tailnet. A machine shared in from another tailnet is refused.
-- Neither the tailnet socket nor the local socket accepts a web page. A browser
-  names the page's `Origin` when a page opens a WebSocket, and no Woven client
-  does, so such an upgrade is answered `403 Forbidden`. Without this, a page
-  open on one of the person's machines would pass the tailnet check as that
-  machine.
+- Both the tailnet socket and the local socket upgrade only the handshake a
+  Woven client makes: it offers just `websocket`, has no body and names no
+  `Origin`. Anything else is answered `403 Forbidden` and closed, and a
+  handshake not finished within ten seconds is closed. A browser names the
+  page's `Origin` when a page opens a WebSocket, so a web page is refused;
+  otherwise a page open on one of the person's machines would pass the tailnet
+  check as that machine.
 
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static

@@ -208,9 +208,48 @@ func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
   headers.contains(name: "Origin") || headers.contains(name: "Sec-WebSocket-Origin")
 }
 
-/// A listening socket that hands each accepted WebSocket to `accept`. An
-/// upgrade from a web page (`isFromWebPage`), like any other request, is
-/// answered `403 Forbidden` and its connection closed.
+/// Whether a request is a WebSocket handshake a Woven client makes: it offers
+/// only `websocket`, has no body and does not come from a web page.
+func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
+  let offers = head.headers[canonicalForm: "Upgrade"]
+  let length = head.headers["Content-Length"]
+  return offers.count == 1 && offers[0].lowercased() == "websocket"
+    && length.allSatisfy { $0.trimmingCharacters(in: .whitespaces) == "0" }
+    && !head.headers.contains(name: "Transfer-Encoding")
+    && !isFromWebPage(head.headers)
+}
+
+/// Lets only a Woven handshake (`isWovenHandshake`) reach the upgrade, then
+/// steps out of the pipeline. Anything else is answered `403 Forbidden` and
+/// closed before NIO looks at its offers, which it would otherwise try one by
+/// one, each nested in the last.
+private final class HandshakeGate: ChannelInboundHandler, RemovableChannelHandler {
+  typealias InboundIn = HTTPServerRequestPart
+  typealias InboundOut = HTTPServerRequestPart
+  typealias OutboundOut = HTTPServerResponsePart
+
+  private var refused = false
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    guard !refused else { return }
+    guard case .head(let head) = unwrapInboundIn(data), isWovenHandshake(head) else {
+      refused = true
+      let refusal = HTTPResponseHead(version: .http1_1, status: .forbidden,
+                                     headers: ["Connection": "close", "Content-Length": "0"])
+      context.write(wrapOutboundOut(.head(refusal)), promise: nil)
+      let channel = context.channel
+      context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { _ in channel.close(promise: nil) }
+      return
+    }
+    context.fireChannelRead(data)
+    context.pipeline.syncOperations.removeHandler(context: context, promise: nil)
+  }
+}
+
+/// A listening socket that hands each accepted WebSocket to `accept`. Only a
+/// Woven handshake (`isWovenHandshake`) is upgraded; anything else, a web page
+/// included, is answered `403 Forbidden` and closed. A connection that has not
+/// finished its handshake within `handshakeTimeout` is closed.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -223,31 +262,32 @@ final class Listener: Sendable {
     self.task = task
   }
 
-  static func start(_ endpoint: Endpoint,
+  static func start(_ endpoint: Endpoint, handshakeTimeout: Duration = .seconds(10),
                     accept: @escaping @Sendable (WebSocketTransport, _ peerAddress: String?) async -> Void) async throws -> Listener {
+    let handshakeTimeout = TimeAmount.nanoseconds(Int64(handshakeTimeout / .nanoseconds(1)))
     let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<Upgrade>> = { channel in
       let peer: String? = if case .unixDomainSocket = channel.remoteAddress { nil } else { channel.remoteAddress?.ipAddress ?? "" }
+      let deadline = channel.eventLoop.scheduleTask(in: handshakeTimeout) { channel.close(promise: nil) }
+      channel.closeFuture.whenComplete { _ in deadline.cancel() }
       return channel.eventLoop.makeCompletedFuture {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
           maxFrameSize: maximumMessageSize,
-          shouldUpgrade: { channel, head in
-            channel.eventLoop.makeSucceededFuture(isFromWebPage(head.headers) ? nil : HTTPHeaders())
-          },
+          shouldUpgrade: { channel, _ in channel.eventLoop.makeSucceededFuture(HTTPHeaders()) },
           upgradePipelineHandler: { channel, _ in
             channel.eventLoop.makeCompletedFuture {
+              deadline.cancel()
               try addAggregator(channel)
               return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), peer: peer)
             }
           })
-        return try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
+        let upgrade = try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
           configuration: .init(upgradeConfiguration: .init(upgraders: [upgrader], notUpgradingCompletionHandler: { channel in
-            // A web page, or a request that is not a WebSocket upgrade.
-            let refusal = HTTPResponseHead(version: .http1_1, status: .forbidden,
-                                           headers: ["Connection": "close", "Content-Length": "0"])
-            channel.write(HTTPServerResponsePart.head(refusal), promise: nil)
-            channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in channel.close(promise: nil) }
+            channel.close(promise: nil)
             return channel.eventLoop.makeSucceededFuture(Upgrade.notUpgraded)
           })))
+        let upgradeHandler = try channel.pipeline.syncOperations.handler(type: NIOTypedHTTPServerUpgradeHandler<Upgrade>.self)
+        try channel.pipeline.syncOperations.addHandler(HandshakeGate(), position: .before(upgradeHandler))
+        return upgrade
       }
     }
     let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)

@@ -73,12 +73,12 @@ func aMessageThatArrivesWithTheUpgradeReplyIsKept() async throws {
   #expect(first == "hello")
 }
 
-// MARK: Upgrades from web pages
+// MARK: Handshakes the listener refuses
 
-/// What the server sends in reply to an upgrade request on the Unix socket at
-/// `path` carrying `extra` header lines, and whether it then closed the
-/// connection (rather than leaving it open until the read timed out).
-private func upgradeReply(_ path: String, extra: [String]) -> (reply: String, closed: Bool) {
+/// Sends `request` on the Unix socket at `path` and returns what the server
+/// sends back, and whether it then closed the connection (rather than leaving
+/// it open until the read timed out).
+private func reply(_ path: String, to request: String) -> (reply: String, closed: Bool) {
   #if canImport(Glibc)
   let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
   #else
@@ -96,10 +96,13 @@ private func upgradeReply(_ path: String, extra: [String]) -> (reply: String, cl
   guard connected == 0 else { return ("not connected", false) }
   var timeout = timeval(tv_sec: 5, tv_usec: 0)
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-  let request = (["GET / HTTP/1.1", "Host: woven", "Upgrade: websocket", "Connection: Upgrade",
-                  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"] + extra)
-    .joined(separator: "\r\n") + "\r\n\r\n"
-  _ = Array(request.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+  let bytes = Array(request.utf8)
+  var written = 0
+  while written < bytes.count {
+    let count = bytes[written...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    if count <= 0 { break }
+    written += count
+  }
   var reply = Data()
   var chunk = [UInt8](repeating: 0, count: 4096)
   while true {
@@ -114,29 +117,104 @@ private func upgradeReply(_ path: String, extra: [String]) -> (reply: String, cl
   }
 }
 
+/// A WebSocket handshake offering `upgrade`, with `extra` header lines.
+private func handshake(upgrade: String? = "websocket", _ extra: [String] = []) -> String {
+  (["GET / HTTP/1.1", "Host: woven"] + (upgrade.map { ["Upgrade: \($0)", "Connection: Upgrade"] } ?? [])
+    + ["Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"] + extra)
+    .joined(separator: "\r\n") + "\r\n\r\n"
+}
+
+/// How many connections a listener has accepted.
+private final class Accepted: Sendable {
+  private let count = Mutex(0)
+
+  func add() { count.withLock { $0 += 1 } }
+  var now: Int { count.withLock { $0 } }
+
+  /// The count once it reaches `target`, or after five seconds.
+  func reaching(_ target: Int) async -> Int {
+    for _ in 0..<100 where now < target { try? await Task.sleep(for: .milliseconds(50)) }
+    return now
+  }
+}
+
+/// A listener on a fresh Unix socket that counts the connections it accepts.
+private func countingListener(handshakeTimeout: Duration = .seconds(10)) async throws
+  -> (listener: Listener, path: String, accepted: Accepted) {
+  let path = "/tmp/wvo-\(UUID().uuidString.prefix(8)).sock"
+  let accepted = Accepted()
+  let listener = try await Listener.start(.unix(path: path), handshakeTimeout: handshakeTimeout) { transport, _ in
+    accepted.add()
+    transport.close()
+  }
+  return (listener, path, accepted)
+}
+
 /// A page in a browser on a machine of the tailnet would otherwise pass the
 /// tailnet check as that machine. Woven's own clients send no `Origin`.
 @Test(.timeLimit(.minutes(1)))
 func anUpgradeFromAWebPageIsRefused() async throws {
-  let path = "/tmp/wvo-\(UUID().uuidString.prefix(8)).sock"
-  let accepted = Mutex(0)
-  let listener = try await Listener.start(.unix(path: path)) { transport, _ in
-    accepted.withLock { $0 += 1 }
-    transport.close()
-  }
+  let (listener, path, accepted) = try await countingListener()
   defer { unlink(path) }
 
-  let fromPage = await Task.detached { upgradeReply(path, extra: ["Origin: http://example.com"]) }.value
-  let fromOldPage = await Task.detached { upgradeReply(path, extra: ["Sec-WebSocket-Origin: http://example.com"]) }.value
-  let fromLocalPage = await Task.detached { upgradeReply(path, extra: ["origin: null"]) }.value
-  let acceptedFromPages = accepted.withLock { $0 }
-  let fromWoven = await Task.detached { upgradeReply(path, extra: []) }.value
-  await listener.stop()
-
-  for refused in [fromPage, fromOldPage, fromLocalPage] {
-    #expect(refused.reply.hasPrefix("HTTP/1.1 403 "))
-    #expect(refused.closed)
+  for extra in ["Origin: http://example.com", "Sec-WebSocket-Origin: http://example.com", "origin: null"] {
+    let refused = await Task.detached { reply(path, to: handshake([extra])) }.value
+    #expect(refused.reply.hasPrefix("HTTP/1.1 403 "), "\(extra)")
+    #expect(refused.closed, "\(extra)")
   }
-  #expect(acceptedFromPages == 0)
-  #expect(fromWoven.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(accepted.now == 0)
+
+  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(1) == 1)
+  await listener.stop()
+}
+
+/// Only a handshake offering just `websocket`, with no body, is upgraded. NIO
+/// would try a long list of offers one inside another, so the list never
+/// reaches it; and a handshake with a body could be answered `101` without
+/// ever reaching the server.
+@Test(.timeLimit(.minutes(1)))
+func onlyAPlainWebSocketHandshakeIsUpgraded() async throws {
+  let (listener, path, accepted) = try await countingListener()
+  defer { unlink(path) }
+
+  let manyOffers = Array(repeating: "websocket", count: 5000).joined(separator: ", ")
+  let refusedRequests = [
+    handshake(upgrade: manyOffers, ["Origin: http://example.com"]),
+    handshake(upgrade: manyOffers),
+    handshake(upgrade: Array(repeating: "a", count: 20000).joined(separator: ",")),
+    handshake(upgrade: "h2c"),
+    handshake(upgrade: nil),
+    handshake(["Content-Length: 5"]) + "hello",
+    handshake(["Transfer-Encoding: chunked"]) + "5\r\nhello\r\n0\r\n\r\n",
+  ]
+  for (index, request) in refusedRequests.enumerated() {
+    let refused = await Task.detached { reply(path, to: request) }.value
+    #expect(!refused.reply.hasPrefix("HTTP/1.1 101 "), "request \(index)")
+    #expect(refused.closed, "request \(index)")
+  }
+  #expect(accepted.now == 0)
+
+  // As `connectWebSocket` sends it.
+  let fromServer = await Task.detached { reply(path, to: handshake(["Content-Length: 0"])) }.value
+  #expect(fromServer.reply.hasPrefix("HTTP/1.1 101 "))
+  let fromMac = await Task.detached { reply(path, to: handshake(upgrade: "WebSocket")) }.value
+  #expect(fromMac.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(2) == 2)
+  await listener.stop()
+}
+
+/// A connection that never finishes its handshake would hold a socket for good.
+@Test(.timeLimit(.minutes(1)))
+func aStalledHandshakeIsClosed() async throws {
+  let (listener, path, accepted) = try await countingListener(handshakeTimeout: .milliseconds(200))
+  defer { unlink(path) }
+  let stalled = await Task.detached { reply(path, to: "GET / HTTP/1.1\r\nHost: woven\r\n") }.value
+  #expect(stalled.closed)
+  #expect(stalled.reply.isEmpty)
+  let woven = await Task.detached { reply(path, to: handshake()) }.value
+  #expect(woven.reply.hasPrefix("HTTP/1.1 101 "))
+  #expect(await accepted.reaching(1) == 1)
+  await listener.stop()
 }
