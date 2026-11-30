@@ -38,12 +38,25 @@ enum ThisMachineServer {
             if try launchctl(["print", service]) != 0 {
                 try checked(["bootstrap", domain, jobFile.path])
             } else if changed {
-                // The program moved (a rebuilt or reinstalled app): load the new job.
+                // An updated, rebuilt or moved app: load the new job.
                 _ = try launchctl(["bootout", service])
+                try await waitUntilUnloaded()
                 try checked(["bootstrap", domain, jobFile.path])
             }
             try checked(["kickstart", service])
         }.value
+    }
+
+    /// Seconds launchd gives the server to end after SIGTERM before killing it.
+    private static let exitTimeOut = 60
+
+    /// bootout returns once the old server is signalled, and launchd refuses
+    /// the new job until the old one has exited and been removed.
+    private static func waitUntilUnloaded() async throws {
+        let deadline = ContinuousClock.now + .seconds(exitTimeOut + 5)
+        while try launchctl(["print", service]) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// Restarts the server, for a server left running by another app release.
@@ -87,7 +100,7 @@ enum ThisMachineServer {
             // a machine another one removed all stay stopped.
             "KeepAlive": ["Crashed": true],
             "ThrottleInterval": 5,
-            "ExitTimeOut": 60,
+            "ExitTimeOut": exitTimeOut,
             "LimitLoadToSessionType": "Aqua",
             "ProcessType": "Background",
             "WorkingDirectory": dataFolder.path,
