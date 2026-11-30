@@ -35,6 +35,7 @@ final class ApplicationModel {
     /// This Mac's connection and one to each other machine's server.
     private(set) var machineConnections: MachineConnections?
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var connecting = false
     /// Other machines whose server the UI was connected to when last looked at.
     @ObservationIgnored private var connectedRemotes: Set<String> = []
 
@@ -68,7 +69,10 @@ final class ApplicationModel {
     /// Starts this Mac's server if it is not running, connects to it, and
     /// keeps the stores level with its library for as long as the app runs.
     func connect() async {
-        guard server == nil else { return }
+        // Each window calls this; only the first starts the server.
+        guard server == nil, !connecting else { return }
+        connecting = true
+        defer { connecting = false }
         do {
             try await ThisMachineServer.start()
         } catch {
