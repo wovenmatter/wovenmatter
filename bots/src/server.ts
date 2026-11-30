@@ -359,26 +359,17 @@ class Connection {
       case "onboarding.setMainModel": {
         this.#settings().checkModel(request.model);
         const store = profiles();
-        // The default profile, for every new bot. The picked model is its main one, and no longer
-        // one of its fallbacks.
-        const profile = store.resolve(undefined);
-        const saved = await store.save({
-          ...profile,
-          main: request.model,
-          ...(profile.fallbacks
-            ? { fallbacks: profile.fallbacks.filter((ref) => ref !== request.model) }
-            : {}),
-        });
+        // The default profile, for every new bot.
+        const saved = await store.setDefaultMain(request.model);
         // Saving waits for the model to reach every bot on the default profile, so the first bot's
         // greeting runs on it (or on the profile the user moved it to). Best-effort: the model is
         // saved either way, and the user can still write first.
-        const first = await manager.firstBot();
-        if (first) {
-          await manager
-            .get(first.id)
-            .then((bot) => bot.greet())
-            .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
-        }
+        await manager
+          .firstBot()
+          .then(async (first) => {
+            if (first) await (await manager.get(first.id)).greet();
+          })
+          .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
         return { profile: describeProfile(saved, store.defaultId) };
       }
       case "profiles.list":

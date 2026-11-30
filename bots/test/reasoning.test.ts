@@ -42,6 +42,22 @@ describe("reasoning levels", () => {
     await dir.cleanup();
   });
 
+  it("sets onboarding's pick on the default as it is then, keeping edits saved just before", async () => {
+    const profiles = new ProfileStore({
+      defaultId: "a",
+      profiles: [
+        { id: "a", name: "A", reasoning: "high", fallbacks: [], pool: [] },
+        { id: "b", name: "B", main: "faux/think", reasoning: "low", pool: [] },
+      ],
+    });
+    const edit = profiles.save({ id: "b", name: "B", main: "faux/think", guidance: "Be brief.", pool: [] });
+    const switched = profiles.setDefault("b");
+    const picked = profiles.setDefaultMain("faux/other");
+    await Promise.all([edit, switched]);
+    expect(await picked).toMatchObject({ id: "b", main: "faux/other", guidance: "Be brief." });
+    expect(profiles.get("a")?.main).toBeUndefined();
+  });
+
   it("follows profile edits, profile switches and default changes", async () => {
     const { registry } = models();
     const profiles = new ProfileStore({

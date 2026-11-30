@@ -106,6 +106,29 @@ export class ProfileStore {
     });
   }
 
+  /**
+   * Make `model` the default profile's main model, and no longer one of its fallbacks: onboarding's
+   * pick, applied to the default profile as it is when the change runs.
+   */
+  setDefaultMain(model: string): Promise<Profile> {
+    return this.#change((set) => {
+      const current = set.profiles.find((entry) => entry.id === set.defaultId);
+      if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
+      const profile = this.#validate(
+        {
+          ...current,
+          main: model,
+          ...(current.fallbacks
+            ? { fallbacks: current.fallbacks.filter((ref) => ref !== model) }
+            : {}),
+        },
+        current.reasoning ?? DEFAULT_REASONING,
+      );
+      const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
+      return { next: { ...set, profiles }, result: profile };
+    });
+  }
+
   /** Delete a profile. The default cannot be deleted; bots on it fall back to the default. */
   remove(id: string): Promise<void> {
     return this.#change((set) => {
