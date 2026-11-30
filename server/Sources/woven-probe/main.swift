@@ -433,7 +433,7 @@ do {
   case "bots":
     let saved = try await client.call(ListSavedBots())
     for bot in saved.bots {
-      out("bot \(bot.id)\t\(bot.name)\t\(bot.isAdmin ? "admin" : "bot")\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
+      out("bot \(bot.id)\t\(bot.name)\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
     }
     for chat in saved.chats {
       out("chat \(chat.session.id)\t\(chat.kind.rawValue)\t\(chat.session.title)\tconversation \(chat.conversationID)"

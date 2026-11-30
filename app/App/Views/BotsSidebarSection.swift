@@ -300,7 +300,7 @@ struct BotsSidebarSection: View {
         return AnyView(VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 RailRow(
-                    icon: bot.isAdmin ? .settings : bot.manager ? .circleUser : .bot,
+                    icon: bot.manager ? .circleUser : .bot,
                     title: bot.name,
                     hoverID: "bot:" + bot.id,
                     trailing: statusLabel(bot),
@@ -383,31 +383,27 @@ struct BotsSidebarSection: View {
     }
 
     @ViewBuilder private func botMenu(_ bot: PiBotSummary) -> some View {
-        if !bot.isAdmin {
-            Button("Rename") {
-                renamedBotName = bot.name
-                renamingBotID = bot.id
-            }
-            Menu("Move to group") {
-                ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                    Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
-                        .disabled(bot.groupId == group.id)
-                }
-                if !bots.groups.isEmpty { Divider() }
-                Button("New group…") {
-                    newGroupName = ""
-                    creatingGroupForBotID = bot.id
-                }
-                if bot.groupId != nil {
-                    Divider()
-                    Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
-                }
-            }
-            Divider()
-            Button("Delete…", role: .destructive) { deletingBot = bot }
-        } else {
-            Button("Bot settings…", action: onOpenSettings)
+        Button("Rename") {
+            renamedBotName = bot.name
+            renamingBotID = bot.id
         }
+        Menu("Move to group") {
+            ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
+                    .disabled(bot.groupId == group.id)
+            }
+            if !bots.groups.isEmpty { Divider() }
+            Button("New group…") {
+                newGroupName = ""
+                creatingGroupForBotID = bot.id
+            }
+            if bot.groupId != nil {
+                Divider()
+                Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
+            }
+        }
+        Divider()
+        Button("Delete…", role: .destructive) { deletingBot = bot }
     }
 
     private func statusLabel(_ bot: PiBotSummary) -> String? {

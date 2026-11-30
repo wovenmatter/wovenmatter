@@ -3,6 +3,7 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { SqliteDatabase, SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import type { LimitEntry } from "../limits.ts";
 import type { ModelCallUsage } from "../usage.ts";
+import { FORUM_BOTS_TABLE, FORUM_BOTS_TABLE_SQL } from "./forum.ts";
 
 import type { SidebarGroup } from "../protocol.ts";
 
@@ -20,8 +21,10 @@ export const THREADS_TABLE = "bot_threads";
  * keeps startup reconciliation from adopting the ownerless fork as a thread again.
  */
 export const DELETED_THREADS_TABLE = "bot_deleted_threads";
-/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which Admin Bot reads. */
+/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every bot reads. */
 export const NOTES_TABLE = "bot_notes";
+/** The `bot_notes` record naming the bot made at first start, which onboarding greets with. */
+export const FIRST_BOT_NOTE = "firstBot";
 /** Marked main-model usage limits (`ModelAvailability`), so they outlive a restart. */
 export const LIMITS_TABLE = "bot_limits";
 /** Each bot's extracted memory (one fact per line) and its extraction checkpoint. */
@@ -49,15 +52,13 @@ export type BotRecord = {
   /** Table prefix of this bot's Pi Durable session, `bot_<id without dashes>_`. */
   readonly prefix: string;
   readonly createdAt: string;
-  /** `admin`: the one built-in account/config bot (never deleted, renamed or on a team). */
-  readonly kind: BotKind;
   /** Manages a team (one level: a manager has no manager). */
   readonly manager: boolean;
   /** The bot's team manager, if it is on a team. */
   readonly managerId?: string;
   /**
    * The optional orchestrator: at most one, above every team (never on one, but it may manage its
-   * own). Never Admin Bot.
+   * own).
    */
   readonly orchestrator: boolean;
   /** Sidebar placement, independent of teams and authority. */
@@ -65,8 +66,6 @@ export type BotRecord = {
   /** The model profile the bot runs (`[profiles.<id>]`); unset: the default profile. */
   readonly profile?: string;
 };
-
-export type BotKind = "admin" | "bot";
 
 /** A soft-deleted bot, as listed in Settings → Bots → Deleted bots. */
 export type DeletedBotRecord = BotRecord & { readonly deletedAt: string };
@@ -91,7 +90,6 @@ type BotRow = {
   name: string;
   schema_prefix: string;
   created_at: string;
-  kind: string;
   is_manager: number;
   manager_id: string | null;
   is_orchestrator: number;
@@ -99,7 +97,7 @@ type BotRow = {
   group_id: string | null;
 };
 const BOT_COLUMNS =
-  "id, name, schema_prefix, created_at, kind, is_manager, manager_id, is_orchestrator, profile, group_id";
+  "id, name, schema_prefix, created_at, is_manager, manager_id, is_orchestrator, profile, group_id";
 type ThreadRow = {
   bot_id: string;
   conversation_id: number;
@@ -126,7 +124,6 @@ function toBot(row: BotRow): BotRecord {
     name: row.name,
     prefix: row.schema_prefix,
     createdAt: row.created_at,
-    kind: row.kind === "admin" ? "admin" : "bot",
     manager: row.is_manager === 1,
     ...(row.manager_id ? { managerId: row.manager_id } : {}),
     orchestrator: row.is_orchestrator === 1,
@@ -178,6 +175,19 @@ async function writeMemory(
   );
 }
 
+async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
+  await db.run(
+    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, is_manager, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    record.id,
+    record.name,
+    record.prefix,
+    record.createdAt,
+    record.manager ? 1 : 0,
+    record.managerId ?? null,
+    record.profile ?? null,
+  );
+}
+
 /** The bots registry plus thread metadata, in the shared database. */
 export class BotRegistry {
   readonly #db: SqliteDatabase;
@@ -203,7 +213,6 @@ export class BotRegistry {
         schema_prefix TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
         deleted_at TEXT,
-        kind TEXT NOT NULL DEFAULT 'bot',
         is_manager INTEGER NOT NULL DEFAULT 0,
         manager_id TEXT,
         profile TEXT,
@@ -256,10 +265,39 @@ export class BotRegistry {
         cost REAL NOT NULL,
         response_id TEXT
       ) STRICT;
-      -- At most one Admin Bot, and at most one orchestrator.
-      CREATE UNIQUE INDEX IF NOT EXISTS bot_bots_one_admin ON ${BOTS_TABLE}(kind) WHERE kind = 'admin';
+      -- At most one orchestrator.
       CREATE UNIQUE INDEX IF NOT EXISTS bot_bots_one_orchestrator ON ${BOTS_TABLE}(is_orchestrator) WHERE is_orchestrator = 1;
     `);
+    await this.#convertAdminBot();
+  }
+
+  /**
+   * Earlier releases kept a fixed Admin Bot, told apart by a `kind` column. It becomes an ordinary
+   * bot with its name and history: it is noted as the first bot, it stays out of the Forum unless
+   * the user had switched it in, and the column and its index go, in one transaction.
+   */
+  async #convertAdminBot(): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      const column = await tx.get<{ name: string }>(
+        `SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`,
+      );
+      if (!column) return;
+      const admin = await tx.get<{ id: string }>(`SELECT id FROM ${BOTS_TABLE} WHERE kind = 'admin'`);
+      if (admin) {
+        await tx.exec(FORUM_BOTS_TABLE_SQL);
+        await tx.run(
+          `INSERT OR IGNORE INTO ${FORUM_BOTS_TABLE} (bot_id, active) VALUES (?, 0)`,
+          admin.id,
+        );
+        await tx.run(
+          `INSERT OR IGNORE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+          FIRST_BOT_NOTE,
+          admin.id,
+          new Date().toISOString(),
+        );
+      }
+      await tx.exec(`DROP INDEX IF EXISTS bot_bots_one_admin; ALTER TABLE ${BOTS_TABLE} DROP COLUMN kind;`);
+    });
   }
 
   /**
@@ -407,12 +445,22 @@ export class BotRegistry {
     await this.#db.run(`UPDATE ${BOTS_TABLE} SET group_id = ? WHERE id = ?`, groupId, botId);
   }
 
-  /** The Admin Bot, live or not; undefined before it is created. */
-  async admin(): Promise<BotRecord | undefined> {
-    const row = await this.#db.get<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} WHERE kind = 'admin'`,
-    );
-    return row ? toBot(row) : undefined;
+  /** The first bot's id (live or not), or undefined before it is created. */
+  async firstBot(): Promise<string | undefined> {
+    return (await this.note(FIRST_BOT_NOTE))?.text;
+  }
+
+  /** Add the first bot and note it as the first, in one transaction. */
+  async insertFirstBot(record: BotRecord): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      await insertBot(tx, record);
+      await tx.run(
+        `INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+        FIRST_BOT_NOTE,
+        record.id,
+        record.createdAt,
+      );
+    });
   }
 
   /** Rename a live bot (no rule checks: see `BotManager`). */
@@ -592,17 +640,7 @@ export class BotRegistry {
   }
 
   async insert(record: BotRecord): Promise<void> {
-    await this.#db.run(
-      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, kind, is_manager, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.id,
-      record.name,
-      record.prefix,
-      record.createdAt,
-      record.kind,
-      record.manager ? 1 : 0,
-      record.managerId ?? null,
-      record.profile ?? null,
-    );
+    await insertBot(this.#db, record);
   }
 
   /**
@@ -645,15 +683,15 @@ export class BotRegistry {
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
    * documents, schema version), its thread rows and its registry row (profile assignment, team
    * and orchestrator flags). Team links other rows hold to it are cleared. Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown, live or Admin bot.
+   * tables, or undefined (nothing touched) for an unknown or live bot.
    */
   async purge(id: string): Promise<string[] | undefined> {
     return this.#db.transaction(async (tx) => {
-      const row = await tx.get<{ schema_prefix: string; kind: string }>(
-        `SELECT schema_prefix, kind FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
+      const row = await tx.get<{ schema_prefix: string }>(
+        `SELECT schema_prefix FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
         id,
       );
-      if (!row || row.kind === "admin") return undefined;
+      if (!row) return undefined;
       // Only ever the bot's own `bot_<32 hex>_` prefix, never another bot's or a shared table.
       if (row.schema_prefix !== botPrefix(id)) {
         throw new Error(`bot ${id} has an unexpected table prefix; not purged`);

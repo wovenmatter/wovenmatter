@@ -254,7 +254,7 @@ export async function startRuntime(
     const room = forum;
     const opened = await BotManager.open({
       db,
-      ensureAdmin: true,
+      createFirstBot: true,
       onBotsChanged: () => {
         server?.botsChanged();
         void mirror?.sweep();

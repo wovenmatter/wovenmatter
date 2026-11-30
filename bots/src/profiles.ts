@@ -15,7 +15,7 @@ export class ProfileError extends Error {}
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
 
-/** What a client or Admin Bot sends to create or replace a profile. */
+/** What a client or a bot sends to create or replace a profile. */
 export type ProfileInput = {
   readonly id: string;
   readonly name: string;
@@ -106,6 +106,25 @@ export class ProfileStore {
     });
   }
 
+  /**
+   * Make `model` the default profile's main model, and no longer one of its fallbacks: onboarding's
+   * pick, applied to the default profile as it is when the change runs.
+   */
+  setDefaultMain(model: string): Promise<Profile> {
+    return this.#change((set) => {
+      const current = set.profiles.find((entry) => entry.id === set.defaultId);
+      if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
+      // Only the pick is checked: the rest was checked when saved, and a model that has left a
+      // catalog since must not block the one that replaces it.
+      this.#checkModel(model);
+      const { fallbacks: _, ...rest } = current;
+      const fallbacks = (current.fallbacks ?? []).filter((ref) => ref !== model);
+      const profile: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
+      return { next: { ...set, profiles }, result: profile };
+    });
+  }
+
   /** Delete a profile. The default cannot be deleted; bots on it fall back to the default. */
   remove(id: string): Promise<void> {
     return this.#change((set) => {
@@ -127,6 +146,15 @@ export class ProfileStore {
     });
   }
 
+  #checkModel(ref: string): void {
+    try {
+      parseModelRef(ref);
+    } catch {
+      throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
+    }
+    this.#options.checkModel?.(ref);
+  }
+
   #validate(input: ProfileInput, current: Profile | undefined): Profile {
     const id = input.id.trim();
     if (!PROFILE_ID.test(id)) {
@@ -136,14 +164,7 @@ export class ProfileStore {
     }
     const name = input.name.trim();
     if (!name || name.length > 80) throw new ProfileError("profile name is required (max 80)");
-    const check = (ref: string) => {
-      try {
-        parseModelRef(ref);
-      } catch {
-        throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
-      }
-      this.#options.checkModel?.(ref);
-    };
+    const check = (ref: string) => this.#checkModel(ref);
     const main = input.main?.trim() || undefined;
     if (main) check(main);
     const reasoning = input.reasoning ?? current?.reasoning ?? DEFAULT_REASONING;

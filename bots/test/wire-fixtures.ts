@@ -36,7 +36,7 @@ import type {
 export const FIXTURES = fileURLToPath(new URL("./fixtures/wire.json", import.meta.url));
 
 const ADA = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
-const ADMIN = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
+const FIRST = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
 const MAX = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const GROUP = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const AT = "2026-11-19T09:30:00.000Z";
@@ -48,7 +48,6 @@ const bot = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
-  kind: "bot",
   manager: false,
   managerId: MAX,
   groupId: GROUP,
@@ -73,11 +72,10 @@ const bot = {
   },
 } satisfies BotSummary;
 
-const admin = {
-  id: ADMIN,
-  name: "Admin Bot",
+const first = {
+  id: FIRST,
+  name: "Bot",
   createdAt: AT,
-  kind: "admin",
   manager: false,
   orchestrator: false,
   profileId: "default",
@@ -152,7 +150,7 @@ const forumState = {
   latestPostId: 7,
   bots: [
     { botId: ADA, active: true },
-    { botId: ADMIN, active: false },
+    { botId: FIRST, active: false },
   ],
   threads: [forumThread],
 } satisfies ForumState;
@@ -196,7 +194,6 @@ const profile = {
 const profiles = { defaultId: "default", profiles: [profile] } satisfies ProfilesList;
 
 const onboarding = {
-  adminId: ADMIN,
   profileId: "default",
   mainModel: "openai-codex/gpt-6-sol",
   mainModelAvailable: true,
@@ -299,7 +296,7 @@ const replies = {
   "groups.delete": { deleted: true },
   "groups.reorder": { groups: [group] },
   "bots.setGroup": { bot },
-  "bots.list": { bots: [admin, bot] },
+  "bots.list": { bots: [first, bot] },
   "bots.create": { bot },
   "bots.delete": { deleted: true },
   "bots.listDeleted": { bots: [deleted] },
@@ -385,7 +382,7 @@ const hostCalls = {
   ...host(
     "mirror.bot",
     {
-      bot: { id: ADA, name: "Ada", kind: "bot", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
+      bot: { id: ADA, name: "Ada", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
       conversations: [
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },

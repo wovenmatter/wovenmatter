@@ -1289,9 +1289,6 @@
         "bots" : {
           "items" : {
             "properties" : {
-              "admin" : {
-                "type" : "boolean"
-              },
               "id" : {
                 "type" : "string"
               },

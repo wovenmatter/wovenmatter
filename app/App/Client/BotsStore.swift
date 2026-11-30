@@ -408,7 +408,7 @@ final class BotsStore {
             guard !isConnected else { return }
             savedChats = saved.chats.filter { $0.session.machineID == host }
             bots = saved.bots.filter { $0.hostMachineID == host && !$0.trashed }
-                .sorted { ($0.isAdmin ? 0 : 1, $0.createdAt) < ($1.isAdmin ? 0 : 1, $1.createdAt) }
+                .sorted { $0.createdAt < $1.createdAt }
                 .map(PiBotSummary.init(saved:))
             groups = []
             threadsByBot = Dictionary(uniqueKeysWithValues: bots.map { bot in

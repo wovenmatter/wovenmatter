@@ -86,7 +86,7 @@ describe("the library copy", () => {
     expect(new Set(items.map((item) => item.key)).size).toBe(4);
     const last = library.bots.get(bot.id)?.at(-1);
     expect(last).toMatchObject({
-      bot: { id: bot.id, name: "Ada", kind: "bot", deleted: false },
+      bot: { id: bot.id, name: "Ada", deleted: false },
       conversations: [{ conversationId: 1, kind: "main" }],
     });
 
@@ -200,6 +200,11 @@ describe("a bot's turns in the library", () => {
           : { content: [{ type: "text", text: placesText }], isError: false, structuredContent: places },
     });
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+    // Ada alone hears the Forum: the first bot steps out.
+    const { bots } = await server.request<{ bots: BotSummary[] }>("bots.list", {});
+    for (const other of bots.filter((other) => other.id !== bot.id)) {
+      await server.request("forum.setBotActive", { botId: other.id, active: false });
+    }
     await server.until(() => server.calls("tools.list").some((call) => call.botId === bot.id));
     return bot;
   };

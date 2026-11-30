@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// First run: bots use the accounts in Woven's settings, so setup is
-/// signing in there, then choosing Admin Bot's model, which becomes the default for
-/// new bots. Every model of every signed-in provider is listed, newest first.
+/// signing in there, then choosing the default model, which the first bot greets
+/// you on. Every model of every signed-in provider is listed, newest first.
 struct BotOnboardingView: View {
     @Bindable var bots: BotsStore
     let onOpenConnections: () -> Void
@@ -45,7 +45,7 @@ struct BotOnboardingView: View {
                 modelCard
             } else {
                 SettingsSection(title: "Sign in to get started",
-                                detail: "Admin Bot needs a subscription or API key from Subscriptions & API Keys; one is enough.") {
+                                detail: "Bots need a subscription or API key from Subscriptions & API Keys; one is enough.") {
                     Button("Open Subscriptions & API Keys", action: onOpenConnections)
                         .buttonStyle(WovenPrimaryButtonStyle())
                 }
@@ -81,9 +81,9 @@ struct BotOnboardingView: View {
     private static let rowHeight: CGFloat = 28
 
     private var modelCard: some View {
-        SettingsSection(title: (bots.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for Admin Bot"
-                                                                       : "Admin Bot's model isn't signed in",
-                        detail: "Choose a model to default to; you can change it anytime by asking Admin Bot or in Settings.") {
+        SettingsSection(title: (bots.onboarding?.mainModel ?? "").isEmpty ? "No model selected yet for your bots"
+                                                                       : "Your bots' default model isn't signed in",
+                        detail: "Choose a model to default to; you can change it anytime by asking a bot or in Settings.") {
             if let catalog {
                 if catalog.providers.isEmpty { SettingsEmpty("Sign in to a model provider first.") }
                 else {
@@ -188,7 +188,7 @@ struct BotOnboardingView: View {
             })
     }
 
-    /// The user's pick, else Admin Bot's current model, else the first model listed.
+    /// The user's pick, else the current default model, else the first model listed.
     private func selectedModel(_ catalog: PiBotModelCatalog) -> String {
         if let selection { return selection }
         if let current = bots.onboarding?.mainModel, catalog.isKnown(current) { return current }

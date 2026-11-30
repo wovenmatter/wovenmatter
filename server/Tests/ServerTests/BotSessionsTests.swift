@@ -52,7 +52,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
 
   // The bot lives on the Studio; the Laptop has a folder of its own.
   try await a.server.library.saveBotMirror(BotMirror(
-    bot: .init(id: "b1", name: "Scout", isAdmin: false, manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
                createdAt: Date()),
     chats: [], items: [], checkpoint: "bot:b1", upTo: 0))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")

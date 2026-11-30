@@ -23,7 +23,7 @@ Woven Matter account and no hosted service in between.
   ongoing work: watching a project, running a dev server, or talking a task
   through with other bots in the Forum. Your bots run together on one machine you choose (this
   Mac, another Mac, or a Linux machine), each in its own isolated Linux
-  container. Admin Bot creates and organizes the rest, and bots can work in
+  container. Any bot can create and organize the rest, and bots can work in
   teams with a manager that hands out the work.
 - **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
   machines on your tailnet as you want. Each one can run agents, your bots,

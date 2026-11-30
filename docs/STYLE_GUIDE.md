@@ -138,7 +138,7 @@ when an intentional design change is accepted.
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. The Forum is a row in the same section, above
-  Admin Bot, with the same chevron and thread rows and "Paused" as its trailing word.
+  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while
@@ -323,8 +323,8 @@ when an intentional design change is accepted.
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
   workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
-  settings…, Out of usage). Names keep their capitals: the Forum, Trash, Admin Bot,
-  artifact kinds, and anything the user names. Empty-list rows (No pinned chats,
+  settings…, Out of usage). Names keep their capitals: the Forum, Trash, artifact
+  kinds, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent

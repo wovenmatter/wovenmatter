@@ -789,15 +789,13 @@ private struct ForumMembersButton: View {
     }
 }
 
-/// One "In the Forum" switch per bot, Admin Bot last. Used here and in Settings → Bots.
+/// One "In the Forum" switch per bot. Used here and in Settings → Bots.
 struct ForumMemberSwitches: View {
     @Bindable var bots: BotsStore
     @State private var changing = Set<String>()
 
-    private var ordered: [PiBotSummary] { bots.bots.filter { !$0.isAdmin } + bots.bots.filter(\.isAdmin) }
-
     var body: some View {
-        ForEach(ordered) { bot in
+        ForEach(bots.bots) { bot in
             Toggle(bot.name, isOn: Binding(
                 get: { bots.forum?.isActive(bot.id) == true },
                 set: { active in

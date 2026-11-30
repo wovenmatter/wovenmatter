@@ -25,7 +25,7 @@ extension BotReplyIssue {
 
 extension PiBotSummary {
     init(_ bot: BotsWire.BotSummary) {
-        self.init(id: bot.id, name: bot.name, isAdmin: bot.kind == "admin", manager: bot.manager, managerId: bot.managerId,
+        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerId,
                   orchestrator: bot.orchestrator, groupId: bot.groupId, profileId: bot.profileId,
                   profileName: bot.profileName, defaultProfile: bot.defaultProfile,
                   modelStatus: bot.modelStatus.map(ModelStatus.init))
@@ -33,7 +33,7 @@ extension PiBotSummary {
 
     /// A bot as the library holds it: no group, profile or model status.
     init(saved bot: SavedBot) {
-        self.init(id: bot.id, name: bot.name, isAdmin: bot.isAdmin, manager: bot.manager, managerId: bot.managerID,
+        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerID,
                   orchestrator: bot.orchestrator, groupId: nil, profileId: nil, profileName: nil, defaultProfile: false,
                   modelStatus: nil)
     }
