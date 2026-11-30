@@ -1,7 +1,7 @@
 import Foundation
 
-// The GitHub SSH key and git identity every machine's agents use. The key is
-// synced sealed for each machine; replies never carry the private key.
+// GitHub credentials and git identity for agents and bots. Replies carry only
+// the SSH public key and whether a token is configured.
 
 /// The key as GitHub's Add SSH key page and `ssh-keygen -l` show it.
 public struct GitHubKeySummary: Codable, Sendable, Hashable {
@@ -31,7 +31,7 @@ public struct GitHubIdentity: Codable, Sendable, Hashable {
   }
 }
 
-/// Which places use the key: machines by machine ID, bots by bot ID, lowercased.
+/// Which places use the credentials: machines by machine ID, bots by bot ID, lowercased.
 /// A place never switched follows `newPlaces`.
 public struct GitHubPlaces: Codable, Sendable, Hashable {
   public var newPlaces: Bool
@@ -48,11 +48,13 @@ public struct GitHubPlaces: Codable, Sendable, Hashable {
 /// What Settings → GitHub shows. `key` is nil while this machine holds no key.
 public struct GitHubState: Codable, Sendable, Hashable {
   public var key: GitHubKeySummary?
+  public var hasToken: Bool
   public var identity: GitHubIdentity
   public var access: GitHubPlaces
 
-  public init(key: GitHubKeySummary?, identity: GitHubIdentity, access: GitHubPlaces) {
+  public init(key: GitHubKeySummary?, hasToken: Bool, identity: GitHubIdentity, access: GitHubPlaces) {
     self.key = key
+    self.hasToken = hasToken
     self.identity = identity
     self.access = access
   }
@@ -85,6 +87,14 @@ public struct RemoveGitHubKey: Request {
   public init() {}
 }
 
+/// Sets or removes the token on the local UI connection. Never log the request.
+public struct SetGitHubToken: Request {
+  public static let method = "github.setToken"
+  public typealias Reply = GitHubState
+  public var token: String?
+  public init(token: String?) { self.token = token }
+}
+
 public struct SetGitHubIdentity: Request {
   public static let method = "github.setIdentity"
   public typealias Reply = GitHubState
@@ -92,7 +102,7 @@ public struct SetGitHubIdentity: Request {
   public init(identity: GitHubIdentity) { self.identity = identity }
 }
 
-/// Switches the key on or off for one machine or bot.
+/// Switches credentials on or off for one machine or bot.
 public struct SetGitHubPlace: Request {
   public static let method = "github.setPlace"
   public typealias Reply = GitHubState
@@ -104,7 +114,7 @@ public struct SetGitHubPlace: Request {
   }
 }
 
-/// Whether places added later get the key. The `listed` places keep what they have now.
+/// Whether places added later get the credentials. The `listed` places keep what they have now.
 public struct SetGitHubNewPlaces: Request {
   public static let method = "github.setNewPlaces"
   public typealias Reply = GitHubState

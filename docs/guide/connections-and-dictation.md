@@ -21,10 +21,30 @@ Build and OpenCode keep their own sign-ins.
 
 ## GitHub
 
-**Settings → GitHub** holds one SSH key and a Git identity for your agents and
-bots on every machine. **Generate a key** makes one, or **Paste an existing
-private key**, then **Add key on GitHub** with the public key. Agents never
-receive the key file; the server uses the key for them.
+**Settings → GitHub** holds a shared SSH key, access token, and Git identity
+for your agents and bots. **Generate a key** makes one, or **Paste an existing
+private key**, then **Add key on GitHub** with the public key. The server uses
+the SSH key on behalf of agents and bots.
+
+Under **Access token**, choose **Create token on GitHub** to open the
+fine-grained token page. Select the repositories the agents and bots need,
+grant **Pull requests** read and write access to open and update pull
+requests, and grant **Contents** read and write access if they need to push
+over HTTPS. Back in Woven, choose **Add token** and paste the token.
+**Replace token** saves a new value. **Remove token** stops Woven
+from supplying it as your machines sync. Revoke the token on GitHub to
+invalidate any copies.
+
+GitHub CLI (`gh`) uses the token for commands such as `gh pr create`. Run
+`gh api user` to check the account it reaches. Install GitHub CLI on each Mac
+or Linux machine where agents need it. Bots get it with
+their container image. Update existing bot containers to pick up the new
+image. Git uses the token for GitHub HTTPS remotes and the SSH key for SSH
+remotes. Without a token, the SSH key also handles GitHub HTTPS remotes.
+
+**Where credentials go** controls access for each machine and bot. An enabled
+agent or bot can read the token, so use a token limited to the repositories
+and permissions it needs.
 
 ## Mac permissions
 

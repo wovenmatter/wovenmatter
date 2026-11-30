@@ -185,19 +185,22 @@ when an intentional design change is accepted.
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
   reachable. Native harnesses sign in on their own agent pages.
-- **GitHub:** one SSH key and git identity for agents and bots on every
-  machine; there is no per-bot, per-workspace or per-harness GitHub key. The SSH
-  key section shows the key's name and fingerprint with a Ready status, the
-  public key in monospace, then Copy public key, Add key on GitHub, and Remove
-  key; Generate a key (Replace with a new key, after asking) and Paste an
-  existing private key follow. The private key is never shown after saving. Git
-  identity is a Name and Email form with Save identity; blank fields keep each
-  machine's own git settings. With a key, Where the key goes lists New places get
-  the key, then each machine (This Mac first, other Macs, Linux machines) with
-  its bots indented beneath it, each with a switch on the right; a machine turned
-  off turns off its bots. One note says a place turned off stops at its next git
-  command, and an offline one when it's next online. There is no How it works
-  section. The landing row shows Key added or No key.
+- **GitHub:** one SSH key, access token, and git identity for agents and bots
+  across machines. The SSH key section shows the key's name and fingerprint
+  with a Ready status, the public key in monospace, then Copy public key, Add
+  key on GitHub, and Remove key. Generate a key (Replace with a new key, after
+  asking) and Paste an existing private key follow. Access token shows Saved
+  with Replace token and Remove token, or offers Add token. Always show
+  Create token on GitHub as a quiet link to GitHub's fine-grained token page.
+  Use a secure field for entry and clear it after saving. Git identity is a
+  Name and Email form with Save identity. Blank fields keep each machine's
+  own git settings. With either credential, Where credentials go lists New
+  places get credentials, then each machine (This Mac first, other Macs,
+  Linux machines) with its bots
+  indented beneath it, each with a switch on the right. Turning off a machine
+  also turns off its bots. One note explains that access stops for new
+  credential requests after the change syncs. The landing row shows which
+  credentials are present.
 - **Agent setup:** Pi Durable links to Subscriptions & API Keys with a one-line
   description and how many are connected, then shows Models, Defaults for new
   chats, and More. Models holds the default model, In the composer, and Fallbacks. Add

@@ -375,7 +375,7 @@ const hostCalls = {
     { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
     {},
   ),
-  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", identity: { name: "Sam", email: "sam@example.com" } }),
+  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", hasToken: true, identity: { name: "Sam", email: "sam@example.com" } }),
   ...host("git.agent", { botId: ADA, message: "AAAAAQs=" }, { message: "AAAAAQw=" }),
   ...host("tools.access", { botId: ADA }, { allowed: false }),
   ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 }, forum: 7, seats: { [ADA]: 20 } }),

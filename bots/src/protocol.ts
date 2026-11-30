@@ -723,9 +723,10 @@ export type HostCredential =
 
 export type SearchProviderId = "exa" | "brave" | "firecrawl";
 
-/** Settings → GitHub for one bot: the public half of the key while the bot may use it, and the commit identity. */
+/** Settings → GitHub for one bot, without secret values. */
 export type GitSetup = {
   readonly publicKey: string | null;
+  readonly hasToken: boolean;
   readonly identity: { readonly name: string; readonly email: string } | null;
 };
 
