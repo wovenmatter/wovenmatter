@@ -137,7 +137,9 @@ when an intentional design change is accepted.
   machine that runs bots; machines still running bots from before that rule are named
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
-  created. Thread dropdowns start closed. Only team members are indented, one step in
+  created. Thread dropdowns start closed. A bot's row and its thread rows show the working
+  sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
+  theirs too. The Forum and its threads show the unread dot the same way, never the sweep. Only team members are indented, one step in
   under their manager; a group's bots are not. The section lists New bot, the Forum, the bots outside groups, then the groups,
   which sit together like the workspaces under Folders, 8 points below the bot rows
   above them, as under All workspaces. A
@@ -366,7 +368,7 @@ when an intentional design change is accepted.
   share that same single level, with no second level of nesting. One Folders
   heading, collapsing like Bots and Recents, holds All workspaces above the
   workspaces and Trash below them; the workspace headings sit at its level, not
-  indented under it. Recents remains global. Never add an Unassigned workspace section: folderless
+  indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button

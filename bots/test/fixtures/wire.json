@@ -569,6 +569,15 @@
     "phase": "rolledBack",
     "error": "health check failed"
   },
+  "message.runs.changed": {
+    "type": "runs.changed",
+    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "main": true,
+    "threads": [
+      4,
+      9
+    ]
+  },
   "reply.groups.list": {
     "groups": [
       {
@@ -1639,6 +1648,17 @@
   },
   "reply.forum.schedules.delete": {
     "schedules": []
+  },
+  "reply.runs.list": {
+    "runs": [
+      {
+        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "main": false,
+        "threads": [
+          4
+        ]
+      }
+    ]
   },
   "reply.user.get": {
     "name": "Sam"

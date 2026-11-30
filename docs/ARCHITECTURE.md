@@ -625,6 +625,12 @@ transfer.
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and
   stops as notices. Their usage is read from the bots' store.
+- A bot chat or Forum room is read or unread like any chat: the session's read
+  state, which syncs. Which bot chats have a turn running is live state: the
+  runtime announces each change (`runs.changed`) to the host's server's
+  subscribers and answers `runs.list`. A UI reads the list each time it reaches
+  the runtime and drops it whenever the runtime is not live, so a stopped
+  runtime shows nothing running. The Forum's rooms never show as running.
 - A bot's `message_bot` tool names its sending chat in the message and saves
   its identity with the input in the runtime's native transcript. A bot can
   explicitly choose an existing thread (`threadID`) or the target's main

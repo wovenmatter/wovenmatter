@@ -78,6 +78,9 @@ struct WorkspaceOverview: Equatable, Sendable {
     var folders: [WorkspaceFolderRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
+    /// Bot chats and Forum rooms on every machine, which show only in the
+    /// bots' own surfaces.
+    var botChats: [WorkspaceConversationRecord] = []
 
     static let empty = WorkspaceOverview(folders: [], conversations: [], notes: [])
 }

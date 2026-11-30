@@ -129,6 +129,19 @@ public enum BotsWire {
     public var facts: [String]
   }
 
+  /// One bot's chats with a turn running: its main channel and its own threads by
+  /// conversation id, ascending.
+  public struct Run: Codable, Sendable, Hashable {
+    public var botId: String
+    public var main: Bool
+    public var threads: [Int]
+  }
+
+  /// `runs.list`: only the bots with something running.
+  public struct RunsList: Codable, Sendable, Hashable {
+    public var runs: [Run]
+  }
+
   // MARK: Profiles and models
 
   public struct PoolModelSummary: Codable, Sendable, Hashable {
@@ -461,8 +474,10 @@ public enum BotsWire {
     case environmentChanged(botId: String, state: String)
     /// `phase`: "stopping", "updating", "updated", "rolledBack", "skipped" or "done".
     case runtimeUpdate(botId: String?, phase: String, error: String?)
+    /// The bot's chats with a turn running changed; empty when none is.
+    case runsChanged(botId: String, main: Bool, threads: [Int])
 
-    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error }
+    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error, main, threads }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -488,6 +503,10 @@ public enum BotsWire {
         self = .runtimeUpdate(botId: try container.decodeIfPresent(String.self, forKey: .botId),
                               phase: try container.decode(String.self, forKey: .phase),
                               error: try container.decodeIfPresent(String.self, forKey: .error))
+      case "runs.changed":
+        self = .runsChanged(botId: try container.decode(String.self, forKey: .botId),
+                            main: try container.decode(Bool.self, forKey: .main),
+                            threads: try container.decode([Int].self, forKey: .threads))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown bots message \(other)")
       }
@@ -527,6 +546,11 @@ public enum BotsWire {
         try container.encodeIfPresent(botId, forKey: .botId)
         try container.encode(phase, forKey: .phase)
         try container.encodeIfPresent(error, forKey: .error)
+      case .runsChanged(let botId, let main, let threads):
+        try container.encode("runs.changed", forKey: .type)
+        try container.encode(botId, forKey: .botId)
+        try container.encode(main, forKey: .main)
+        try container.encode(threads, forKey: .threads)
       }
     }
   }

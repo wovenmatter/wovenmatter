@@ -12,6 +12,7 @@ import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import {
+  type BotRun,
   type BotSummary,
   type ConversationSnapshot,
   type ForumPost,
@@ -53,6 +54,8 @@ export type BotServerOptions = {
   readonly forum?: Forum;
   /** What bots call the user ("" for none); without it the `user.*` requests fail. */
   readonly user?: { name(): Promise<string>; setName(name: string): Promise<string> };
+  /** Bots' chats with a turn running; without it `runs.list` fails. */
+  readonly runs?: { list(): BotRun[] };
 };
 
 export type BotServer = {
@@ -256,6 +259,12 @@ class Connection {
     const settings = this.#server.settings;
     if (!settings) throw new Error("settings are not available on this server");
     return settings;
+  }
+
+  #runs(): NonNullable<BotServerOptions["runs"]> {
+    const runs = this.#server.runs;
+    if (!runs) throw new Error("running chats are not available on this server");
+    return runs;
   }
 
   #user(): NonNullable<BotServerOptions["user"]> {
@@ -643,6 +652,8 @@ class Connection {
       }
       case "forum.schedules.delete":
         return { schedules: await this.#forum().deleteSchedule(request.scheduleId) };
+      case "runs.list":
+        return { runs: this.#runs().list() };
       case "user.get":
         return { name: await this.#user().name() };
       case "user.setName":
@@ -815,6 +826,7 @@ class Server {
   readonly #deliveries = new Map<string, Promise<unknown>>();
   readonly forum: Forum | undefined;
   readonly user: BotServerOptions["user"];
+  readonly runs: BotServerOptions["runs"];
   readonly log: (message: string) => void;
 
   constructor(options: BotServerOptions) {
@@ -826,6 +838,7 @@ class Server {
     this.environment = options.environment ?? "none";
     this.forum = options.forum;
     this.user = options.user;
+    this.runs = options.runs;
     this.log = options.log ?? (() => {});
   }
 
