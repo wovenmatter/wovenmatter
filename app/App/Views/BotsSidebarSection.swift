@@ -123,7 +123,14 @@ struct BotsSidebarSection: View {
         statusRow
         forumRow
         ForEach(layout.pinned) { row in botRow(row) }
-        ForEach(layout.groups) { group in groupSection(group) }
+        // Like the workspaces under Folders: no space between groups, and 8 points between
+        // them and the rows above and below, as All workspaces and Trash have.
+        if !layout.groups.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(layout.groups) { group in groupSection(group) }
+            }
+            .padding(.vertical, 8)
+        }
         ForEach(layout.ungrouped) { row in botRow(row) }
     }
 
@@ -241,14 +248,7 @@ struct BotsSidebarSection: View {
         }
     }
 
-    /// A group's heading and its bots, with the same space below as the sidebar's other
-    /// sections, so the bots after it read as outside the group.
-    private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
-        VStack(alignment: .leading, spacing: 0) { groupContents(item) }
-            .padding(.bottom, 10)
-    }
-
-    @ViewBuilder private func groupContents(_ item: PiBotSidebarLayout.Group) -> some View {
+    @ViewBuilder private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
         let key = "bots:group:" + item.group.id
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
         DisclosureHeading(title: item.group.name, expanded: expanded) {
