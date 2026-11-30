@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MEMORY_REASONING,
   DEFAULT_REASONING,
   isReasoning,
   type PoolModel,
@@ -26,6 +27,8 @@ export type ProfileInput = {
   readonly fallbacks?: readonly string[];
   /** Memory extraction model; omitted, null or "": the active main model. */
   readonly memoryModel?: string | null;
+  /** Memory extraction's reasoning level; omitted: unchanged (medium for a new profile). */
+  readonly memoryReasoning?: string;
   /** Model preferences: free text for choosing subagent models. */
   readonly guidance?: string;
   /** Additional subagent models with optional notes. */
@@ -91,7 +94,7 @@ export class ProfileStore {
   save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
     return this.#change((set) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
-      const profile = this.#validate(input, current?.reasoning ?? DEFAULT_REASONING);
+      const profile = this.#validate(input, current);
       const exists = current !== undefined;
       if (options.create && exists)
         throw new ProfileError(`profile "${profile.id}" already exists`);
@@ -124,7 +127,7 @@ export class ProfileStore {
     });
   }
 
-  #validate(input: ProfileInput, currentReasoning: Profile["reasoning"]): Profile {
+  #validate(input: ProfileInput, current: Profile | undefined): Profile {
     const id = input.id.trim();
     if (!PROFILE_ID.test(id)) {
       throw new ProfileError(
@@ -143,7 +146,7 @@ export class ProfileStore {
     };
     const main = input.main?.trim() || undefined;
     if (main) check(main);
-    const reasoning = input.reasoning ?? currentReasoning;
+    const reasoning = input.reasoning ?? current?.reasoning ?? DEFAULT_REASONING;
     if (!isReasoning(reasoning)) {
       throw new ProfileError(`unknown reasoning level "${reasoning}": ${REASONING.join(", ")}`);
     }
@@ -168,6 +171,13 @@ export class ProfileStore {
     }
     const memoryModel = input.memoryModel?.trim() || undefined;
     if (memoryModel) check(memoryModel);
+    const memoryReasoning =
+      input.memoryReasoning ?? current?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+    if (!isReasoning(memoryReasoning)) {
+      throw new ProfileError(
+        `unknown memory extraction reasoning level "${memoryReasoning}": ${REASONING.join(", ")}`,
+      );
+    }
     const guidance = input.guidance?.trim();
     if (guidance && guidance.length > 4000)
       throw new ProfileError("model preferences are too long (max 4000)");
@@ -178,6 +188,7 @@ export class ProfileStore {
       reasoning,
       ...(fallbacks.length ? { fallbacks } : {}),
       ...(memoryModel ? { memoryModel } : {}),
+      memoryReasoning,
       ...(guidance ? { guidance } : {}),
       pool,
     };
@@ -207,6 +218,7 @@ export function describeProfile(profile: Profile, defaultId: string) {
     reasoning: profile.reasoning,
     ...(profile.fallbacks?.length ? { fallbacks: [...profile.fallbacks] } : {}),
     ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
+    memoryReasoning: profile.memoryReasoning,
     ...(profile.guidance ? { guidance: profile.guidance } : {}),
     pool: profile.pool.map((entry) => ({ model: entry.model, useFor: entry.useFor })),
     ...(profile.id === defaultId ? { default: true } : {}),

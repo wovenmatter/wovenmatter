@@ -108,6 +108,8 @@ export const requestSchema = z.discriminatedUnion("type", [
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
+      /** Memory extraction's reasoning level; omitted: unchanged (new: medium). */
+      memoryReasoning: z.enum(REASONING).optional(),
       /** Model preferences. */
       guidance: z.string().max(4000).optional(),
       pool: z
@@ -378,6 +380,8 @@ export type ProfileSummary = {
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
   memoryModel?: string;
+  /** Memory extraction's reasoning level, on whichever model extracts. */
+  memoryReasoning: string;
   /** Model preferences. */
   guidance?: string;
   pool: PoolModelSummary[];

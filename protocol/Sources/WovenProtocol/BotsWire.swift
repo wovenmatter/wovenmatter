@@ -146,6 +146,7 @@ public enum BotsWire {
     public var reasoning: String
     public var fallbacks: [String]?
     public var memoryModel: String?
+    public var memoryReasoning: String
     public var guidance: String?
     public var pool: [PoolModelSummary]
     public var `default`: Bool?
