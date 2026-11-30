@@ -110,9 +110,10 @@ export async function loadRuntimeConfig(path: string): Promise<RuntimeConfig> {
 }
 
 /**
- * Reasoning levels a profile's main model runs at: pi-ai's thinking levels. There is no "off":
- * every bot request reasons. Only pi-ai's type is imported here: `cli.ts` loads this module
- * before it switches to Pi Durable's SDK copy, and packaged bots have no SDK of their own.
+ * Reasoning levels a profile, memory extraction, a title or a subagent runs at: pi-ai's thinking
+ * levels. There is no "off": every bot request reasons. Only pi-ai's type is imported here:
+ * `cli.ts` loads this module before it switches to Pi Durable's SDK copy, and packaged bots have
+ * no SDK of their own.
  */
 export const REASONING = [
   "minimal",
@@ -130,31 +131,8 @@ export const DEFAULT_REASONING: Reasoning = "high";
 export const isReasoning = (value: unknown): value is Reasoning =>
   (REASONING as readonly unknown[]).includes(value);
 
-/**
- * Levels for work that runs beside the conversation: subagents, memory extraction and thread
- * titles. They stop at xhigh; max is only for the main model.
- */
-export const BACKGROUND_REASONING = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-] as const satisfies readonly Reasoning[];
-export type BackgroundReasoning = (typeof BACKGROUND_REASONING)[number];
-
 /** A profile's memory extraction level until the user picks another. */
-export const DEFAULT_MEMORY_REASONING: BackgroundReasoning = "medium";
-
-export const isBackgroundReasoning = (value: unknown): value is BackgroundReasoning =>
-  (BACKGROUND_REASONING as readonly unknown[]).includes(value);
-
-/** A stored background level: one above xhigh, saved before the cap, reads as xhigh. */
-const backgroundReasoning = (fallback: BackgroundReasoning) =>
-  z
-    .enum(REASONING)
-    .default(fallback)
-    .transform((level): BackgroundReasoning => (isBackgroundReasoning(level) ? level : "xhigh"));
+export const DEFAULT_MEMORY_REASONING: Reasoning = "medium";
 
 /** `profiles.<id>` keys. */
 export const PROFILE_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -183,7 +161,7 @@ export const settingsSchema = z.strictObject({
         fallbacks: z.array(modelRef).max(5, "at most 5 fallbacks").default([]),
         memoryModel: modelRef.optional(),
         // Memory extraction's reasoning level, on whichever model extracts.
-        memoryReasoning: backgroundReasoning(DEFAULT_MEMORY_REASONING),
+        memoryReasoning: z.enum(REASONING).default(DEFAULT_MEMORY_REASONING),
         guidance: z.string().max(4000).optional(),
         pool: z
           .array(z.strictObject({ model: modelRef, useFor: z.string().max(500).default("") }))
@@ -204,7 +182,7 @@ export const settingsSchema = z.strictObject({
     .strictObject({
       // Unset: the default profile's main model titles threads.
       model: modelRef.optional(),
-      reasoning: backgroundReasoning("high"),
+      reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
     })
     .prefault({}),
   extraction: z
@@ -268,7 +246,7 @@ export type Profile = {
   /** Memory extraction model. Unset: the main model the bot runs at that moment. */
   readonly memoryModel?: string;
   /** Memory extraction's reasoning level, on whichever model extracts. */
-  readonly memoryReasoning: BackgroundReasoning;
+  readonly memoryReasoning: Reasoning;
   /** Model preferences: the user's free-text notes for choosing subagent models. */
   readonly guidance?: string;
   /** Additional subagent models; the main model can always run subagents on itself. */

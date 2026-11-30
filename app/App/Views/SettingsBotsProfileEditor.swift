@@ -4,16 +4,14 @@ struct BotSettingsProfileEditor: View {
     let profile: PiBotProfile?
     let providers: [PiBotProviderModels]
     let reasoningLevels: [String]
-    let memoryReasoningLevels: [String]
     let onSave: (PiBotProfileDraft) async -> Bool
     let onCancel: () -> Void
     @State private var draft: PiBotProfileDraft
     @State private var saving = false
 
-    init(profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String], memoryReasoningLevels: [String],
+    init(profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String],
          onSave: @escaping (PiBotProfileDraft) async -> Bool, onCancel: @escaping () -> Void) {
         self.profile = profile; self.providers = providers; self.reasoningLevels = reasoningLevels
-        self.memoryReasoningLevels = memoryReasoningLevels
         self.onSave = onSave; self.onCancel = onCancel
         _draft = State(initialValue: PiBotProfileDraft(profile: profile))
     }
@@ -92,7 +90,7 @@ struct BotSettingsProfileEditor: View {
             BotSettingsModelPicker(providers: providers, selection: $draft.memoryModel, label: "Memory extraction model", emptyLabel: PiBotProfileDraft.activeMainModel)
             if !draft.memoryModel.isEmpty { BotSettingsModelFacts(providers: providers, model: draft.memoryModel) }
             SettingsRow(title: "Reasoning") {
-                SettingsPicker("Memory extraction reasoning", selection: $draft.memoryReasoning, options: memoryReasoningLevels) { $0.capitalized }
+                SettingsPicker("Memory extraction reasoning", selection: $draft.memoryReasoning, options: reasoningLevels) { $0.capitalized }
             }
         }
     }

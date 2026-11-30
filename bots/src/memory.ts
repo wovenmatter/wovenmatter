@@ -2,7 +2,6 @@ import type { Api, AssistantMessage, Model, Models } from "@earendil-works/pi-ai
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { BotManager } from "./bots.ts";
 import { DEFAULT_MEMORY_REASONING, parseModelRef } from "./config.ts";
-import { backgroundLevel } from "./model-info.ts";
 import { type CronSchedule, parseCron, zonedParts } from "./cron.ts";
 import { DELIVERY_KIND } from "./storage/forum.ts";
 import { displayEntry } from "./transcript.ts";
@@ -328,7 +327,7 @@ export class MemoryExtractor {
             model,
             { messages: [{ role: "user", content: prompt, timestamp: Date.now() }] },
             {
-              reasoning: backgroundLevel(model, reasoning),
+              reasoning,
               signal: AbortSignal.any([this.#abort.signal, timeout]),
             },
           )

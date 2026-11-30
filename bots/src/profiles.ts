@@ -1,8 +1,6 @@
 import {
-  BACKGROUND_REASONING,
   DEFAULT_MEMORY_REASONING,
   DEFAULT_REASONING,
-  isBackgroundReasoning,
   isReasoning,
   type PoolModel,
   PROFILE_ID,
@@ -29,7 +27,7 @@ export type ProfileInput = {
   readonly fallbacks?: readonly string[];
   /** Memory extraction model; omitted, null or "": the active main model. */
   readonly memoryModel?: string | null;
-  /** Memory extraction's reasoning level, at most xhigh; omitted: unchanged (medium for a new profile). */
+  /** Memory extraction's reasoning level; omitted: unchanged (medium for a new profile). */
   readonly memoryReasoning?: string;
   /** Model preferences: free text for choosing subagent models. */
   readonly guidance?: string;
@@ -175,9 +173,9 @@ export class ProfileStore {
     if (memoryModel) check(memoryModel);
     const memoryReasoning =
       input.memoryReasoning ?? current?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
-    if (!isBackgroundReasoning(memoryReasoning)) {
+    if (!isReasoning(memoryReasoning)) {
       throw new ProfileError(
-        `unknown memory extraction reasoning level "${memoryReasoning}": ${BACKGROUND_REASONING.join(", ")}`,
+        `unknown memory extraction reasoning level "${memoryReasoning}": ${REASONING.join(", ")}`,
       );
     }
     const guidance = input.guidance?.trim();

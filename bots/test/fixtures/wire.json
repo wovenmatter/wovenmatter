@@ -396,13 +396,6 @@
       "high",
       "xhigh",
       "max"
-    ],
-    "backgroundReasoningLevels": [
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh"
     ]
   },
   "AccountsSummary": {
@@ -1295,13 +1288,6 @@
       "high",
       "xhigh",
       "max"
-    ],
-    "backgroundReasoningLevels": [
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh"
     ]
   },
   "reply.models.setRoles": {

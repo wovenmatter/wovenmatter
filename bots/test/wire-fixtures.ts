@@ -259,7 +259,6 @@ const catalog = {
   ],
   roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
-  backgroundReasoningLevels: ["minimal", "low", "medium", "high", "xhigh"],
 } satisfies ModelCatalog;
 
 const accounts = {

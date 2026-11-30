@@ -333,8 +333,6 @@ struct PiBotModelCatalog: Equatable, Sendable {
     var providers: [PiBotProviderModels]
     var roles: PiBotRoles
     var reasoningLevels: [String]
-    /// Memory extraction's and thread titles' levels (no max).
-    var backgroundReasoningLevels: [String]
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 

@@ -230,10 +230,7 @@ public enum BotsWire {
   public struct ModelCatalog: Codable, Sendable, Hashable {
     public var providers: [ProviderModels]
     public var roles: Roles
-    /// The main model's levels.
     public var reasoningLevels: [String]
-    /// Memory extraction's and thread titles' levels (no max).
-    public var backgroundReasoningLevels: [String]
   }
 
   /// `models.setRoles`.
