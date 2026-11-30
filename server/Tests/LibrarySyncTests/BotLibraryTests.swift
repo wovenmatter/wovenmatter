@@ -7,8 +7,9 @@ import WovenProtocol
 /// `bots.kind`, opens with that column gone and its bots kept, and syncs
 /// them to a library of this release.
 @Test func anEarlierAdminBotColumnIsDroppedAndItsBotsKept() async throws {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)")
-  defer { try? FileManager.default.removeItem(at: folder) }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("a")
   var library = try await Library.open(folder: folder, machineName: "a")
   try await library.saveBotMirror(BotMirror(
     bot: BotMirror.Bot(id: "b1", name: "Admin Bot", manager: false, managerID: nil, orchestrator: false, trashed: false,
@@ -27,8 +28,7 @@ import WovenProtocol
   #expect(!columns.isEmpty && !columns.contains("kind"))
   #expect(try await library.savedBots().bots.map(\.name) == ["Admin Bot"])
 
-  let other = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-bots-\(UUID().uuidString)"), machineName: "b")
+  let other = try await Library.open(folder: root.appendingPathComponent("b"), machineName: "b")
   while true {
     let page = try await library.pull(after: try await other.cursor(for: library.machineID), limit: 100)
     try await other.apply(page, from: library.machineID)

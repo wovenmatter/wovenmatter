@@ -58,6 +58,27 @@ describe("reasoning levels", () => {
     expect(profiles.get("a")?.main).toBeUndefined();
   });
 
+  it("checks only onboarding's pick, not models that have left the catalog since", async () => {
+    const known = new Set(["faux/old", "faux/pool", "faux/new"]);
+    const profiles = new ProfileStore(
+      {
+        defaultId: "a",
+        profiles: [{ id: "a", name: "A", main: "faux/old", reasoning: "high", fallbacks: ["faux/new"], pool: [{ model: "faux/pool", useFor: "" }] }],
+      },
+      {
+        checkModel: (ref) => {
+          if (!known.has(ref)) throw new Error(`unknown model "${ref}"`);
+        },
+      },
+    );
+    known.delete("faux/old");
+    known.delete("faux/pool");
+    await expect(profiles.setDefaultMain("faux/gone")).rejects.toThrow('unknown model "faux/gone"');
+    const picked = await profiles.setDefaultMain("faux/new");
+    expect(picked).toMatchObject({ main: "faux/new", pool: [{ model: "faux/pool" }] });
+    expect(picked.fallbacks).toBeUndefined();
+  });
+
   it("follows profile edits, profile switches and default changes", async () => {
     const { registry } = models();
     const profiles = new ProfileStore({
