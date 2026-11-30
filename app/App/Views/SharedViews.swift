@@ -502,56 +502,18 @@ struct ConversationRow: View {
             detailCardState.completePrimaryAction()
             action()
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(presentation.title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    WorkspaceSessionIndicators(sessionID: conversation.id)
-                    if conversation.unread {
-                        Circle()
-                            .fill(WovenPalette.foreground)
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel("Unread")
-                    }
-                    Text(presentation.time)
-                        .font(.system(size: 11))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .monospacedDigit()
-                }
-                HStack(spacing: 5) {
-                    Group {
-                        if let harnessLogo {
-                            HarnessLogoIcon(logo: harnessLogo, size: 13)
-                        } else {
-                            LucideIcon(glyph: agentGlyph, size: 12)
-                                .foregroundStyle(
-                                    WovenPalette.foreground
-                                )
-                        }
-                    }
-                    .frame(width: 13, height: 13)
-                    Text(meta.agentLabel)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 54)
-            .background {
-                ActiveConversationRowBackground(
-                    presentation: activityPresentation,
-                    selected: selected,
-                    hovered: hovered,
-                    cornerRadius: WovenMetrics.controlRadius
-                )
-            }
-            .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            ConversationRowLabel(
+                title: presentation.title,
+                subtitle: meta.agentLabel,
+                time: presentation.time,
+                glyph: agentGlyph,
+                harnessLogo: harnessLogo,
+                sessionID: conversation.id,
+                unread: conversation.unread,
+                selected: selected,
+                hovered: hovered,
+                activity: activityPresentation
+            )
         }
         .buttonStyle(RailButtonStyle())
         .accessibilityElement(children: .ignore)
@@ -621,6 +583,115 @@ struct ConversationRow: View {
                 }
             }
         )
+    }
+}
+
+/// The dot a row shows for a reply the person has not seen.
+struct UnreadDot: View {
+    var body: some View {
+        Circle()
+            .fill(WovenPalette.foreground)
+            .frame(width: 6, height: 6)
+            .accessibilityLabel("Unread")
+    }
+}
+
+/// A chat row's two lines and background: the title with its indicators, unread dot
+/// and time, then the agent or bot under it. Chat rows and bot chat rows share it.
+struct ConversationRowLabel: View {
+    let title: String
+    let subtitle: String
+    let time: String
+    let glyph: LucideGlyph
+    var harnessLogo: HarnessLogo? = nil
+    /// The session whose timers show beside the title.
+    var sessionID: String? = nil
+    let unread: Bool
+    let selected: Bool
+    let hovered: Bool
+    let activity: ConversationActivityPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
+                if unread { UnreadDot() }
+                Text(time)
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .monospacedDigit()
+            }
+            HStack(spacing: 5) {
+                Group {
+                    if let harnessLogo {
+                        HarnessLogoIcon(logo: harnessLogo, size: 13)
+                    } else {
+                        LucideIcon(glyph: glyph, size: 12)
+                            .foregroundStyle(WovenPalette.foreground)
+                    }
+                }
+                .frame(width: 13, height: 13)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 54)
+        .background {
+            ActiveConversationRowBackground(
+                presentation: activity,
+                selected: selected,
+                hovered: hovered,
+                cornerRadius: WovenMetrics.controlRadius
+            )
+        }
+        .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+    }
+}
+
+/// A bot's main channel or own thread, the Forum or a Forum thread, listed like a chat.
+struct BotChatRow: View {
+    @State private var hovered = false
+    let chat: BotChatSummary
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let (subtitle, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
+        case .main: ("Main channel", .bot, "Bot")
+        case .thread: (chat.botName ?? "Bot", .messageSquare, "Untitled thread")
+        case .forum: ("Bots", .messageSquareReply, "Forum")
+        case .forumThread: ("Forum", .messageSquare, "Untitled thread")
+        }
+        let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
+        Button(action: action) {
+            ConversationRowLabel(
+                title: title,
+                subtitle: subtitle,
+                time: shortTime(chat.lastActivityAt),
+                glyph: glyph,
+                unread: chat.unread,
+                selected: selected,
+                hovered: hovered,
+                activity: .inactive
+            )
+        }
+        .buttonStyle(RailButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
+            .compactMap { $0 }).joined(separator: ". "))
+        .accessibilityHint("Press to open the chat.")
+        .scrollAwareHover($hovered, token: "bot-chat:\(chat.sessionID)")
     }
 }
 

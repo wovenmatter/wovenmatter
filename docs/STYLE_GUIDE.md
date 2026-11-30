@@ -375,6 +375,16 @@ when an intentional design change is accepted.
   indented under it. Recents remains global. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
+- **Inbox and Artifacts:** two rows under New artifact and above Calendar, which open
+  in the workspace rail as a folder does, with no folder selected. The Inbox lists every
+  chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) with a reply
+  not seen yet, from every workspace, newest first, with the rows chats use; a row opened
+  from it stays until the page closes. All, Chats and Bots switch the list; one filter
+  menu offers Workspace and Folder for chats, Bot (the Forum among them), Group and Team for bots, Group and
+  Team hidden when there are none. Its row shows the unread count only when there is one.
+  Artifacts lists every artifact, Pinned artifacts first, filtered by type, workspace and
+  folder; an artifact outside every folder shows only while no workspace or folder is
+  chosen. Its row shows no count.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow
   toward the navigation rail. Keep titles and list content in normal reading order.

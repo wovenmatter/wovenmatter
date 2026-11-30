@@ -450,6 +450,10 @@ machine keeps its own name everywhere else. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 A new folder is created by the machine that will own it.
 
+The Inbox lists every chat, bot chat and Forum room with a reply the person
+has not seen, from every workspace, and Artifacts every artifact. Both are
+drawn from what the UI already reads; neither has a request of its own.
+
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,
 was stopped, or was cut short because its server stopped. Nothing in between
