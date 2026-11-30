@@ -5,6 +5,7 @@ import type { ConversationView, ConversationWatch, LiveState } from "@earendil-w
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import type { BotManager, ModelStatus } from "./bots.ts";
 import { NotFoundError } from "./bots.ts";
+import type { Profile } from "./config.ts";
 import type { Forum } from "./forum.ts";
 import type { HostChannel } from "./host/channel.ts";
 import { entryId as toEntryId } from "./ids.ts";
@@ -278,6 +279,14 @@ class Connection {
       if (!store) throw new Error("model profiles are not available on this server");
       return store;
     };
+    /** Onboarding's profiles: the default one, and the first bot's (the default unless moved). */
+    const onboardingProfiles = async () => {
+      const store = profiles();
+      const first = await manager.firstBot();
+      const standard = store.resolve(undefined);
+      const own = first ? store.resolve(manager.assignedProfile(first.id)) : standard;
+      return { first, standard, own };
+    };
     const listProfiles = (): ProfilesList => {
       const store = profiles();
       return {
@@ -345,13 +354,14 @@ class Connection {
       case "onboarding.status": {
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
-        // The first bot's profile, which it greets on: the default unless the user moved it.
-        const first = await manager.firstBot();
-        const profile = profiles().resolve(first ? manager.assignedProfile(first.id) : undefined);
-        const mainModelAvailable = profile.main ? await settings.modelAvailable(profile.main) : false;
+        const { standard, own } = await onboardingProfiles();
+        const usable = async (profile: Profile) =>
+          profile.main ? await settings.modelAvailable(profile.main) : false;
+        // Set up once new bots have a model and the first bot can greet on its own profile.
+        const mainModelAvailable = (await usable(standard)) && (own.id === standard.id || (await usable(own)));
         const status: OnboardingStatus = {
-          profileId: profile.id,
-          mainModel: profile.main ?? "",
+          profileId: standard.id,
+          mainModel: standard.main ?? "",
           mainModelAvailable,
           signedIn,
           needed: !signedIn || !mainModelAvailable,
@@ -359,16 +369,24 @@ class Connection {
         return status;
       }
       case "onboarding.setMainModel": {
-        this.#settings().checkModel(request.model);
+        const settings = this.#settings();
+        settings.checkModel(request.model);
         const store = profiles();
-        // The first bot's profile (the default unless the user moved it), so it greets on the
-        // model just picked; with the first bot deleted, the default profile.
-        const first = await manager.firstBot();
-        const profile = store.resolve(first ? manager.assignedProfile(first.id) : undefined);
-        const saved = await store.save({ ...profile, main: request.model });
-        // Saving waits for the model to reach every bot on that profile, so the first bot's
-        // greeting runs on it. Best-effort: the model is saved either way, and the user can still
-        // write first.
+        const { first, standard, own } = await onboardingProfiles();
+        // The picked model is the main one; it is no longer its own fallback.
+        const promote = (profile: Profile): Profile => ({
+          ...profile,
+          main: request.model,
+          ...(profile.fallbacks ? { fallbacks: profile.fallbacks.filter((ref) => ref !== request.model) } : {}),
+        });
+        // The default profile, for every new bot. A first bot the user moved to a profile of its own
+        // with no model it can use gets the pick there too, so it can greet.
+        const saved = await store.save(promote(standard));
+        if (own.id !== standard.id && !(own.main && (await settings.modelAvailable(own.main)))) {
+          await store.save(promote(own));
+        }
+        // Saving waits for the model to reach every bot on the profile, so the first bot's greeting
+        // runs on it. Best-effort: the model is saved either way, and the user can still write first.
         if (first) {
           await manager
             .get(first.id)
