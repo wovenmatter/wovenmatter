@@ -59,6 +59,13 @@ extension MachinesStore {
         refreshHarnesses(on: machineID)
     }
 
+    /// This Mac's, when the person comes back to the app: a harness signed in
+    /// or out in Terminal shows without a restart.
+    func refreshThisMachineHarnessesIfStale() {
+        guard let thisMachine, thisMachine.isOnline else { return }
+        refreshHarnessesIfStale(on: thisMachine.id)
+    }
+
     /// Looks up the newest release of every harness there.
     func checkForUpdates(_ kind: AgentRuntimeKind, on machineID: String) {
         guard connection(for: machineID) != nil else { return markUnavailable(machineID) }

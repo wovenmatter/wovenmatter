@@ -1051,7 +1051,8 @@ struct DrawerChrome<Heading: View, Content: View>: View {
 
 struct NewChatDrawer: View {
     @Bindable var model: ApplicationModel
-    /// The machine of the selected folder: only its agents can start a chat there.
+    /// The machine of the selected folder. A folder is in one workspace, so
+    /// only that workspace's agents are listed.
     let folderMachineID: String?
     let onClose: () -> Void
     let onSelect: (WorkspaceAgent) -> Void
@@ -1059,18 +1060,17 @@ struct NewChatDrawer: View {
 
     private var thisMachine: Machine? { model.machines.thisMachine }
 
-    private var localAgents: [WorkspaceAgent] {
-        guard let thisMachine else { return [] }
-        return model.workspace.agents(on: thisMachine.id).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
+    private func agents(on machineID: String?) -> [WorkspaceAgent] {
+        guard let machineID else { return [] }
+        return model.workspace.agents(on: machineID).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
     }
+
+    private var localAgents: [WorkspaceAgent] { agents(on: thisMachine?.id) }
 
     /// Every other machine's agents, listed under that machine's name.
     private var remoteAgents: [(agent: WorkspaceAgent, machine: Machine)] {
         model.machines.otherMachines.flatMap { machine in
-            model.workspace.agents(on: machine.id)
-                .filter { _ in folderMachineID == nil || folderMachineID == machine.id }
-                .sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
-                .map { (agent: $0, machine: machine) }
+            agents(on: machine.id).map { (agent: $0, machine: machine) }
         }
     }
 
@@ -1099,60 +1099,77 @@ struct NewChatDrawer: View {
                 .foregroundStyle(WovenPalette.mutedForeground)
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if folderMachineID == nil || folderMachineID == thisMachine?.id {
+                if let folderMachineID {
+                    folderAgentList(on: folderMachineID)
+                } else {
                     NewChatSection(
                         source: .acpDirect,
                         summary: NewChatAvailabilitySummary.available(count: localAgents.filter(isReady).count),
                         isExpanded: expansionBinding(for: .acpDirect)
                     ) {
                         ForEach(localAgents) { agent in
-                            Button {
-                                onSelect(agent)
-                            } label: {
-                                NewChatOptionCard(
-                                    icon: .terminal,
-                                    harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
-                                    title: agentDisplayName(agent),
-                                    detail: detail(agent, on: nil)
-                                )
-                            }
-                            .buttonStyle(WovenQuietButtonStyle())
-                            .disabled(!isReady(agent))
+                            agentButton(agent, on: nil)
                         }
                     }
-                }
-                NewChatSection(
-                    source: .remoteWorkspace,
-                    summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
-                    isExpanded: expansionBinding(for: .remoteWorkspace)
-                ) {
-                    if remoteAgents.isEmpty {
-                        NewChatEmptyCard(
-                            icon: .container,
-                            title: "No remote agents ready",
-                            detail: "Set up a remote agent in Settings."
-                        )
-                    } else {
-                        ForEach(remoteAgents, id: \.agent.id) { target in
-                            Button {
-                                onSelect(target.agent)
-                            } label: {
-                                NewChatOptionCard(
-                                    icon: target.machine.platform == .mac ? .monitor : .container,
-                                    harnessLogo: HarnessLogo(runtimeKind: target.agent.runtimeKind),
-                                    title: agentDisplayName(target.agent),
-                                    detail: detail(target.agent, on: target.machine)
-                                )
+                    NewChatSection(
+                        source: .remoteWorkspace,
+                        summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
+                        isExpanded: expansionBinding(for: .remoteWorkspace)
+                    ) {
+                        if remoteAgents.isEmpty {
+                            NewChatEmptyCard(
+                                icon: .container,
+                                title: "No remote agents ready",
+                                detail: "Set up a remote agent in Settings."
+                            )
+                        } else {
+                            ForEach(remoteAgents, id: \.agent.id) { target in
+                                agentButton(target.agent, on: target.machine)
                             }
-                            .buttonStyle(WovenQuietButtonStyle())
-                            .disabled(!isReady(target.agent))
-                            .accessibilityLabel("\(agentDisplayName(target.agent)) on \(target.machine.name)")
                         }
                     }
                 }
             }
             .padding(20)
         }
+        // A sign-in made outside the app, in Terminal say, shows here.
+        .task {
+            for machine in model.machines.onlineMachines where folderMachineID == nil || folderMachineID == machine.id {
+                Task { await model.machines.readRuntimes(on: machine.id, checkForUpdates: false) }
+            }
+        }
+    }
+
+    /// The folder's workspace agents alone, without the local and remote sections.
+    @ViewBuilder
+    private func folderAgentList(on machineID: String) -> some View {
+        let machine = model.machines.machine(id: machineID)
+        let folderAgents = agents(on: machineID)
+        if folderAgents.isEmpty {
+            NewChatEmptyCard(icon: .container, title: "No agents ready", detail: "Set up an agent in Settings.")
+        } else {
+            ForEach(folderAgents) { agent in
+                agentButton(agent, on: machine?.isThisMachine == false ? machine : nil)
+            }
+        }
+    }
+
+    /// One agent; `machine` is set for another machine's agent, nil for this Mac's.
+    private func agentButton(_ agent: WorkspaceAgent, on machine: Machine?) -> some View {
+        Button {
+            onSelect(agent)
+        } label: {
+            NewChatOptionCard(
+                icon: machine.map { $0.platform == .mac ? .monitor : .container } ?? .terminal,
+                harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
+                title: agentDisplayName(agent),
+                detail: detail(agent, on: machine)
+            )
+        }
+        .buttonStyle(WovenQuietButtonStyle())
+        .disabled(!isReady(agent))
+        .accessibilityLabel(machine.map { "\(agentDisplayName(agent)) on \($0.name)" }
+            ?? "\(agentDisplayName(agent)), \(detail(agent, on: nil))")
     }
 
     private func expansionBinding(
