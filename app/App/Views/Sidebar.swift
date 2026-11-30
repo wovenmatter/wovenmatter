@@ -202,6 +202,7 @@ struct SidebarNavigationPage: View {
             railHeader
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    topActions
                     BotsSidebar(
                         bots: bots,
                         selectedTarget: selectedBotTarget,
@@ -210,7 +211,6 @@ struct SidebarNavigationPage: View {
                         onSelect: actions.onSelectBot,
                         onOpenSettings: actions.onOpenBotSettings
                     )
-                    topActions
                     allWorkspacesRow
                     workspacesSection
                     trashRow
