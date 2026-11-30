@@ -152,7 +152,7 @@ struct ConversationComposer: View {
             if let folderLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All Workspaces") { onSelectFolder?(nil) }
+                        Button("All workspaces") { onSelectFolder?(nil) }
                             .disabled(selectedFolderID == nil)
                         ForEach(availableFolders) { folder in
                             Button(folder.name) { onSelectFolder?(folder.id) }

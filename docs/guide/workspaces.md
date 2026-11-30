@@ -18,8 +18,8 @@ own it. That machine must be online.
 New folders get no preset files, `AGENTS.md` or `CLAUDE.md`.
 
 **Rename** changes the folder's name in Woven Matter, not its directory.
-Removing a folder offers **Remove Folder Only** or, for a directory Woven
-Matter made, **Delete Folder and Directory**. A directory you linked is never
+Removing a folder offers **Remove folder only** or, for a directory Woven
+Matter made, **Delete folder and directory**. A directory you linked is never
 deleted.
 
 ## Chats without a folder

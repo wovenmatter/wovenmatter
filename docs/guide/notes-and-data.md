@@ -6,7 +6,7 @@ write them without an agent, or open one beside a chat and work on it together.
 
 ## Notes, pages, sheets and apps
 
-Choose **New Artifact** in the sidebar and pick **Note**, **Page**, **Sheet**
+Choose **New artifact** in the sidebar and pick **Note**, **Page**, **Sheet**
 or **App**.
 
 - A **Note** is plain writing.

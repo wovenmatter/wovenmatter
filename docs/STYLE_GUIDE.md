@@ -63,7 +63,7 @@ when an intentional design change is accepted.
   local one included, shows its status, then **Appears as**: its name under
   Remote workspaces in every Mac's sidebar, which leaves the machine's name as it
   is. Never add an "Unavailable
-  workspace" group: folders whose workspace is not listed stay in All Workspaces.
+  workspace" group: folders whose workspace is not listed stay in All workspaces.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
   connecting a provider is the user's choice to use it.
@@ -319,6 +319,14 @@ when an intentional design change is accepted.
   Racing Green, lighter green, royal blue, purple, red, pink, orange, yellow, and
   black. Choices persist and may be reused across categories.
 - **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in Green and Cognac, cream in Dark) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in Dark. Shared controls use the sidebar foreground environment only inside the rails.
+- **Sidebar labels:** capitalize only the first word of every label in both rails:
+  rows, section headings, context menu items, popover titles and their buttons,
+  button help and status words (New chat, Set up bots, Scheduled tasks, All
+  workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
+  settings…, Out of usage). Names keep their capitals: the Forum, Trash, Admin Bot,
+  artifact kinds, and anything the user names. Empty-list rows (No pinned chats,
+  No recent items) end without a period; full sentences keep theirs. Docs and
+  other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent
   or a bot reads.
   - **Machine:** a Mac or Linux computer on your tailnet, with or without Woven
@@ -337,7 +345,7 @@ when an intentional design change is accepted.
     Never a workspace.
   - **Device:** only an iPhone or iPad (Settings → Apple Devices). Never a machine.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
-  - Keep "This Mac" where the text is about the Mac itself, and All Workspaces as
+  - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
     the no-folder choice.
 - **Workspaces:** one list with the local workspace as a status row and remote workspaces
   as rows that open their detail. Forms for adding
@@ -352,9 +360,9 @@ when an intentional design change is accepted.
   folder, scoped to that workspace. Pinned folders lead the list without a separate
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. All Workspaces sits above the workspaces, Trash below them,
+  share that same single level, with no second level of nesting. All workspaces sits above the workspaces, Trash below them,
   and Recents remains global. Never add an Unassigned workspace section: folderless
-  chats appear in All Workspaces and still have an execution owner. Folder hover cards match chat previews and show the
+  chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow

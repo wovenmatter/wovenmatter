@@ -302,7 +302,7 @@ struct SidebarNavigationPage: View {
             }
             RailRow(
                 icon: .calendarClock,
-                title: "Scheduled Tasks",
+                title: "Scheduled tasks",
                 hoverID: "destination:cron-jobs",
                 selected: destination == .cronJobs
             ) {
@@ -349,15 +349,15 @@ struct SidebarNavigationPage: View {
         VStack(alignment: .leading, spacing: 0) {
             if showsLocalWorkspace {
                 let key = AgentDisclosureKey.localWorkspace
-                agentDisclosureHeading(title: "Local workspace", key: key)
+                agentDisclosureHeading(title: WorkspaceSidebarVisibility.localWorkspace.title, key: key)
                 if agentSectionExpanded(key) {
-                    workspaceContents(key: key, title: "Local workspace", machine: thisMachine)
+                    workspaceContents(key: key, title: WorkspaceSidebarVisibility.localWorkspace.title, machine: thisMachine)
                         .padding(.leading, 8)
                 }
             }
             if showsRemoteWorkspaces {
                 let key = AgentDisclosureKey.remoteWorkspaces
-                agentDisclosureHeading(title: "Remote workspaces", key: key)
+                agentDisclosureHeading(title: WorkspaceSidebarVisibility.remoteWorkspaces.title, key: key)
                 if agentSectionExpanded(key) {
                     VStack(alignment: .leading, spacing: 0) {
                         if otherMachines.isEmpty {
@@ -515,10 +515,10 @@ struct SidebarNavigationPage: View {
     private var allWorkspacesRow: some View {
         HStack(spacing: 0) {
             RailRow(
-                icon: .folderOpen, title: "All Workspaces", hoverID: "folder:all",
+                icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
                 selected: selectedFolderID == nil
             ) { actions.onSelectFolder(nil) }
-            newChatButton(label: "New chat in All Workspaces") { actions.onCreateChatInFolder(nil) }
+            newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
         }
         .padding(.bottom, 8)
     }
@@ -620,12 +620,12 @@ struct SidebarNavigationPage: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Remove Folder Only", role: .destructive) {
+            Button("Remove folder only", role: .destructive) {
                 deletingFolder = nil
                 actions.onDeleteFolder(folder.id, false)
             }
             if folder.managedRoot {
-                Button("Delete Folder and Directory", role: .destructive) {
+                Button("Delete folder and directory", role: .destructive) {
                     deletingFolder = nil
                     actions.onDeleteFolder(folder.id, true)
                 }
@@ -646,7 +646,7 @@ struct SidebarNavigationPage: View {
                 .padding(.top, 8)
             if recentsOpen {
                 if recentItems.isEmpty {
-                    Text("No recent items.")
+                    Text("No recent items")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.foreground)
                         .padding(.horizontal, 12)
@@ -813,14 +813,14 @@ struct NewFolderPopover: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Folder").font(.system(size: 14, weight: .semibold))
+            Text("New folder").font(.system(size: 14, weight: .semibold))
             Text(workspaceTitle)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             if machine != nil {
                 Picker("Directory", selection: $linksExistingDirectory) {
-                    Text("Create New").tag(false)
-                    Text("Link Existing").tag(true)
+                    Text("Create new").tag(false)
+                    Text("Link existing").tag(true)
                 }
                 .pickerStyle(.segmented)
             }
@@ -868,7 +868,7 @@ struct NewFolderPopover: View {
 
     private func chooseDirectory() {
         let panel = NSOpenPanel()
-        panel.title = "Link Project Directory"
+        panel.title = "Link project directory"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -899,7 +899,7 @@ struct FolderReferencesPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Reference Locations").font(.system(size: 14, weight: .semibold))
+            Text("Reference locations").font(.system(size: 14, weight: .semibold))
             if let rootPath = folder.rootPath {
                 Text("Root: \(rootPath)").font(.system(size: 11.5)).textSelection(.enabled)
             }
@@ -956,7 +956,7 @@ struct FolderReferencesPopover: View {
 
     private func chooseLocations() {
         let panel = NSOpenPanel()
-        panel.title = "Link Reference Locations"
+        panel.title = "Link reference locations"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -1412,7 +1412,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if pinnedOpen {
                             if content.pinnedChats.isEmpty {
-                                EmptyListRow(text: "No pinned chats.")
+                                EmptyListRow(text: "No pinned chats")
                             } else {
                                 ForEach(content.pinnedChats) { presentation in
                                     conversationRow(presentation)
@@ -1425,7 +1425,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if recentsOpen {
                             if content.recentChats.isEmpty {
-                                EmptyListRow(text: "No recent chats.")
+                                EmptyListRow(text: "No recent chats")
                             } else {
                                 ForEach(content.recentChats) { presentation in
                                     conversationRow(presentation)
@@ -1438,7 +1438,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if pinnedOpen {
                             if content.pinnedNotes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No pinned artifacts.")
+                                EmptyListRow(text: "No pinned artifacts")
                             } else {
                                 ForEach(content.pinnedNotes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
                                     noteRow(presentation)
@@ -1451,7 +1451,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if recentsOpen {
                             if content.notes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No artifacts.")
+                                EmptyListRow(text: "No artifacts")
                             } else {
                                 ForEach(content.notes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
                                     noteRow(presentation)
@@ -1531,7 +1531,7 @@ struct SidebarWorkspacePage: View {
                 headerNavigationButton
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(selectedFolderName ?? "All Workspaces")
+                Text(selectedFolderName ?? "All workspaces")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Text("\(conversations.count) chats · \(notes.count) artifacts")
@@ -1566,8 +1566,8 @@ struct SidebarWorkspacePage: View {
                 .frame(width: 32, height: 32)
             }
             .buttonStyle(WovenIconButtonStyle())
-            .help("Back to Workspace")
-            .accessibilityLabel("Back to Workspace")
+            .help("Back to workspace")
+            .accessibilityLabel("Back to workspace")
         } else {
             Button(action: onCollapse) {
                 LucideIcon(glyph: .rightCollapse, size: 18)
@@ -1758,7 +1758,7 @@ struct ConversationListMeta: Equatable, Sendable {
             let name = folder.name.trimmingCharacters(in: .whitespacesAndNewlines)
             folderLabel = name.isEmpty ? "Untitled folder" : name
         } else {
-            folderLabel = "All Workspaces"
+            folderLabel = "All workspaces"
         }
 
         return ConversationListMeta(

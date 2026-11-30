@@ -20,7 +20,7 @@ one-time timer or wake-up is removed after it fires.
 
 **Calendar** in the sidebar shows scheduled tasks and calendar events on every
 machine, and adds new ones. A calendar event only marks a time; it runs
-nothing. **Scheduled Tasks** lists the tasks. Timers and wake-ups stay with the
+nothing. **Scheduled tasks** lists the tasks. Timers and wake-ups stay with the
 chats that set them.
 
 ## Usage

@@ -224,7 +224,7 @@ struct NewArtifactButton: View {
                 LucideIcon(glyph: .fileText, size: 13)
                     .foregroundStyle(WovenPalette.foreground)
                     .frame(width: 15, height: 15)
-                Text("New Artifact")
+                Text("New artifact")
                     .lineLimit(1)
                 Spacer()
             }
@@ -240,7 +240,6 @@ struct NewArtifactButton: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityLabel("Create artifact")
     }
 }
 
@@ -654,7 +653,7 @@ struct ConversationHoverCard: View {
                 }
                 hoverRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
                 if presentation.conversation.isScheduledTask {
-                    Text("Scheduled Task")
+                    Text("Scheduled task")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.mutedForeground)
                 }

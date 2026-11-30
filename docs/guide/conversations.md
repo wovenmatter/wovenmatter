@@ -6,7 +6,7 @@ on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
 Before the first message, the composer's folder selector lists **All
-Workspaces** and the folders of the agent's machine. **All Workspaces** gives
+workspaces** and the folders of the agent's machine. **All workspaces** gives
 the chat its own empty working directory. The first message fixes the folder
 and working directory; start a new chat for another one. See
 [Folders and storage](workspaces.md).
