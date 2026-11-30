@@ -52,6 +52,19 @@ export class BotRuleError extends Error {
 /** The name of the bot made at first start, until the user names it. */
 export const FIRST_BOT_NAME = "Bot";
 
+/** A new bot's record, under a new id. */
+function newRecord(name: string, team: Pick<BotRecord, "manager" | "managerId">): BotRecord {
+  const id = randomUUID();
+  return {
+    id,
+    name: checkName(name),
+    prefix: botPrefix(id),
+    createdAt: new Date().toISOString(),
+    orchestrator: false,
+    ...team,
+  };
+}
+
 /** A bot name: trimmed, 1-80 characters. */
 function checkName(name: string): string {
   const trimmed = name.trim();
@@ -386,7 +399,7 @@ export class Bot {
       const main = await this.main();
       const page = await main.entries({ order: "descending" }, 1, undefined, ctx);
       if (page.items.length > 0) return false;
-      await this.send(GREETING_PROMPT, undefined, 0, undefined, { hidden: true });
+      await this.send(greetingPrompt(this.record.name), undefined, 0, undefined, { hidden: true });
       return true;
     } catch (error) {
       this.#greeting = false;
@@ -560,8 +573,8 @@ export type PurgeResult = {
 export const RETURNED_STATUS_MS = 10 * 60_000;
 
 /** The hidden input that starts the first bot's first conversation (`Bot.greet`). */
-export const GREETING_PROMPT = `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
-- Introduce yourself as Bot: you will help them get set up, and afterwards you can become whatever bot they want.
+export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
+- Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever bot they want.
 - Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
 - Check settings_status, then say which providers are signed in and which model you run on: they chose it just now, and it is the default model for their bots. They can change it whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
 - Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
@@ -618,10 +631,10 @@ export class BotManager {
   static async open(options: BotManagerOptions): Promise<BotManager> {
     const manager = new BotManager(options);
     await manager.registry.createTables();
+    // The first bot and its note are one write. Opening it is like any bot's on every start: a
+    // start that fails opens the same bot again next time.
     if (options.createFirstBot && !(await manager.registry.firstBot())) {
-      await manager.registry.noteFirstBot(
-        async () => (await manager.#insert(FIRST_BOT_NAME, { manager: false })).id,
-      );
+      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME, { manager: false }));
     }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
@@ -868,16 +881,8 @@ export class BotManager {
     name: string,
     team: Pick<BotRecord, "manager" | "managerId">,
   ): Promise<BotRecord> {
-    const trimmed = checkName(name);
-    const id = randomUUID();
-    const record: BotRecord = {
-      id,
-      name: trimmed,
-      prefix: botPrefix(id),
-      createdAt: new Date().toISOString(),
-      orchestrator: false,
-      ...team,
-    };
+    const record = newRecord(name, team);
+    const id = record.id;
     await this.registry.insert(record);
     try {
       const bot = await this.get(id);

@@ -175,6 +175,19 @@ async function writeMemory(
   );
 }
 
+async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
+  await db.run(
+    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, is_manager, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    record.id,
+    record.name,
+    record.prefix,
+    record.createdAt,
+    record.manager ? 1 : 0,
+    record.managerId ?? null,
+    record.profile ?? null,
+  );
+}
+
 /** The bots registry plus thread metadata, in the shared database. */
 export class BotRegistry {
   readonly #db: SqliteDatabase;
@@ -437,17 +450,17 @@ export class BotRegistry {
     return (await this.note(FIRST_BOT_NOTE))?.text;
   }
 
-  /**
-   * Note the first bot: `create` makes it unless a bot already exists (live or not), as when a
-   * start stopped between making it and noting it. Returns its id.
-   */
-  async noteFirstBot(create: () => Promise<string>): Promise<string> {
-    const oldest = await this.#db.get<{ id: string }>(
-      `SELECT id FROM ${BOTS_TABLE} ORDER BY created_at, id LIMIT 1`,
-    );
-    const id = oldest?.id ?? (await create());
-    await this.setNote(FIRST_BOT_NOTE, id);
-    return id;
+  /** Add the first bot and note it as the first, in one transaction. */
+  async insertFirstBot(record: BotRecord): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      await insertBot(tx, record);
+      await tx.run(
+        `INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+        FIRST_BOT_NOTE,
+        record.id,
+        record.createdAt,
+      );
+    });
   }
 
   /** Rename a live bot (no rule checks: see `BotManager`). */
@@ -627,16 +640,7 @@ export class BotRegistry {
   }
 
   async insert(record: BotRecord): Promise<void> {
-    await this.#db.run(
-      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, is_manager, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      record.id,
-      record.name,
-      record.prefix,
-      record.createdAt,
-      record.manager ? 1 : 0,
-      record.managerId ?? null,
-      record.profile ?? null,
-    );
+    await insertBot(this.#db, record);
   }
 
   /**

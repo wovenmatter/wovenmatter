@@ -6,6 +6,7 @@ import { type Bot, BotRuleError, FIRST_BOT_NAME, NotFoundError } from "../src/bo
 import { openSharedDatabase } from "../src/storage/database.ts";
 import { FORUM_BOTS_TABLE } from "../src/storage/forum.ts";
 import {
+  BotRegistry,
   BOTS_TABLE,
   botPrefix,
   FIRST_BOT_NOTE,
@@ -286,6 +287,31 @@ describe("bot lifecycle", () => {
     try {
       expect(await t.manager.list()).toEqual([]);
       expect(await t.manager.firstBot()).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("opens a first bot whose start stopped before it opened, rather than making another", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    const id = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
+    const stopped = await openSharedDatabase(path);
+    const registry = new BotRegistry(stopped);
+    await registry.createTables();
+    await registry.insertFirstBot({
+      id,
+      name: FIRST_BOT_NAME,
+      prefix: botPrefix(id),
+      createdAt: new Date().toISOString(),
+      manager: false,
+      orchestrator: false,
+    });
+    await stopped.close();
+    const t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect((await t.manager.list()).map((bot) => bot.id)).toEqual([id]);
+      expect((await t.manager.firstBot())?.id).toBe(id);
+      expect(await (await t.manager.get(id)).greet()).toBe(true);
     } finally {
       await t.close();
     }

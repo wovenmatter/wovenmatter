@@ -345,7 +345,9 @@ class Connection {
       case "onboarding.status": {
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
-        const profile = profiles().resolve(undefined);
+        // The first bot's profile, which it greets on: the default unless the user moved it.
+        const first = await manager.firstBot();
+        const profile = profiles().resolve(first ? manager.assignedProfile(first.id) : undefined);
         const mainModelAvailable = profile.main ? await settings.modelAvailable(profile.main) : false;
         const status: OnboardingStatus = {
           profileId: profile.id,
@@ -359,12 +361,14 @@ class Connection {
       case "onboarding.setMainModel": {
         this.#settings().checkModel(request.model);
         const store = profiles();
-        const profile = store.resolve(undefined);
-        const saved = await store.save({ ...profile, main: request.model });
-        // Saving waits for the model to reach every bot on the default profile, so the first bot's
-        // greeting runs on it. Best-effort: the model is saved either way, and the user can still
-        // write first. A first bot the user deleted is not greeted.
+        // The first bot's profile (the default unless the user moved it), so it greets on the
+        // model just picked; with the first bot deleted, the default profile.
         const first = await manager.firstBot();
+        const profile = store.resolve(first ? manager.assignedProfile(first.id) : undefined);
+        const saved = await store.save({ ...profile, main: request.model });
+        // Saving waits for the model to reach every bot on that profile, so the first bot's
+        // greeting runs on it. Best-effort: the model is saved either way, and the user can still
+        // write first.
         if (first) {
           await manager
             .get(first.id)
