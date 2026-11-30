@@ -117,6 +117,60 @@ describe("the host interface", () => {
     }
   });
 
+  it("orders bots and keeps teams one level deep and together in groups, over the wire", async () => {
+    app = await startTestRuntime(dir.path, { models: echoModels().models });
+    const server = await FakeServer.open(app.socket, {
+      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.bot": () => ({}),
+      "mirror.forum": () => ({}),
+    });
+    type Bot = { bot: BotSummary };
+    try {
+      const make = async (name: string) => (await server.request<Bot>("bots.create", { name })).bot;
+      const lead = await make("Lead");
+      const member = await make("Member");
+      const solo = await make("Solo");
+      const list = async () => (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
+      const names = async () => (await list()).map((bot) => bot.name);
+
+      // Joining makes the other bot a manager; the last member leaving ends that.
+      await server.request("bots.setTeam", { botId: member.id, managerId: lead.id });
+      expect((await list()).find((bot) => bot.id === lead.id)?.manager).toBe(true);
+      await expect(
+        server.request("bots.setTeam", { botId: solo.id, managerId: member.id }),
+      ).rejects.toThrow(/one level deep/);
+
+      // A team moves to a group with its manager, never on its own.
+      const { group } = await server.request<{ group: { id: string } }>("groups.create", { name: "Work" });
+      await expect(
+        server.request("bots.setGroup", { botId: member.id, groupId: group.id }),
+      ).rejects.toThrow(/move Lead to move it/);
+      await server.request("bots.setGroup", { botId: lead.id, groupId: group.id });
+      expect((await list()).find((bot) => bot.id === member.id)?.groupId).toBe(group.id);
+
+      // One stored order; a reorder must name every bot once and pushes a refresh.
+      const others = (await list()).filter((bot) => ![lead.id, member.id, solo.id].includes(bot.id));
+      const before = server.messages.length;
+      const { bots } = await server.request<{ bots: BotSummary[] }>("bots.reorder", {
+        botIds: [solo.id, lead.id, member.id, ...others.map((bot) => bot.id)],
+      });
+      expect(bots.map((bot) => bot.name).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
+      await server.waitFor(
+        (message) => message.type === "bots.changed" && server.messages.indexOf(message) >= before,
+      );
+      await expect(server.request("bots.reorder", { botIds: [solo.id] })).rejects.toThrow(/every bot/);
+      expect((await names()).slice(0, 3)).toEqual(["Solo", "Lead", "Member"]);
+
+      await server.request("bots.setTeam", { botId: member.id, managerId: null });
+      const after = await list();
+      expect(after.find((bot) => bot.id === lead.id)?.manager).toBe(false);
+      expect(after.find((bot) => bot.id === member.id)).toMatchObject({ groupId: group.id });
+      expect(after.find((bot) => bot.id === member.id)?.managerId).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
   type Listing = HostMethods["tools.list"]["data"];
   const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
 

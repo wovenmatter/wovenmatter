@@ -64,13 +64,14 @@ export const requestSchema = z.discriminatedUnion("type", [
     botId,
     name: z.string().min(1).max(80),
   }),
-  // Teams (Settings → Bots). One level: managers have no manager.
+  // Every live bot exactly once, in the order the sidebar and Settings → Bots show.
   z.strictObject({
     id: requestId,
-    type: z.literal("bots.setManager"),
-    botId,
-    manager: z.boolean(),
+    type: z.literal("bots.reorder"),
+    botIds: z.array(botId).max(1000),
   }),
+  // Teams (sidebar and Settings → Bots). One level: a manager has no manager, and a bot manages
+  // a team exactly while someone is on it.
   z.strictObject({
     id: requestId,
     type: z.literal("bots.setTeam"),
@@ -647,6 +648,7 @@ export type Replies = {
   "groups.delete": { deleted: true };
   "groups.reorder": { groups: SidebarGroup[] };
   "bots.setGroup": { bot: BotSummary };
+  "bots.reorder": { bots: BotSummary[] };
   "bots.list": { bots: BotSummary[] };
   "bots.create": { bot: BotSummary };
   "bots.delete": { deleted: boolean };
@@ -660,7 +662,6 @@ export type Replies = {
     environment?: { removed: boolean; error?: string };
   };
   "bots.rename": { bot: BotSummary };
-  "bots.setManager": { bot: BotSummary };
   "bots.setTeam": { bot: BotSummary };
   "bots.replaceManager": { bot: BotSummary };
   "bots.setOrchestrator": { bot: BotSummary | null };

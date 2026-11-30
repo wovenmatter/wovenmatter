@@ -521,6 +521,31 @@ final class BotsStore {
         await loadGroups()
     }
 
+    /// Moves a bot one place up (-1) or down (1) in its list in the sidebar; the order is
+    /// stored for every bot, so Settings → Bots shows the same order.
+    func moveBot(id: String, by offset: Int) async {
+        await attempt {
+            do { try await reorder(moving: id, by: offset) } catch {
+                // A bot made or deleted elsewhere since the list was read: read it and try once more.
+                await loadBots()
+                try await reorder(moving: id, by: offset)
+            }
+        }
+        await loadBots()
+    }
+
+    private func reorder(moving id: String, by offset: Int) async throws {
+        guard let ids = layout.order(moving: id, by: offset) else { return }
+        let list = try await call("bots.reorder", ["botIds": .array(ids.map(JSONValue.string))], as: BotsWire.BotsList.self)
+        if isConnected { bots = list.bots.map(PiBotSummary.init) }
+    }
+
+    /// From the sidebar: puts a bot on `managerID`'s team, or off any team with nil.
+    func moveToTeam(botID: String, managerID: String?) async {
+        await attempt { try await setTeam(botID: botID, managerID: managerID) }
+        await loadBots()
+    }
+
     func setGroup(botID: String, groupID: String?) async {
         await attempt { _ = try await call("bots.setGroup", ["botId": .string(botID), "groupId": groupID.map(JSONValue.string) ?? .null]) }
         await loadBots()

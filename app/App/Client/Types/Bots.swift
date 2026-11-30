@@ -71,8 +71,16 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
         return manager ? "Manager" : "Bot"
     }
 
-    /// "none" for no team, "manager" when it leads one, or its manager's id.
-    var placement: String { manager ? "manager" : (managerId ?? "none") }
+    /// Whether it can go on a team: teams are one level deep, so not while it manages one,
+    /// and never the orchestrator, which is above every team.
+    var canJoinTeam: Bool { !orchestrator && !manager }
+
+    /// The bots whose team it can join, in list order: any other bot that is not on a team
+    /// itself. Joining one that has no team yet makes it a manager.
+    func teamLeads(in bots: [PiBotSummary]) -> [PiBotSummary] {
+        guard canJoinTeam else { return [] }
+        return bots.filter { $0.id != id && $0.managerId == nil }
+    }
 }
 
 struct PiBotThread: Equatable, Identifiable, Sendable {
@@ -106,7 +114,8 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
 }
 
 /// Sidebar placement: the orchestrator, then groups in their stored order,
-/// then everyone else. Team members nest under their manager when both are in the same list.
+/// then everyone else. Within each list bots keep their stored order, and team members
+/// nest under their manager when both are in the same list.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
         let bot: PiBotSummary
@@ -123,6 +132,9 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     let pinned: [Row]
     let groups: [Group]
     let ungrouped: [Row]
+
+    /// Every row from top to bottom: the order Settings → Bots lists bots in too.
+    var rows: [Row] { pinned + groups.flatMap(\.rows) + ungrouped }
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
@@ -145,51 +157,39 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     }
 
     private static func rows(_ bots: [PiBotSummary]) -> [Row] {
+        let here = Set(bots.map(\.id))
         var result: [Row] = []
-        var placed = Set<String>()
-        for manager in bots where manager.manager {
-            result.append(Row(bot: manager, isTeamMember: false))
-            placed.insert(manager.id)
-            for member in bots where member.managerId == manager.id && !member.manager {
+        for bot in bots where !(bot.managerId.map(here.contains) ?? false) {
+            result.append(Row(bot: bot, isTeamMember: false))
+            for member in bots where member.managerId == bot.id {
                 result.append(Row(bot: member, isTeamMember: true))
-                placed.insert(member.id)
             }
         }
-        for bot in bots where !placed.contains(bot.id) { result.append(Row(bot: bot, isTeamMember: false)) }
         return result
     }
-}
 
-/// Settings order for bots: the orchestrator, each team, then bots on no team.
-struct PiBotTeamLayout: Equatable, Sendable {
-    struct Row: Equatable, Identifiable, Sendable {
-        let bot: PiBotSummary
-        let isMember: Bool
-        var id: String { bot.id }
-    }
-    let rows: [Row]
-
-    init(_ bots: [PiBotSummary]) {
-        let orchestrator = bots.first(where: \.orchestrator)
-        let managers = bots.filter(\.manager)
-        let managerIDs = Set(managers.map(\.id))
-        func members(of manager: PiBotSummary) -> [PiBotSummary] {
-            bots.filter { $0.managerId == manager.id && !$0.manager && $0.id != orchestrator?.id }
+    /// Every bot's id in the order shown after moving `botID` one place up (-1) or down (1)
+    /// in its own list: among its team's members for a member, else among the bots and teams
+    /// beside it, where a manager moves with its team. Nil when it is already at that end.
+    func order(moving botID: String, by offset: Int) -> [String]? {
+        // Each list as blocks: a bot and the members shown under it.
+        var lists: [[[String]]] = ([pinned] + groups.map(\.rows) + [ungrouped]).map { rows in
+            rows.reduce(into: [[String]]()) { blocks, row in
+                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
+            }
         }
-        var rows: [Row] = []
-        if let orchestrator {
-            rows.append(Row(bot: orchestrator, isMember: false))
-            if orchestrator.manager { rows += members(of: orchestrator).map { Row(bot: $0, isMember: true) } }
+        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
+              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
+              let m = lists[l][b].firstIndex(of: botID) else { return nil }
+        if m == 0 {
+            guard lists[l].indices.contains(b + offset) else { return nil }
+            lists[l].swapAt(b, b + offset)
+        } else {
+            // A member moves among the members; its manager stays first.
+            guard m + offset >= 1, m + offset < lists[l][b].count else { return nil }
+            lists[l][b].swapAt(m, m + offset)
         }
-        for manager in managers where manager.id != orchestrator?.id {
-            rows.append(Row(bot: manager, isMember: false))
-            rows += members(of: manager).map { Row(bot: $0, isMember: true) }
-        }
-        rows += bots.filter { bot in
-            bot.id != orchestrator?.id && !bot.manager
-                && !(bot.managerId.map(managerIDs.contains) ?? false)
-        }.map { Row(bot: $0, isMember: false) }
-        self.rows = rows
+        return lists.flatMap { $0.flatMap { $0 } }
     }
 }
 

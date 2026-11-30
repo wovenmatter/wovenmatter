@@ -387,6 +387,36 @@ struct BotsSidebarSection: View {
             renamedBotName = bot.name
             renamingBotID = bot.id
         }
+        Button("Move up") { Task { await bots.moveBot(id: bot.id, by: -1) } }
+            .disabled(layout.order(moving: bot.id, by: -1) == nil)
+        Button("Move down") { Task { await bots.moveBot(id: bot.id, by: 1) } }
+            .disabled(layout.order(moving: bot.id, by: 1) == nil)
+        Divider()
+        teamMenu(bot)
+        // A team member is in its manager's group and moves only with it.
+        if bot.managerId == nil { moveToGroupMenu(bot) }
+        Divider()
+        Button("Delete…", role: .destructive) { deletingBot = bot }
+    }
+
+    /// Teams are one level deep: a manager or the orchestrator joins no team, and only a bot
+    /// that is not on a team can have one.
+    @ViewBuilder private func teamMenu(_ bot: PiBotSummary) -> some View {
+        let leads = bot.teamLeads(in: bots.bots)
+        Menu("Move to team") {
+            ForEach(leads) { lead in
+                Button(lead.name) { Task { await bots.moveToTeam(botID: bot.id, managerID: lead.id) } }
+                    .disabled(bot.managerId == lead.id)
+            }
+            if bot.managerId != nil {
+                Divider()
+                Button("Remove from team") { Task { await bots.moveToTeam(botID: bot.id, managerID: nil) } }
+            }
+        }
+        .disabled(leads.isEmpty)
+    }
+
+    @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {
         Menu("Move to group") {
             ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
                 Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
@@ -402,8 +432,6 @@ struct BotsSidebarSection: View {
                 Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
             }
         }
-        Divider()
-        Button("Delete…", role: .destructive) { deletingBot = bot }
     }
 
     private func statusLabel(_ bot: PiBotSummary) -> String? {

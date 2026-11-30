@@ -321,11 +321,9 @@ function setupTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "set_team",
       description:
-        "Organize teams when the user asks. botID and managerID default to yourself. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botID on managerID's team. leave: take botID off its team. replace_manager: make botID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make botID the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botID is ignored).",
+        "Organize teams when the user asks. botID and managerID default to yourself. Teams are one level deep, and a bot manages a team exactly while someone is on it. join: put botID on managerID's team (managerID becomes its manager; it must not be on a team itself, and botID must not manage one). leave: take botID off its team (a manager whose last member leaves no longer manages). replace_manager: make botID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make botID the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botID is ignored).",
       parameters: Type.Object({
         action: Type.Union([
-          Type.Literal("promote"),
-          Type.Literal("demote"),
           Type.Literal("join"),
           Type.Literal("leave"),
           Type.Literal("replace_manager"),
@@ -350,10 +348,6 @@ function setupTools(botId: string, platform: BotPlatform) {
             case "make_orchestrator":
               await manager.setOrchestrator(target);
               return describeBot(await manager.record(target));
-            case "promote":
-              return describeBot(await manager.setManager(target, true));
-            case "demote":
-              return describeBot(await manager.setManager(target, false));
             case "leave":
               return describeBot(await manager.setTeam(target, undefined));
             case "join":
