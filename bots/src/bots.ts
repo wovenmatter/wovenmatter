@@ -576,7 +576,7 @@ export const RETURNED_STATUS_MS = 10 * 60_000;
 export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
 - Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever bot they want.
 - Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
-- Check settings_status, then say which providers are signed in and which model you run on: they chose it just now, and it is the default model for their bots. They can change it whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Check settings_status and list_profiles, then say which providers are signed in and which model their bots use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
 - Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
 End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles).`;
 
