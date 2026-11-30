@@ -25,6 +25,7 @@ export function profileOf(main: ModelRef, pool: Profile["pool"] = []): Profile {
     name: "Default",
     main: `${main.provider}/${main.modelId}`,
     reasoning: "high",
+    memoryReasoning: "medium",
     pool,
   };
 }

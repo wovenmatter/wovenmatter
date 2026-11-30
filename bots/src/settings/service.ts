@@ -1,5 +1,10 @@
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
-import { isReasoning, parseModelRef, REASONING } from "../config.ts";
+import {
+  BACKGROUND_REASONING,
+  isBackgroundReasoning,
+  parseModelRef,
+  REASONING,
+} from "../config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "../limits.ts";
 import { newestFirst } from "../model-catalog.ts";
 import { modelAccess, modelFacts } from "../model-info.ts";
@@ -129,7 +134,12 @@ export class SettingsService {
       ...provider,
       models: newestFirst(provider.models),
     }));
-    return { providers, roles: this.roles(), reasoningLevels: [...REASONING] };
+    return {
+      providers,
+      roles: this.roles(),
+      reasoningLevels: [...REASONING],
+      backgroundReasoningLevels: [...BACKGROUND_REASONING],
+    };
   }
 
   roles(): Roles {
@@ -142,15 +152,19 @@ export class SettingsService {
     if (roles.titles) this.checkModel(roles.titles);
     if (
       roles.titlesReasoning !== undefined &&
-      !isReasoning(roles.titlesReasoning)
+      !isBackgroundReasoning(roles.titlesReasoning)
     ) {
-      throw new SettingsError(`unknown reasoning level "${roles.titlesReasoning}"`);
+      throw new SettingsError(
+        `unknown title reasoning level "${roles.titlesReasoning}": ${BACKGROUND_REASONING.join(", ")}`,
+      );
     }
     await this.#options.store.update((current) => ({
       ...current,
       titles: {
         model: roles.titles === undefined ? current.titles.model : roles.titles || undefined,
-        reasoning: isReasoning(roles.titlesReasoning) ? roles.titlesReasoning : current.titles.reasoning,
+        reasoning: isBackgroundReasoning(roles.titlesReasoning)
+          ? roles.titlesReasoning
+          : current.titles.reasoning,
       },
     }));
     return this.roles();

@@ -272,6 +272,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -395,6 +396,13 @@
       "high",
       "xhigh",
       "max"
+    ],
+    "backgroundReasoningLevels": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
     ]
   },
   "AccountsSummary": {
@@ -925,6 +933,7 @@
         "anthropic/claude-opus-5"
       ],
       "memoryModel": "openai/gpt-6-mini",
+      "memoryReasoning": "medium",
       "guidance": "Prefer the cheaper model for research.",
       "pool": [
         {
@@ -947,6 +956,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -970,6 +980,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -993,6 +1004,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -1016,6 +1028,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -1282,6 +1295,13 @@
       "high",
       "xhigh",
       "max"
+    ],
+    "backgroundReasoningLevels": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
     ]
   },
   "reply.models.setRoles": {

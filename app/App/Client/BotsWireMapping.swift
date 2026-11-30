@@ -306,7 +306,8 @@ extension PiBotModelCatalog {
                                         maxTokens: model.maxTokens, input: model.input ?? [], pricing: pricing,
                                         limit: model.limit.map { .init(label: $0.label, resetsAt: $0.resetsAt) })
             })
-        }, roles: PiBotRoles(catalog.roles), reasoningLevels: catalog.reasoningLevels)
+        }, roles: PiBotRoles(catalog.roles), reasoningLevels: catalog.reasoningLevels,
+           backgroundReasoningLevels: catalog.backgroundReasoningLevels)
     }
 }
 
@@ -321,7 +322,7 @@ extension PiBotProfile {
         list.profiles.map { profile in
             PiBotProfile(id: profile.id, name: profile.name, main: profile.main, reasoning: profile.reasoning,
                          fallbacks: profile.fallbacks ?? [],
-                         memoryModel: profile.memoryModel, guidance: profile.guidance,
+                         memoryModel: profile.memoryModel, memoryReasoning: profile.memoryReasoning, guidance: profile.guidance,
                          pool: profile.pool.map { PoolModel(model: $0.model, useFor: $0.useFor) },
                          isDefault: profile.default == true || profile.id == list.defaultId)
         }
@@ -336,6 +337,7 @@ extension PiBotProfileDraft {
             "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
             "main": .string(main),
             "reasoning": .string(reasoning),
+            "memoryReasoning": .string(memoryReasoning),
             "pool": .array(pool.filter { !$0.model.isEmpty }.map { entry in
                 var item: [String: JSONValue] = ["model": .string(entry.model)]
                 let useFor = entry.useFor.trimmingCharacters(in: .whitespacesAndNewlines)

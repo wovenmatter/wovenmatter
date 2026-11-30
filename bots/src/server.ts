@@ -389,6 +389,7 @@ class Connection {
             ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
             ...(profile.fallbacks ? { fallbacks: profile.fallbacks } : {}),
             ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
+            ...(profile.memoryReasoning ? { memoryReasoning: profile.memoryReasoning } : {}),
             pool: profile.pool,
             ...(profile.guidance !== undefined ? { guidance: profile.guidance } : {}),
           },

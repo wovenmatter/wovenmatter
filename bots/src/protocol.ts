@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REASONING } from "./config.ts";
+import { BACKGROUND_REASONING, REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
 import type { DisplayEntry } from "./transcript.ts";
@@ -108,6 +108,8 @@ export const requestSchema = z.discriminatedUnion("type", [
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
+      /** Memory extraction's reasoning level; omitted: unchanged (new: medium). */
+      memoryReasoning: z.enum(BACKGROUND_REASONING).optional(),
       /** Model preferences. */
       guidance: z.string().max(4000).optional(),
       pool: z
@@ -378,6 +380,8 @@ export type ProfileSummary = {
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
   memoryModel?: string;
+  /** Memory extraction's reasoning level, on whichever model extracts. */
+  memoryReasoning: string;
   /** Model preferences. */
   guidance?: string;
   pool: PoolModelSummary[];
@@ -613,7 +617,14 @@ export type ModelOption = {
 export type ProviderModels = { id: string; name: string; access: ModelAccess; models: ModelOption[] };
 /** The title model ("" when unset: the default profile's main model) and its reasoning level. */
 export type Roles = { titles: string; titlesReasoning: string };
-export type ModelCatalog = { providers: ProviderModels[]; roles: Roles; reasoningLevels: string[] };
+export type ModelCatalog = {
+  providers: ProviderModels[];
+  roles: Roles;
+  /** The main model's levels. */
+  reasoningLevels: string[];
+  /** Levels for memory extraction and thread titles (no max). */
+  backgroundReasoningLevels: string[];
+};
 
 export type RuntimeStatus = {
   /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */

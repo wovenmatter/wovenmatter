@@ -1,5 +1,6 @@
 import type { Api, AssistantMessage, Model, Models } from "@earendil-works/pi-ai";
-import type { ModelRef, Reasoning } from "./config.ts";
+import type { BackgroundReasoning, ModelRef } from "./config.ts";
+import { backgroundLevel } from "./model-info.ts";
 
 /**
  * Woven Matter's title prompt, verbatim
@@ -76,7 +77,7 @@ export type TitleGeneratorOptions = {
    */
   readonly model: ModelRef | undefined | (() => ModelRef | undefined);
   /** `[models.titles].reasoning`. */
-  readonly reasoning: Reasoning | (() => Reasoning);
+  readonly reasoning: BackgroundReasoning | (() => BackgroundReasoning);
   /** Per-request timeout; titles are best-effort. */
   readonly timeoutMs?: number;
 };
@@ -133,7 +134,7 @@ export class TitleGenerator {
           ],
         },
         {
-          reasoning,
+          reasoning: backgroundLevel(model, reasoning),
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         },
       )

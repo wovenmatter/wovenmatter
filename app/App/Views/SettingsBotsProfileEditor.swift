@@ -4,14 +4,16 @@ struct BotSettingsProfileEditor: View {
     let profile: PiBotProfile?
     let providers: [PiBotProviderModels]
     let reasoningLevels: [String]
+    let memoryReasoningLevels: [String]
     let onSave: (PiBotProfileDraft) async -> Bool
     let onCancel: () -> Void
     @State private var draft: PiBotProfileDraft
     @State private var saving = false
 
-    init(profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String],
+    init(profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String], memoryReasoningLevels: [String],
          onSave: @escaping (PiBotProfileDraft) async -> Bool, onCancel: @escaping () -> Void) {
         self.profile = profile; self.providers = providers; self.reasoningLevels = reasoningLevels
+        self.memoryReasoningLevels = memoryReasoningLevels
         self.onSave = onSave; self.onCancel = onCancel
         _draft = State(initialValue: PiBotProfileDraft(profile: profile))
     }
@@ -85,10 +87,13 @@ struct BotSettingsProfileEditor: View {
     }
 
     private var memory: some View {
-        BotSettingsEditorSection(title: "Memory extraction", summary: draft.memoryModel.isEmpty ? PiBotProfileDraft.activeMainModel : draft.memoryModel) {
+        BotSettingsEditorSection(title: "Memory extraction", summary: "\(draft.memoryModel.isEmpty ? PiBotProfileDraft.activeMainModel : draft.memoryModel) · \(draft.memoryReasoning.capitalized)") {
             SettingsNote("Reviews new conversation messages and saves useful facts into the bot's memory, on the extraction schedule and when the bot goes idle, if memory extraction is enabled. Doesn't affect chat or subagents.")
             BotSettingsModelPicker(providers: providers, selection: $draft.memoryModel, label: "Memory extraction model", emptyLabel: PiBotProfileDraft.activeMainModel)
             if !draft.memoryModel.isEmpty { BotSettingsModelFacts(providers: providers, model: draft.memoryModel) }
+            SettingsRow(title: "Reasoning") {
+                SettingsPicker("Memory extraction reasoning", selection: $draft.memoryReasoning, options: memoryReasoningLevels) { $0.capitalized }
+            }
         }
     }
 

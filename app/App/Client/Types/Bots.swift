@@ -333,6 +333,8 @@ struct PiBotModelCatalog: Equatable, Sendable {
     var providers: [PiBotProviderModels]
     var roles: PiBotRoles
     var reasoningLevels: [String]
+    /// Memory extraction's and thread titles' levels (no max).
+    var backgroundReasoningLevels: [String]
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
 
@@ -414,6 +416,7 @@ struct PiBotProfile: Equatable, Identifiable, Sendable {
     let reasoning: String
     let fallbacks: [String]
     let memoryModel: String?
+    let memoryReasoning: String
     let guidance: String?
     let pool: [PoolModel]
     let isDefault: Bool
@@ -442,6 +445,7 @@ struct PiBotProfileDraft: Equatable, Sendable {
     var reasoning = "high"
     var fallbacks: [Fallback] = []
     var memoryModel = ""
+    var memoryReasoning = "medium"
     var guidance = ""
     var pool: [PoolEntry] = []
 
@@ -450,6 +454,7 @@ struct PiBotProfileDraft: Equatable, Sendable {
         id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning
         fallbacks = profile.fallbacks.map { Fallback(model: $0) }
         memoryModel = profile.memoryModel ?? ""
+        memoryReasoning = profile.memoryReasoning
         guidance = profile.guidance ?? ""
         pool = profile.pool.map { PoolEntry(model: $0.model, useFor: $0.useFor) }
     }

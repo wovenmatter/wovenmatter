@@ -9,9 +9,10 @@ import {
   section,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { type Profile, parseModelRef, REASONING } from "./config.ts";
+import { BACKGROUND_REASONING, type Profile, parseModelRef } from "./config.ts";
 import type { LimitEntry } from "./limits.ts";
 import {
+  backgroundLevel,
   formatCapabilities,
   formatLimit,
   formatPricing,
@@ -213,7 +214,7 @@ export async function poolSection(
   }
   lines.push(
     "Pick the model and reasoning level for each task yourself, from the user's preferences, the task, the models' capabilities and their cost.",
-    "Reasoning: low for lookups and mechanical work, medium for routine tasks, high for judgment, design, research or debugging; xhigh or max only for the hardest problems. A level a model lacks runs at its nearest supported one.",
+    "Reasoning: low for lookups and mechanical work, medium for routine tasks, high for judgment, design, research or debugging; xhigh only for the hardest problems; subagents never run above xhigh. A level a model lacks runs at its nearest supported one.",
     'If a subagent fails, or its model hit a usage limit, ran out of credits or is rate limited, quietly use another listed model (or do the work yourself) and tell the user in one short line, e.g. "I couldn\'t use <model>, so I used <other model> instead." Say only what the error said; do not guess when a limit resets.',
   );
   if (options.botMessaging) {
@@ -248,8 +249,8 @@ export function subagentExtension(options: SubagentOptions): Extension {
             description: '"self", or a pool model listed in your prompt (provider/model-id)',
           }),
           reasoning: Type.Union(
-            REASONING.map((level) => Type.Literal(level)),
-            { description: "Reasoning level for this task" },
+            BACKGROUND_REASONING.map((level) => Type.Literal(level)),
+            { description: "Reasoning level for this task (at most xhigh)" },
           ),
           task: Type.String({ description: "The complete task, with all context it needs" }),
         }),
@@ -268,7 +269,11 @@ export function subagentExtension(options: SubagentOptions): Extension {
             );
           }
           const model = parseModelRef(choice.model);
-          const reasoning = args.reasoning;
+          // The level the model actually runs, never rounded up past xhigh.
+          const reasoning = backgroundLevel(
+            options.models?.().getModel(model.provider, model.modelId),
+            args.reasoning,
+          );
           const log = (phase: "start" | "done" | "failed", detail?: string) =>
             options.log?.({
               phase,

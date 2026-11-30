@@ -11,7 +11,7 @@ struct BotSettingsProfiles: View {
     var body: some View {
         Group {
             if let profiles, let catalog {
-                profilesSection(profiles, providers: catalog.providers, reasoningLevels: catalog.reasoningLevels)
+                profilesSection(profiles, catalog: catalog)
                 titlesSection(catalog)
                 availableSection(catalog.providers)
             } else { SettingsEmpty("Loading…") }
@@ -36,14 +36,14 @@ struct BotSettingsProfiles: View {
         await state.bots.refreshOnboarding(onError: { state.error = $0 })
     }
 
-    private func profilesSection(_ profiles: [PiBotProfile], providers: [PiBotProviderModels], reasoningLevels: [String]) -> some View {
+    private func profilesSection(_ profiles: [PiBotProfile], catalog: PiBotModelCatalog) -> some View {
         SettingsSection(title: "Profiles", detail: "New bots use the default. Changes apply from each bot's next reply.") {
             ForEach(profiles) { profile in
                 if editing == profile.id {
-                    editor(profile, providers: providers, reasoningLevels: reasoningLevels)
+                    editor(profile, catalog: catalog)
                 } else { profileRow(profile) }
             }
-            if editing == "" { editor(nil, providers: providers, reasoningLevels: reasoningLevels) }
+            if editing == "" { editor(nil, catalog: catalog) }
             else {
                 Button { editing = "" } label: { BotSettingsActionLabel(title: "New profile", glyph: .plus) }
                     .disabled(editing != nil)
@@ -54,8 +54,9 @@ struct BotSettingsProfiles: View {
         }
     }
 
-    private func editor(_ profile: PiBotProfile?, providers: [PiBotProviderModels], reasoningLevels: [String]) -> some View {
-        BotSettingsProfileEditor(profile: profile, providers: providers, reasoningLevels: reasoningLevels, onSave: { draft in
+    private func editor(_ profile: PiBotProfile?, catalog: PiBotModelCatalog) -> some View {
+        BotSettingsProfileEditor(profile: profile, providers: catalog.providers, reasoningLevels: catalog.reasoningLevels,
+                                 memoryReasoningLevels: catalog.backgroundReasoningLevels, onSave: { draft in
             await state.run {
                 profiles = try await state.bots.saveProfile(draft, create: profile == nil)
                 editing = nil
@@ -71,7 +72,7 @@ struct BotSettingsProfiles: View {
             SettingsValueRow(label: "Reasoning", value: profile.reasoning.capitalized)
             SettingsValueRow(label: "Fallbacks", value: fallbacks.isEmpty ? "None" : fallbacks.joined(separator: " → "))
             SettingsValueRow(label: "Model pool", value: profile.pool.isEmpty ? "Main model only" : "Main model + " + profile.pool.map(\.model).joined(separator: ", "))
-            SettingsValueRow(label: "Memory extraction", value: profile.memoryModel ?? "Active main model")
+            SettingsValueRow(label: "Memory extraction", value: "\(profile.memoryModel ?? "Active main model") · \(profile.memoryReasoning.capitalized)")
             SettingsValueRow(label: "Used by", value: users.isEmpty ? "No bots" : users.joined(separator: ", "))
             HStack(spacing: 8) {
                 Button("Edit") { editing = profile.id }.disabled(editing != nil)
@@ -118,7 +119,7 @@ struct BotSettingsProfiles: View {
                 SettingsPicker("Title reasoning", selection: Binding(
                     get: { roles.titlesReasoning },
                     set: { titleDraft = PiBotRoles(titles: roles.titles, titlesReasoning: $0) }
-                ), options: catalog.reasoningLevels) { $0.capitalized }
+                ), options: catalog.backgroundReasoningLevels) { $0.capitalized }
             }
             if roles != catalog.roles {
                 HStack(spacing: 8) {

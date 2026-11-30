@@ -127,8 +127,13 @@ page:
 
 - **Profiles**: the main model for a bot's conversation and threads and its
   reasoning level (High unless you pick another), fallback models, a pool of
-  models for subagents, and the model that names threads. The main model picks
-  each subagent's model and reasoning level.
+  models for subagents, the memory extraction model and its reasoning level
+  (Medium unless you pick another), and the model that names threads. The main
+  model picks each subagent's model and reasoning level. Subagents, memory
+  extraction and thread titles can be set up to XHigh, and only the main model
+  can be set to Max. For that background work, a level a model lacks runs at the
+  nearest one below it, or the nearest one above it up to XHigh; a model whose
+  only level is Max runs at Max.
 - **Bots and teams**: each bot's name, profile and optional team. A manager
   hands work to the bots on its team, and an optional orchestrator oversees
   every bot. This page also has each bot's memory, **Rebuild**, and deleted

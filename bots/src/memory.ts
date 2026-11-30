@@ -1,14 +1,12 @@
 import type { Api, AssistantMessage, Model, Models } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { BotManager } from "./bots.ts";
-import { parseModelRef, type Reasoning } from "./config.ts";
+import { DEFAULT_MEMORY_REASONING, parseModelRef } from "./config.ts";
+import { backgroundLevel } from "./model-info.ts";
 import { type CronSchedule, parseCron, zonedParts } from "./cron.ts";
 import { DELIVERY_KIND } from "./storage/forum.ts";
 import { displayEntry } from "./transcript.ts";
 import { replyUsage } from "./usage.ts";
-
-/** Memory extraction's reasoning level: background work, on whichever model extracts. */
-const MEMORY_REASONING: Reasoning = "medium";
 
 /** Facts kept per bot; the oldest are dropped beyond this. */
 export const MAX_FACTS = 200;
@@ -312,6 +310,9 @@ export class MemoryExtractor {
     const models = typeof source === "function" ? source() : source;
     const candidates = this.#options.manager.memoryModels(botId);
     if (candidates.length === 0) throw new Error("no model available for memory extraction");
+    // The profile's level, on whichever model extracts.
+    const reasoning =
+      this.#options.manager.profileOf(botId)?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
     let failure: unknown;
     for (const ref of candidates) {
       const { provider, modelId } = parseModelRef(ref);
@@ -327,7 +328,7 @@ export class MemoryExtractor {
             model,
             { messages: [{ role: "user", content: prompt, timestamp: Date.now() }] },
             {
-              reasoning: MEMORY_REASONING,
+              reasoning: backgroundLevel(model, reasoning),
               signal: AbortSignal.any([this.#abort.signal, timeout]),
             },
           )

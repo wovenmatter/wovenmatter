@@ -8,9 +8,29 @@ import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-code
 import { OPENCODE_GO_MODELS } from "@earendil-works/pi-ai/providers/opencode-go.models";
 import { OPENROUTER_MODELS } from "@earendil-works/pi-ai/providers/openrouter.models";
 import { XAI_MODELS } from "@earendil-works/pi-ai/providers/xai.models";
-import { REASONING } from "./config.ts";
+import { BACKGROUND_REASONING, type BackgroundReasoning, type Reasoning, REASONING } from "./config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "./limits.ts";
 import { CATALOG_ENDPOINTS } from "./model-catalog.ts";
+
+/**
+ * A background level (subagents, memory extraction, thread titles) as `model` runs it. pi-ai turns
+ * a level a model lacks into the next one up, which can reach max; this takes the nearest level
+ * below instead, or the nearest above that stays at or below xhigh. Only a model whose sole level
+ * is max runs at max, since every bot request reasons; it is named here so no provider has to
+ * round it.
+ */
+export function backgroundLevel(model: Model<Api> | undefined, level: BackgroundReasoning): Reasoning {
+  if (!model?.reasoning) return level;
+  const supported: readonly string[] = getSupportedThinkingLevels(model);
+  const index = BACKGROUND_REASONING.indexOf(level);
+  const below = BACKGROUND_REASONING.slice(0, index + 1)
+    .reverse()
+    .find((candidate) => supported.includes(candidate));
+  const above = BACKGROUND_REASONING.slice(index + 1).find((candidate) =>
+    supported.includes(candidate),
+  );
+  return below ?? above ?? (supported.includes("max") ? "max" : level);
+}
 
 /**
  * What the runtime knows about a model, for the main model's subagent choices and Settings' model pool.

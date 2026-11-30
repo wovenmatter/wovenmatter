@@ -187,6 +187,7 @@ const profile = {
   reasoning: "high",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
+  memoryReasoning: "medium",
   guidance: "Prefer the cheaper model for research.",
   pool: [{ model: "openrouter/qwen-4", useFor: "bulk summaries" }],
   default: true,
@@ -258,6 +259,7 @@ const catalog = {
   ],
   roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
+  backgroundReasoningLevels: ["minimal", "low", "medium", "high", "xhigh"],
 } satisfies ModelCatalog;
 
 const accounts = {
