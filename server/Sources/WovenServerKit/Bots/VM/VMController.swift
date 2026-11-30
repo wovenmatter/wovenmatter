@@ -57,7 +57,14 @@ struct WovenVMController: Sendable {
       }
       let loaded = try launchctl(["print", service]) == 0
       // A moved or rebuilt app: load the job again so launchd runs the new helper.
-      if loaded && changed { _ = try launchctl(["bootout", service]) }
+      if loaded && changed {
+        _ = try launchctl(["bootout", service])
+        // bootout returns once the helper is signalled; launchd refuses the
+        // new job until the old one has exited and been removed, at the
+        // latest when its ExitTimeOut has passed.
+        let deadline = Date() + 45
+        while try launchctl(["print", service]) == 0, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+      }
       if !loaded || changed { try checked(launchctl(["bootstrap", domain, jobFile.path]), "bootstrap") }
       try checked(launchctl(["kickstart", service]), "kickstart")
     }
