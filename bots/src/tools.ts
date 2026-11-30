@@ -57,7 +57,7 @@ export function describeBot(record: BotRecord) {
     id: record.id,
     name: record.name,
     ...(record.manager ? { manager: true } : {}),
-    ...(record.managerId ? { managerId: record.managerId } : {}),
+    ...(record.managerId ? { managerID: record.managerId } : {}),
     ...(record.orchestrator ? { orchestrator: true } : {}),
   };
 }
@@ -141,36 +141,53 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "message_bot",
       description:
-        "Send a message to another bot's main channel. It is queued if that bot is busy and does not wait for a reply; the other bot can answer with message_bot.",
+        "Send a message to another bot without waiting for a reply. By default it goes to the chat the target bot most recently messaged this chat from. If that chat is gone, the message came from the Forum, or the bot has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
       parameters: Type.Object({
-        botId: Type.String({ description: "Target bot id (from list_bots)" }),
+        botID: Type.String({ description: "Target bot id (from list_bots)" }),
         text: Type.String({ description: "The message" }),
+        threadID: Type.Optional(Type.Integer({ minimum: 0, description: "An existing thread of the target bot" })),
+        mainChat: Type.Optional(Type.Boolean({ description: "Send to the main chat" })),
       }),
       execute: (args, api) =>
         run(async () => {
-          if (args.botId === botId) throw new Error("a bot cannot message itself");
+          if (args.mainChat && args.threadID !== undefined) {
+            throw new Error("Choose either `threadID` or `mainChat`.");
+          }
+          if (args.botID === botId) throw new Error("a bot cannot message itself");
           const manager = platform.manager();
-          const sender = await manager.record(botId);
-          const target = await manager.get(args.botId);
+          const sender = await manager.get(botId);
+          const target = await manager.get(args.botID);
           // A request is the chain of bot-to-bot messages after one user message.
-          const round = (await (await manager.get(botId)).round(api.conversationId)) + 1;
+          const round = (await sender.round(api.conversationId)) + 1;
           const maxRounds = platform.maxRoundsPerRequest ?? 5;
           if (round > maxRounds) {
             throw new Error(
               `bot-to-bot round limit reached (${maxRounds} per request); reply to the user instead`,
             );
           }
-          if (!limiter(platform).take(botId, args.botId)) {
+          if (!limiter(platform).take(botId, args.botID)) {
             throw new Error(
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target.record.name}`,
             );
           }
-          await target.send(
-            `[Message from bot "${sender.name}" (id ${sender.id})]\n${args.text}`,
-            undefined,
+          const chat = await sender.chat(api.conversationId);
+          const destination = args.mainChat
+            ? undefined
+            : args.threadID ?? (await sender.replyTo(api.conversationId, target.id));
+          const origin = chat?.threadTitle
+            ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
+            : chat ? ` in its main channel (conversation ${chat.id})` : "";
+          const { conversation } = await target.send(
+            `[Message from bot "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`,
+            destination,
             round,
+            undefined,
+            {
+              routing: args.threadID === undefined ? "reply" : "thread",
+              fromBot: { botId, ...(chat ? { conversationId: chat.id } : {}) },
+            },
           );
-          return `Delivered to ${(await manager.record(args.botId)).name}.`;
+          return `Delivered to ${target.record.name} (conversation ${conversation.id}).`;
         }),
     }),
   ];
@@ -196,9 +213,9 @@ function historyTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "read_thread",
       description:
-        "Read one of your own threads (or your main channel) as a compact transcript: its own messages, newest last. Thread ids come from search_history.",
+        "Read one of your own threads (or your main channel) as a compact transcript: its own messages, newest last. Pass the conversation id from search_history as threadID.",
       parameters: Type.Object({
-        threadId: Type.Integer({ description: "Conversation id of your thread or main channel" }),
+        threadID: Type.Integer({ description: "Conversation id of your thread or main channel" }),
         limit: Type.Optional(
           Type.Integer({ minimum: 1, maximum: 200, description: "Newest messages (default 40)" }),
         ),
@@ -207,7 +224,7 @@ function historyTools(botId: string, platform: BotPlatform) {
       execute: (args) =>
         run(async () => {
           const bot = await platform.manager().get(botId);
-          const conversation = await bot.conversation(args.threadId);
+          const conversation = await bot.conversation(args.threadID);
           const thread = (await bot.conversations()).find(
             (item) => item.conversationId === conversation.id,
           );
@@ -293,18 +310,18 @@ function setupTools(botId: string, platform: BotPlatform) {
       description:
         "Rename a bot (id from list_bots), or yourself, when the user asks. Roles stay as they are.",
       parameters: Type.Object({
-        botId: Type.Optional(Type.String({ description: "The bot to rename; omit for yourself" })),
+        botID: Type.Optional(Type.String({ description: "The bot to rename; omit for yourself" })),
         name: Type.String({ description: "The new name (1-80 characters)" }),
       }),
       execute: (args) =>
         run(async () =>
-          describeBot(await platform.manager().rename(args.botId ?? botId, args.name)),
+          describeBot(await platform.manager().rename(args.botID ?? botId, args.name)),
         ),
     }),
     defineTool({
       name: "set_team",
       description:
-        "Organize teams when the user asks. botId and managerId default to yourself. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botId on managerId's team. leave: take botId off its team. replace_manager: make botId the new manager of managerId's team (the old manager stays as a member). make_orchestrator: make botId the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botId is ignored).",
+        "Organize teams when the user asks. botID and managerID default to yourself. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botID on managerID's team. leave: take botID off its team. replace_manager: make botID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make botID the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botID is ignored).",
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal("promote"),
@@ -315,8 +332,8 @@ function setupTools(botId: string, platform: BotPlatform) {
           Type.Literal("make_orchestrator"),
           Type.Literal("clear_orchestrator"),
         ]),
-        botId: Type.Optional(Type.String({ description: "The bot; omit for yourself" })),
-        managerId: Type.Optional(
+        botID: Type.Optional(Type.String({ description: "The bot; omit for yourself" })),
+        managerID: Type.Optional(
           Type.String({ description: "The team's manager; omit for yourself" }),
         ),
       }),
@@ -327,8 +344,8 @@ function setupTools(botId: string, platform: BotPlatform) {
             await manager.setOrchestrator(undefined);
             return "There is no orchestrator now.";
           }
-          const target = args.botId ?? botId;
-          const lead = args.managerId ?? botId;
+          const target = args.botID ?? botId;
+          const lead = args.managerID ?? botId;
           switch (args.action) {
             case "make_orchestrator":
               await manager.setOrchestrator(target);
@@ -503,14 +520,14 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "set_bot_profile",
-      description: `Choose which profile a bot runs (bot ids from list_bots); omit profileId for the default. Applies from the bot's next reply. ${confirm}`,
+      description: `Choose which profile a bot runs (bot ids from list_bots); omit profileID for the default. Applies from the bot's next reply. ${confirm}`,
       parameters: Type.Object({
-        botId: Type.String(),
-        profileId: Type.Optional(Type.String()),
+        botID: Type.String(),
+        profileID: Type.Optional(Type.String()),
       }),
       execute: (args) =>
         run(async () => {
-          const record = await platform.manager().setProfile(args.botId, args.profileId);
+          const record = await platform.manager().setProfile(args.botID, args.profileID);
           return `${record.name} now runs profile "${store().resolve(record.profile).id}".`;
         }),
     }),

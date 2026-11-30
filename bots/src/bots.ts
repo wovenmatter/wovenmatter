@@ -14,6 +14,7 @@ import { conversationId as toConversationId, entryId as toEntryId } from "./ids.
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
 import type { ProfileStore } from "./profiles.ts";
+import type { BotConversation, MessageRouting } from "./protocol.ts";
 import { sharedDatabaseView } from "./storage/database.ts";
 import {
   type BotRecord,
@@ -147,15 +148,35 @@ export class Bot {
     return changed;
   }
 
-  /** The main channel when `conversationId` is omitted, otherwise one of this bot's threads. */
-  async conversation(conversationId?: number): Promise<Conversation> {
+  /** Resolve a chat on this bot. Only a reply can fall back after a thread disappears. */
+  async conversation(conversationId?: number, routing?: MessageRouting): Promise<Conversation> {
     const main = await this.main();
-    if (conversationId === undefined || conversationId === main.id) return main;
+    if (conversationId === undefined || (conversationId === main.id && routing !== "thread")) return main;
     const thread = await this.#registry.getThread(this.id, conversationId);
-    if (!thread) throw new NotFoundError(`no thread ${conversationId} on bot ${this.id}`);
-    const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
-    if (!conversation) throw new NotFoundError(`thread ${conversationId} has no conversation`);
-    return conversation;
+    const conversation = thread && (await this.harness.conversation(toConversationId(conversationId), ctx));
+    if (conversation) return conversation;
+    if (routing === "reply") return main;
+    throw new NotFoundError(`no thread ${conversationId} on bot "${this.record.name}" (${this.id})`);
+  }
+
+  /** The sender's chat as it was when it sent a message. */
+  async chat(id: number): Promise<BotConversation | undefined> {
+    if (id === (await this.main()).id) return { id };
+    const thread = await this.#registry.getThread(this.id, id);
+    if (thread) return { id, threadTitle: thread.title || "Untitled thread" };
+    return undefined;
+  }
+
+  /** Where the most recent message from this bot to this chat came from. */
+  async replyTo(conversationId: number, botId: string): Promise<number | undefined> {
+    for await (const entry of this.ownEntries(conversationId, 0, "descending")) {
+      const data = entry.data;
+      if (entry.kind !== "bot.input" || !data || typeof data !== "object" || Array.isArray(data)) continue;
+      const sender = data.fromBot;
+      if (!sender || typeof sender !== "object" || Array.isArray(sender) || sender.botId !== botId) continue;
+      return typeof sender.conversationId === "number" ? sender.conversationId : undefined;
+    }
+    return undefined;
   }
 
   /**
@@ -199,12 +220,15 @@ export class Bot {
     context?: string,
     options: {
       readonly hidden?: boolean;
+      readonly routing?: MessageRouting;
+      /** The bot and chat a bot-to-bot message came from, for routing replies. */
+      readonly fromBot?: { readonly botId: string; readonly conversationId?: number };
       /** An agent session sent it: saved in the library as from that session. */
       readonly from?: { readonly name: string; readonly sessionId: string };
     } = {},
   ) {
+    const conversation = await this.conversation(conversationId, options.routing);
     if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
-    const conversation = await this.conversation(conversationId);
     // A just-chosen model reaches each bot's conversations a moment after the profile saves.
     if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
     const note = this.#note();
@@ -222,6 +246,7 @@ export class Bot {
             round,
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
+            ...(options.fromBot ? { fromBot: { ...options.fromBot } } : {}),
           },
         },
       },
@@ -283,19 +308,6 @@ export class Bot {
     };
     await this.#registry.addThread(record);
     return record;
-  }
-
-  /**
-   * A new thread for a piece of work, such as a task assigned from a Woven Page. It forks the
-   * main channel at its newest entry, so the bot keeps what it knows. An empty main channel has
-   * nothing to fork; it returns undefined and the work goes to the main channel itself.
-   */
-  async startThread(): Promise<ThreadRecord | undefined> {
-    const main = await this.main();
-    const page = await main.entries({ order: "descending" }, 1, undefined, ctx);
-    const newest = page.items[0]?.id;
-    if (newest === undefined) return undefined;
-    return this.fork({ entryId: newest });
   }
 
   /**

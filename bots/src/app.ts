@@ -276,6 +276,7 @@ export async function startRuntime(
             wovenTools(bot.id, host, install, {
               seated: async (conversationId) =>
                 Boolean(await forumStore.seatOfConversation(bot.id, conversationId)),
+              chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
               check: async (conversationId) =>
                 void (await room.visualReplyRoom(bot.id, conversationId)),
               publish: async (conversationId, visualReply) =>

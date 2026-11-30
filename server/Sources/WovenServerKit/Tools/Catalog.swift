@@ -308,7 +308,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "start_session",
-    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
+    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "folderID": text("Work in this folder (it decides the machine)."),
@@ -368,7 +368,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "send_to_session",
-    description: "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. Fails while its machine is offline.",
+    description: "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to send to."), "text": text("The message.")], required: ["sessionID", "text"]),
     output: sentShape.schema,
     groups: [.sessions],
@@ -586,7 +586,7 @@ extension WovenTools {
     }
     if let botID = caller.botID {
       let name = (try? await library.savedBots())?.bots.first { $0.id == botID }?.name
-      return ItemAuthor(botID: botID, name: name ?? "A bot")
+      return ItemAuthor(botID: botID, name: name ?? "A bot", botConversation: caller.botConversation)
     }
     return ItemAuthor(botID: nil, name: "An agent")
   }
@@ -1038,7 +1038,9 @@ private let botListing = Listing(name: "bots", item: Shape([
   "id": Field.string, "name": Field.string, "manager": Field.boolean, "orchestrator": Field.boolean,
 ], required: ["id"]))
 
-private let botMessageShape = Shape(["botID": Field.string, "newThread": Field.boolean], required: ["botID"])
+private let botMessageShape = Shape([
+  "botID": Field.string, "conversationID": Field.integer,
+], required: ["botID", "conversationID"])
 
 private let botTools: [WovenTool] = [
   WovenTool(
@@ -1056,8 +1058,17 @@ private let botTools: [WovenTool] = [
     }),
   WovenTool(
     name: "message_bot",
-    description: "Send a message to a bot's main chat (or a new thread).\nThe bot answers in its own time; read its chat later. Fails while the machine that runs the bots is offline.",
-    input: schema(["botID": text("The bot."), "text": text("The message."), "newThread": flag("Start a new thread for it.")],
+    description: """
+      Send a message to a bot. By default it goes to the chat the bot most recently messaged this session from. \
+      If that chat is gone, the last message came from the Forum, or the bot never messaged this session, \
+      it goes to the main chat.
+      Set `threadID` for an existing thread of this bot or `mainChat` to go straight to the main chat. \
+      These choices are mutually exclusive. Returns the `conversationID` that received the message. \
+      The bot answers in its own time. Fails while the machine that runs the bots is offline.
+      """,
+    input: schema(["botID": text("The bot."), "text": text("The message."),
+                   "threadID": integer("An existing thread of this bot."),
+                   "mainChat": flag("Send to the main chat.")],
                   required: ["botID", "text"]),
     output: botMessageShape.schema,
     forBots: false,
@@ -1073,14 +1084,26 @@ private let botTools: [WovenTool] = [
           "This message is from the agent session “\(author.name)” (\($0)), not the person; `send_to_session` reaches it."
         } ?? "This message is from an agent outside Woven Matter, not the person."),
       ]
-      let newThread = call.arguments.bool("newThread") == true
-      if newThread { request["newThread"] = .bool(true) }
+      let mainChat = call.arguments.bool("mainChat") == true
+      let threadID = call.arguments.int("threadID")
+      if let given = call.arguments["threadID"], given != .null, (threadID ?? -1) < 0 {
+        throw ToolFailure("Give a nonnegative integer `threadID` for an existing thread of this bot.")
+      }
+      if let threadID {
+        guard !mainChat else { throw ToolFailure("Choose either `threadID` or `mainChat`.") }
+        request["conversationId"] = .integer(Int64(threadID))
+        request["routing"] = .string("thread")
+      } else if !mainChat, let sessionID = author.sessionID,
+                let conversation = try await tools.sessions.host(for: sessionID).botReplyConversation(for: botID) {
+        request["conversationId"] = .integer(Int64(conversation.id))
+        request["routing"] = .string("reply")
+      }
       // Saved in the bot's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
       }
-      _ = try await tools.bots.call(.object(request), caller: tools.localCaller)
-      return botMessageShape.result(["botID": .string(botID), "newThread": .bool(newThread)])
+      let reply = try await tools.bots.call(.object(request), caller: tools.localCaller)
+      return botMessageShape.result(["botID": .string(botID), "conversationID": reply["conversationId"]])
     }),
 ]
 

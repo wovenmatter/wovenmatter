@@ -6,6 +6,12 @@ import type { DisplayEntry } from "./transcript.ts";
 
 const botId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
+
+/** A bot's main chat or one of its threads. A Forum seat is neither. */
+export type BotConversation = { readonly id: number; readonly threadTitle?: string };
+
+const messageRouting = z.enum(["thread", "reply"]);
+export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
 const requestId = z.union([z.string().max(64), z.number().int()]);
 const roomId = z.number().int().positive();
@@ -175,8 +181,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("message.send"),
     botId,
     conversationId: conversationId.optional(),
-    /** Starts a new thread for this message instead of using `conversationId`. */
-    newThread: z.literal(true).optional(),
+    /** An explicit thread must exist; a reply falls back to the main channel. */
+    routing: messageRouting.optional(),
     text: z.string().min(1).max(100_000),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** Set by the server: an agent session sent this (`message_bot`), saved as from it. */
@@ -848,9 +854,14 @@ export type HostMethods = {
         };
   };
   /** One Woven tool call, carried out by the server (which checks access again). */
-  /** `forum`: the bot calls from its Forum seat, not one of its own chats. */
   "tools.call": {
-    params: { botId: string; name: string; arguments: Record<string, unknown>; forum?: true };
+    params: {
+      botId: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      forum?: true;
+      conversation?: BotConversation;
+    };
     data: {
       /** A success's value as JSON text first, then any images; a failure's text. */
       content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];

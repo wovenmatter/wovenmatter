@@ -167,9 +167,19 @@ is going. Tell it the harness, model, reasoning level (or thinking or effort
 level) and permission mode to use, and it starts the session with them or
 switches a session it started to them; it can see what every session runs
 with, and what each harness offers on each machine. Whatever you leave out is
-what a new chat there starts with. Those sessions show the bot as the one who
-wrote to them, use the tools for new chats as any new session does, and one
-can tell the bot when it has finished.
+what a new chat there starts with. The session sees who wrote to it and, for
+a thread, its title and conversation id. When the session reports back using
+`message_bot`, it replies to the chat the bot last messaged it from. If the
+thread was deleted, the latest message came from the Forum, or the bot hasn't
+written to the session, the reply goes to the bot's main chat. The agent can
+choose an existing thread with `threadID` or the main chat with `mainChat`.
+You create threads yourself from a message in the bot's chat.
+
+Bots can also message each other. You can ask a bot to send to an existing
+thread with `threadID` or straight to the main chat with `mainChat`. By default
+it replies to the chat the other bot last wrote from in this conversation.
+When there is no such chat or the sending thread was deleted, the message
+goes to the other bot's main chat.
 
 **Rebuild** recreates a bot's container from a clean image. Its files, home
 folder, restart list, browser profile, memory and conversations stay.

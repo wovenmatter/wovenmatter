@@ -85,12 +85,15 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   public var botID: String?
   /// The bot speaks in the Forum, not in one of its own chats.
   public var inForum: Bool?
+  public var botConversation: BotConversation?
 
-  public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil) {
+  public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil,
+              botConversation: BotConversation? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
     self.botID = botID
     self.inForum = inForum
+    self.botConversation = botConversation
   }
 }
 

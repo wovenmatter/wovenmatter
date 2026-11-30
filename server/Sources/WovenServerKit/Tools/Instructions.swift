@@ -7,15 +7,18 @@ enum WovenInstructions {
   static let text = about(preview: """
     `preview_html` can check it first.
     """, reports: """
-    A session a bot started can tell that bot it has finished with `message_bot`.
+    Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
+    If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
+    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
     """)
 
   /// A bot lives in its own container: the server embeds none of its files.
   static let forBots = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
     """, reports: """
-    A session you start can tell you it has finished with `message_bot` when you ask it to; `read_session` also \
-    shows whether it is still running.
+    Ask a session you start to report back with `message_bot`. Its reply reaches your chat that most recently \
+    messaged the session, or your main chat if that thread was deleted or you wrote from the Forum. \
+    `read_session` shows whether the session is still running.
     """)
 
   /// For OpenCode, whose Code Mode offers Woven's tools only to scripts in

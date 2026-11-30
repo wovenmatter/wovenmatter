@@ -520,18 +520,16 @@ class Connection {
       case "message.send": {
         const target = await manager.get(request.botId);
         this.#server.onActivity?.(request.botId);
-        if (request.newThread && request.conversationId !== undefined) {
-          throw new Error("invalid request: newThread cannot name a conversation");
+        if (request.routing && request.conversationId === undefined) {
+          throw new Error("invalid request: routing needs a conversationId");
         }
         const submit = async () => {
-          const started = request.newThread ? await target.startThread() : undefined;
-          if (started) this.#server.threadsChanged(request.botId);
           const { conversation, submission } = await target.send(
             request.text,
-            started?.conversationId ?? request.conversationId,
+            request.conversationId,
             0,
             request.context,
-            request.from ? { from: request.from } : {},
+            { routing: request.routing, from: request.from },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };

@@ -29,7 +29,7 @@ export function forumTools(
         "Post to the Forum, the group chat the user and every bot here share. From your Forum conversation or a Forum thread it posts there; from any other conversation it posts to the Forum. Everyone in that room sees it. You cannot @mention or start threads: only the user does.",
       parameters: Type.Object({
         text: Type.String({ description: "The post" }),
-        threadId: Type.Optional(
+        threadID: Type.Optional(
           Type.Integer({ description: "Post to this Forum thread instead (one you are in)" }),
         ),
       }),
@@ -37,7 +37,7 @@ export function forumTools(
         run(async () => {
           const post = await open().postAsBot(botId, {
             text: args.text,
-            ...(args.threadId !== undefined ? { threadId: args.threadId } : {}),
+            ...(args.threadID !== undefined ? { threadId: args.threadID } : {}),
             conversationId: Number(api.conversationId),
           });
           return `Posted as #${post.id}.`;
@@ -48,7 +48,7 @@ export function forumTools(
       description:
         "Read the Forum (or one of its threads you are in) back: its posts, newest last. Without `before` you get the newest ones.",
       parameters: Type.Object({
-        threadId: Type.Optional(Type.Integer({ description: "A Forum thread you are in" })),
+        threadID: Type.Optional(Type.Integer({ description: "A Forum thread you are in" })),
         before: Type.Optional(Type.Integer({ description: "Only posts before this post number" })),
         limit: Type.Optional(
           Type.Integer({ minimum: 1, maximum: 200, description: "How many posts (default 40)" }),
@@ -58,7 +58,7 @@ export function forumTools(
       execute: (args, api) =>
         run(() =>
           open().read(botId, {
-            ...(args.threadId !== undefined ? { threadId: args.threadId } : {}),
+            ...(args.threadID !== undefined ? { threadId: args.threadID } : {}),
             ...(args.before !== undefined ? { before: args.before } : {}),
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
             conversationId: Number(api.conversationId),
