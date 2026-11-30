@@ -179,6 +179,9 @@ struct SettingsGitHubView: View {
             } else {
                 SettingsEmpty("No GitHub token yet.")
             }
+            GitHubLinkButton(title: "Create token on GitHub", url: "https://github.com/settings/personal-access-tokens/new") {
+                openURL($0)
+            }
             if editingToken {
                 SettingsField("GitHub token") {
                     SecureField("Paste a personal access token", text: $token)

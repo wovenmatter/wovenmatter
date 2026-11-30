@@ -26,11 +26,12 @@ for your agents and bots. **Generate a key** makes one, or **Paste an existing
 private key**, then **Add key on GitHub** with the public key. The server uses
 the SSH key on behalf of agents and bots.
 
-Under **Access token**, choose **Add token** and paste a GitHub personal access
-token. For a fine-grained token, select the repositories the agents and bots
-need, grant **Pull requests** read and write access to open and update pull
+Under **Access token**, choose **Create token on GitHub** to open the
+fine-grained token page. Select the repositories the agents and bots need,
+grant **Pull requests** read and write access to open and update pull
 requests, and grant **Contents** read and write access if they need to push
-over HTTPS. **Replace token** saves a new value. **Remove token** stops Woven
+over HTTPS. Back in Woven, choose **Add token** and paste the token.
+**Replace token** saves a new value. **Remove token** stops Woven
 from supplying it as your machines sync. Revoke the token on GitHub to
 invalidate any copies.
 

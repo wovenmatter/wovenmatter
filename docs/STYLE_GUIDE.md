@@ -190,11 +190,13 @@ when an intentional design change is accepted.
   with a Ready status, the public key in monospace, then Copy public key, Add
   key on GitHub, and Remove key. Generate a key (Replace with a new key, after
   asking) and Paste an existing private key follow. Access token shows Saved
-  with Replace token and Remove token, or offers Add token. Use a secure field
-  for entry and clear it after saving. Git identity is a Name and Email form
-  with Save identity. Blank fields keep each machine's own git settings. With
-  either credential, Where credentials go lists New places get credentials,
-  then each machine (This Mac first, other Macs, Linux machines) with its bots
+  with Replace token and Remove token, or offers Add token. Always show
+  Create token on GitHub as a quiet link to GitHub's fine-grained token page.
+  Use a secure field for entry and clear it after saving. Git identity is a
+  Name and Email form with Save identity. Blank fields keep each machine's
+  own git settings. With either credential, Where credentials go lists New
+  places get credentials, then each machine (This Mac first, other Macs,
+  Linux machines) with its bots
   indented beneath it, each with a switch on the right. Turning off a machine
   also turns off its bots. One note explains that access stops for new
   credential requests after the change syncs. The landing row shows which
