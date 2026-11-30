@@ -292,7 +292,6 @@ export class LibraryMirror {
     const bot: MirrorBot["bot"] = {
       id: record.id,
       name: record.name,
-      kind: record.kind,
       manager: record.manager,
       ...(record.managerId ? { managerId: record.managerId } : {}),
       orchestrator: record.orchestrator,

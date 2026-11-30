@@ -6,6 +6,10 @@ import type { VisualReply } from "../protocol.ts";
 export const FORUM_ROOMS_TABLE = "bot_forum_rooms";
 export const FORUM_POSTS_TABLE = "bot_forum_posts";
 export const FORUM_BOTS_TABLE = "bot_forum_bots";
+/** Each bot's Forum switch; a bot with no row is in. */
+export const FORUM_BOTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS ${FORUM_BOTS_TABLE} (
+  bot_id TEXT PRIMARY KEY, active INTEGER NOT NULL
+) STRICT;`;
 export const FORUM_SEATS_TABLE = "bot_forum_seats";
 export const FORUM_OWED_TABLE = "bot_forum_owed";
 export const FORUM_UNANSWERED_TABLE = "bot_forum_unanswered";
@@ -239,9 +243,7 @@ export class ForumStore {
           origin_conversation INTEGER, created_at TEXT NOT NULL, visual_reply TEXT, context TEXT
         ) STRICT;
         CREATE INDEX IF NOT EXISTS ${FORUM_POSTS_TABLE}_room ON ${FORUM_POSTS_TABLE} (room_id, id);
-        CREATE TABLE IF NOT EXISTS ${FORUM_BOTS_TABLE} (
-          bot_id TEXT PRIMARY KEY, active INTEGER NOT NULL
-        ) STRICT;
+        ${FORUM_BOTS_TABLE_SQL}
         CREATE TABLE IF NOT EXISTS ${FORUM_SEATS_TABLE} (
           room_id INTEGER NOT NULL, bot_id TEXT NOT NULL, conversation_id INTEGER,
           baseline INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0,

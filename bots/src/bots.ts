@@ -44,12 +44,13 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
-/** A request that breaks a bot rule (Admin Bot is locked; teams are one level deep). */
+/** A request that breaks a bot rule (teams are one level deep; one orchestrator). */
 export class BotRuleError extends Error {
   override name = "BotRuleError";
 }
 
-export const ADMIN_NAME = "Admin Bot";
+/** The name of the bot made at first start, until the user names it. */
+export const FIRST_BOT_NAME = "Bot";
 
 /** A bot name: trimmed, 1-80 characters. */
 function checkName(name: string): string {
@@ -374,12 +375,12 @@ export class Bot {
   }
 
   /**
-   * Admin Bot's first turn right after the user picks its model in first-run setup, so its
-   * greeting arrives without the user writing first. Only while its main channel is empty: it
-   * happens once, never for other bots. Returns whether it started.
+   * The first bot's first turn right after the user picks the default model in first-run setup,
+   * so its greeting arrives without the user writing first. Only while its main channel is empty:
+   * it happens once. Returns whether it started.
    */
   async greet(): Promise<boolean> {
-    if (this.record.kind !== "admin" || this.#greeting) return false;
+    if (this.#greeting) return false;
     this.#greeting = true;
     try {
       const main = await this.main();
@@ -505,8 +506,8 @@ export type BotManagerOptions = {
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */
   readonly onRecovered?: (bot: BotRecord, report: RecoveryReport) => void;
-  /** Create the Admin Bot on open when there is none (the app does; most tests do not). */
-  readonly ensureAdmin?: boolean;
+  /** Create the first bot on the first open (the app does; most tests do not). */
+  readonly createFirstBot?: boolean;
   /** A bot was created, deleted, restored or moved between teams (pushes a refresh to clients). */
   readonly onBotsChanged?: () => void;
   readonly onGroupsChanged?: () => void;
@@ -558,13 +559,17 @@ export type PurgeResult = {
 /** How long a `returned` status is reported after the switch back. */
 export const RETURNED_STATUS_MS = 10 * 60_000;
 
-/** The hidden input that starts Admin Bot's first conversation (`Bot.greet`). */
-export const GREETING_PROMPT =
-  "[Automatic message from Woven Matter, not written by the user] The user just chose your model in first-run setup and opened this chat. Start your first conversation now, as your instructions describe.";
+/** The hidden input that starts the first bot's first conversation (`Bot.greet`). */
+export const GREETING_PROMPT = `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
+- Introduce yourself as Bot: you will help them get set up, and afterwards you can become whatever bot they want.
+- Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
+- Check settings_status, then say which providers are signed in and which model you run on: they chose it just now, and it is the default model for their bots. They can change it whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
+End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles).`;
 
 /** Why a bot can't take a message: its profile has no main model yet. */
 export const NO_MODEL_MESSAGE =
-  "No model selected yet. Choose one with Admin Bot or in Bot settings → Profiles.";
+  "No model selected yet. Choose one in Settings → Bots → Profiles.";
 
 /** The model a profile runs right now: the first available of main and its fallbacks. */
 export function effectiveModel(
@@ -613,8 +618,10 @@ export class BotManager {
   static async open(options: BotManagerOptions): Promise<BotManager> {
     const manager = new BotManager(options);
     await manager.registry.createTables();
-    if (options.ensureAdmin && !(await manager.registry.admin())) {
-      await manager.#insert(ADMIN_NAME, { kind: "admin", manager: false });
+    if (options.createFirstBot && !(await manager.registry.firstBot())) {
+      await manager.registry.noteFirstBot(
+        async () => (await manager.#insert(FIRST_BOT_NAME, { manager: false })).id,
+      );
     }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
@@ -822,9 +829,10 @@ export class BotManager {
     this.#options.onBotsChanged?.();
   }
 
-  /** The Admin Bot (undefined only without `ensureAdmin`). */
-  admin(): Promise<BotRecord | undefined> {
-    return this.registry.admin();
+  /** The bot made at first start, while it is live: the one onboarding greets with. */
+  async firstBot(): Promise<BotRecord | undefined> {
+    const id = await this.registry.firstBot();
+    return id ? this.registry.get(id) : undefined;
   }
 
   /** A live bot's record, or a NotFoundError. */
@@ -849,7 +857,6 @@ export class BotManager {
     }
     if (managerId !== undefined) await this.#requireManager(managerId);
     const record = await this.#insert(name, {
-      kind: "bot",
       manager: false,
       ...(managerId ? { managerId } : {}),
     });
@@ -859,7 +866,7 @@ export class BotManager {
 
   async #insert(
     name: string,
-    team: Pick<BotRecord, "kind" | "manager" | "managerId">,
+    team: Pick<BotRecord, "manager" | "managerId">,
   ): Promise<BotRecord> {
     const trimmed = checkName(name);
     const id = randomUUID();
@@ -976,7 +983,6 @@ export class BotManager {
   async delete(id: string): Promise<boolean> {
     const record = await this.registry.get(id);
     if (!record) return false;
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot cannot be deleted");
     if (!(await this.registry.markDeleted(id))) return false;
     // Deleting a manager ungroups its team; a deleted bot comes back on no team. Deleting the orchestrator
     // bot just clears the slot.
@@ -1003,16 +1009,13 @@ export class BotManager {
 
   /**
    * Permanently remove a soft-deleted bot: the user's explicit "Delete permanently" in Settings →
-   * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots and
-   * the Admin Bot are refused. The database part (registry row, threads, every table of its Pi
+   * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots are
+   * refused. The database part (registry row, threads, every table of its Pi
    * Durable session) is one transaction; then `onBotPurged` removes its container and workspace
    * volume. An environment failure does not undo the data purge; it is reported in the result.
    */
   async purge(id: string): Promise<PurgeResult> {
     if (this.#closed) throw new Error("bot manager is closed");
-    if ((await this.registry.admin())?.id === id) {
-      throw new BotRuleError("the Admin Bot cannot be deleted");
-    }
     if (await this.registry.get(id)) {
       throw new BotRuleError("only deleted bots can be deleted permanently; delete it first");
     }
@@ -1060,18 +1063,12 @@ export class BotManager {
     return manager;
   }
 
-  async #requireTeamable(id: string): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot is never on a team");
-    return record;
-  }
-
   /**
    * Promote a bot to manager (it leaves any team it was on: managers have no manager) or demote
    * it (its team is ungrouped).
    */
   async setManager(id: string, manager: boolean): Promise<BotRecord> {
-    const record = await this.#requireTeamable(id);
+    const record = await this.record(id);
     if (manager) {
       await this.registry.setTeam(id, { manager: true });
     } else if (record.manager) {
@@ -1084,7 +1081,7 @@ export class BotManager {
 
   /** Put a bot on `managerId`'s team, or off any team with `undefined`. */
   async setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
-    const record = await this.#requireTeamable(id);
+    const record = await this.record(id);
     if (managerId !== undefined) {
       if (record.manager) throw new BotRuleError(`${record.name} is a manager; demote it first`);
       if (record.orchestrator) {
@@ -1109,7 +1106,7 @@ export class BotManager {
    */
   async replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
     const old = await this.#requireManager(managerId);
-    const next = await this.#requireTeamable(newManagerId);
+    const next = await this.record(newManagerId);
     if (next.id === old.id) return old;
     if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
     await this.registry.setTeam(next.id, { manager: true });
@@ -1128,11 +1125,7 @@ export class BotManager {
    * Returns the new orchestrator.
    */
   async setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
-    if (id !== undefined) {
-      const record = await this.record(id);
-      if (record.kind === "admin")
-        throw new BotRuleError("the Admin Bot can't be the orchestrator");
-    }
+    if (id !== undefined) await this.record(id);
     await this.registry.setOrchestrator(id);
     this.#options.onBotsChanged?.();
     return id === undefined ? undefined : this.record(id);
@@ -1167,8 +1160,7 @@ export class BotManager {
   }
 
   async setGroup(id: string, groupId: string | null): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot cannot be grouped");
+    await this.record(id);
     if (
       groupId !== null &&
       !(await this.registry.listGroups()).some((group) => group.id === groupId)
@@ -1180,13 +1172,9 @@ export class BotManager {
     return this.record(id);
   }
 
-  /**
-   * Rename a bot. Admin Bot keeps its fixed name; every other bot (the orchestrator and managers
-   * included) can be renamed freely. Roles never change a name.
-   */
+  /** Rename a bot. Roles never change a name. */
   async rename(id: string, name: string): Promise<BotRecord> {
     const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError(`the Admin Bot is always "${ADMIN_NAME}"`);
     const trimmed = checkName(name);
     if (trimmed !== record.name) {
       await this.registry.rename(id, trimmed);

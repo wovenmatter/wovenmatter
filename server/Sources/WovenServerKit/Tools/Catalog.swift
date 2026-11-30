@@ -1035,7 +1035,7 @@ private let placeTools: [WovenTool] = [
 // MARK: Bots and the Forum
 
 private let botListing = Listing(name: "bots", item: Shape([
-  "id": Field.string, "name": Field.string, "admin": Field.boolean, "manager": Field.boolean, "orchestrator": Field.boolean,
+  "id": Field.string, "name": Field.string, "manager": Field.boolean, "orchestrator": Field.boolean,
 ], required: ["id"]))
 
 private let botMessageShape = Shape(["botID": Field.string, "newThread": Field.boolean], required: ["botID"])
@@ -1050,7 +1050,7 @@ private let botTools: [WovenTool] = [
     forBots: false,
     run: { call in
       botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name), "admin": .bool($0.isAdmin),
+        botListing.item(["id": .string($0.id), "name": .string($0.name),
                          "manager": .bool($0.manager), "orchestrator": .bool($0.orchestrator)])
       })
     }),

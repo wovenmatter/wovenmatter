@@ -2,9 +2,13 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Bot, BotRuleError, NotFoundError } from "../src/bots.ts";
+import { type Bot, BotRuleError, FIRST_BOT_NAME, NotFoundError } from "../src/bots.ts";
+import { openSharedDatabase } from "../src/storage/database.ts";
+import { FORUM_BOTS_TABLE } from "../src/storage/forum.ts";
 import {
   BOTS_TABLE,
+  botPrefix,
+  FIRST_BOT_NOTE,
   MEMORY_TABLE,
   NOTES_TABLE,
   prefixedObjects,
@@ -174,10 +178,10 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("purges only a deleted bot, never Admin Bot: every row and table of it, nothing of the others", async () => {
+  it("purges only a deleted bot: every row and table of it, nothing of the others", async () => {
     const purged: string[] = [];
     const t = await openTestManager(join(dir.path, "bots.sqlite"), {
-      ensureAdmin: true,
+      createFirstBot: true,
       onBotPurged: async (botId) => {
         purged.push(botId);
         return { removed: true };
@@ -209,11 +213,8 @@ describe("bot lifecycle", () => {
       const betaObjects = await prefixedObjects(t.db, b.prefix);
       const betaThreads = await t.manager.registry.listThreads(b.id);
 
-      // Live bots and Admin Bot are refused; nothing is touched.
+      // Live bots are refused; nothing is touched.
       await expect(t.manager.purge(a.id)).rejects.toThrow(BotRuleError);
-      const admin = await t.manager.admin();
-      if (!admin) throw new Error("no admin");
-      await expect(t.manager.purge(admin.id)).rejects.toThrow(BotRuleError);
       expect((await prefixedObjects(t.db, a.prefix)).length).toBeGreaterThan(0);
 
       await t.manager.delete(a.id);
@@ -239,11 +240,99 @@ describe("bot lifecycle", () => {
       // Other bots and shared tables are untouched, and Beta still works.
       expect(await prefixedObjects(t.db, b.prefix)).toEqual(betaObjects);
       expect(await t.manager.registry.listThreads(b.id)).toEqual(betaThreads);
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Admin Bot", "Beta"]);
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME, "Beta"]);
       expect(await t.manager.registry.note("account")).toMatchObject({ text: "plans" });
-      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 1 });
+      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 2 });
       const again = await beta.send("still here?");
       await expect(again.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("makes one first bot on the first start, an ordinary bot that greets once and never comes back", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    let t = await openTestManager(path, { createFirstBot: true });
+    const first = await t.manager.firstBot();
+    try {
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME]);
+      if (!first) throw new Error("no first bot");
+      const bot = await t.manager.get(first.id);
+      expect(await bot.greet()).toBe(true);
+      expect(await bot.greet()).toBe(false);
+      // The greeting's input reaches the model, never the chat.
+      expect(await bot.firstUserText((await bot.main()).id)).toBeUndefined();
+
+      // Nothing about it is fixed: it is renamed, leads a team, orchestrates, and is deleted.
+      const helper = await t.manager.create("Helper");
+      await t.manager.rename(first.id, "Juniper");
+      await t.manager.setManager(first.id, true);
+      await t.manager.setTeam(helper.id, first.id);
+      await t.manager.setOrchestrator(first.id);
+      expect(await t.manager.record(first.id)).toMatchObject({
+        name: "Juniper",
+        manager: true,
+        orchestrator: true,
+      });
+      await t.manager.delete(first.id);
+      await t.manager.purge(first.id);
+      await t.manager.delete(helper.id);
+      await t.manager.purge(helper.id);
+    } finally {
+      await t.close();
+    }
+    // A restart with no bots left makes none.
+    t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect(await t.manager.list()).toEqual([]);
+      expect(await t.manager.firstBot()).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("turns an earlier release's Admin Bot into an ordinary first bot, out of the Forum as it was", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    const admin = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
+    const ada = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
+    const earlier = await openSharedDatabase(path);
+    await earlier.exec(`
+      CREATE TABLE bot_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL) STRICT;
+      CREATE TABLE ${BOTS_TABLE} (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL, deleted_at TEXT, kind TEXT NOT NULL DEFAULT 'bot',
+        is_manager INTEGER NOT NULL DEFAULT 0, manager_id TEXT, profile TEXT,
+        group_id TEXT REFERENCES bot_groups(id) ON DELETE SET NULL,
+        is_orchestrator INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE UNIQUE INDEX bot_bots_one_admin ON ${BOTS_TABLE}(kind) WHERE kind = 'admin';
+    `);
+    await earlier.run(
+      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, kind) VALUES (?, 'Admin Bot', ?, '2026-11-01T00:00:00.000Z', 'admin'), (?, 'Ada', ?, '2026-11-02T00:00:00.000Z', 'bot')`,
+      admin,
+      botPrefix(admin),
+      ada,
+      botPrefix(ada),
+    );
+    await earlier.close();
+
+    const t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect((await t.manager.list()).map((bot) => [bot.id, bot.name])).toEqual([
+        [admin, "Admin Bot"],
+        [ada, "Ada"],
+      ]);
+      expect(await t.manager.registry.note(FIRST_BOT_NOTE)).toMatchObject({ text: admin });
+      expect(await t.db.all(`SELECT bot_id, active FROM ${FORUM_BOTS_TABLE}`)).toEqual([
+        { bot_id: admin, active: 0 },
+      ]);
+      expect(
+        await t.db.all(`SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`),
+      ).toEqual([]);
+      expect(
+        await t.db.all("SELECT name FROM sqlite_master WHERE name = 'bot_bots_one_admin'"),
+      ).toEqual([]);
+      expect((await t.manager.rename(admin, "Juniper")).name).toBe("Juniper");
     } finally {
       await t.close();
     }

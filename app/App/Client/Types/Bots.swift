@@ -56,7 +56,6 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
-    let isAdmin: Bool
     let manager: Bool
     let managerId: String?
     let orchestrator: Bool
@@ -68,7 +67,6 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     /// What a bot does, separate from its name.
     var role: String {
-        if isAdmin { return "Admin" }
         if orchestrator { return "Orchestrator" }
         return manager ? "Manager" : "Bot"
     }
@@ -107,7 +105,7 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
     let position: Int
 }
 
-/// Sidebar placement: Admin Bot, then the orchestrator, then groups in their stored order,
+/// Sidebar placement: the orchestrator, then groups in their stored order,
 /// then everyone else. Team members nest under their manager when both are in the same list.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
@@ -128,9 +126,8 @@ struct PiBotSidebarLayout: Equatable, Sendable {
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
-        let admin = bots.filter(\.isAdmin)
-        let orchestrator = bots.filter { !$0.isAdmin && $0.orchestrator && ($0.groupId.map(known.contains) != true) }
-        let top = Set((admin + orchestrator).map(\.id))
+        let orchestrator = bots.filter { $0.orchestrator && ($0.groupId.map(known.contains) != true) }
+        let top = Set(orchestrator.map(\.id))
         let orchestratorIDs = Set(orchestrator.map(\.id))
         let remaining = bots.filter { !top.contains($0.id) }
         func isInGroup(_ bot: PiBotSummary) -> Bool { bot.groupId.map(known.contains) == true }
@@ -139,8 +136,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
             !isInGroup($0) && $0.managerId.map(orchestratorIDs.contains) == true && !$0.manager
         }
         let memberIDs = Set(orchestratorMembers.map(\.id))
-        pinned = admin.map { Row(bot: $0, isTeamMember: false) }
-            + orchestrator.map { Row(bot: $0, isTeamMember: false) }
+        pinned = orchestrator.map { Row(bot: $0, isTeamMember: false) }
             + orchestratorMembers.map { Row(bot: $0, isTeamMember: true) }
         self.groups = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map { group in
             Group(group: group, rows: Self.rows(remaining.filter { $0.groupId == group.id }))
@@ -164,7 +160,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     }
 }
 
-/// Settings order for bots: the orchestrator, each team, then bots on no team; Admin Bot apart.
+/// Settings order for bots: the orchestrator, each team, then bots on no team.
 struct PiBotTeamLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
         let bot: PiBotSummary
@@ -172,12 +168,10 @@ struct PiBotTeamLayout: Equatable, Sendable {
         var id: String { bot.id }
     }
     let rows: [Row]
-    let admin: PiBotSummary?
 
     init(_ bots: [PiBotSummary]) {
-        admin = bots.first(where: \.isAdmin)
-        let orchestrator = bots.first { !$0.isAdmin && $0.orchestrator }
-        let managers = bots.filter { !$0.isAdmin && $0.manager }
+        let orchestrator = bots.first(where: \.orchestrator)
+        let managers = bots.filter(\.manager)
         let managerIDs = Set(managers.map(\.id))
         func members(of manager: PiBotSummary) -> [PiBotSummary] {
             bots.filter { $0.managerId == manager.id && !$0.manager && $0.id != orchestrator?.id }
@@ -192,7 +186,7 @@ struct PiBotTeamLayout: Equatable, Sendable {
             rows += members(of: manager).map { Row(bot: $0, isMember: true) }
         }
         rows += bots.filter { bot in
-            !bot.isAdmin && bot.id != orchestrator?.id && !bot.manager
+            bot.id != orchestrator?.id && !bot.manager
                 && !(bot.managerId.map(managerIDs.contains) ?? false)
         }.map { Row(bot: $0, isMember: false) }
         self.rows = rows

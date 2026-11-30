@@ -271,16 +271,16 @@ export class Forum {
     return (await this.#registry.note(PAUSED))?.text === "1";
   }
 
-  /** Whether a bot is in the Forum: the user's choice, else every bot but Admin Bot. */
+  /** Whether a bot is in the Forum: the user's choice, else in. */
   async isActive(record: BotRecord): Promise<boolean> {
-    return (await this.store.activeChoices()).get(record.id) ?? record.kind !== "admin";
+    return (await this.store.activeChoices()).get(record.id) ?? true;
   }
 
   /** Live bots that are in the Forum. */
   async #activeBots(): Promise<BotRecord[]> {
     const choices = await this.store.activeChoices();
     return (await this.#registry.list()).filter(
-      (record) => choices.get(record.id) ?? record.kind !== "admin",
+      (record) => choices.get(record.id) ?? true,
     );
   }
 
@@ -446,7 +446,7 @@ export class Forum {
       latestPostId: await this.store.latestPostId(),
       bots: live.map((record) => ({
         botId: record.id,
-        active: choices.get(record.id) ?? record.kind !== "admin",
+        active: choices.get(record.id) ?? true,
       })),
       threads,
     };

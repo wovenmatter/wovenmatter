@@ -45,22 +45,20 @@ export const requestSchema = z.discriminatedUnion("type", [
     name: z.string().min(1).max(80),
     managerId: botId.optional(),
   }),
-  // The Admin Bot is rejected: it cannot be deleted.
   z.object({ id: requestId, type: z.literal("bots.delete"), botId }),
   // User-only, from Settings → Bots → Deleted bots. Never exposed to agent tools.
   z.object({ id: requestId, type: z.literal("bots.listDeleted") }),
   z.object({ id: requestId, type: z.literal("bots.restore"), botId }),
   // User-only "Delete permanently": a soft-deleted bot's data, container and workspace volume.
-  // Live bots and the Admin Bot are refused. Never exposed to agent tools.
+  // Live bots are refused. Never exposed to agent tools.
   z.strictObject({ id: requestId, type: z.literal("bots.purge"), botId }),
-  // Rename any bot but Admin Bot (its name is fixed).
   z.strictObject({
     id: requestId,
     type: z.literal("bots.rename"),
     botId,
     name: z.string().min(1).max(80),
   }),
-  // Teams (Settings → Bots). One level: managers have no manager; Admin Bot is never on a team.
+  // Teams (Settings → Bots). One level: managers have no manager.
   z.strictObject({
     id: requestId,
     type: z.literal("bots.setManager"),
@@ -79,14 +77,14 @@ export const requestSchema = z.discriminatedUnion("type", [
     managerId: botId,
     newManagerId: botId,
   }),
-  // The optional orchestrator (at most one, above every team; never Admin Bot). null clears it.
+  // The optional orchestrator (at most one, above every team). null clears it.
   z.strictObject({
     id: requestId,
     type: z.literal("bots.setOrchestrator"),
     botId: botId.nullable(),
   }),
-  // First-run onboarding: sign in to a provider, then (if Admin Bot's profile's main model is
-  // not available) pick that main model; Admin Bot then sets up profiles in chat.
+  // First-run onboarding: sign in to a provider, then (if the default profile's main model is
+  // not available) pick that main model; the first bot then greets the user and helps with setup.
   z.strictObject({ id: requestId, type: z.literal("onboarding.status") }),
   z.strictObject({
     id: requestId,
@@ -334,7 +332,6 @@ export type BotSummary = {
   id: string;
   name: string;
   createdAt: string;
-  kind: "admin" | "bot";
   manager: boolean;
   managerId?: string;
   groupId?: string;
@@ -390,15 +387,14 @@ export type ProfileSummary = {
 export type ProfilesList = { defaultId: string; profiles: ProfileSummary[] };
 
 export type OnboardingStatus = {
-  adminId: string;
-  /** Admin Bot's profile and its main model ("" until one is chosen). */
+  /** The default profile and its main model ("" until one is chosen). */
   profileId: string;
   mainModel: string;
   /** The main model belongs to a signed-in (or keyed) provider. */
   mainModelAvailable: boolean;
   /** Any model provider account is configured. */
   signedIn: boolean;
-  /** Show onboarding: nothing is signed in, or Admin Bot's main model is not available. */
+  /** Show onboarding: nothing is signed in, or the default main model is not available. */
   needed: boolean;
 };
 export type DeletedBotSummary = BotSummary & { deletedAt: string };
@@ -767,7 +763,6 @@ export type MirrorBot = {
   bot: {
     id: string;
     name: string;
-    kind: "admin" | "bot";
     manager: boolean;
     managerId?: string;
     orchestrator: boolean;

@@ -138,7 +138,7 @@ when an intentional design change is accepted.
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. The Forum is a row in the same section, above
-  Admin Bot, with the same chevron and thread rows and "Paused" as its trailing word.
+  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while

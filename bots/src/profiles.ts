@@ -15,7 +15,7 @@ export class ProfileError extends Error {}
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
 
-/** What a client or Admin Bot sends to create or replace a profile. */
+/** What a client or a bot sends to create or replace a profile. */
 export type ProfileInput = {
   readonly id: string;
   readonly name: string;

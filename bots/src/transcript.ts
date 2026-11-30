@@ -49,7 +49,7 @@ export function messageText(message: Message): string {
 }
 
 /** Chat-visible user and assistant messages; tool results and bookkeeping entries are skipped. */
-/** Hidden inputs (Admin Bot's greeting trigger) reach the model, never the chat. */
+/** Hidden inputs (the first bot's greeting trigger) reach the model, never the chat. */
 export function hiddenInput(entry: EntryRecord): boolean {
   const data = entry.data;
   return (

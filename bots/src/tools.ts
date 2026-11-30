@@ -9,8 +9,8 @@ import type { BotRecord } from "./storage/registry.ts";
 import { displayEntry } from "./transcript.ts";
 
 /**
- * What bot tools reach: the bot manager, and (for Admin Bot) settings. Late-bound, because the
- * app opens the manager before settings exist.
+ * What bot tools reach: the bot manager and settings. Late-bound, because the app opens the
+ * manager before settings exist.
  */
 export type BotPlatform = {
   readonly manager: () => BotManager;
@@ -56,7 +56,6 @@ export function describeBot(record: BotRecord) {
   return {
     id: record.id,
     name: record.name,
-    ...(record.kind === "admin" ? { admin: true } : {}),
     ...(record.manager ? { manager: true } : {}),
     ...(record.managerId ? { managerId: record.managerId } : {}),
     ...(record.orchestrator ? { orchestrator: true } : {}),
@@ -122,7 +121,7 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "list_bots",
       description:
-        "List every bot on this machine: id, name, whether it is Admin Bot, the orchestrator or a team manager, and its manager.",
+        "List every bot on this machine: id, name, whether it is the orchestrator or a team manager, and its manager.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () => run(async () => (await platform.manager().list()).map(describeBot)),
@@ -281,63 +280,8 @@ function historyTools(botId: string, platform: BotPlatform) {
   ];
 }
 
-/** Non-Admin Bots: rename themselves, start a team under themselves and add or remove members. */
-function teamTools(botId: string, platform: BotPlatform) {
-  return [
-    defineTool({
-      name: "rename_me",
-      description:
-        "Change your own name when the user asks. Your role (orchestrator, manager or bot) stays as it is.",
-      parameters: Type.Object({
-        name: Type.String({ description: "Your new name (1-80 characters)" }),
-      }),
-      execute: (args) =>
-        run(async () => describeBot(await platform.manager().rename(botId, args.name))),
-    }),
-    defineTool({
-      name: "my_team",
-      description:
-        "Manage your own team or role when the user asks. start: become a team manager (you leave any team you are on). add/remove: put another bot on or off your team (you must be a manager). stop: stop managing (your team is ungrouped). become_orchestrator: become the orchestrator, which oversees every bot and team (replaces the current orchestrator; you leave any team you are on, a team you manage stays). stop_orchestrator: stop being the orchestrator.",
-      parameters: Type.Object({
-        action: Type.Union([
-          Type.Literal("start"),
-          Type.Literal("add"),
-          Type.Literal("remove"),
-          Type.Literal("stop"),
-          Type.Literal("become_orchestrator"),
-          Type.Literal("stop_orchestrator"),
-        ]),
-        botId: Type.Optional(Type.String({ description: "The bot to add or remove" })),
-      }),
-      execute: (args) =>
-        run(async () => {
-          const manager = platform.manager();
-          if (args.action === "start") return describeBot(await manager.setManager(botId, true));
-          if (args.action === "stop") return describeBot(await manager.setManager(botId, false));
-          if (args.action === "become_orchestrator") {
-            await manager.setOrchestrator(botId);
-            return describeBot(await manager.record(botId));
-          }
-          if (args.action === "stop_orchestrator") {
-            if (!(await manager.record(botId)).orchestrator)
-              throw new Error("you are not the orchestrator");
-            await manager.setOrchestrator(undefined);
-            return describeBot(await manager.record(botId));
-          }
-          if (!args.botId) throw new Error("botId is required");
-          const self = await manager.record(botId);
-          if (!self.manager) throw new Error("you are not a team manager; start a team first");
-          if (args.action === "add") return describeBot(await manager.setTeam(args.botId, botId));
-          const member = await manager.record(args.botId);
-          if (member.managerId !== botId) throw new Error(`${member.name} is not on your team`);
-          return describeBot(await manager.setTeam(args.botId, undefined));
-        }),
-    }),
-  ];
-}
-
-/** Admin Bot only: teams on the user's behalf, model profiles, and account/config management. */
-function adminTools(platform: BotPlatform) {
+/** Every bot: bots and teams on the user's behalf, model profiles, and account/config management. */
+function setupTools(botId: string, platform: BotPlatform) {
   const settings = () => {
     const found = platform.settings?.();
     if (!found) throw new Error("settings are not available on this server");
@@ -347,18 +291,20 @@ function adminTools(platform: BotPlatform) {
     defineTool({
       name: "rename_bot",
       description:
-        "Rename a bot (id from list_bots) when the user asks. Any bot but Admin Bot, whose name is fixed; roles stay as they are.",
+        "Rename a bot (id from list_bots), or yourself, when the user asks. Roles stay as they are.",
       parameters: Type.Object({
-        botId: Type.String(),
+        botId: Type.Optional(Type.String({ description: "The bot to rename; omit for yourself" })),
         name: Type.String({ description: "The new name (1-80 characters)" }),
       }),
       execute: (args) =>
-        run(async () => describeBot(await platform.manager().rename(args.botId, args.name))),
+        run(async () =>
+          describeBot(await platform.manager().rename(args.botId ?? botId, args.name)),
+        ),
     }),
     defineTool({
       name: "set_team",
       description:
-        "Organize teams for the user. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botId on managerId's team. leave: take botId off its team. replace_manager: make botId the new manager of managerId's team (the old manager stays as a member). make_orchestrator: make botId the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botId is ignored).",
+        "Organize teams when the user asks. botId and managerId default to yourself. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botId on managerId's team. leave: take botId off its team. replace_manager: make botId the new manager of managerId's team (the old manager stays as a member). make_orchestrator: make botId the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botId is ignored).",
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal("promote"),
@@ -369,8 +315,10 @@ function adminTools(platform: BotPlatform) {
           Type.Literal("make_orchestrator"),
           Type.Literal("clear_orchestrator"),
         ]),
-        botId: Type.Optional(Type.String()),
-        managerId: Type.Optional(Type.String()),
+        botId: Type.Optional(Type.String({ description: "The bot; omit for yourself" })),
+        managerId: Type.Optional(
+          Type.String({ description: "The team's manager; omit for yourself" }),
+        ),
       }),
       execute: (args) =>
         run(async () => {
@@ -379,26 +327,22 @@ function adminTools(platform: BotPlatform) {
             await manager.setOrchestrator(undefined);
             return "There is no orchestrator now.";
           }
-          if (!args.botId) throw new Error("botId is required");
+          const target = args.botId ?? botId;
+          const lead = args.managerId ?? botId;
           switch (args.action) {
             case "make_orchestrator":
-              await manager.setOrchestrator(args.botId);
-              return describeBot(await manager.record(args.botId));
+              await manager.setOrchestrator(target);
+              return describeBot(await manager.record(target));
             case "promote":
-              return describeBot(await manager.setManager(args.botId, true));
+              return describeBot(await manager.setManager(target, true));
             case "demote":
-              return describeBot(await manager.setManager(args.botId, false));
+              return describeBot(await manager.setManager(target, false));
             case "leave":
-              return describeBot(await manager.setTeam(args.botId, undefined));
+              return describeBot(await manager.setTeam(target, undefined));
             case "join":
-            case "replace_manager": {
-              if (!args.managerId) throw new Error("managerId is required");
-              return describeBot(
-                args.action === "join"
-                  ? await manager.setTeam(args.botId, args.managerId)
-                  : await manager.replaceManager(args.managerId, args.botId),
-              );
-            }
+              return describeBot(await manager.setTeam(target, lead));
+            case "replace_manager":
+              return describeBot(await manager.replaceManager(lead, target));
           }
         }),
     }),
@@ -441,7 +385,7 @@ const poolEntry = Type.Object({
   ),
 });
 
-/** Admin Bot: model profiles, which bot runs which, and the user's account notes. */
+/** Model profiles, which bot runs which, and the user's account notes. */
 function profileTools(platform: BotPlatform, settings: () => SettingsService) {
   const store = (): ProfileStore => {
     const found = platform.manager().profiles;
@@ -622,7 +566,7 @@ export function botTools(record: BotRecord, platform: BotPlatform): Extension {
     tools: [
       ...commonTools(record.id, platform),
       ...historyTools(record.id, platform),
-      ...(record.kind === "admin" ? adminTools(platform) : teamTools(record.id, platform)),
+      ...setupTools(record.id, platform),
     ],
   });
 }

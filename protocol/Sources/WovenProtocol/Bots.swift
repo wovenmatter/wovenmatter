@@ -279,19 +279,17 @@ public struct SavedBot: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var hostMachineID: String
   public var name: String
-  public var isAdmin: Bool
   public var manager: Bool
   public var managerID: String?
   public var orchestrator: Bool
   public var trashed: Bool
   public var createdAt: Date
 
-  public init(id: String, hostMachineID: String, name: String, isAdmin: Bool, manager: Bool, managerID: String?,
+  public init(id: String, hostMachineID: String, name: String, manager: Bool, managerID: String?,
               orchestrator: Bool, trashed: Bool, createdAt: Date) {
     self.id = id
     self.hostMachineID = hostMachineID
     self.name = name
-    self.isAdmin = isAdmin
     self.manager = manager
     self.managerID = managerID
     self.orchestrator = orchestrator

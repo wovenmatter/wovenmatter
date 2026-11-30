@@ -84,7 +84,6 @@ const botSummary = (
     id: record.id,
     name: record.name,
     createdAt: record.createdAt,
-    kind: record.kind,
     manager: record.manager,
     ...(record.managerId ? { managerId: record.managerId } : {}),
     orchestrator: record.orchestrator,
@@ -313,8 +312,6 @@ class Connection {
           ),
         };
       case "bots.delete": {
-        if ((await manager.record(request.botId)).kind === "admin")
-          throw new Error("the Admin Bot cannot be deleted");
         for (const connection of this.#server.connections) {
           await connection.unsubscribeBot(request.botId);
         }
@@ -346,14 +343,11 @@ class Connection {
         return { bot: orchestrator ? bot(orchestrator) : null };
       }
       case "onboarding.status": {
-        const admin = await manager.admin();
-        if (!admin) throw new Error("this server has no Admin Bot");
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
-        const profile = profiles().resolve(manager.assignedProfile(admin.id));
+        const profile = profiles().resolve(undefined);
         const mainModelAvailable = profile.main ? await settings.modelAvailable(profile.main) : false;
         const status: OnboardingStatus = {
-          adminId: admin.id,
           profileId: profile.id,
           mainModel: profile.main ?? "",
           mainModelAvailable,
@@ -363,17 +357,20 @@ class Connection {
         return status;
       }
       case "onboarding.setMainModel": {
-        const admin = await manager.admin();
-        if (!admin) throw new Error("this server has no Admin Bot");
         this.#settings().checkModel(request.model);
         const store = profiles();
-        const profile = store.resolve(manager.assignedProfile(admin.id));
+        const profile = store.resolve(undefined);
         const saved = await store.save({ ...profile, main: request.model });
-        // Saving waits for the model to reach Admin Bot, so its greeting runs on it. Best-effort:
-        // the model is saved either way, and the user can still write first.
-        await (await manager.get(admin.id))
-          .greet()
-          .catch((error: unknown) => this.#server.log(`Admin Bot greeting: ${String(error)}`));
+        // Saving waits for the model to reach every bot on the default profile, so the first bot's
+        // greeting runs on it. Best-effort: the model is saved either way, and the user can still
+        // write first. A first bot the user deleted is not greeted.
+        const first = await manager.firstBot();
+        if (first) {
+          await manager
+            .get(first.id)
+            .then((bot) => bot.greet())
+            .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
+        }
         return { profile: describeProfile(saved, store.defaultId) };
       }
       case "profiles.list":

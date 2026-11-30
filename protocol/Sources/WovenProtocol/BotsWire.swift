@@ -33,8 +33,6 @@ public enum BotsWire {
     public var id: String
     public var name: String
     public var createdAt: String
-    /// "admin" or "bot".
-    public var kind: String
     public var manager: Bool
     public var managerId: String?
     public var groupId: String?
@@ -49,7 +47,6 @@ public enum BotsWire {
     public var id: String
     public var name: String
     public var createdAt: String
-    public var kind: String
     public var manager: Bool
     public var managerId: String?
     public var groupId: String?
@@ -158,7 +155,6 @@ public enum BotsWire {
   }
 
   public struct OnboardingStatus: Codable, Sendable, Hashable {
-    public var adminId: String
     public var profileId: String
     public var mainModel: String
     public var mainModelAvailable: Bool

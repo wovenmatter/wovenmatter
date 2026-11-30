@@ -81,7 +81,7 @@ export type ForumTestOptions = {
 };
 
 /**
- * A manager with Admin Bot and the Forum over one database, on scripted models. `reopen()` closes
+ * A manager and the Forum over one database, on scripted models. `reopen()` closes
  * and opens both again, as a restart does.
  */
 export async function openForumTest(dir: string, options: ForumTestOptions = {}) {
@@ -156,7 +156,6 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
     const room = forum;
     manager = await BotManager.open({
       db,
-      ensureAdmin: true,
       harnessOptions: (bot) =>
         createBotHarnessOptions({
           bot,

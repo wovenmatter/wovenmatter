@@ -160,7 +160,6 @@ struct MirrorBot: Decodable, Sendable {
   struct Bot: Decodable, Sendable {
     var id: String
     var name: String
-    var kind: String
     var manager: Bool
     var managerId: String?
     var orchestrator: Bool
@@ -308,7 +307,7 @@ enum BotsMirrorMapping {
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return BotMirror(
-      bot: BotMirror.Bot(id: bot.id, name: bot.name, isAdmin: bot.kind == "admin", manager: bot.manager,
+      bot: BotMirror.Bot(id: bot.id, name: bot.name, manager: bot.manager,
                          managerID: bot.managerId, orchestrator: bot.orchestrator, trashed: bot.deleted,
                          createdAt: date(bot.createdAt)),
       chats: chats, items: items, checkpoint: "bot:" + bot.id, upTo: push.upTo)

@@ -8,8 +8,7 @@ import { localTimeZone, parseDate, parseTimeOfDay, zonedEpoch } from "./zoned-ti
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 /**
- * A bot's Forum tools: `forum_post` and `forum_read`, and for Admin Bot `forum_schedule`. Every
- * bot has them in all its conversations; a bot that is not in the Forum is told so when it calls
+ * A bot's Forum tools: `forum_post`, `forum_read` and `forum_schedule`. Every bot has them in all its conversations; a bot that is not in the Forum is told so when it calls
  * one. Subagents never get them.
  */
 export function forumTools(
@@ -67,7 +66,6 @@ export function forumTools(
         ),
     }),
   ];
-  if (record.kind !== "admin") return defineExtension({ name: "woven-forum", tools });
   const schedule = defineTool({
     name: "forum_schedule",
     description:

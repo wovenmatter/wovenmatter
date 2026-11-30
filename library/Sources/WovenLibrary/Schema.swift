@@ -236,8 +236,6 @@ public enum Schema {
     Table("bots", .newestWins, [
       .text("machine_id", ""),
       .text("name", ""),
-      // "admin" or "bot".
-      .text("kind", "bot"),
       .integer("manager", 0),
       .text("manager_id"),
       .integer("orchestrator", 0),
@@ -455,8 +453,9 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Never removes or rewrites anything.
+  /// missing columns and indexes. Removes only what `convertEarlier` finds.
   static func apply(to connection: Connection) throws {
+    try convertEarlier(connection)
     for table in tables {
       let existing = Set(try connection.query("SELECT name FROM pragma_table_info(?)", [.text(table.name)])
         .compactMap { $0.text("name") })
@@ -471,6 +470,15 @@ public enum Schema {
         let name = ([table.name] + columns).joined(separator: "_")
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
+    }
+  }
+
+  /// Columns earlier releases kept that are gone now, each found by its
+  /// name and removed.
+  static func convertEarlier(_ connection: Connection) throws {
+    // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
+    if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
+      try connection.execute("ALTER TABLE bots DROP COLUMN kind")
     }
   }
 }
