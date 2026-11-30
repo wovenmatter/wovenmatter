@@ -50,7 +50,7 @@ struct BotSettingsBots: View {
     }
 
     private func botsSection(_ live: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
-        let layout = PiBotTeamLayout(live)
+        let layout = PiBotSidebarLayout(bots: live, groups: bots.groups)
         return SettingsSection(title: "Bots", detail: "Each bot's name, profile, and team. Teams are optional.") {
             SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every bot and team.") {
                 BotSettingsReferencePicker(selection: live.first(where: \.orchestrator)?.id ?? "",
@@ -58,10 +58,11 @@ struct BotSettingsBots: View {
                     label: "Orchestrator") { id in act { try await bots.setOrchestrator(botID: id.isEmpty ? nil : id) } }
             }
             ForEach(layout.rows) { row in
-                botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isMember ? 16 : 0)
+                botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isTeamMember ? 16 : 0)
             }
             SettingsHelp {
-                SettingsNote("Teams are one level deep: a manager hands work to the bots on its team. An orchestrator sits above every team.")
+                SettingsNote("Teams are one level deep: a manager hands work to the bots on its team, and a bot is a manager while its team has anyone on it. An orchestrator sits above every team.")
+                SettingsNote("Right-click a bot in the sidebar to move it up or down, or to another team. The order there is the order here.")
                 SettingsNote("Rename a bot here, or by asking any bot.")
             }
         }
@@ -71,7 +72,7 @@ struct BotSettingsBots: View {
         SettingsSummaryRow(bot.name, value: botSummary(bot, all: all, profiles: profiles)) {
             name(bot, all: all)
             SettingsRow(title: "Profile") { profilePicker(bot, profiles: profiles) }
-            SettingsRow(title: "Team") { teamPicker(bot, all: all) }
+            if bot.canJoinTeam { SettingsRow(title: "Team") { teamPicker(bot, all: all) } }
             handoffPicker(bot, all: all)
         }
     }
@@ -112,25 +113,13 @@ struct BotSettingsBots: View {
         }
     }
 
+    /// Only for a bot that can go on a team: a manager or the orchestrator has no picker.
     private func teamPicker(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
-        BotSettingsReferencePicker(selection: bot.placement,
-            options: [.init("none", "No team"), .init("manager", "Manager")]
-                + all.filter { $0.manager && $0.id != bot.id && !bot.orchestrator }
-                    .map { .init($0.id, "On \($0.name)'s team") }, label: "Team for \(bot.name)") { place(bot, placement: $0) }
-    }
-
-    private func place(_ bot: PiBotSummary, placement: String) {
-        let work: @MainActor () -> Void = {
-            act {
-                if placement == "manager" { try await bots.setManager(botID: bot.id, manager: true); return }
-                if bot.manager { try await bots.setManager(botID: bot.id, manager: false) }
-                if placement != "none" { try await bots.setTeam(botID: bot.id, managerID: placement) }
-                else if bot.managerId != nil { try await bots.setTeam(botID: bot.id, managerID: nil) }
-            }
+        BotSettingsReferencePicker(selection: bot.managerId ?? "",
+            options: [.init("", "No team")] + bot.teamLeads(in: all).map { .init($0.id, "On \($0.name)'s team") },
+            label: "Team for \(bot.name)") { id in
+            act { try await bots.setTeam(botID: bot.id, managerID: id.isEmpty ? nil : id) }
         }
-        if placement != "manager", bot.manager, live?.contains(where: { $0.managerId == bot.id }) == true {
-            state.confirm("\(bot.name)'s team will be ungrouped. Continue?", action: "Continue", destructive: false, work: work)
-        } else { work() }
     }
 
     /// Each bot's container: its state, Stop, and Rebuild, which recreates it
@@ -222,7 +211,7 @@ private struct BotSettingsBotName: View {
 
     private var note: String? {
         if bot.orchestrator && !(bot.manager && !members.isEmpty) { return "Oversees every bot and team" }
-        if bot.manager { return members.isEmpty ? "No members yet" : "Team: " + members.map(\.name).joined(separator: ", ") }
+        if bot.manager { return "Team: " + members.map(\.name).joined(separator: ", ") }
         return nil
     }
 

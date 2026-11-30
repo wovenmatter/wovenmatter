@@ -299,6 +299,8 @@ class Connection {
         return { groups: await manager.reorderGroups(request.groupIds) };
       case "bots.setGroup":
         return { bot: bot(await manager.setGroup(request.botId, request.groupId)) };
+      case "bots.reorder":
+        return { bots: (await manager.reorder(request.botIds)).map(bot) };
 
       case "bots.list":
         return { bots: (await manager.list()).map(bot) };
@@ -332,8 +334,6 @@ class Connection {
         return { purged: true, ...(await manager.purge(request.botId)) };
       case "bots.rename":
         return { bot: bot(await manager.rename(request.botId, request.name)) };
-      case "bots.setManager":
-        return { bot: bot(await manager.setManager(request.botId, request.manager)) };
       case "bots.setTeam":
         return { bot: bot(await manager.setTeam(request.botId, request.managerId ?? undefined)) };
       case "bots.replaceManager":

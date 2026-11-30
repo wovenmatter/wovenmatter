@@ -55,8 +55,30 @@ machine talks to the bots directly on that machine.
 
 Bots appear in the sidebar under **Bots**. Choose **New bot** to create one.
 Each bot has a main conversation; start a thread from any message to work on
-something separately. Right-click a bot to **Rename** it, **Move to group**, or
-**Delete…** it. A deleted bot can be restored from Settings → Bots.
+something separately. Right-click a bot to **Rename** it, **Move up** or **Move
+down**, **Move to team**, **Move to group**, or **Delete…** it. A deleted bot can
+be restored from Settings → Bots, and comes back at the end of the list.
+
+**Move up** and **Move down** move a bot within its own list: a group, the bots
+outside groups, or the members of one team. A manager moves with its whole team.
+New bots go at the end. Settings → Bots shows the same order.
+
+### Teams
+
+A team is one bot, its manager, with other bots under it in the sidebar. The
+manager hands work to the bots on its team. A bot that a manager or team member
+creates joins that team.
+
+- **Move to team** puts a bot on another bot's team, or with **Remove from
+  team**, on no team. Any bot that is not on a team can lead one; it becomes a
+  manager when the first bot joins, and stops being one when the last leaves.
+- Teams are one level deep. A bot on a team cannot have a team of its own, and a
+  manager cannot join another team until its team is empty or handed to one of
+  its members in Settings → Bots. The orchestrator is never on a team, but can
+  lead one.
+- A team stays together in groups. A bot that joins a team moves to its
+  manager's group, and **Move to group** on the manager moves the whole team.
+  Team members have no **Move to group** of their own.
 
 Bot conversations and Forum posts are saved in your library, so every machine
 can read them, even while the bots' machine is away. They stay out of your
@@ -132,9 +154,9 @@ page:
   models for subagents, the memory extraction model and its reasoning level
   (Medium unless you pick another), and the model that names threads. The main
   model picks each subagent's model and reasoning level.
-- **Bots and teams**: each bot's name, profile and optional team. A manager
-  hands work to the bots on its team, and an optional orchestrator oversees
-  every bot. This page also has each bot's memory, **Rebuild**, and deleted
+- **Bots and teams**: each bot's name, profile and optional team, in the
+  sidebar's order. A manager hands work to the bots on its team, and an
+  optional orchestrator oversees every bot. This page also has each bot's memory, **Rebuild**, and deleted
   bots you can **Restore**.
 - **Resources**: how much memory all bots share, how much each bot may use, and
   one disk limit for all bots' files.

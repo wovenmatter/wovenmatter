@@ -54,15 +54,16 @@ export class BotRuleError extends Error {
 export const FIRST_BOT_NAME = "Bot";
 
 /** A new bot's record, under a new id. */
-function newRecord(name: string, team: Pick<BotRecord, "manager" | "managerId">): BotRecord {
+function newRecord(name: string, managerId?: string): BotRecord {
   const id = randomUUID();
   return {
     id,
     name: checkName(name),
     prefix: botPrefix(id),
     createdAt: new Date().toISOString(),
+    manager: false,
     orchestrator: false,
-    ...team,
+    ...(managerId ? { managerId } : {}),
   };
 }
 
@@ -629,6 +630,8 @@ export class BotManager {
   #closed = false;
 
   readonly #options: BotManagerOptions;
+  /** The tail of the team changes queued so far (see `#teamChange`). */
+  #teams: Promise<unknown> = Promise.resolve();
 
   private constructor(options: BotManagerOptions) {
     this.#options = options;
@@ -646,7 +649,7 @@ export class BotManager {
     // The first bot and its note are one write. Opening it is like any bot's on every start: a
     // start that fails opens the same bot again next time.
     if (options.createFirstBot && !(await manager.registry.firstBot())) {
-      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME, { manager: false }));
+      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME));
     }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
@@ -868,34 +871,33 @@ export class BotManager {
   }
 
   /**
-   * Create a bot. With `managerId` it joins that manager's team. `createdBy` is the bot that
-   * asked for it (an agent tool): a bot created by a manager or a team member joins that team.
+   * Create a bot, last in the list. With `managerId` it joins that bot's team (and group).
+   * `createdBy` is the bot that asked for it (an agent tool): a bot created by a manager or a team
+   * member joins that team.
    */
   async create(
     name: string,
     options: { readonly managerId?: string; readonly createdBy?: string } = {},
   ): Promise<BotRecord> {
-    let managerId = options.managerId;
-    if (managerId === undefined && options.createdBy) {
-      const creator = await this.record(options.createdBy);
-      managerId = creator.manager ? creator.id : creator.managerId;
-    }
-    if (managerId !== undefined) await this.#requireManager(managerId);
-    const record = await this.#insert(name, {
-      manager: false,
-      ...(managerId ? { managerId } : {}),
+    const record = await this.#teamChange(async () => {
+      let managerId = options.managerId;
+      if (managerId === undefined && options.createdBy) {
+        const creator = await this.record(options.createdBy);
+        managerId = creator.manager ? creator.id : creator.managerId;
+      }
+      if (managerId !== undefined) await this.#requireLead(managerId);
+      const record = newRecord(name, managerId);
+      await this.registry.insert(record);
+      return record;
     });
+    await this.#start(record.id);
     this.#options.onBotsChanged?.();
-    return record;
+    // As stored: its group comes from its manager.
+    return this.record(record.id);
   }
 
-  async #insert(
-    name: string,
-    team: Pick<BotRecord, "manager" | "managerId">,
-  ): Promise<BotRecord> {
-    const record = newRecord(name, team);
-    const id = record.id;
-    await this.registry.insert(record);
+  /** Opens a newly stored bot and its main channel. */
+  async #start(id: string): Promise<void> {
     try {
       const bot = await this.get(id);
       await bot.main();
@@ -904,7 +906,6 @@ export class BotManager {
       await this.delete(id).catch(() => {});
       throw error;
     }
-    return record;
   }
 
   /** The open bot, opening (or reopening after a failure) its Harness on demand. */
@@ -1000,12 +1001,9 @@ export class BotManager {
   async delete(id: string): Promise<boolean> {
     const record = await this.registry.get(id);
     if (!record) return false;
-    if (!(await this.registry.markDeleted(id))) return false;
-    // Deleting a manager ungroups its team; a deleted bot comes back on no team. Deleting the orchestrator
-    // bot just clears the slot.
-    if (record.manager) await this.registry.moveMembers(id, undefined);
-    await this.registry.setTeam(id, { manager: false });
-    if (record.orchestrator) await this.registry.setOrchestrator(undefined);
+    // Deleting a manager breaks up its team; a deleted bot comes back on no team. Deleting the
+    // orchestrator bot just clears the slot.
+    if (!(await this.#teamChange(() => this.registry.deleteBot(id)))) return false;
     this.#options.onBotsChanged?.();
     const open = this.#bots.get(id);
     this.#bots.delete(id);
@@ -1073,67 +1071,89 @@ export class BotManager {
     return this.record(id);
   }
 
-  async #requireManager(id: string): Promise<BotRecord> {
-    const manager = await this.registry.get(id);
-    if (!manager) throw new NotFoundError(`no bot ${id}`);
-    if (!manager.manager) throw new BotRuleError(`${manager.name} is not a manager`);
-    return manager;
+  /**
+   * A bot that can lead a team: any live bot that is not on a team itself (teams are one level
+   * deep). It becomes the team's manager when the first bot joins.
+   */
+  async #requireLead(id: string): Promise<BotRecord> {
+    const lead = await this.record(id);
+    if (lead.managerId) {
+      const above = await this.registry.get(lead.managerId);
+      throw new BotRuleError(
+        `${lead.name} is on ${above?.name ?? "another bot"}'s team; teams are one level deep`,
+      );
+    }
+    return lead;
   }
 
   /**
-   * Promote a bot to manager (it leaves any team it was on: managers have no manager) or demote
-   * it (its team is ungrouped).
+   * Put a bot on `managerId`'s team, or off any team with `undefined`. Joining puts it in its
+   * manager's group. Teams are one level deep: a bot that manages a team cannot join one, and a
+   * team member cannot have one. A bot manages a team exactly while someone is on it.
    */
-  async setManager(id: string, manager: boolean): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (manager) {
-      await this.registry.setTeam(id, { manager: true });
-    } else if (record.manager) {
-      await this.registry.moveMembers(id, undefined);
-      await this.registry.setTeam(id, { manager: false });
-    }
-    this.#options.onBotsChanged?.();
-    return this.record(id);
+  setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
+    return this.#teamChange(() => this.#setTeam(id, managerId));
   }
 
-  /** Put a bot on `managerId`'s team, or off any team with `undefined`. */
-  async setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
+  async #setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
     const record = await this.record(id);
     if (managerId !== undefined) {
-      if (record.manager) throw new BotRuleError(`${record.name} is a manager; demote it first`);
+      if (managerId === id) throw new BotRuleError("a bot cannot be on its own team");
       if (record.orchestrator) {
         throw new BotRuleError(
           `${record.name} is the orchestrator, above every team; clear it first`,
         );
       }
-      if (managerId === id) throw new BotRuleError("a bot cannot manage itself");
-      await this.#requireManager(managerId);
+      if (record.manager) {
+        throw new BotRuleError(
+          `${record.name} manages a team; move its members off or hand the team to one of them first`,
+        );
+      }
+      await this.#requireLead(managerId);
     }
-    await this.registry.setTeam(id, {
-      manager: record.manager,
-      ...(managerId ? { managerId } : {}),
-    });
+    if (managerId === record.managerId) return record;
+    await this.registry.setTeam(id, managerId);
     this.#options.onBotsChanged?.();
     return this.record(id);
   }
 
   /**
-   * Give a team a new manager: `newManagerId` is promoted and takes over every member, and the old
-   * manager stays on the team as a member (unless it is the orchestrator, which is never on a team).
+   * Give a team a new manager: `newManagerId` leaves any team it is on, takes the team's group and
+   * place in the list and every member, and the old manager stays on the team as a member (unless
+   * it is the orchestrator, which is never on a team).
    */
-  async replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
-    const old = await this.#requireManager(managerId);
-    const next = await this.record(newManagerId);
-    if (next.id === old.id) return old;
-    if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
-    await this.registry.setTeam(next.id, { manager: true });
-    await this.registry.moveMembers(old.id, next.id, next.id);
-    await this.registry.setTeam(old.id, {
-      manager: false,
-      ...(old.orchestrator ? {} : { managerId: next.id }),
+  replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
+    return this.#teamChange(async () => {
+      const old = await this.record(managerId);
+      if (!old.manager) throw new BotRuleError(`${old.name} does not manage a team`);
+      const next = await this.record(newManagerId);
+      if (next.id === old.id) return old;
+      if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
+      if (old.orchestrator) {
+        // The orchestrator never joins a team, so someone else must stay on it.
+        const others = (await this.registry.list()).filter(
+          (bot) => bot.managerId === old.id && bot.id !== next.id,
+        );
+        if (!others.length) {
+          throw new BotRuleError(
+            `${next.name} would lead an empty team: ${old.name} is the orchestrator and cannot join it`,
+          );
+        }
+      }
+      await this.registry.replaceManager(old.id, next.id, !old.orchestrator);
+      this.#options.onBotsChanged?.();
+      return this.record(next.id);
     });
-    this.#options.onBotsChanged?.();
-    return this.record(next.id);
+  }
+
+  /**
+   * Team changes run one at a time: each reads the teams, checks the one-level rule and writes,
+   * so two at once can never both pass the checks and leave a team two levels deep.
+   */
+  #teamChange<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#teams.then(work, work);
+    this.#teams = run.catch(() => {});
+    return run;
   }
 
   /**
@@ -1141,11 +1161,13 @@ export class BotManager {
    * current one, which becomes a normal bot and keeps its team. `undefined` clears the slot.
    * Returns the new orchestrator.
    */
-  async setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
-    if (id !== undefined) await this.record(id);
-    await this.registry.setOrchestrator(id);
-    this.#options.onBotsChanged?.();
-    return id === undefined ? undefined : this.record(id);
+  setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
+    return this.#teamChange(async () => {
+      if (id !== undefined) await this.record(id);
+      await this.registry.setOrchestrator(id);
+      this.#options.onBotsChanged?.();
+      return id === undefined ? undefined : this.record(id);
+    });
   }
 
   listGroups() {
@@ -1176,8 +1198,19 @@ export class BotManager {
     return groups;
   }
 
-  async setGroup(id: string, groupId: string | null): Promise<BotRecord> {
-    await this.record(id);
+  /** Move a bot to a group (null: none). Its team comes with it; a team member moves with its manager. */
+  setGroup(id: string, groupId: string | null): Promise<BotRecord> {
+    return this.#teamChange(() => this.#setGroup(id, groupId));
+  }
+
+  async #setGroup(id: string, groupId: string | null): Promise<BotRecord> {
+    const record = await this.record(id);
+    if (record.managerId) {
+      const lead = await this.registry.get(record.managerId);
+      throw new BotRuleError(
+        `${record.name} is on ${lead?.name ?? "another bot"}'s team; move ${lead?.name ?? "its manager"} to move it`,
+      );
+    }
     if (
       groupId !== null &&
       !(await this.registry.listGroups()).some((group) => group.id === groupId)
@@ -1187,6 +1220,13 @@ export class BotManager {
     this.#options.onGroupsChanged?.();
     this.#options.onBotsChanged?.();
     return this.record(id);
+  }
+
+  /** Put every live bot in the order of `ids` (each exactly once): the order the sidebar and Settings show. */
+  async reorder(ids: readonly string[]): Promise<BotRecord[]> {
+    await this.registry.reorder(ids);
+    this.#options.onBotsChanged?.();
+    return this.list();
   }
 
   /** Rename a bot. Roles never change a name. */

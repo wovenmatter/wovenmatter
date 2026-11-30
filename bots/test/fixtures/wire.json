@@ -633,6 +633,37 @@
       }
     }
   },
+  "reply.bots.reorder": {
+    "bots": [
+      {
+        "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "name": "Ada",
+        "createdAt": "2026-11-19T09:30:00.000Z",
+        "manager": false,
+        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+        "orchestrator": false,
+        "profileId": "default",
+        "profileName": "Default",
+        "defaultProfile": true,
+        "modelStatus": {
+          "kind": "fallback",
+          "at": 1795080600000,
+          "primary": "openai-codex/gpt-6-sol",
+          "active": "anthropic/claude-opus-5",
+          "limits": [
+            {
+              "model": "openai-codex/gpt-6-sol",
+              "account": "ChatGPT account",
+              "kind": "five_hour",
+              "resetsAt": 1795084200000,
+              "retryAt": 1795084200000
+            }
+          ]
+        }
+      }
+    ]
+  },
   "reply.bots.list": {
     "bots": [
       {
@@ -777,35 +808,6 @@
     }
   },
   "reply.bots.rename": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
-  },
-  "reply.bots.setManager": {
     "bot": {
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
