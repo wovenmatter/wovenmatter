@@ -89,7 +89,18 @@ run on. The **library** is the synced database, never a workspace. A
   a Mac's server stops itself when the removal reaches it. There is no way to
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
-  machine of this tailnet. A machine shared in from another tailnet is refused.
+  machine of this tailnet, and asks before upgrading it to a WebSocket. A
+  machine shared in from another tailnet is refused.
+- Both the tailnet socket and the local socket upgrade only the handshake a
+  Woven client makes: a `GET` with `Connection: upgrade` to just `websocket`,
+  version 13 with one valid key, no body and no `Origin`. Anything else is
+  answered `403 Forbidden` (malformed HTTP gets `400`) and closed. A
+  connection not upgraded within ten seconds, Tailscale's answer included, or
+  that sends more than 1 MiB before it is, is closed. One tailnet address may
+  have at most 16 handshakes unfinished, counting a Tailscale lookup until it
+  ends; a further connection from it is closed at once. A browser names the page's `Origin` when a page opens a
+  WebSocket, so a web page is refused; otherwise a page open on one of the
+  person's machines would pass the tailnet check as that machine.
 
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
