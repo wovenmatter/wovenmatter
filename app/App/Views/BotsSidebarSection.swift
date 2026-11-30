@@ -285,7 +285,6 @@ struct BotsSidebarSection: View {
                         .padding(.vertical, 4)
                 }
             }
-            .padding(.leading, 8)
         }
     }
 
