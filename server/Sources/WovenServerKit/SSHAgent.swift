@@ -147,11 +147,17 @@ enum SSHWire {
 }
 
 /// The SSH agent agents reach git through: it lists the GitHub key and signs
-/// with it, and nothing else. It answers FAILURE while there is no key or this
-/// machine is switched off, so switching off stops agents at once.
+/// with it. A Woven extension delivers a GitHub token to a CLI on demand.
+/// Both refuse requests when this machine is switched off.
 final class SSHAgent: Sendable {
   static let failure: UInt8 = 5, requestIdentities: UInt8 = 11, identitiesAnswer: UInt8 = 12
   static let signRequest: UInt8 = 13, signResponse: UInt8 = 14
+  static let tokenRequest = Data([27]) + SSHWire.string(Data("github-token@wovenmatter".utf8))
+
+  static func tokenReply(_ token: Data?) -> Data {
+    guard let token else { return Data([failure]) }
+    return Data([6]) + SSHWire.string(token)
+  }
 
   let path: String
   private let channel: any Channel
@@ -178,9 +184,9 @@ final class SSHAgent: Sendable {
     return SSHAgent(path: path, channel: channel, box: box)
   }
 
-  /// The key to answer with, or nil to refuse everything.
-  func use(_ key: OpenSSHKey?) {
-    box.key.withLock { $0 = key }
+  /// A missing credential is refused independently of the other.
+  func use(_ key: OpenSSHKey?, token: Data?) {
+    box.credentials.withLock { $0 = (key, token) }
   }
 
   func stop() async {
@@ -206,8 +212,13 @@ final class SSHAgent: Sendable {
 }
 
 private final class KeyBox: Sendable {
-  let key = Mutex<OpenSSHKey?>(nil)
-  func reply(to message: Data) -> Data { SSHAgent.reply(to: message, key: key.withLock { $0 }) }
+  let credentials = Mutex<(key: OpenSSHKey?, token: Data?)>((nil, nil))
+
+  func reply(to message: Data) -> Data {
+    let (key, token) = credentials.withLock { $0 }
+    if message == SSHAgent.tokenRequest { return SSHAgent.tokenReply(token) }
+    return SSHAgent.reply(to: message, key: key)
+  }
 }
 
 /// Splits the stream into length-prefixed agent messages.

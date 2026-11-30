@@ -61,7 +61,7 @@ func gitHubKeySignsOnlyThroughTheAgentAndStopsWhenThisMachineIsOff() async throw
     for value in row.values.values { if case .blob(let data) = value { haystack.append(data) } }
   }
   let github = folder.appendingPathComponent("github")
-  for name in try FileManager.default.contentsOfDirectory(atPath: github.path) {
+  for name in try FileManager.default.subpathsOfDirectory(atPath: github.path) where name != "bin" {
     haystack.append(try Data(contentsOf: github.appendingPathComponent(name)))
   }
   let lines = pasted.split(separator: "\n")
@@ -81,14 +81,74 @@ func gitHubKeySignsOnlyThroughTheAgentAndStopsWhenThisMachineIsOff() async throw
   #expect(!FileManager.default.fileExists(atPath: github.appendingPathComponent("github.conf").path))
 }
 
+/// A token is a separate sealed secret for each machine. Only the CLI's
+/// private socket can hand it out, and it sees replacements and removals.
+@Test
+func gitHubTokenIsSealedAndFetchedOnDemand() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-token-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
+  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
+                                    tailnet: StandInTailnet(), runtimes: [], discoveryInterval: .seconds(3600))
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = try await WovenServer.start(options)
+  defer { server.stopLater() }
+  let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+
+  let other = Curve25519.KeyAgreement.PrivateKey()
+  try await server.library.put("machines", id: "other", [
+    "name": .text("Other"), "public_key": .text(other.publicKey.rawRepresentation.base64EncodedString()),
+  ])
+  let agent = try SocketFolder.path("agent.sock", for: folder)
+  let token = UUID().uuidString
+  let plaintext = Data(token.utf8)
+  let saved = try await client.call(SetGitHubToken(token: token))
+  #expect(saved.hasToken)
+  #expect(try agentRequest(agent, SSHAgent.tokenRequest) == SSHAgent.tokenReply(plaintext))
+  #expect(try await server.secretsForTests.apiKeys().isEmpty)
+
+  let rows = try await server.library.rows("sealed_secrets", where: "name", is: .text(Secrets.gitHubToken))
+  #expect(rows.count == 2)
+  let remote = try #require(rows.first { $0.id == "\(Secrets.gitHubToken):other" })
+  guard case .blob(let sealed)? = remote.values["sealed"] else { Issue.record("Missing the other machine's sealed token"); return }
+  #expect(try Sealing.open(sealed, name: Secrets.gitHubToken, with: other) == plaintext)
+  var stored = try [JSONEncoder().encode(saved), JSONEncoder().encode(rows),
+                    Data(contentsOf: folder.appendingPathComponent("library.sqlite")),
+                    Data(contentsOf: folder.appendingPathComponent("secrets.json"))]
+  let github = folder.appendingPathComponent("github")
+  for name in try FileManager.default.subpathsOfDirectory(atPath: github.path) where name != "bin" {
+    stored.append(try Data(contentsOf: github.appendingPathComponent(name)))
+  }
+  for bytes in stored {
+    #expect(bytes.range(of: plaintext) == nil)
+    #expect(bytes.range(of: Data(plaintext.base64EncodedString().utf8)) == nil)
+  }
+
+  let replacement = UUID().uuidString
+  _ = try await client.call(SetGitHubToken(token: replacement))
+  #expect(try agentRequest(agent, SSHAgent.tokenRequest) == SSHAgent.tokenReply(Data(replacement.utf8)))
+  _ = try await client.call(SetGitHubPlace(place: server.machineID, allowed: false))
+  #expect(try agentRequest(agent, SSHAgent.tokenRequest) == Data([SSHAgent.failure]))
+  #expect(try await client.call(GetGitHub()).hasToken)
+  _ = try await client.call(SetGitHubPlace(place: server.machineID, allowed: true))
+
+  #expect(try await !client.call(SetGitHubToken(token: nil)).hasToken)
+  #expect(try agentRequest(agent, SSHAgent.tokenRequest) == Data([SSHAgent.failure]))
+  _ = try await client.call(SetGitHubToken(token: replacement))
+  #expect(try agentRequest(agent, SSHAgent.tokenRequest) == SSHAgent.tokenReply(Data(replacement.utf8)))
+}
+
 /// A child's environment points git at the server's files, after any git
 /// settings of the server's own, and is left alone when there are none.
 @Test
 func childEnvironmentPointsGitAtTheServersFiles() {
-  let settings = GitEnvironment.Settings(folder: URL(fileURLWithPath: "/data/github"))
+  let settings = GitEnvironment.Settings(folder: URL(fileURLWithPath: "/data/github"), agentSocket: "/private/agent.sock")
   let own = ["GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.editor", "GIT_CONFIG_VALUE_0": "vi"]
   let child = GitEnvironment.added(settings, to: own)
   #expect(child["GIT_SSH_COMMAND"] == "ssh -F '/data/github/ssh_config'")
+  #expect(child["PATH"]?.hasPrefix("/data/github/bin:") == true)
+  #expect(child["WOVEN_GITHUB_SOCKET"] == "/private/agent.sock")
   #expect(child["GIT_CONFIG_COUNT"] == "2" && child["GIT_CONFIG_KEY_0"] == "core.editor")
   #expect(child["GIT_CONFIG_KEY_1"] == "include.path" && child["GIT_CONFIG_VALUE_1"] == "/data/github/gitconfig")
   #expect(GitEnvironment.added(settings, to: ["GIT_SSH": "/bin/myssh"])["GIT_SSH_COMMAND"] == nil)

@@ -11,7 +11,7 @@ FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
-    PATH=/home/bot/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/dev/shm/woven-github/bin:/home/bot/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     NPM_CONFIG_PREFIX=/home/bot/.local \
     NPM_CONFIG_CACHE=/var/cache/bot/npm \
     XDG_CACHE_HOME=/var/cache/bot \
@@ -26,7 +26,7 @@ COPY chromium-packages.txt /tmp/chromium-packages.txt
 RUN apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget gnupg git openssh-client sudo tini libatomic1 \
+      ca-certificates curl wget gnupg git gh openssh-client sudo tini libatomic1 \
       build-essential pkg-config python3 python3-pip python3-venv python-is-python3 \
       unzip zip xz-utils jq ripgrep less procps file \
       $(grep -v '^#' /tmp/chromium-packages.txt) \

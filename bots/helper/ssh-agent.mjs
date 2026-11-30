@@ -1,8 +1,8 @@
 // Woven SSH agent relay (Settings → GitHub). Runs inside a bot's container (as the `bot` user)
-// over a long-lived Docker exec and listens on the agent socket git's ssh asks
-// (`IdentityAgent` in github.conf). Each request goes to the runtime over stdio and from there
-// to the machine's signing agent, which holds the key and checks the bot is on every time. It
-// holds no key. Mounted read-only from the runtime's shared volume.
+// over a long-lived Docker exec and listens on the socket that SSH and the GitHub CLI launcher use. Each request
+// goes to the runtime over stdio and from there to the server, which checks the bot's
+// access each time. The relay writes no credentials. Mounted read-only from the runtime's
+// shared volume.
 //
 // Out: { ready: true }   listening (the runtime then writes github.conf)
 //      { id, m }   one agent request (base64, without its length prefix)

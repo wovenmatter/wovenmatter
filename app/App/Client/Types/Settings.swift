@@ -43,9 +43,10 @@ struct GitHubAccess: Hashable, Sendable {
     func allows(_ place: String) -> Bool { places[place.lowercased()] ?? newPlaces }
 }
 
-/// What Settings → GitHub shows. Never the private key.
+/// What Settings → GitHub shows. Neither credential is exposed here.
 struct GitHubSettings: Hashable, Sendable {
     var key: GitHubPublicKey?
+    var hasToken = false
     var identity = GitHubGitIdentity()
     var access = GitHubAccess()
 }
@@ -54,6 +55,7 @@ enum GitHubSettingsCommand: Hashable, Sendable {
     case generate
     case importKey(privateKey: String)
     case removeKey
+    case setToken(String?)
     case saveIdentity(GitHubGitIdentity)
     case setPlace(String, allowed: Bool)
     /// The places Settings lists keep what they have now.

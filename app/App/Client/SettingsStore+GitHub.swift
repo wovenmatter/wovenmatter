@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// Settings → GitHub: this Mac's server holds the key and answers with the
-/// public key only. Never log a command: `importKey` carries a private key.
+/// Settings → GitHub: this Mac's server holds the credentials. Never log a
+/// command because imports carry private keys or tokens.
 extension SettingsStore {
     func loadGitHub() async {
         guard let server else {
@@ -33,6 +33,7 @@ extension SettingsStore {
             case .generate: try await server.call(GenerateGitHubKey())
             case .importKey(let privateKey): try await server.call(ImportGitHubKey(privateKey: privateKey))
             case .removeKey: try await server.call(RemoveGitHubKey())
+            case .setToken(let token): try await server.call(SetGitHubToken(token: token))
             case .saveIdentity(let identity):
                 try await server.call(SetGitHubIdentity(identity: GitHubIdentity(name: identity.name, email: identity.email)))
             case .setPlace(let place, let allowed): try await server.call(SetGitHubPlace(place: place, allowed: allowed))
@@ -54,6 +55,7 @@ extension SettingsStore {
 private extension GitHubSettings {
     init(_ state: GitHubState) {
         self.init(key: state.key.map { GitHubPublicKey(publicKey: $0.publicKey, fingerprint: $0.fingerprint, type: $0.type, comment: $0.comment) },
+                  hasToken: state.hasToken,
                   identity: GitHubGitIdentity(name: state.identity.name, email: state.identity.email),
                   access: GitHubAccess(newPlaces: state.access.newPlaces, places: state.access.places))
     }

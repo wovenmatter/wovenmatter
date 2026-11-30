@@ -3,12 +3,9 @@ import Synchronization
 import WovenLibrary
 import WovenProtocol
 
-/// The GitHub SSH key and git identity on this machine. The key is a synced
-/// secret sealed for each machine; the identity and which places use the key
-/// are synced settings. Agents never get the key: git reaches it through this
-/// server's SSH agent, by files in `github/` in the data folder that every
-/// runtime finds through the git settings the server adds to every child's
-/// environment (`GitEnvironment`).
+/// The GitHub credentials and git identity on this machine. Git uses the SSH
+/// key through the signing agent. The same socket supplies the bearer token
+/// on demand to GitHub CLI and git over HTTPS. The git files hold no secrets.
 actor GitHub {
   static let identityKey = "github.identity"
   static let accessKey = "github.access"
@@ -19,6 +16,7 @@ actor GitHub {
   private let agent: SSHAgent
   private let git: GitEnvironment.Settings
   private var key: OpenSSHKey?
+  private var hasToken = false
   private var watcher: Task<Void, Never>?
 
   private init(library: Library, secrets: Secrets, folder: URL, agent: SSHAgent) {
@@ -26,7 +24,7 @@ actor GitHub {
     self.secrets = secrets
     self.folder = folder
     self.agent = agent
-    self.git = GitEnvironment.Settings(folder: folder)
+    self.git = GitEnvironment.Settings(folder: folder, agentSocket: agent.path)
   }
 
   /// Starts the agent, writes the files and points git in every child started
@@ -34,6 +32,7 @@ actor GitHub {
   static func start(library: Library, secrets: Secrets, dataFolder: URL) async throws -> GitHub {
     let folder = dataFolder.appendingPathComponent("github", isDirectory: true)
     try GitFiles.makePrivateFolder(folder)
+    try GitFiles.installCLI(in: folder)
     let socket = try SocketFolder.path("agent.sock", for: dataFolder)
     let agent = try await SSHAgent.start(path: socket)
     let github = GitHub(library: library, secrets: secrets, folder: folder, agent: agent)
@@ -49,7 +48,7 @@ actor GitHub {
     GitEnvironment.remove(git)
   }
 
-  /// Follows changes from this machine and others: a new key, identity or switch.
+  /// Follows changes from this machine and others.
   private func watch() {
     let changes = library.changes()
     watcher = Task { [weak self] in
@@ -68,17 +67,20 @@ actor GitHub {
   }
 
   func state() async -> GitHubState {
-    GitHubState(key: key?.summary, identity: await identity(), access: await access())
+    GitHubState(key: key?.summary, hasToken: hasToken, identity: await identity(), access: await access())
   }
 
   /// Reads the key, identity and switch again, and brings the agent and the files in line.
   func refresh() async {
     let stored = try? await secrets.secret(Secrets.gitHubKey)
-    key = stored.flatMap { try? OpenSSHKey(text: String(decoding: $0, as: UTF8.self)) }
+    let token = try? await secrets.secret(Secrets.gitHubToken)
     let identity = await identity()
     let on = await access().allows(library.machineID)
-    agent.use(on ? key : nil)
-    try? GitFiles.write(publicKey: on ? key?.summary.publicKey : nil, identity: identity, to: folder, agentSocket: agent.path)
+    key = stored.flatMap { try? OpenSSHKey(text: String(decoding: $0, as: UTF8.self)) }
+    hasToken = token != nil
+    agent.use(on ? key : nil, token: on ? token : nil)
+    try? GitFiles.write(publicKey: on ? key?.summary.publicKey : nil, hasToken: on && hasToken,
+                        identity: identity, to: folder, agentSocket: agent.path)
   }
 
   // MARK: Changes
@@ -99,6 +101,18 @@ actor GitHub {
 
   private func setKey(_ key: OpenSSHKey) async throws -> GitHubState {
     try await secrets.setSecret(Secrets.gitHubKey, Data(key.text.utf8))
+    await refresh()
+    return await state()
+  }
+
+  func setToken(_ text: String?) async throws -> GitHubState {
+    let token = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let token {
+      guard (1...4096).contains(token.utf8.count), token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+        throw ProtocolError(.badRequest, "Paste a GitHub token on one line without spaces.")
+      }
+    }
+    try await secrets.setSecret(Secrets.gitHubToken, token.map { Data($0.utf8) })
     await refresh()
     return await state()
   }
@@ -162,6 +176,12 @@ func registerGitHub(_ router: inout Router, github: GitHub) {
   router.on(GenerateGitHubKey.self) { _, _ in try await github.generate() }
   router.on(ImportGitHubKey.self) { request, _ in try await github.importKey(request.privateKey) }
   router.on(RemoveGitHubKey.self) { _, _ in try await github.removeKey() }
+  router.on(SetGitHubToken.self) { request, caller in
+    guard case .local = caller.origin, caller.hello.role == .ui else {
+      throw ProtocolError(.badRequest, "Change the GitHub token in Settings on this machine.")
+    }
+    return try await github.setToken(request.token)
+  }
   router.on(SetGitHubIdentity.self) { request, _ in try await github.setIdentity(request.identity) }
   router.on(SetGitHubPlace.self) { request, _ in try await github.setPlace(request.place, allowed: request.allowed) }
   router.on(SetGitHubNewPlaces.self) { request, _ in try await github.setNewPlaces(request.allowed, listed: request.listed) }
@@ -173,7 +193,7 @@ func registerGitHub(_ router: inout Router, github: GitHub) {
 /// person's own `~/.ssh/config`, so other hosts behave as before. `github.conf`
 /// sends github.com this key alone, through the agent, and checks GitHub's
 /// published host keys. `gitconfig` holds the identity and, while the key is
-/// on, sends HTTPS GitHub remotes over SSH. Only the public key is on disk.
+/// on without a token, sends HTTPS GitHub remotes over SSH.
 enum GitFiles {
   /// GitHub's published SSH host keys (https://api.github.com/meta, `ssh_keys`).
   static let knownHosts = """
@@ -188,8 +208,19 @@ enum GitFiles {
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
   }
 
+  static func installCLI(in folder: URL) throws {
+    let bin = folder.appendingPathComponent("bin", isDirectory: true)
+    try makePrivateFolder(bin)
+    guard let node = Resources.node else { return }
+    let helper = Resources.root.appendingPathComponent("bots/helper/github-cli.mjs").path
+    let launcher = "#!/bin/sh\nexec \(GitEnvironment.shellQuoted(node)) \(GitEnvironment.shellQuoted(helper)) \"$@\"\n"
+    let file = bin.appendingPathComponent("gh")
+    try Data(launcher.utf8).write(to: file, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+  }
+
   /// File name to contents; nil removes the file.
-  static func contents(publicKey: String?, identity: GitHubIdentity, folder: String, agentSocket: String) -> [String: String?] {
+  static func contents(publicKey: String?, hasToken: Bool, identity: GitHubIdentity, folder: String, agentSocket: String) -> [String: String?] {
     func quoted(_ path: String) -> String { "\"" + path + "\"" }
     let path = { (name: String) in (folder as NSString).appendingPathComponent(name) }
     var files: [String: String?] = [
@@ -231,7 +262,13 @@ enum GitFiles {
       if !identity.name.isEmpty { text += "\tname = " + gitQuoted(identity.name) + "\n" }
       if !identity.email.isEmpty { text += "\temail = " + gitQuoted(identity.email) + "\n" }
     }
-    if publicKey != nil { text += "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n" }
+    if hasToken {
+      // Reset earlier helpers for this host so they do not persist the token.
+      let command = "!" + GitEnvironment.shellQuoted(path("bin/gh")) + " woven-git-credential"
+      text += "[credential \"https://github.com\"]\n\thelper =\n\thelper = " + gitQuoted(command) + "\n"
+    } else if publicKey != nil {
+      text += "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n"
+    }
     files["gitconfig"] = text.isEmpty ? nil as String? : text
     return files
   }
@@ -243,10 +280,10 @@ enum GitFiles {
   }
 
   /// Writes the files privately and in one step each, and removes what no longer applies.
-  static func write(publicKey: String?, identity: GitHubIdentity, to folder: URL, agentSocket: String) throws {
+  static func write(publicKey: String?, hasToken: Bool, identity: GitHubIdentity, to folder: URL, agentSocket: String) throws {
     let manager = FileManager.default
     try makePrivateFolder(folder)
-    for (name, text) in contents(publicKey: publicKey, identity: identity, folder: folder.path, agentSocket: agentSocket) {
+    for (name, text) in contents(publicKey: publicKey, hasToken: hasToken, identity: identity, folder: folder.path, agentSocket: agentSocket) {
       let url = folder.appendingPathComponent(name)
       guard let text else {
         if manager.fileExists(atPath: url.path) { try manager.removeItem(at: url) }
@@ -273,8 +310,12 @@ enum GitEnvironment {
   struct Settings: Equatable, Sendable {
     var sshCommand: String
     var include: String
+    var bin: String
+    var agentSocket: String
 
-    init(folder: URL) {
+    init(folder: URL, agentSocket: String) {
+      self.agentSocket = agentSocket
+      bin = folder.appendingPathComponent("bin").path
       sshCommand = "ssh -F " + GitEnvironment.shellQuoted(folder.appendingPathComponent("ssh_config").path)
       include = folder.appendingPathComponent("gitconfig").path
     }
@@ -304,6 +345,12 @@ enum GitEnvironment {
     if environment["GIT_SSH_COMMAND"]?.isEmpty != false, environment["GIT_SSH"]?.isEmpty != false {
       environment["GIT_SSH_COMMAND"] = settings.sshCommand
     }
+    let path = environment["PATH"] ?? "/usr/bin:/bin"
+    if !path.split(separator: ":").contains(Substring(settings.bin)) {
+      environment["PATH"] = settings.bin + ":" + path
+    }
+    environment["WOVEN_GITHUB_SOCKET"] = settings.agentSocket
+    environment["WOVEN_GITHUB_BIN"] = settings.bin
     let count = Int(environment["GIT_CONFIG_COUNT"] ?? "") ?? 0
     if !(0..<count).contains(where: { environment["GIT_CONFIG_KEY_\($0)"] == "include.path" && environment["GIT_CONFIG_VALUE_\($0)"] == settings.include }) {
       environment["GIT_CONFIG_KEY_\(count)"] = "include.path"

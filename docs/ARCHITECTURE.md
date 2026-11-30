@@ -605,11 +605,19 @@ transfer.
   workspace admin, allow it; when it is refused or the code expires, the
   sign-in says so and names that setting. Grok's sign-in is a device code
   everywhere.
-- API keys for Pi Durable and bots, and the GitHub key, sync. Each is sealed
-  separately for each machine with that machine's public key, so only that
-  machine can open its copy.
-- Agents never receive a key file. Each server offers the runtimes on its
-  machine one socket that asks the server to use the key for them.
+- API keys for Pi Durable and bots, and the GitHub SSH key and access token,
+  sync. Each is sealed separately for each machine with that machine's public
+  key, so only that machine can open its copy.
+- Each server offers a private socket that signs with the GitHub SSH key.
+  Agents never receive the key file. A relay in each bot container forwards
+  requests to the server under that bot's identity.
+- The same socket gives GitHub CLI and Git's HTTPS credential helper the
+  GitHub token when they run. The server checks access on the machine and
+  checks the bot's access for relayed requests. The launcher supplies
+  `GH_TOKEN` to the GitHub CLI process, and Git receives the token over its
+  credential helper pipe for HTTPS requests to github.com. A process with
+  permission to use the socket can read the token. Woven writes no token
+  file and never supplies the token to a model provider.
 
 ## Mac specifics
 
