@@ -102,7 +102,7 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
         [
           fauxToolCall("forum_post", {
             text: move.post,
-            ...(move.threadId !== undefined ? { threadId: move.threadId } : {}),
+            ...(move.threadId !== undefined ? { threadID: move.threadId } : {}),
           }),
         ],
         { stopReason: "toolUse" },

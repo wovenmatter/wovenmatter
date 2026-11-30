@@ -227,6 +227,7 @@ async function roles(options: BotAgentOptions): Promise<string> {
   if (!platform) return text;
   text +=
     "\nYou can create bots when the user asks (create_bot) and message any bot (message_bot)." + SETUP_PROMPT;
+  text += "\nIn message_bot, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the bot wrote from.";
   const orchestrator = bots.find((bot) => bot.orchestrator);
   if (self?.orchestrator) {
     const teams = bots

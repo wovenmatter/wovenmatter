@@ -1,7 +1,7 @@
 import { defineExtension, defineTool, section, type Extension } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { HostChannel } from "./host/channel.ts";
-import type { VisualReply } from "./protocol.ts";
+import type { BotConversation, VisualReply } from "./protocol.ts";
 
 /** One Woven tool as the server's catalog describes it (MCP's `tools/list` shape). */
 type CatalogTool = {
@@ -27,6 +27,8 @@ export const wovenToolsSlot: Extension = defineExtension({ name: WOVEN });
 export type WovenForumSeats = {
   /** Whether a conversation of the bot is one of its Forum seats. */
   seated(conversationId: number): Promise<boolean>;
+  /** The originating chat of a call outside the Forum. */
+  chat(conversationId: number): Promise<BotConversation | undefined>;
   /** Throws why a visual reply cannot be posted from this seat now (paused, not in the Forum). */
   check(conversationId: number): Promise<void>;
   /** A visual reply published from a seat becomes a post in that seat's room. */
@@ -121,11 +123,12 @@ function extension(
             const forum = await seats.seated(conversationId);
             // Refused before the server stores anything, so no visual reply is left unposted.
             if (forum && tool.name === "render_html") await seats.check(conversationId);
+            const conversation = forum ? undefined : await seats.chat(conversationId);
             const result = await host.call("tools.call", {
               botId,
               name: tool.name,
               arguments: args ?? {},
-              ...(forum ? { forum } : {}),
+              ...(forum ? { forum } : { conversation }),
             });
             const visualReply = result.isError ? undefined : result._meta?.wovenVisualReply;
             if (forum && visualReply) await seats.publish(conversationId, visualReply);

@@ -195,6 +195,17 @@ extension Array where Element == SessionItem {
   }
 }
 
+/// A bot's main chat (no thread title) or one of its threads. The id is scoped to the bot.
+public struct BotConversation: Codable, Sendable, Hashable {
+  public var id: Int
+  public var threadTitle: String?
+
+  public init(id: Int, threadTitle: String? = nil) {
+    self.id = id
+    self.threadTitle = threadTitle
+  }
+}
+
 /// The speaker of an item in a chat with several: a bot by its identifier,
 /// or another session that sent it through the Woven MCP, with the name it
 /// had when it spoke. A message the server sent for a goal, a timer, a
@@ -205,11 +216,15 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var sessionID: String?
   public var source: ItemSource?
 
-  public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil) {
+  public var botConversation: BotConversation?
+
+  public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
+              botConversation: BotConversation? = nil) {
     self.botID = botID
     self.name = name
     self.sessionID = sessionID
     self.source = source
+    self.botConversation = botConversation
   }
 }
 

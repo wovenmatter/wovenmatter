@@ -391,12 +391,14 @@ actor SessionManager {
       throw ProtocolError(.failed, "This machine has no \(session.runtime.rawValue) runtime.")
     }
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
+    let botReplyConversations = try await library.botReplyConversations(in: sessionID)
     if let host = hosts[sessionID] { return host }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
                            configurations: configurations,
                            tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)),
                            firstMessages: firstMessages, historyTurns: historyTurns,
-                           seedsLastUsed: createdByPerson.remove(sessionID) != nil)
+                           seedsLastUsed: createdByPerson.remove(sessionID) != nil,
+                           botReplyConversations: botReplyConversations)
     hosts[sessionID] = host
     return host
   }
@@ -495,6 +497,8 @@ actor SessionHost {
   /// The sequence of the session's last saved item, read when the runtime
   /// opens and kept by each save, so a call's start needs no read.
   private var lastSequence: Int?
+  /// The latest chat each bot wrote from, kept with the live session.
+  private var botReplyConversations: [String: BotConversation]
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
   /// What its runtime opens with may say what the runtime was last used with
@@ -504,7 +508,9 @@ actor SessionHost {
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
        configurations: RuntimeConfigurations, tools: ToolAccess? = nil, firstMessages: FirstMessageHook? = nil,
-       historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true) {
+       historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
+       botReplyConversations: [String: BotConversation] = [:]) {
+    self.botReplyConversations = botReplyConversations
     self.seedsLastUsed = seedsLastUsed
     self.firstMessages = firstMessages
     self.historyTurns = historyTurns
@@ -567,6 +573,8 @@ actor SessionHost {
     return shown
   }
 
+  func botReplyConversation(for botID: String) -> BotConversation? { botReplyConversations[botID] }
+
   /// `author` marks a message another session or a bot sent through the
   /// Woven MCP; the runtime is told who it is from. `delivered`, when set,
   /// is what the runtime is sent in place of `text`, which is what is saved.
@@ -609,14 +617,20 @@ actor SessionHost {
       files.append(TurnAttachment(name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, file: file))
     }
     let delivered = override ?? author.map { author in
+      let thread = author.botConversation.flatMap { conversation in
+        conversation.threadTitle.map { " in its thread “\($0)” (conversation \(conversation.id))" }
+      }
       let from = if let sessionID = author.sessionID {
         "the agent session “\(author.name)” (\(sessionID))"
       } else if let botID = author.botID {
-        "the bot \(author.name) (\(botID), whom `message_bot` reaches)"
+        "the bot \(author.name) (id \(botID))\(thread ?? "")"
       } else {
         "an agent outside Woven Matter"
       }
-      return "This message is from \(from), not the person.\n\n" + text
+      let reply = if author.botID != nil {
+        thread == nil ? " Use `message_bot` to reply." : " `message_bot` replies to that thread by default."
+      } else { "" }
+      return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
     let turn = Turn(text: delivered, attachments: files)
     if run == .running {
@@ -1373,6 +1387,9 @@ actor SessionHost {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,
                                               endingTurn: endingTurn)
       lastSequence = item.sequence
+      if case .userMessage = content, let botID = author?.botID {
+        botReplyConversations[botID] = author?.botConversation
+      }
       inProgress.removeAll { $0.id == id }
       broadcast(.itemFinished(item))
     } catch {

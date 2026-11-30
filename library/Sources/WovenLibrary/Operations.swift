@@ -256,6 +256,26 @@ extension Library {
     }
   }
 
+  /// The latest message from each bot, including messages from the Forum so
+  /// they supersede any earlier chat destination. Read when opening the session host.
+  public func botReplyConversations(in sessionID: String) async throws -> [String: BotConversation] {
+    try await read { db in
+      let rows = try db.query("""
+        SELECT author, MAX(sequence) FROM session_items
+        WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
+          AND json_extract(author, '$.botID') IS NOT NULL
+        GROUP BY json_extract(author, '$.botID')
+        """, [.text(sessionID)])
+      var conversations: [String: BotConversation] = [:]
+      for row in rows {
+        guard let author = row.text("author") else { continue }
+        let from = try Wire.decoder.decode(ItemAuthor.self, from: Data(author.utf8))
+        if let botID = from.botID { conversations[botID] = from.botConversation }
+      }
+      return conversations
+    }
+  }
+
   /// A session's saved items in order, after `afterSequence`.
   /// A session's items in order: those after `afterSequence`, or with
   /// `beforeSequence` the newest before it. A page with a limit or

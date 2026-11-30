@@ -1,8 +1,10 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostChannel } from "../src/host/channel.ts";
-import type { AccountsSummary, BotSummary, HostMethods, HostRequest } from "../src/protocol.ts";
+import type { AccountsSummary, BotSummary, HostMethods, HostRequest, Replies } from "../src/protocol.ts";
+import { displayEntry } from "../src/transcript.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer } from "./ws-client.ts";
@@ -34,6 +36,82 @@ describe("the host interface", () => {
       expect(accounts.find((account) => account.id === "openai")?.configured).toBe(true);
       expect(accounts.find((account) => account.id === "anthropic")?.configured).toBe(false);
       expect(server.calls("credentials")).toContainEqual({ provider: "openai" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("replies to the sending bot's thread by default and can explicitly choose its main chat", async () => {
+    const { models, faux } = echoModels();
+    app = await startTestRuntime(dir.path, { models });
+    const ada = await app.manager.get((await app.manager.create("Ada")).id);
+    const grace = await app.manager.get((await app.manager.create("Grace")).id);
+    const ctx = BACKGROUND_CONTEXT;
+    const fork = async (bot: typeof ada) => {
+      const { conversation, submission } = await bot.send("Start here.");
+      await submission.wait(ctx);
+      const entry = (await conversation.entries({ order: "descending" }, 1, undefined, ctx)).items[0];
+      if (!entry) throw new Error("no message to fork from");
+      return bot.fork({ entryId: entry.id });
+    };
+    const thread = await fork(ada);
+    const graceThread = await fork(grace);
+    await app.manager.registry.setThreadTitle(ada.id, thread.conversationId, "Build changes");
+
+    faux.setResponses(Array.from({ length: 16 }, () => (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "user") {
+        const text = JSON.stringify(last.content);
+        if (text.includes("Ask Grace.")) {
+          return fauxAssistantMessage([fauxToolCall("message_bot", {
+            botID: grace.id, threadID: graceThread.conversationId, text: "Check the build.",
+          })], { stopReason: "toolUse" });
+        }
+        if (text.includes("Check the build.")) {
+          return fauxAssistantMessage([fauxToolCall("message_bot", {
+            botID: ada.id, text: "The build passed.",
+          })], { stopReason: "toolUse" });
+        }
+        if (text.includes("Update Ada's main chat.")) {
+          return fauxAssistantMessage([fauxToolCall("message_bot", {
+            botID: ada.id, mainChat: true, text: "Available for review.",
+          })], { stopReason: "toolUse" });
+        }
+      }
+      return fauxAssistantMessage([fauxText("OK")]);
+    }));
+
+    await (await ada.send("Ask Grace.", thread.conversationId)).submission.wait(ctx);
+    await (await grace.conversation(graceThread.conversationId)).waitForIdle(ctx);
+    await (await ada.conversation(thread.conversationId)).waitForIdle(ctx);
+    const inputs = async (bot: typeof ada, id: number) => {
+      const messages: string[] = [];
+      for await (const entry of bot.ownEntries(id)) {
+        const shown = displayEntry(entry);
+        if (shown?.role === "user") messages.push(shown.text);
+      }
+      return messages;
+    };
+    expect((await inputs(grace, graceThread.conversationId)).at(-1)).toContain(
+      `in its thread “Build changes” (conversation ${thread.conversationId})`,
+    );
+    expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+    const adaMain = await ada.main();
+    expect(await inputs(ada, adaMain.id)).toEqual(["Start here."]);
+
+    await (await grace.send("Update Ada's main chat.", graceThread.conversationId)).submission.wait(ctx);
+    await adaMain.waitForIdle(ctx);
+    expect((await inputs(ada, adaMain.id)).at(-1)).toContain("Available for review.");
+    expect((await inputs(ada, thread.conversationId)).at(-1)).toContain("The build passed.");
+
+    // The Woven MCP's runtime request uses the same destination validation.
+    const server = await FakeServer.open(app.socket);
+    try {
+      await server.request("thread.delete", { botId: ada.id, conversationId: thread.conversationId });
+      const request = { botId: ada.id, conversationId: thread.conversationId, text: "Session report." };
+      await expect(server.request("message.send", { ...request, routing: "thread" })).rejects.toThrow(/no thread/);
+      await expect(server.request<Replies["message.send"]>("message.send", { ...request, routing: "reply" }))
+        .resolves.toMatchObject({ conversationId: (await ada.main()).id });
     } finally {
       await server.close();
     }

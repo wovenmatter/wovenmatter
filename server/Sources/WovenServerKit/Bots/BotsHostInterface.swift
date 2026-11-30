@@ -71,7 +71,9 @@ struct BotsHostInterface: Sendable {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
-      let caller = ToolCaller(machineID: host, botID: botID, inForum: params["forum"]?.bool == true ? true : nil)
+      let inForum = params["forum"]?.bool == true
+      let conversation = inForum ? nil : try params["conversation"]?.decode(BotConversation.self)
+      let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation)
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
                                                       botGroups: access.groups(for: botID)))
     case "mirror.checkpoints":

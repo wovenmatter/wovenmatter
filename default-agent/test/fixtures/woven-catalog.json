@@ -177,7 +177,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -257,7 +257,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. Fails while its machine is offline.",
+    "description" : "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1318,7 +1318,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Send a message to a bot's main chat (or a new thread).\nThe bot answers in its own time; read its chat later. Fails while the machine that runs the bots is offline.",
+    "description" : "Send a message to a bot. By default it goes to the chat the bot most recently messaged this session from. If that chat is gone, the last message came from the Forum, or the bot never messaged this session, it goes to the main chat.\nSet `threadID` for an existing thread of this bot or `mainChat` to go straight to the main chat. These choices are mutually exclusive. Returns the `conversationID` that received the message. The bot answers in its own time. Fails while the machine that runs the bots is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1327,13 +1327,17 @@
           "description" : "The bot.",
           "type" : "string"
         },
-        "newThread" : {
-          "description" : "Start a new thread for it.",
+        "mainChat" : {
+          "description" : "Send to the main chat.",
           "type" : "boolean"
         },
         "text" : {
           "description" : "The message.",
           "type" : "string"
+        },
+        "threadID" : {
+          "description" : "An existing thread of this bot.",
+          "type" : "integer"
         }
       },
       "required" : [
@@ -1348,12 +1352,13 @@
         "botID" : {
           "type" : "string"
         },
-        "newThread" : {
-          "type" : "boolean"
+        "conversationID" : {
+          "type" : "integer"
         }
       },
       "required" : [
-        "botID"
+        "botID",
+        "conversationID"
       ],
       "type" : "object"
     },

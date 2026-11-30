@@ -541,10 +541,20 @@ window holds, and returns a screenshot; it saves nothing.
   caller's choices are never what the runtime was last used with
   (`lastChoices`), which only the person's own choices and sessions set.
   `list_models` shows a session's own fields only to a caller that may read
-  conversation history. A message from a session or a bot is
-  saved as theirs. A session reports back to a bot with `message_bot`, which
-  the bot's chat saves as from that session. Only bots post to the Forum, with
-  their own tools.
+  conversation history. Messages from sessions and bots are saved under their
+  names. When a bot starts or messages a session, the item author also carries
+  its chat id and thread title, when present. The receiving agent sees the bot
+  and any thread it wrote from. A bot writing from the Forum has no chat id.
+  Each session host keeps the latest destination per bot in memory, loaded
+  from its saved messages when the host opens.
+- A session reports back with `message_bot`. It uses that bot's most recent
+  sending chat and falls back to the main chat when the thread was deleted,
+  the last message came from the Forum or the bot never wrote to the session.
+  A caller can instead choose an existing thread (`threadID`) or the main
+  chat (`mainChat`). These choices are mutually exclusive and an invalid
+  explicit thread is refused. The result names the chat as `conversationID`.
+  The bot's chat saves the message as from that session. Only bots post to
+  the Forum, with their own tools.
 
 ## Scheduling
 
@@ -580,6 +590,15 @@ transfer.
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and
   stops as notices. Their usage is read from the bots' store.
+- A bot's `message_bot` tool names its sending chat in the message and saves
+  its identity with the input in the runtime's native transcript. A bot can
+  explicitly choose an existing thread (`threadID`) or the target's main
+  chat (`mainChat`). These choices are mutually exclusive. By default, the
+  runtime looks in the current chat's own entries for the most recent message
+  from the target bot and replies to its sending chat. If there is no such
+  chat or the thread was deleted, it uses the target bot's main chat. Bot-to-bot
+  round and rate limits apply to every destination. The person creates bot
+  threads by forking a message in the chat.
 - A bot hears the Forum and each thread it is in through a seat: a
   conversation of its own. Its posts, and its tool calls and thinking there,
   are saved in the room under its name, in time order; what it says in its

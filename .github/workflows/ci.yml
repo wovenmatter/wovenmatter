@@ -35,6 +35,10 @@ jobs:
           key: swift-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-${{ github.sha }}
           restore-keys: swift-${{ runner.os }}-${{ hashFiles('server/Package.resolved') }}-
       - name: Test
+        env:
+          # Limit the open descriptors during the Linux suite until the toolchain
+          # includes the Foundation readdir fix (swiftlang/swift-corelibs-foundation#5472).
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/test-changes.sh --ci
