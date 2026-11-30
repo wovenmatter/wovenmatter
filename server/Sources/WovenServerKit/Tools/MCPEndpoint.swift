@@ -276,7 +276,7 @@ private func outsideAgentsKey(_ machineID: String) -> String { "tools.outside.\(
 
 /// Whether this machine answers outside agents, and the groups they may use;
 /// until set, off with the standard groups.
-private func outsideAgents(_ library: Library) async -> (isEnabled: Bool, groups: Set<ToolGroup>) {
+func outsideAgents(_ library: Library) async -> (isEnabled: Bool, groups: Set<ToolGroup>) {
   let value = (try? await library.setting(outsideAgentsKey(library.machineID)))?.value
   let groups = value?["groups"]?.array.map { Set($0.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) }) }
   return (value?["enabled"]?.bool == true, groups ?? ToolGroup.standard)

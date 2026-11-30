@@ -187,6 +187,17 @@ extension Library {
     try await delete("sessions", id: id)
   }
 
+  /// Deletes a session in every library only while nothing was said in it,
+  /// in the same write as the check; whether it did.
+  public func deleteSessionIfEmpty(_ id: String) async throws -> Bool {
+    try await write { writer in
+      guard try writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                [.text(id)]).isEmpty else { return false }
+      try writer.delete("sessions", id: id)
+      return true
+    }
+  }
+
   // MARK: Session items
 
   /// Saves a finished item of a session this machine owns, as the next in

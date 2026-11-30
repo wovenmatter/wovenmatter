@@ -168,11 +168,29 @@ private func runState(_ session: Session, in states: [String: [String: SessionRu
   }
 }
 
-/// A session as a result shows it. `you` marks the caller's own.
+/// The model, thinking level and permission mode a session runs with, by
+/// the runtime's own ids.
+private let choiceFields: [String: JSONValue] = ["model": Field.string, "thinking": Field.string, "permission": Field.string]
+
+private func choiceValues(_ model: String?, _ thinking: String?, _ permission: String?) -> [String: JSONValue?] {
+  ["model": .text(model), "thinking": .text(thinking), "permission": .text(permission)]
+}
+
+/// The arguments that choose them. Runtimes call the thinking level the
+/// reasoning or effort level too, so it is taken under each name.
+private let choiceInputs: [String: JSONValue] = [
+  "model": text("The model, by its id or name as `list_models` shows it."),
+  "thinking": text("The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it."),
+  "reasoning": text("The reasoning level: the same setting as `thinking`."),
+  "effort": text("The effort level: the same setting as `thinking`."),
+  "permission": text("The permission mode, by its id or name as `list_models` shows it."),
+]
+
+/// A session as a result shows it, with what it runs with. `you` marks the caller's own.
 private let sessionShape = Shape([
   "id": Field.string, "title": Field.string, "runtime": Field.string, "machineID": Field.string, "machine": Field.string,
   "lastActivityAt": Field.string, "archived": Field.boolean, "you": Field.boolean,
-].merging(runStateFields) { first, _ in first }, required: ["id"])
+].merging(runStateFields) { first, _ in first }.merging(choiceFields) { first, _ in first }, required: ["id"])
 
 private let sessionListing = Listing(name: "sessions", item: sessionShape)
 
@@ -180,8 +198,31 @@ private let sessionListing = Listing(name: "sessions", item: sessionShape)
 /// last item's sequence number, for `afterSequence`.
 private let transcriptShape = sessionShape.adding(["text": Field.string, "lastSequence": Field.integer])
 
-/// What `start_session` returns: the new session and the machine it runs on.
-private let startedShape = Shape(["sessionID": Field.string, "machineID": Field.string], required: ["sessionID"])
+/// What `start_session` returns: the new session, the machine it runs on and what it runs with.
+private let startedShape = Shape(["sessionID": Field.string, "machineID": Field.string].merging(choiceFields) { first, _ in first },
+                                 required: ["sessionID"])
+/// What `configure_session` returns: what the session runs with now, and
+/// whether a turn was running, which goes on as it started.
+private let configuredShape = Shape(["sessionID": Field.string, "turnRunning": Field.boolean]
+  .merging(choiceFields) { first, _ in first }, required: ["sessionID"])
+
+/// An option a runtime offers, by its id, with its name.
+private let optionShape = Shape(["id": Field.string, "name": Field.string, "detail": Field.string], required: ["id"])
+/// A model: `thinkingLevels` is missing while it has not run on this machine or another.
+private let modelShape = optionShape.adding(["thinkingLevels": Field.list(optionShape)])
+/// What a runtime offers on a machine, and what a new session there starts
+/// with when nothing is chosen. `optionsUnknown`: no machine has run it yet.
+private let runtimeOptionsShape = Shape([
+  "runtime": Field.string, "models": Field.list(modelShape), "permissionModes": Field.list(optionShape),
+  "newSession": Shape(choiceFields).schema, "optionsUnknown": Field.boolean,
+], required: ["runtime"])
+private let modelsShape = Shape([
+  "machineID": Field.string, "machine": Field.string, "runtimes": Field.list(runtimeOptionsShape), "session": sessionShape.schema,
+], required: ["runtimes"])
+
+private func option(_ option: SessionOption) -> JSONValue {
+  optionShape(["id": .string(option.id), "name": .text(option.name), "detail": .text(option.detail)])
+}
 private let sentShape = Shape(["sessionID": Field.string], required: ["sessionID"])
 /// What `stop_session` returns: `stopped` says a turn was running.
 private let stoppedShape = Shape(["sessionID": Field.string, "stopped": Field.boolean], required: ["sessionID"])
@@ -267,11 +308,12 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "start_session",
-    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID`.\nIt runs on that machine with the runtime given (from `list_places`). Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
+    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "folderID": text("Work in this folder (it decides the machine)."),
-                   "machineID": text("Run on this machine when no folder is given; default this one.")],
+                   "machineID": text("Run on this machine when no folder is given; default this one.")]
+                    .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
     forBots: true,
@@ -290,11 +332,39 @@ private let sessionTools: [WovenTool] = [
       }
       let runtime = RuntimeKind(rawValue: try call.arguments.string("runtime"))
       guard await tools.sessions.supports(runtime) else { throw ToolFailure(await tools.sessions.missing(runtime.rawValue)) }
-      let session = try await tools.sessions.create(runtime: runtime, title: try call.arguments.string("title"),
-                                                    folderID: call.arguments.optionalString("folderID"))
-      try await tools.sessions.host(for: session.id).send(try call.arguments.string("message"), attachments: [],
-                                                         author: try await tools.author(call.caller))
-      return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID)])
+      let title = try call.arguments.string("title"), message = try call.arguments.string("message")
+      let given = try call.arguments.sessionChoices()
+      // Saved with the session, so its runtime opens with them; checked once it is open.
+      let asked = tools.sessions.named(given, kind: runtime, current: await tools.sessions.newSessionChoices(runtime).model)
+      let session = try await tools.sessions.create(runtime: runtime, title: title, folderID: call.arguments.optionalString("folderID"),
+                                                    asked: asked)
+      let host = try await tools.sessions.host(for: session.id)
+      var shown: SessionConfiguration?
+      if given.isEmpty {
+        // A runtime that cannot start yet still leaves a session to send to later.
+        shown = try? await host.configure(SessionChoices())
+      } else {
+        do {
+          // A level left to the defaults is the one a new chat with the model it runs would take.
+          shown = try await tools.choose(given, kind: runtime, host: host,
+                                         inheriting: given.thinking != nil ? nil : tools.newChatLevel(runtime)).shown
+        } catch {
+          // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
+          guard try await tools.library.deleteSessionIfEmpty(session.id) else {
+            throw ToolFailure("The first message was not sent. \(describe(error)) Session \(session.id) was kept: a message reached it meanwhile.")
+          }
+          await tools.sessions.close(session.id)
+          throw ToolFailure("No session was started. \(describe(error)) `list_models` shows what \(runtime.rawValue) offers.")
+        }
+      }
+      try await host.send(message, attachments: [], author: try await tools.author(call.caller))
+      // A runtime that opened only for the first message says now what it runs with.
+      if shown == nil { shown = try? await host.configure(SessionChoices()) }
+      // What it runs with, as its runtime said, else as saved while it cannot start.
+      let fields = shown.map { choiceValues($0.model, $0.thinking, $0.permission) }
+        ?? choiceValues(session.model, session.thinking, session.permission)
+      return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID)]
+        .merging(fields) { first, _ in first })
     }),
   WovenTool(
     name: "send_to_session",
@@ -325,16 +395,166 @@ private let sessionTools: [WovenTool] = [
       guard session.id != call.caller.sessionID else { throw ToolFailure("That is your own session.") }
       guard session.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
-      // Decided on the owning machine, from what is saved: the caller is an author in the session.
-      let author = try await call.tools.author(call.caller)
-      guard author.sessionID != nil || author.botID != nil,
-            try await call.tools.library.hasItem(in: session.id, from: author) else {
-        throw ToolFailure("You can stop only a session you started or have sent a message to.")
-      }
+      let author = try await call.tools.manager(of: session, call.caller, "stop")
       let running = try await call.tools.sessions.host(for: session.id).interrupt(by: author.name)
       return stoppedShape.result(["sessionID": .string(session.id), "stopped": .bool(running)])
     }),
+  WovenTool(
+    name: "configure_session",
+    description: "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you manage (one you started or sent a message to), on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn may go on as it started; the change applies from its next turn at the latest. Fails while its machine is offline.",
+    input: schema(["sessionID": text("The session to change.")].merging(choiceInputs) { first, _ in first }, required: ["sessionID"]),
+    output: configuredShape.schema,
+    forBots: true,
+    groups: [.sessions],
+    run: { call in
+      let session = try await call.tools.session(try call.arguments.string("sessionID"))
+      guard session.id != call.caller.sessionID else { throw ToolFailure("That is your own session.") }
+      guard session.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
+      let given = try call.arguments.sessionChoices()
+      guard !given.isEmpty else { throw ToolFailure("Give `model`, `thinking` or `permission`.") }
+      if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
+      _ = try await call.tools.manager(of: session, call.caller, "change")
+      let host = try await call.tools.sessions.host(for: session.id)
+      let (shown, duringTurn) = try await call.tools.choose(given, kind: session.runtime, host: host)
+      return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(duringTurn)]
+        .merging(choiceValues(shown.model, shown.thinking, shown.permission)) { first, _ in first })
+    }),
+  WovenTool(
+    name: "list_models",
+    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a folder on it, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    input: schema(["runtime": text("Only this runtime, as `list_places` names it."),
+                   "machineID": text("This machine's runtimes; default this one."),
+                   "folderID": text("The runtimes of this folder's machine."),
+                   "sessionID": text("This session's runtime, on its machine, and what the session runs with now.")]),
+    output: modelsShape.schema,
+    readOnly: true,
+    run: { call in
+      let tools = call.tools
+      var owner = call.arguments.optionalString("machineID") ?? tools.machineID
+      var session: Session?
+      if let sessionID = call.arguments.optionalString("sessionID") {
+        // A session's own fields are its history, as `read_session` has them.
+        if !call.forwarded, !(await tools.allows(.history, call.caller)) {
+          let who = call.caller.sessionID != nil ? "this session" : call.caller.botID != nil ? "this bot" : "outside agents"
+          throw ToolFailure("\(ToolGroup.history.title) is disabled for \(who).")
+        }
+        let found = try await tools.session(sessionID)
+        guard found.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
+        session = found
+        owner = found.machineID
+      } else if let folderID = call.arguments.optionalString("folderID") {
+        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
+        owner = folder.machineID
+      }
+      if let forwarded = try await call.forward(to: owner) { return forwarded }
+      let sessions = tools.sessions
+      var kinds = await sessions.allRuntimes.map(\.kind).sorted { $0.rawValue < $1.rawValue }
+      if let session {
+        kinds = [session.runtime]
+      } else if let name = call.arguments.optionalString("runtime"), !name.isEmpty {
+        guard await sessions.supports(RuntimeKind(rawValue: name)) else { throw ToolFailure(await sessions.missing(name)) }
+        kinds = [RuntimeKind(rawValue: name)]
+      }
+      var runtimes: [JSONValue] = []
+      for kind in kinds {
+        // Another machine may have said since what a runtime not yet run here offers.
+        await sessions.configurations.refresh(kind)
+        let offered = sessions.configurations.configuration(kind)
+        let next = await sessions.newSessionChoices(kind)
+        runtimes.append(runtimeOptionsShape([
+          "runtime": .string(kind.rawValue),
+          "models": .array((offered?.models ?? []).map { model in
+            modelShape(["id": .string(model.id), "name": .text(model.name), "detail": .text(model.detail),
+                        "thinkingLevels": sessions.thinkingLevels(kind, model: model.id).map { .array($0.map(option)) }])
+          }),
+          "permissionModes": .array((offered?.permissionModes ?? []).map(option)),
+          "newSession": Shape(choiceFields)(choiceValues(next.model, next.thinking, next.permission)),
+          "optionsUnknown": .bool(offered == nil),
+        ]))
+      }
+      // Named as the caller sees it, which may be on another machine.
+      let machine: JSONValue? = .text((try? await tools.library.machine(tools.machineID))?.name)
+      var fields: [String: JSONValue?] = ["machineID": .string(tools.machineID), "machine": machine, "runtimes": .array(runtimes)]
+      if let session {
+        let states = await tools.runStates(of: [session.machineID])
+        var shown = await tools.fields(of: session, caller: call.caller).merging(runState(session, in: states)) { first, _ in first }
+        shown["machine"] = machine
+        fields["session"] = sessionShape(shown)
+      }
+      return modelsShape.result(fields)
+    }),
 ]
+
+private extension WovenTools {
+  /// The level a new chat with each model of `kind` would start with.
+  func newChatLevel(_ kind: RuntimeKind) -> @Sendable (String) async -> String? {
+    let sessions = sessions
+    return { model in await sessions.newSessionChoices(kind, model: model).thinking }
+  }
+
+  /// Gives `given` to the session `host` runs, each named against what its
+  /// runtime offers once it is open: the model and permission mode, then the
+  /// thinking level among that model's own levels. Returns what it runs with,
+  /// and whether a turn was running. A choice it refused, or left without a
+  /// word (OpenCode a variant its model lacks), fails, saying what it runs
+  /// with now: the others may have taken.
+  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
+              inheriting: (@Sendable (String) async -> String?)? = nil) async throws
+    -> (shown: SessionConfiguration, duringTurn: Bool) {
+    // Opened first, so each name is checked against this session's own lists.
+    var shown = try await host.configure(SessionChoices())
+    var duringTurn = false
+    func change(_ choices: SessionChoices) async throws {
+      let changed = try await host.change(choices)
+      shown = changed.shown
+      duringTurn = duringTurn || changed.duringTurn
+    }
+    do {
+      var asked = try ChoiceMatch.resolve(SessionChoices(model: given.model, permission: given.permission), in: shown, kind: kind)
+      if !asked.isEmpty { try await change(asked) }
+      if let thinking = given.thinking {
+        asked.thinking = try ChoiceMatch.resolve(SessionChoices(thinking: thinking), in: shown, kind: kind).thinking
+        try await change(SessionChoices(thinking: asked.thinking))
+      } else if let inheriting, let model = shown.model, let level = await inheriting(model), shown.thinking != level,
+                shown.thinkingLevels.contains(where: { $0.id == level }) {
+        // Not asked for, so a refusal of it leaves the runtime's own level.
+        try? await change(SessionChoices(thinking: level))
+      }
+      if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
+    } catch {
+      let (now, running, pending) = await host.inEffect()
+      let state = running ? "It runs \(summary(now)) now." : "Its runtime is not running; it starts with \(summary(now))."
+      let later = pending.isEmpty ? "" : " It takes \(summary(pending)) as its runtime starts again."
+      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) \(state)\(later)")
+    }
+    return (shown, duringTurn)
+  }
+}
+
+private func summary(_ configuration: SessionConfiguration) -> String {
+  ["model \(configuration.model ?? "unset")", "thinking level \(configuration.thinking ?? "unset")",
+   "permission mode \(configuration.permission ?? "unset")"].joined(separator: ", ")
+}
+
+/// Choices still to take, as `summary` says them.
+private func summary(_ choices: SessionChoices) -> String {
+  [choices.model.map { "model \($0)" }, choices.thinking.map { "thinking level \($0)" },
+   choices.permission.map { "permission mode \($0)" }].compactMap { $0 }.joined(separator: ", ")
+}
+
+/// What the runtime runs with instead of a choice asked, if it did not take one.
+private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {
+  let missed = [("model", asked.model, taken.model), ("thinking level", asked.thinking, taken.thinking),
+                ("permission mode", asked.permission, taken.permission)]
+    .filter { $0.1 != nil && $0.1 != $0.2 }
+  guard !missed.isEmpty else { return nil }
+  return missed.map { "It runs \($0.0) \($0.2 ?? "unset") instead of \($0.1!)." }.joined(separator: " ")
+}
+
+/// An error as the caller reads it.
+private func describe(_ error: any Error) -> String {
+  (error as? ToolFailure)?.description ?? ProtocolError(error).message
+}
 
 private extension WovenTools {
   /// A session's own fields, as `sessionShape` has them.
@@ -343,6 +563,18 @@ private extension WovenTools {
      "machineID": .string(session.machineID), "machine": .string(await machineName(session.machineID)),
      "lastActivityAt": .time(session.lastActivityAt), "archived": .bool(session.archived),
      "you": .bool(session.id == caller.sessionID)]
+      .merging(choiceValues(session.model, session.thinking, session.permission)) { first, _ in first }
+  }
+
+  /// The caller as an author in `session`, which it manages: it started the
+  /// session or sent it a message. Decided on the owning machine, from what
+  /// is saved. `doing` is what it may not do otherwise.
+  func manager(of session: Session, _ caller: ToolCaller, _ doing: String) async throws -> ItemAuthor {
+    let author = try await author(caller)
+    guard author.sessionID != nil || author.botID != nil, try await library.hasItem(in: session.id, from: author) else {
+      throw ToolFailure("You can \(doing) only a session you started or have sent a message to.")
+    }
+    return author
   }
 }
 
@@ -746,7 +978,7 @@ private let libraryListing = Listing(name: "items", item: Shape([
 private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     input: schema([:]),
     output: placesShape.schema,
     readOnly: true,

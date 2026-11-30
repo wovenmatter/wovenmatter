@@ -161,9 +161,13 @@ on a Linux machine have neither.
 
 A bot can also send work off to your agents on any of your machines: it starts
 a session there in a folder you have, sends it more, stops it, and reads how it
-is going. Those sessions show the bot as the one who wrote to them, use the
-tools for new chats as any new session does, and one can tell the bot when it
-has finished.
+is going. Tell it the harness, model, reasoning level (or thinking or effort
+level) and permission mode to use, and it starts the session with them or
+switches a session it started to them; it can see what every session runs
+with, and what each harness offers on each machine. Whatever you leave out is
+what a new chat there starts with. Those sessions show the bot as the one who
+wrote to them, use the tools for new chats as any new session does, and one
+can tell the bot when it has finished.
 
 **Rebuild** recreates a bot's container from a clean image. Its files, home
 folder, restart list, browser profile, memory and conversations stay.

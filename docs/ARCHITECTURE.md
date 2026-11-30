@@ -286,7 +286,9 @@ behind one adapter interface in the server and are treated alike:
   its own, the runtime's default for new chats on that machine, else for
   every machine, else what it was last used with on any machine: a synced
   setting the owner writes when the person starts a chat or a change they
-  make takes, and after a runtime opens only while it has none. A last
+  make takes (the choices they made, a level with its model, and a model
+  alone with the level last used only with that model), and after the
+  runtime of a chat the person just started opens, only while it has none. A last
   thinking level comes only with its own model and when that model offers
   it. A last model or mode the runtime on that machine has said it lacks
   is left to the runtime, and so is a last model of Pi Durable or OpenCode,
@@ -498,18 +500,37 @@ window holds, and returns a screenshot; it saves nothing.
   the computer); a setting that cannot be read gives no bot any tools. The host's server offers a bot only its groups, refuses a call to
   any other when it is made, and tells the runtime when the setting changes,
   so every bot asks for its tools again. A session a bot starts takes the
-  defaults for new chats on its machine, as any new session does. Nothing on
+  defaults for new chats on its machine, as any new session does, for each
+  choice the bot does not make. Nothing on
   the host's disk is read for a bot's visual reply, so it is previewed and
   stored as written.
 - Agents outside Woven Matter on that machine can use the same bridge without a
   key, only while the person turns that on, and only with the groups chosen
   for them.
-- Sessions and bots alike start (`start_session`), steer (`send_to_session`)
-  and stop (`stop_session`) agent sessions on any machine; each call is carried
-  out by the session's owner. A caller may stop only a session it manages: one
-  where it is the author of an item, because it started it or sent it a
-  message. `start_session` returns once the caller's machine holds the new
-  session, so the next call can name it. A message from a session or a bot is
+- Sessions and bots alike start (`start_session`), steer (`send_to_session`),
+  change (`configure_session`) and stop (`stop_session`) agent sessions on any
+  machine; each call is carried out by the session's owner. A caller may change
+  or stop only a session it manages: one where it is the author of an item,
+  because it started it or sent it a message, and never its own.
+  `start_session` returns once the caller's machine holds the new session, so
+  the next call can name it.
+- Every session's model, thinking level and permission mode show with it
+  (`list_sessions`, `read_session`), from its synced row. `list_models` asks
+  the owning machine what each runtime offers there, as its picker does, and
+  what a new session would start with. A caller names a choice by the
+  runtime's id or its name, and the thinking level also as the reasoning or
+  effort level; the owner checks it against what the runtime last reported.
+  `start_session` saves the choices with the new session, so its runtime opens
+  with them, names them again against what the open runtime offers, and fails
+  before its first message when the runtime does not take one, deleting the
+  session while nothing was said in it; each choice not made is the new-chat
+  default. `configure_session` is the picker's own change: during a turn it
+  applies by the next turn at the latest. Either says what the runtime runs
+  with after a refusal, since a runtime applies each choice on its own. A
+  caller's choices are never what the runtime was last used with
+  (`lastChoices`), which only the person's own choices and sessions set.
+  `list_models` shows a session's own fields only to a caller that may read
+  conversation history. A message from a session or a bot is
   saved as theirs. A session reports back to a bot with `message_bot`, which
   the bot's chat saves as from that session. Only bots post to the Forum, with
   their own tools.
