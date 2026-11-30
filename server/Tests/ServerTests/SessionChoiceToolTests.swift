@@ -1,0 +1,243 @@
+import Foundation
+import Synchronization
+import Testing
+import WovenLibrary
+import WovenProtocol
+@testable import WovenServerKit
+
+private let low = SessionOption(id: "low", name: "Low")
+private let high = SessionOption(id: "high", name: "High")
+
+/// A runtime with three models, each with thinking levels of its own, and
+/// two permission modes. As ACP runtimes do, it opens with each saved choice
+/// it can take and leaves the others, and refuses a choice it lacks when
+/// asked. Each turn waits for `release`.
+private final class ChooserRuntime: Runtime {
+  static let kind = RuntimeKind(rawValue: "chooser")
+  static let models = [SessionOption(id: "small", name: "Small"), SessionOption(id: "large", name: "Large 2.5"),
+                       SessionOption(id: "tiny", name: "Tiny")]
+  static let levels = ["small": [low, high], "large": [low, high, SessionOption(id: "xhigh", name: "Xhigh")], "tiny": [low]]
+  static let modes = [SessionOption(id: "ask", name: "Ask"), SessionOption(id: "auto", name: "Auto")]
+  var kind: RuntimeKind { Self.kind }
+  let release = StandInRuntime.Gate()
+
+  func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    let session = ChooserSession(release: release)
+    let each = [SessionChoices(model: start.choices.model), SessionChoices(thinking: start.choices.thinking),
+                SessionChoices(permission: start.choices.permission)]
+    for choice in each where !choice.isEmpty { _ = try? await session.configure(choice) }
+    return session
+  }
+}
+
+private final class ChooserSession: RuntimeSession {
+  let nativeHandle = UUID().uuidString
+  let events: AsyncStream<RuntimeEvent>
+  private let emit: AsyncStream<RuntimeEvent>.Continuation
+  private let release: StandInRuntime.Gate
+  let state = Mutex(SessionChoices(model: "small", thinking: "low", permission: "ask"))
+
+  init(release: StandInRuntime.Gate) {
+    self.release = release
+    (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
+  }
+
+  var configuration: SessionConfiguration {
+    let choices = state.withLock { $0 }
+    return SessionConfiguration(model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                models: ChooserRuntime.models, thinkingLevels: ChooserRuntime.levels[choices.model ?? ""] ?? [],
+                                permissionModes: ChooserRuntime.modes)
+  }
+
+  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    try state.withLock { state in
+      var next = state
+      if let model = choices.model {
+        guard let levels = ChooserRuntime.levels[model] else { throw RuntimeError.failed("No model \(model).") }
+        next.model = model
+        if !levels.contains(where: { $0.id == next.thinking }) { next.thinking = levels.first?.id }
+      }
+      if let thinking = choices.thinking {
+        guard ChooserRuntime.levels[next.model ?? ""]?.contains(where: { $0.id == thinking }) == true else {
+          throw RuntimeError.failed("\(next.model ?? "") has no thinking level \(thinking).")
+        }
+        next.thinking = thinking
+      }
+      if let permission = choices.permission {
+        guard ChooserRuntime.modes.contains(where: { $0.id == permission }) else { throw RuntimeError.failed("No mode \(permission).") }
+        next.permission = permission
+      }
+      state = next
+    }
+    let configuration = configuration
+    emit.yield(.configuration(configuration))
+    return configuration
+  }
+
+  func send(_ turn: Turn) async throws {
+    Task { [self] in
+      emit.yield(.text("Working"))
+      await release.wait()
+      emit.yield(.messageFinished)
+      emit.yield(.turnFinished(failure: nil))
+    }
+  }
+
+  func steer(_ turn: Turn) async throws -> Bool { false }
+  func answer(promptID: String, with answer: PromptAnswer) async throws {}
+  func interrupt() async throws {}
+  func stop() async {
+    emit.yield(.exited)
+    emit.finish()
+  }
+}
+
+private func startMachine(_ runtime: any Runtime) async throws -> (WovenServer, Client) {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
+  let socket = "/tmp/wvc-\(UUID().uuidString.prefix(8)).sock"
+  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
+                                    tailnet: StandInTailnet(), runtimes: [runtime], discoveryInterval: .seconds(3600))
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = try await WovenServer.start(options)
+  let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+  return (server, client)
+}
+
+private func text(_ result: ToolResult) -> String {
+  result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+}
+
+private func call(_ tools: WovenTools, _ name: String, _ arguments: [String: JSONValue], as caller: ToolCaller) async -> ToolResult {
+  await tools.call(name, arguments: .object(arguments), caller: caller)
+}
+
+private func lastUsed(_ server: WovenServer) async -> RuntimeChoices {
+  RuntimeChoices((try? await server.library.setting(RuntimeChoices.lastUsedSetting(ChooserRuntime.kind)))?.value)
+}
+
+/// Waits until `check` holds, for up to ten seconds.
+private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
+  for _ in 0..<400 {
+    if try await check() { return true }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  return false
+}
+
+@Test(.timeLimit(.minutes(1)))
+func sessionsAndBotsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
+  let runtime = ChooserRuntime()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
+
+  // The lead session's runtime opens once it exists and says what it offers.
+  let lead = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Lead"))
+  let caller = ToolCaller(machineID: server.machineID, sessionID: lead.id)
+  while server.sessions.configurations.configuration(ChooserRuntime.kind) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  // What it opened with is what the runtime was last used with, while nothing else is.
+  #expect(try await eventually { await lastUsed(server) == RuntimeChoices(model: "small", thinking: "low", permission: "ask") })
+
+  // Each model with its levels, where it has run; and what a new chat starts with.
+  let listed = await call(tools, "list_models", ["runtime": kind], as: caller)
+  let offered = try #require(listed.structuredContent?["runtimes"]?.array?.first, "\(text(listed))")
+  #expect(offered["models"]?.array?.compactMap { $0["id"]?.string } == ["small", "large", "tiny"], "\(text(listed))")
+  let small = offered["models"]?.array?.first { $0["id"]?.string == "small" }
+  #expect(small?["thinkingLevels"]?.array?.compactMap { $0["id"]?.string } == ["low", "high"])
+  #expect(offered["models"]?.array?.first { $0["id"]?.string == "large" }?["thinkingLevels"] == nil)
+  #expect(offered["permissionModes"]?.array?.compactMap { $0["id"]?.string } == ["ask", "auto"])
+  #expect(offered["newSession"] == .object(["model": .string("small"), "thinking": .string("low"), "permission": .string("ask")]),
+          "\(text(listed))")
+
+  // Chosen by name, the level under the name another runtime gives it, in the person's words.
+  let started = await call(tools, "start_session", [
+    "runtime": kind, "title": .string("Worker"), "message": .string("Build it."), "model": .string("large 2.5"), "reasoning": .string("Extra high"),
+    "permission": .string("AUTO")], as: caller)
+  #expect(!started.isError, "\(text(started))")
+  let worker = try #require(started.structuredContent?["sessionID"]?.string)
+  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("xhigh")
+          && started.structuredContent?["permission"] == .string("auto"), "\(text(started))")
+  // Every session shows what it runs with, once the runtime's reports of its opening are saved.
+  #expect(try await eventually {
+    let saved = try await server.library.session(worker)
+    return saved?.model == "large" && saved?.thinking == "xhigh" && saved?.permission == "auto"
+  })
+  let sessions = await call(tools, "list_sessions", [:], as: caller)
+  let row = sessions.structuredContent?["sessions"]?.array?.first { $0["id"]?.string == worker }
+  #expect(row?["model"] == .string("large") && row?["thinking"] == .string("xhigh") && row?["permission"] == .string("auto"), "\(text(sessions))")
+  let read = await call(tools, "read_session", ["sessionID": .string(worker)], as: caller)
+  #expect(read.structuredContent?["model"] == .string("large") && read.structuredContent?["thinking"] == .string("xhigh"), "\(text(read))")
+  let current = await call(tools, "list_models", ["sessionID": .string(worker)], as: caller)
+  #expect(current.structuredContent?["session"]?["thinking"] == .string("xhigh"), "\(text(current))")
+
+  // While its turn runs, a change is taken for the next turn.
+  let changed = await call(tools, "configure_session", ["sessionID": .string(worker), "effort": .string("high")], as: caller)
+  #expect(changed.structuredContent == .object(["sessionID": .string(worker), "turnRunning": .bool(true), "model": .string("large"),
+                                                "thinking": .string("high"), "permission": .string("auto")]), "\(text(changed))")
+  #expect(try await server.library.session(worker)?.thinking == "high")
+
+  // Only a session's managers change it, and never their own.
+  let other = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Other"))
+  let stranger = ToolCaller(machineID: server.machineID, sessionID: other.id)
+  let refused = await call(tools, "configure_session", ["sessionID": .string(worker), "model": .string("small")], as: stranger)
+  #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
+  let own = await call(tools, "configure_session", ["sessionID": .string(lead.id), "model": .string("small")], as: caller)
+  #expect(own.isError && text(own).contains("your own session"), "\(text(own))")
+  let twice = await call(tools, "configure_session", ["sessionID": .string(worker), "thinking": .string("low"), "effort": .string("high")],
+                         as: caller)
+  #expect(twice.isError && text(twice).contains("one setting"), "\(text(twice))")
+
+  // What another agent chose is not what the person's next new chat starts with.
+  #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "low", permission: "ask"))
+  await runtime.release.open()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aChoiceTheRuntimeDoesNotOfferStartsNoSession() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
+  let lead = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Lead"))
+  let caller = ToolCaller(machineID: server.machineID, sessionID: lead.id)
+  while server.sessions.configurations.configuration(ChooserRuntime.kind) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  let before = try await server.library.sessions(machineID: nil, includeArchived: true).count
+
+  // Refused before anything starts: a model it does not offer, and a name that fits more than one.
+  let unknown = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "model": .string("huge")], as: caller)
+  #expect(unknown.isError && text(unknown).contains("small (Small), large (Large 2.5), tiny (Tiny)"), "\(text(unknown))")
+  let level = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "thinking": .string("max")], as: caller)
+  #expect(level.isError && text(level).contains("low (Low), high (High)"), "\(text(level))")
+
+  // A model that has not run yet takes its level as the session starts, and refuses it there.
+  let late = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "model": .string("tiny"),
+                                                 "thinking": .string("High")], as: caller)
+  #expect(late.isError && text(late).contains("No session was started") && text(late).contains("tiny has no thinking level high"),
+          "\(text(late))")
+  #expect(try await server.library.sessions(machineID: nil, includeArchived: true).count == before)
+}
+
+@Test
+func choicesAreNamedByIdOrNameInThePersonsWords() throws {
+  let models = [SessionOption(id: "gpt-6.2-sol", name: "6.2 Sol"), SessionOption(id: "gpt-6.2-astra", name: "6.2 Astra"),
+                SessionOption(id: "gpt-6.1-sol", name: "6.1 Sol")]
+  #expect(try ChoiceMatch.resolve("gpt-6.2-sol", in: models, what: "model") == "gpt-6.2-sol")
+  #expect(try ChoiceMatch.resolve("6.2 Sol", in: models, what: "model") == "gpt-6.2-sol")
+  #expect(try ChoiceMatch.resolve("GPT 6.2 astra", in: models, what: "model") == "gpt-6.2-astra")
+  #expect(try ChoiceMatch.resolve("6.1", in: models, what: "model") == "gpt-6.1-sol")
+  #expect(throws: ToolFailure.self) { try ChoiceMatch.resolve("sol", in: models, what: "model") }
+  #expect(throws: ToolFailure.self) { try ChoiceMatch.resolve("luna", in: models, what: "model") }
+
+  let levels = [SessionOption(id: "low", name: "Low"), SessionOption(id: "high", name: "High"), SessionOption(id: "xhigh", name: "Xhigh")]
+  #expect(try ChoiceMatch.resolve("high", in: levels, what: "level") == "high")
+  #expect(try ChoiceMatch.resolve("Extra High", in: levels, what: "level") == "xhigh")
+  #expect(try ChoiceMatch.resolve("x-high", in: levels, what: "level") == "xhigh")
+
+  let arguments = Arguments(value: .object(["effort": .string("xhigh")]))
+  #expect(try arguments.sessionChoices() == SessionChoices(thinking: "xhigh"))
+  #expect(try Arguments(value: .object(["reasoning": .string("High"), "thinking": .string("high")])).thinkingLevel() == "high")
+}

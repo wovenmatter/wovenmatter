@@ -88,6 +88,15 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   let map = listed.structuredContent?["sessions"]?.array?.first { $0["id"]?.string == sessionID }
   #expect(map?["title"]?.string == "Map" && map?["runtime"]?.string == StandInRuntime.kind.rawValue
           && map?["machine"]?.string == "Laptop" && map?["state"]?.string == "running", "\(text(listed))")
+  // The Laptop says what its runtimes offer, and changes the session it runs.
+  let models = await tools.call("list_models", arguments: .object(["folderID": .string(folder.id)]), caller: bot)
+  let offered = models.structuredContent?["runtimes"]?.array?.first { $0["runtime"]?.string == StandInRuntime.kind.rawValue }
+  #expect(models.structuredContent?["machine"]?.string == "Laptop"
+          && offered?["models"]?.array?.compactMap { $0["id"]?.string } == ["stand-in"], "\(text(models))")
+  let changed = await tools.call("configure_session", arguments: .object([
+    "sessionID": .string(sessionID), "model": .string("Stand-in")]), caller: bot)
+  #expect(changed.structuredContent?["model"]?.string == "stand-in" && changed.structuredContent?["turnRunning"] == .bool(true),
+          "\(text(changed))")
   let reading = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot)
   #expect(reading.structuredContent?["title"]?.string == "Map" && reading.structuredContent?["machine"]?.string == "Laptop"
           && reading.structuredContent?["state"]?.string == "running", "\(text(reading))")

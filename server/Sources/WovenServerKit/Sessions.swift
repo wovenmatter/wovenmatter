@@ -119,6 +119,15 @@ final class RuntimeConfigurations: Sendable {
     levels.withLock { $0[kind]?[model] } ?? shared.withLock { $0[kind]?.modelThinkingLevels[model] }
   }
 
+  /// Every thinking level any of `kind`'s models offered, here or on any machine.
+  func allThinkingLevels(_ kind: RuntimeKind) -> [SessionOption] {
+    let own = levels.withLock { $0[kind] ?? [:] }
+    let theirs = shared.withLock { $0[kind]?.modelThinkingLevels ?? [:] }
+    var seen = Set<String>()
+    return ((configuration(kind)?.thinkingLevels ?? []) + own.values.joined() + theirs.values.joined())
+      .filter { seen.insert($0.id).inserted }
+  }
+
   /// Reads what `kind` last reported on any machine again: another machine
   /// may have written it since, with levels of models not seen here.
   func refresh(_ kind: RuntimeKind) async {
@@ -264,9 +273,11 @@ actor SessionManager {
   /// meanwhile, with those, so it is ready when the person sends; until
   /// then the chat shows them, with the options the runtime last reported.
   /// `byPerson`: the person started it, so what it starts with is what the
-  /// runtime was last used with, written before the reply.
+  /// runtime was last used with, written before the reply. `asked`: choices
+  /// another session or a bot made, over those (`startingChoices`), which
+  /// change nothing the person's next new session starts with.
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
-              byPerson: Bool = false) async throws -> Session {
+              byPerson: Bool = false, asked: SessionChoices = SessionChoices()) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -286,7 +297,8 @@ actor SessionManager {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
       directory = url.path
     }
-    let (choices, used) = await newChoices(kind)
+    let (newSession, used) = await newChoices(kind)
+    let choices = startingChoices(kind, newSession, asked: asked)
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission)
     if byPerson { await configurations.record(kind, used) }
@@ -296,6 +308,25 @@ actor SessionManager {
     // to send to later.
     if let host = try? await host(for: id) { Task { _ = try? await host.configure(SessionChoices()) } }
     return try await library.session(id) ?? session
+  }
+
+  /// What a new session with `kind` starts with when nothing is asked for.
+  func newSessionChoices(_ kind: RuntimeKind) async -> RuntimeChoices { await newChoices(kind).choices }
+
+  /// `choices` with those `asked` over them. A level left to them stays with
+  /// another model only where that model is known to offer it.
+  private nonisolated func startingChoices(_ kind: RuntimeKind, _ choices: RuntimeChoices, asked: SessionChoices) -> RuntimeChoices {
+    var result = choices
+    if let model = asked.model, model != choices.model {
+      result.model = model
+      if let level = choices.thinking,
+         configurations.thinkingLevels(kind, model: model)?.contains(where: { $0.id == level }) != true {
+        result.thinking = nil
+      }
+    }
+    if let thinking = asked.thinking { result.thinking = thinking }
+    if let permission = asked.permission { result.permission = permission }
+    return result
   }
 
   /// What a new session with `kind` starts with (`RuntimeChoices.newSession`),

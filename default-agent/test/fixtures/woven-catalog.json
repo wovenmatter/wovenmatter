@@ -47,6 +47,12 @@
               "machineID" : {
                 "type" : "string"
               },
+              "model" : {
+                "type" : "string"
+              },
+              "permission" : {
+                "type" : "string"
+              },
               "runtime" : {
                 "type" : "string"
               },
@@ -57,6 +63,9 @@
                   "ended",
                   "unknown"
                 ],
+                "type" : "string"
+              },
+              "thinking" : {
                 "type" : "string"
               },
               "title" : {
@@ -129,6 +138,12 @@
         "machineID" : {
           "type" : "string"
         },
+        "model" : {
+          "type" : "string"
+        },
+        "permission" : {
+          "type" : "string"
+        },
         "runtime" : {
           "type" : "string"
         },
@@ -142,6 +157,9 @@
           "type" : "string"
         },
         "text" : {
+          "type" : "string"
+        },
+        "thinking" : {
           "type" : "string"
         },
         "title" : {
@@ -159,11 +177,15 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID`.\nIt runs on that machine with the runtime given (from `list_places`). Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent; it does not report back by itself, so read it later with `read_session`, which says whether its turn is still running.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
+        "effort" : {
+          "description" : "The effort level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "folderID" : {
           "description" : "Work in this folder (it decides the machine).",
           "type" : "string"
@@ -176,8 +198,24 @@
           "description" : "The first message: everything the agent needs.",
           "type" : "string"
         },
+        "model" : {
+          "description" : "The model, by its id or name as `list_models` shows it.",
+          "type" : "string"
+        },
+        "permission" : {
+          "description" : "The permission mode, by its id or name as `list_models` shows it.",
+          "type" : "string"
+        },
+        "reasoning" : {
+          "description" : "The reasoning level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "runtime" : {
           "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable).",
+          "type" : "string"
+        },
+        "thinking" : {
+          "description" : "The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it.",
           "type" : "string"
         },
         "title" : {
@@ -198,7 +236,16 @@
         "machineID" : {
           "type" : "string"
         },
+        "model" : {
+          "type" : "string"
+        },
+        "permission" : {
+          "type" : "string"
+        },
         "sessionID" : {
+          "type" : "string"
+        },
+        "thinking" : {
           "type" : "string"
         }
       },
@@ -276,6 +323,257 @@
       "type" : "object"
     },
     "readOnly" : false
+  },
+  {
+    "description" : "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you manage (one you started or sent a message to), on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn goes on as it started and the change applies from its next turn. Fails while its machine is offline.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "effort" : {
+          "description" : "The effort level: the same setting as `thinking`.",
+          "type" : "string"
+        },
+        "model" : {
+          "description" : "The model, by its id or name as `list_models` shows it.",
+          "type" : "string"
+        },
+        "permission" : {
+          "description" : "The permission mode, by its id or name as `list_models` shows it.",
+          "type" : "string"
+        },
+        "reasoning" : {
+          "description" : "The reasoning level: the same setting as `thinking`.",
+          "type" : "string"
+        },
+        "sessionID" : {
+          "description" : "The session to change.",
+          "type" : "string"
+        },
+        "thinking" : {
+          "description" : "The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "sessionID"
+      ],
+      "type" : "object"
+    },
+    "name" : "configure_session",
+    "outputSchema" : {
+      "properties" : {
+        "model" : {
+          "type" : "string"
+        },
+        "permission" : {
+          "type" : "string"
+        },
+        "sessionID" : {
+          "type" : "string"
+        },
+        "thinking" : {
+          "type" : "string"
+        },
+        "turnRunning" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "sessionID"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a folder on it, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "folderID" : {
+          "description" : "The runtimes of this folder's machine.",
+          "type" : "string"
+        },
+        "machineID" : {
+          "description" : "This machine's runtimes; default this one.",
+          "type" : "string"
+        },
+        "runtime" : {
+          "description" : "Only this runtime, as `list_places` names it.",
+          "type" : "string"
+        },
+        "sessionID" : {
+          "description" : "This session's runtime, on its machine, and what the session runs with now.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+
+      ],
+      "type" : "object"
+    },
+    "name" : "list_models",
+    "outputSchema" : {
+      "properties" : {
+        "machine" : {
+          "type" : "string"
+        },
+        "machineID" : {
+          "type" : "string"
+        },
+        "runtimes" : {
+          "items" : {
+            "properties" : {
+              "models" : {
+                "items" : {
+                  "properties" : {
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "id" : {
+                      "type" : "string"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    },
+                    "thinkingLevels" : {
+                      "items" : {
+                        "properties" : {
+                          "detail" : {
+                            "type" : "string"
+                          },
+                          "id" : {
+                            "type" : "string"
+                          },
+                          "name" : {
+                            "type" : "string"
+                          }
+                        },
+                        "required" : [
+                          "id"
+                        ],
+                        "type" : "object"
+                      },
+                      "type" : "array"
+                    }
+                  },
+                  "required" : [
+                    "id"
+                  ],
+                  "type" : "object"
+                },
+                "type" : "array"
+              },
+              "newSession" : {
+                "properties" : {
+                  "model" : {
+                    "type" : "string"
+                  },
+                  "permission" : {
+                    "type" : "string"
+                  },
+                  "thinking" : {
+                    "type" : "string"
+                  }
+                },
+                "type" : "object"
+              },
+              "optionsUnknown" : {
+                "type" : "boolean"
+              },
+              "permissionModes" : {
+                "items" : {
+                  "properties" : {
+                    "detail" : {
+                      "type" : "string"
+                    },
+                    "id" : {
+                      "type" : "string"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [
+                    "id"
+                  ],
+                  "type" : "object"
+                },
+                "type" : "array"
+              },
+              "runtime" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "runtime"
+            ],
+            "type" : "object"
+          },
+          "type" : "array"
+        },
+        "session" : {
+          "properties" : {
+            "archived" : {
+              "type" : "boolean"
+            },
+            "awaitingPerson" : {
+              "type" : "boolean"
+            },
+            "id" : {
+              "type" : "string"
+            },
+            "lastActivityAt" : {
+              "type" : "string"
+            },
+            "machine" : {
+              "type" : "string"
+            },
+            "machineID" : {
+              "type" : "string"
+            },
+            "model" : {
+              "type" : "string"
+            },
+            "permission" : {
+              "type" : "string"
+            },
+            "runtime" : {
+              "type" : "string"
+            },
+            "state" : {
+              "enum" : [
+                "idle",
+                "running",
+                "ended",
+                "unknown"
+              ],
+              "type" : "string"
+            },
+            "thinking" : {
+              "type" : "string"
+            },
+            "title" : {
+              "type" : "string"
+            },
+            "you" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [
+            "id"
+          ],
+          "type" : "object"
+        }
+      },
+      "required" : [
+        "runtimes"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : true
   },
   {
     "description" : "Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained HTML document, given as `html` or as the `path` of an HTML file you wrote.\nStyles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays in the chat. It is not a page or an app: it is not in the library and cannot be edited. It fills the chat's width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the document's own <title>. The chat shows `title` above it, so do not repeat it inside the document. The chat gives the body a little padding; draw no outer card or border of your own. Absolute paths to local images in it are embedded; every one must be there. Heights in vh, vmin or vmax are refused, since the frame fits its content. It runs sandboxed, with no access to Woven Matter, your tools or this chat. For something the person wants to keep and change, make an app with `create_artifact` instead.",
@@ -821,7 +1119,7 @@
     "readOnly" : false
   },
   {
-    "description" : "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`.",
+    "description" : "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
