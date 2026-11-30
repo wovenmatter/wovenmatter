@@ -187,7 +187,7 @@ struct DesktopCalendarEventSheet: View {
                 LabeledContent("Thinking level", value: task.configuration.thinking ?? "Agent default")
                 LabeledContent("Access", value: task.configuration.permission ?? "Agent default")
                 LabeledContent("Work location", value: CalendarTaskFields.machineName(draft.machineID, in: model))
-                LabeledContent("Session folder", value: task.configuration.folderID.map { id in model.workspace.workspaceOverview?.folders.first { $0.id == id }?.name ?? "Unavailable folder" } ?? "All Workspaces")
+                LabeledContent("Session folder", value: task.configuration.folderID.map { id in model.workspace.workspaceOverview?.folders.first { $0.id == id }?.name ?? "Unavailable folder" } ?? "All workspaces")
                 if let directory = task.configuration.workingDirectory { LabeledContent("Directory", value: directory).textSelection(.enabled) }
                 if draft.recurrence != nil { LabeledContent("Session", value: task.sessionMode.title) }
                 Text("Prompt").fontWeight(.medium)

@@ -122,7 +122,7 @@ struct CloudConversation: View {
                                 title: agent.map { "New conversation with \(agentDisplayName($0))" } ?? "Choose a conversation",
                                 detail: agent == nil
                                     ? "Choose New chat to select an agent, or open an existing conversation."
-                                    : "Choose a conversation from All Workspaces."
+                                    : "Choose a conversation from All workspaces."
                             )
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
@@ -565,8 +565,8 @@ struct CloudConversation: View {
                 return { Task { await session.stop() } }
             },
             folderLabel: conversation.map { current in
-                model.workspace.folder(id: current.folderID)?.name ?? "All Workspaces"
-            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All Workspaces" },
+                model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
+            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
             availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
             selectedFolderID: conversation?.folderID,
             folderMachineID: conversation?.machineID,

@@ -260,7 +260,7 @@ struct BotsSidebarSection: View {
         .confirmationDialog("Remove the \(item.group.name) group?", isPresented: Binding(
             get: { deletingGroup?.id == item.group.id }, set: { if !$0 { deletingGroup = nil } }
         ), titleVisibility: .visible) {
-            Button("Remove Group", role: .destructive) {
+            Button("Remove group", role: .destructive) {
                 deletingGroup = nil
                 Task { await bots.deleteGroup(id: item.group.id) }
             }
@@ -340,7 +340,7 @@ struct BotsSidebarSection: View {
             .confirmationDialog("Delete \(bot.name)?", isPresented: Binding(
                 get: { deletingBot?.id == bot.id }, set: { if !$0 { deletingBot = nil } }
             ), titleVisibility: .visible) {
-                Button("Delete Bot", role: .destructive) {
+                Button("Delete bot", role: .destructive) {
                     deletingBot = nil
                     Task { await bots.delete(botID: bot.id) }
                 }

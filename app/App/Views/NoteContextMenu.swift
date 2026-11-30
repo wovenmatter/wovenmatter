@@ -23,7 +23,7 @@ struct NoteContextMenu: ViewModifier {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }
                     Button("Rename") { onAction(note, .rename) }
-                    Menu("Move to Folder") {
+                    Menu("Move to folder") {
                         MoveToFolderMenu(folderID: note.folderID, folders: folders) {
                             onAction(note, .moveToFolder($0))
                         }
