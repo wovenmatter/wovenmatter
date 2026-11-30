@@ -44,7 +44,8 @@ enum ChoiceMatch {
   static func resolve(_ asked: String, in options: [SessionOption], what: String, partly: Bool = true) throws -> String {
     if let exact = options.first(where: { $0.id == asked }) { return exact.id }
     let wanted = key(asked)
-    for name in [wanted] + (spoken[wanted].map { [$0] } ?? []) {
+    // How people say a level is for levels, which alone are matched in part.
+    for name in [wanted] + (partly ? spoken[wanted].map { [$0] } ?? [] : []) {
       let named = options.filter { key($0.id) == name || key($0.name) == name }
       if named.count == 1 { return named[0].id }
       if named.count > 1 { throw ambiguous(asked, named, what) }

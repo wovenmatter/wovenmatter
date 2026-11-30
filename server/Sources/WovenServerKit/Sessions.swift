@@ -1262,9 +1262,16 @@ actor SessionHost {
   /// A model chosen alone keeps the level last used with that same model;
   /// with another, none was chosen.
   /// `shown`: what the change replied with, which they saw.
+  /// A choice the runtime did not take, as OpenCode may leave a level
+  /// without a word, is not theirs, nor is the model it would go with.
   func chosenByPerson(_ choices: SessionChoices, as shown: SessionConfiguration) async {
     let now = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking, permission: shown.permission ?? saved.permission)
-    await configurations.record(runtime.kind) { last in
+    var choices = choices
+    if let model = choices.model, model != now.model { choices.model = nil }
+    if let thinking = choices.thinking, thinking != now.thinking { choices.thinking = nil }
+    if let permission = choices.permission, permission != now.permission { choices.permission = nil }
+    guard !choices.isEmpty else { return }
+    await configurations.record(runtime.kind) { [choices] last in
       var next = last
       if choices.thinking != nil {
         next.model = now.model

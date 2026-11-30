@@ -240,6 +240,11 @@ func aModelAskedForTakesTheLevelANewChatWithItWould() async throws {
                          as: ToolCaller(machineID: server.machineID, sessionID: lead.id))
   #expect(named.structuredContent?["model"] == .string("small") && named.structuredContent?["thinking"] == .string("high"),
           "\(text(named))")
+
+  // A pick the runtime left without a word, as OpenCode may a level, is not recorded, nor the model it ran.
+  await (try await server.sessions.host(for: worker)).chosenByPerson(SessionChoices(thinking: "high"),
+                                                                     as: SessionConfiguration(model: "plain"))
+  #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "high", permission: "auto"))
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -342,6 +347,11 @@ func choicesAreNamedByIdOrNameInThePersonsWords() throws {
   #expect(throws: ToolFailure.self) {
     try ChoiceMatch.resolve(SessionChoices(permission: "permissions"), in: SessionConfiguration(permissionModes: modes),
                             kind: RuntimeKind(rawValue: "claudeCode"))
+  }
+
+  // How people say a level names no permission mode.
+  #expect(throws: ToolFailure.self) {
+    try ChoiceMatch.resolve("very high", in: [SessionOption(id: "xhigh", name: "Reviewer")], what: "mode", partly: false)
   }
 
   // A name two options share is refused; an exact id is not.
