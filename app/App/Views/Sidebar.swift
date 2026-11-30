@@ -211,9 +211,7 @@ struct SidebarNavigationPage: View {
                         onSelect: actions.onSelectBot,
                         onOpenSettings: actions.onOpenBotSettings
                     )
-                    allWorkspacesRow
-                    workspacesSection
-                    trashRow
+                    foldersSection
                     recentsSection
                 }
                 .padding(.horizontal, 8)
@@ -340,6 +338,19 @@ struct SidebarNavigationPage: View {
                 iconColor: WovenPalette.foreground
             ) {
                 actions.onUtility(.settings)
+            }
+        }
+        .padding(.bottom, 10)
+    }
+
+    /// All workspaces, each workspace and Trash, under one heading that collapses like Bots.
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            agentDisclosureHeading(title: "Folders", key: AgentDisclosureKey.folders)
+            if agentSectionExpanded(AgentDisclosureKey.folders) {
+                allWorkspacesRow
+                workspacesSection
+                trashRow
             }
         }
         .padding(.bottom, 10)
@@ -643,7 +654,6 @@ struct SidebarNavigationPage: View {
     private var recentsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             DisclosureHeading(title: "Recents", expanded: recentsOpen) { recentsOpen.toggle() }
-                .padding(.top, 8)
             if recentsOpen {
                 if recentItems.isEmpty {
                     Text("No recent items")

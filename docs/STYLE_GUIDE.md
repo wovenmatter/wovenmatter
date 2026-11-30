@@ -132,7 +132,7 @@ when an intentional design change is accepted.
   the website parts, then the contact and policy links, and at the bottom the
   one switch, which applies to the library. Change the page and the policy
   together.
-- **Bots:** the Bots section sits above New chat in the navigation rail, using the
+- **Bots:** the Bots section sits below Settings and above Folders in the navigation rail, using the
   rail's own disclosure headings and rows. There is one "Bots" heading, for the one
   machine that runs bots; machines still running bots from before that rule are named
   in one quiet row that opens Settings. A bot's row shows only its name and
@@ -360,8 +360,10 @@ when an intentional design change is accepted.
   folder, scoped to that workspace. Pinned folders lead the list without a separate
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. All workspaces sits above the workspaces, Trash below them,
-  and Recents remains global. Never add an Unassigned workspace section: folderless
+  share that same single level, with no second level of nesting. One Folders
+  heading, collapsing like Bots and Recents, holds All workspaces above the
+  workspaces and Trash below them; the workspace headings sit at its level, not
+  indented under it. Recents remains global. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button

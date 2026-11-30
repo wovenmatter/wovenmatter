@@ -32,6 +32,7 @@ enum WorkspaceSidebarVisibility: String {
 }
 
 enum AgentDisclosureKey {
+    static let folders = "section:folders"
     static let localWorkspace = "section:local-workspace"
     static let remoteWorkspaces = "section:remote-workspaces"
 
