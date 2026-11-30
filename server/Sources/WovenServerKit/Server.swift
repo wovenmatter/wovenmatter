@@ -435,7 +435,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     let host = try await sessions.host(for: request.sessionID)
     let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
     let shown = try await host.configure(chosen)
-    await host.chosenByPerson(chosen)
+    await host.chosenByPerson(chosen, as: shown)
     return shown
   }
   router.on(AnswerPrompt.self) { request, _ in

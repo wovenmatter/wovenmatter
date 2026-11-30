@@ -38,7 +38,10 @@ enum ChoiceMatch {
   /// contains it ("6.2 sol" for "gpt-6.2-sol"). Names may repeat (OpenCode's
   /// providers), so one that fits several is refused with them listed.
   /// `what` names the setting in a failure, which lists the options.
-  static func resolve(_ asked: String, in options: [SessionOption], what: String) throws -> String {
+  /// Without `partly`, only a whole id or name names one: a permission mode,
+  /// where a near miss ("permissions" in "bypassPermissions") must not
+  /// turn approvals off.
+  static func resolve(_ asked: String, in options: [SessionOption], what: String, partly: Bool = true) throws -> String {
     if let exact = options.first(where: { $0.id == asked }) { return exact.id }
     let wanted = key(asked)
     for name in [wanted] + (spoken[wanted].map { [$0] } ?? []) {
@@ -46,7 +49,7 @@ enum ChoiceMatch {
       if named.count == 1 { return named[0].id }
       if named.count > 1 { throw ambiguous(asked, named, what) }
     }
-    let containing = wanted.isEmpty ? [] : options.filter { key($0.id).contains(wanted) || key($0.name).contains(wanted) }
+    let containing = wanted.isEmpty || !partly ? [] : options.filter { key($0.id).contains(wanted) || key($0.name).contains(wanted) }
     if containing.count == 1 { return containing[0].id }
     if containing.count > 1 { throw ambiguous(asked, containing, what) }
     throw ToolFailure("There is no \(what) “\(asked)”. There are: \(listed(options)).")
@@ -84,7 +87,7 @@ extension ChoiceMatch {
       result.thinking = try resolve(thinking, in: offered.thinkingLevels, what: "thinking level for \(model)")
     }
     if let permission = asked.permission, !offered.permissionModes.isEmpty {
-      result.permission = try resolve(permission, in: offered.permissionModes, what: "\(kind.rawValue) permission mode")
+      result.permission = try resolve(permission, in: offered.permissionModes, what: "\(kind.rawValue) permission mode", partly: false)
     }
     return result
   }
@@ -114,7 +117,7 @@ extension SessionManager {
         ?? ChoiceMatch.spokenID(thinking) ?? thinking
     }
     if let permission = asked.permission, let modes = offered?.permissionModes,
-       let id = try? ChoiceMatch.resolve(permission, in: modes, what: "permission mode") {
+       let id = try? ChoiceMatch.resolve(permission, in: modes, what: "permission mode", partly: false) {
       result.permission = id
     }
     return result

@@ -1261,8 +1261,9 @@ actor SessionHost {
   /// belongs to its model, so the two are recorded together.
   /// A model chosen alone keeps the level last used with that same model;
   /// with another, none was chosen.
-  func chosenByPerson(_ choices: SessionChoices) async {
-    let now = saved
+  /// `shown`: what the change replied with, which they saw.
+  func chosenByPerson(_ choices: SessionChoices, as shown: SessionConfiguration) async {
+    let now = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking, permission: shown.permission ?? saved.permission)
     await configurations.record(runtime.kind) { last in
       var next = last
       if choices.thinking != nil {

@@ -334,6 +334,16 @@ func choicesAreNamedByIdOrNameInThePersonsWords() throws {
 
   let arguments = Arguments(value: .object(["effort": .string("xhigh")]))
   #expect(try arguments.sessionChoices() == SessionChoices(thinking: "xhigh"))
+  // A permission mode is named whole: a near miss must not turn approvals off.
+  let modes = [SessionOption(id: "default", name: "Manual"), SessionOption(id: "acceptEdits", name: "Accept edits"),
+               SessionOption(id: "bypassPermissions", name: "Bypass permissions")]
+  #expect(throws: ToolFailure.self) { try ChoiceMatch.resolve("permissions", in: modes, what: "mode", partly: false) }
+  #expect(try ChoiceMatch.resolve("accept edits", in: modes, what: "mode", partly: false) == "acceptEdits")
+  #expect(throws: ToolFailure.self) {
+    try ChoiceMatch.resolve(SessionChoices(permission: "permissions"), in: SessionConfiguration(permissionModes: modes),
+                            kind: RuntimeKind(rawValue: "claudeCode"))
+  }
+
   // A name two options share is refused; an exact id is not.
   let shared = [SessionOption(id: "a/common", name: "Common model"), SessionOption(id: "b/common", name: "Common model")]
   #expect(throws: ToolFailure.self) { try ChoiceMatch.resolve("Common model", in: shared, what: "model") }
