@@ -138,8 +138,9 @@ when an intentional design change is accepted.
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. Team members sit one step in under their
-  manager. Bot groups sit together like the workspaces under Folders, 8 points from the
-  bot rows above and below them, as All workspaces and Trash are. A
+  manager. The section lists New bot, the Forum, the bots outside groups, then the groups,
+  which sit together like the workspaces under Folders, 8 points below the bot rows
+  above them, as under All workspaces. A
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same section, above

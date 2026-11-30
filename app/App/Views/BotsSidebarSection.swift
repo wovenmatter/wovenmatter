@@ -123,15 +123,15 @@ struct BotsSidebarSection: View {
         statusRow
         forumRow
         ForEach(layout.pinned) { row in botRow(row) }
-        // Like the workspaces under Folders: no space between groups, and 8 points between
-        // them and the rows above and below, as All workspaces and Trash have.
+        ForEach(layout.ungrouped) { row in botRow(row) }
+        // Groups come last. Like the workspaces under Folders: no space between groups, and
+        // 8 points between them and the rows above, as under All workspaces.
         if !layout.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(layout.groups) { group in groupSection(group) }
             }
-            .padding(.vertical, 8)
+            .padding(.top, 8)
         }
-        ForEach(layout.ungrouped) { row in botRow(row) }
     }
 
     @ViewBuilder private var statusRow: some View {

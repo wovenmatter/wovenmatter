@@ -113,8 +113,8 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
     let position: Int
 }
 
-/// Sidebar placement: the orchestrator, then groups in their stored order,
-/// then everyone else. Within each list bots keep their stored order, and team members
+/// Sidebar placement: the orchestrator, then every bot outside a group, then the groups
+/// in their stored order. Within each list bots keep their stored order, and team members
 /// nest under their manager when both are in the same list.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
@@ -134,7 +134,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     let ungrouped: [Row]
 
     /// Every row from top to bottom: the order Settings → Bots lists bots in too.
-    var rows: [Row] { pinned + groups.flatMap(\.rows) + ungrouped }
+    var rows: [Row] { pinned + ungrouped + groups.flatMap(\.rows) }
 
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
@@ -173,7 +173,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     /// beside it, where a manager moves with its team. Nil when it is already at that end.
     func order(moving botID: String, by offset: Int) -> [String]? {
         // Each list as blocks: a bot and the members shown under it.
-        var lists: [[[String]]] = ([pinned] + groups.map(\.rows) + [ungrouped]).map { rows in
+        var lists: [[[String]]] = ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
             rows.reduce(into: [[String]]()) { blocks, row in
                 if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
             }
