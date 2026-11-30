@@ -777,6 +777,18 @@ actor SessionHost {
     return (shown, true)
   }
 
+  /// What the runtime runs with now, without the choices it takes only as
+  /// it starts again, which are given apart.
+  func inEffect() async -> (configuration: SessionConfiguration, pending: SessionChoices) {
+    var effective = shown
+    if live != nil {
+      effective.model = configuration.model
+      effective.thinking = configuration.thinking
+      effective.permission = configuration.permission
+    }
+    return (effective, pending)
+  }
+
   /// What the runtime runs with after a change it refused part of: a runtime
   /// applies each choice on its own, so the others may have taken.
   private func takeIn(_ live: any RuntimeSession, _ generation: Int? = nil) async {
@@ -1127,7 +1139,9 @@ actor SessionHost {
     adopt(await opened.configuration)
     await saveChoices()
     // Where nothing says yet what the runtime was last used with, this does.
-    if seedsLastUsed {
+    // Only a session's first opening, before anything is said, so a session
+    // started with a caller's choices does not seed it after a restart either.
+    if seedsLastUsed, (try? await library.hasItems(sessionID)) == false {
       configurations.seed(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
     }
     broadcast(.configuration(shown))
@@ -1220,12 +1234,12 @@ actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   /// A thinking level belongs to its model: another model with none shown
-  /// keeps none, and so does a running model that offers none.
+  /// keeps none, and so does a running model with none selected.
   private func saveChoices() async {
     let shown = shown
     let otherModel = shown.model != nil && shown.model != saved.model
-    let offersNone = live != nil && shown.model != nil && shown.thinking == nil && shown.thinkingLevels.isEmpty
-    let clearing = otherModel || offersNone
+    let noneSelected = live != nil && shown.model != nil && shown.thinking == nil
+    let clearing = otherModel || noneSelected
     saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (clearing ? nil : saved.thinking),
                            permission: shown.permission ?? saved.permission)
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission,

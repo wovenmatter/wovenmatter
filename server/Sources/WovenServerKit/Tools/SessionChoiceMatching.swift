@@ -69,33 +69,53 @@ enum ChoiceMatch {
   }
 }
 
+extension ChoiceMatch {
+  /// `asked` by the ids an open session's runtime offers it (`offered`, as
+  /// its host shows it), refused when one is not among them. The thinking
+  /// level is checked among the levels of the model it runs, so a new
+  /// model's level is checked once that model runs.
+  static func resolve(_ asked: SessionChoices, in offered: SessionConfiguration, kind: RuntimeKind) throws -> SessionChoices {
+    var result = asked
+    if let model = asked.model, !offered.models.isEmpty {
+      result.model = try resolve(model, in: offered.models, what: "\(kind.rawValue) model")
+    }
+    if let thinking = asked.thinking, let model = offered.model {
+      guard !offered.thinkingLevels.isEmpty else { throw ToolFailure("\(model) has no thinking levels to choose from.") }
+      result.thinking = try resolve(thinking, in: offered.thinkingLevels, what: "thinking level for \(model)")
+    }
+    if let permission = asked.permission, !offered.permissionModes.isEmpty {
+      result.permission = try resolve(permission, in: offered.permissionModes, what: "\(kind.rawValue) permission mode")
+    }
+    return result
+  }
+}
+
 extension SessionManager {
-  /// `asked` by the runtime's own ids, checked against what `kind` last
-  /// reported on this machine, else on any. A setting whose options no
-  /// machine has reported yet is left as given, for the runtime to take or
-  /// refuse. A thinking level goes with `model`, else with the model the
-  /// session has (`current`): a model known to offer none takes none.
-  nonisolated func resolve(_ asked: SessionChoices, kind: RuntimeKind, current: String?) throws -> SessionChoices {
+  /// `asked` by the runtime's own ids where what `kind` last reported on
+  /// this machine, else on any, names them, for a session not yet open; a
+  /// name they do not settle is left as given. Its own runtime may offer
+  /// other lists (OpenCode's depend on the folder), so its host checks them
+  /// once it is open (`ChoiceMatch.resolve(_:in:kind:)`). A level goes with
+  /// `model`, else the model the session would run (`current`); for a model
+  /// that has not run, it is named as the runtime's other models name theirs,
+  /// else as people say it.
+  nonisolated func named(_ asked: SessionChoices, kind: RuntimeKind, current: String?) -> SessionChoices {
     let offered = configurations.configuration(kind)
     var result = asked
-    if let model = asked.model, let models = offered?.models, !models.isEmpty {
-      result.model = try ChoiceMatch.resolve(model, in: models, what: "\(kind.rawValue) model")
+    if let model = asked.model, let models = offered?.models,
+       let id = try? ChoiceMatch.resolve(model, in: models, what: "model") {
+      result.model = id
     }
-    if let thinking = asked.thinking, let model = result.model ?? current ?? offered?.model {
-      if let levels = thinkingLevels(kind, model: model) {
-        guard !levels.isEmpty else { throw ToolFailure("\(model) has no thinking levels to choose from.") }
-        result.thinking = try ChoiceMatch.resolve(thinking, in: levels, what: "thinking level for \(model)")
-      } else {
-        // A model that has not run yet: its level is named as the runtime's
-        // other models name theirs, else as people say it, and the runtime
-        // takes or refuses it as the session starts.
-        let known = configurations.allThinkingLevels(kind)
-        result.thinking = (try? ChoiceMatch.resolve(thinking, in: known, what: "thinking level"))
-          ?? ChoiceMatch.spokenID(thinking) ?? thinking
-      }
+    if let thinking = asked.thinking {
+      let model = result.model ?? current ?? offered?.model
+      let levels = model.flatMap { thinkingLevels(kind, model: $0) }.flatMap { $0.isEmpty ? nil : $0 }
+        ?? configurations.allThinkingLevels(kind)
+      result.thinking = (try? ChoiceMatch.resolve(thinking, in: levels, what: "thinking level"))
+        ?? ChoiceMatch.spokenID(thinking) ?? thinking
     }
-    if let permission = asked.permission, let modes = offered?.permissionModes, !modes.isEmpty {
-      result.permission = try ChoiceMatch.resolve(permission, in: modes, what: "\(kind.rawValue) permission mode")
+    if let permission = asked.permission, let modes = offered?.permissionModes,
+       let id = try? ChoiceMatch.resolve(permission, in: modes, what: "permission mode") {
+      result.permission = id
     }
     return result
   }

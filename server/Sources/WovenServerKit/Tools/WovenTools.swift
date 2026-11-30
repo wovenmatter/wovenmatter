@@ -160,11 +160,14 @@ final class WovenTools: Sendable {
     return access.allows(botID) ? access.groups(for: botID) : []
   }
 
-  /// Whether `caller` may use the tools of `group`, as `call` decides for them.
+  /// Whether `caller` may use the tools of `group`, as `call` and the bridge
+  /// decide for them: a caller with neither a session nor a bot is an agent
+  /// outside Woven Matter.
   func allows(_ group: ToolGroup, _ caller: ToolCaller) async -> Bool {
     if let sessionID = caller.sessionID { return await enabledGroups(sessionID: sessionID).contains(group) }
     if let botID = caller.botID { return await enabledGroups(botID: botID).contains(group) }
-    return true
+    let outside = await outsideAgents(library)
+    return outside.isEnabled && outside.groups.contains(group)
   }
 
   static func allowed(_ tool: WovenTool, _ enabled: Set<ToolGroup>?) -> Bool {

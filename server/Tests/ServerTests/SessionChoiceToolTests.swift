@@ -93,8 +93,8 @@ private final class ChooserSession: RuntimeSession {
   }
 }
 
-private func startMachine(_ runtime: any Runtime) async throws -> (WovenServer, Client) {
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
+private func startMachine(_ runtime: any Runtime, folder: URL? = nil) async throws -> (WovenServer, Client) {
+  let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
   let socket = "/tmp/wvc-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
                                     tailnet: StandInTailnet(), runtimes: [runtime], discoveryInterval: .seconds(3600))
@@ -233,27 +233,31 @@ func aChoiceTheRuntimeDoesNotOfferStartsNoSession() async throws {
   let hidden = await call(tools, "list_models", ["sessionID": .string(lead.id)], as: caller)
   #expect(hidden.isError && text(hidden).contains("Conversation history is disabled"), "\(text(hidden))")
   #expect(!(await call(tools, "list_models", [:], as: caller)).isError)
+  let outside = await call(tools, "list_models", ["sessionID": .string(lead.id)], as: ToolCaller(machineID: server.machineID))
+  #expect(outside.isError && text(outside).contains("disabled for outside agents"), "\(text(outside))")
 }
 
 @Test(.timeLimit(.minutes(1)))
 func anAgentsChoicesOnARuntimeNotYetRunLeaveThePersonsOwnAlone() async throws {
   let runtime = ChooserRuntime()
   await runtime.release.open()
-  let (server, client) = try await startMachine(runtime)
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-choices-\(UUID().uuidString)")
+  let (server, client) = try await startMachine(runtime, folder: folder)
   defer { server.stopLater() }
   let tools = try #require(await server.bots.toolsForTests)
   let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
   let agent = ToolCaller(machineID: server.machineID)
-  // The person's default level for new chats; no chat has run yet.
-  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(ChooserRuntime.kind), value: RuntimeChoices(thinking: "high").json))
+  // The person's default level for new chats, which the runtime's first model lacks; no chat has run yet.
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(ChooserRuntime.kind), value: RuntimeChoices(thinking: "xhigh").json))
   let unknown = await call(tools, "list_models", ["runtime": kind], as: agent)
   #expect(unknown.structuredContent?["runtimes"]?.array?.first?["optionsUnknown"] == .bool(true), "\(text(unknown))")
 
   // Named by its display name before the runtime said what it offers, and the person's level kept.
   let started = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."),
                                                     "model": .string("Large 2.5")], as: agent)
-  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("high"),
+  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("xhigh"),
           "\(text(started))")
+  let largeID = try #require(started.structuredContent?["sessionID"]?.string)
   // A model with no levels shows none, and keeps none.
   let plain = await call(tools, "start_session", ["runtime": kind, "title": .string("P"), "message": .string("Go."),
                                                   "model": .string("plain")], as: agent)
@@ -261,8 +265,13 @@ func anAgentsChoicesOnARuntimeNotYetRunLeaveThePersonsOwnAlone() async throws {
   #expect(plain.structuredContent?["model"] == .string("plain") && plain.structuredContent?["thinking"] == nil, "\(text(plain))")
   #expect(try await eventually { try await server.library.session(plainID)?.thinking == nil })
 
-  // What those sessions opened with is not what the runtime was last used with.
+  // What those sessions opened with is not what the runtime was last used with, nor after a restart.
   #expect(await server.sessions.configurations.lastChoices(ChooserRuntime.kind) == RuntimeChoices())
+  await server.stop()
+  let (again, _) = try await startMachine(ChooserRuntime(), folder: folder)
+  defer { again.stopLater() }
+  _ = try await again.sessions.host(for: largeID).configure(SessionChoices())
+  #expect(await again.sessions.configurations.lastChoices(ChooserRuntime.kind) == RuntimeChoices())
 }
 
 @Test
