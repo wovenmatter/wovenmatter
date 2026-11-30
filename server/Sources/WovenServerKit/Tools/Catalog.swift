@@ -513,9 +513,10 @@ private extension WovenTools {
       }
       if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
     } catch {
-      let (now, pending) = await host.inEffect()
+      let (now, running, pending) = await host.inEffect()
+      let state = running ? "It runs \(summary(now)) now." : "Its runtime is not running; it starts with \(summary(now))."
       let later = pending.isEmpty ? "" : " It takes \(summary(pending)) as its runtime starts again."
-      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) It runs \(summary(now)) now.\(later)")
+      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) \(state)\(later)")
     }
     return (shown, duringTurn)
   }

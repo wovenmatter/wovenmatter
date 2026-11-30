@@ -197,7 +197,30 @@ func sessionsAndBotsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
 
   // What another agent chose is not what the person's next new chat starts with.
   #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "low", permission: "ask"))
+  // The person's own pick there is recorded, with its model; the mode the agent chose is not.
+  _ = try await client.call(ConfigureSession(sessionID: worker, thinking: "low"))
+  #expect(await lastUsed(server) == RuntimeChoices(model: "tiny", thinking: "low", permission: "ask"))
   await runtime.release.open()
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aModelAskedForTakesTheLevelANewChatWithItWould() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  let lead = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Lead"))
+  while server.sessions.configurations.configuration(ChooserRuntime.kind) == nil { try await Task.sleep(for: .milliseconds(5)) }
+  _ = try await client.call(ConfigureSession(sessionID: lead.id, thinking: "high"))
+  #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "high", permission: "ask"))
+
+  // The last level belongs to the last model, so another model starts on its own.
+  let started = await call(tools, "start_session", ["runtime": .string(ChooserRuntime.kind.rawValue), "title": .string("W"),
+                                                    "message": .string("Go."), "model": .string("large")],
+                           as: ToolCaller(machineID: server.machineID, sessionID: lead.id))
+  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("low"),
+          "\(text(started))")
 }
 
 @Test(.timeLimit(.minutes(1)))

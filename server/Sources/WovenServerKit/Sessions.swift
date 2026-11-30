@@ -227,9 +227,9 @@ actor SessionManager {
   private let toolKeys: ToolKeys?
   private var hosts: [String: SessionHost] = [:]
   private var watcher: Task<Void, Never>?
-  /// Sessions started here with another session's or a bot's choices: what
-  /// they open with is never what a runtime was last used with.
-  private var chosenByCaller: Set<String> = []
+  /// Sessions the person has just started here, until their host exists:
+  /// only what those open with may say what a runtime was last used with.
+  private var createdByPerson: Set<String> = []
   nonisolated let board = RunBoard()
   nonisolated let configurations: RuntimeConfigurations
   /// Told of the person's first message in each session, for its title.
@@ -277,8 +277,9 @@ actor SessionManager {
   /// then the chat shows them, with the options the runtime last reported.
   /// `byPerson`: the person started it, so what it starts with is what the
   /// runtime was last used with, written before the reply. `asked`: choices
-  /// another session or a bot made, over those (`startingChoices`), which
-  /// change nothing the person's next new session starts with.
+  /// another session or a bot made, over those, which change nothing the
+  /// person's next new session starts with; an asked model's level is what
+  /// a new chat with that model would start with.
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
               byPerson: Bool = false, asked: SessionChoices = SessionChoices()) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
@@ -300,9 +301,11 @@ actor SessionManager {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
       directory = url.path
     }
-    let (newSession, used) = await newChoices(kind)
-    let choices = startingChoices(kind, newSession, asked: asked)
-    if !asked.isEmpty { chosenByCaller.insert(id) }
+    let (newSession, used) = await newChoices(kind, model: asked.model)
+    var choices = newSession
+    if let thinking = asked.thinking { choices.thinking = thinking }
+    if let permission = asked.permission { choices.permission = permission }
+    if byPerson { createdByPerson.insert(id) }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission)
     if byPerson { await configurations.record(kind, used) }
@@ -317,32 +320,19 @@ actor SessionManager {
   /// What a new session with `kind` starts with when nothing is asked for.
   func newSessionChoices(_ kind: RuntimeKind) async -> RuntimeChoices { await newChoices(kind).choices }
 
-  /// `choices` with those `asked` over them. A level left to them stays with
-  /// another model unless that model is known not to offer it; the runtime
-  /// leaves one it lacks as it opens.
-  private nonisolated func startingChoices(_ kind: RuntimeKind, _ choices: RuntimeChoices, asked: SessionChoices) -> RuntimeChoices {
-    var result = choices
-    if let model = asked.model, model != choices.model {
-      result.model = model
-      if let level = choices.thinking,
-         configurations.thinkingLevels(kind, model: model)?.contains(where: { $0.id == level }) == false {
-        result.thinking = nil
-      }
-    }
-    if let thinking = asked.thinking { result.thinking = thinking }
-    if let permission = asked.permission { result.permission = permission }
-    return result
-  }
-
   /// What a new session with `kind` starts with (`RuntimeChoices.newSession`),
   /// and so what it was last used with once the person has started one: a
   /// choice left to the runtime keeps the last one. A last model this
   /// machine's runtime has said it lacks, or for a runtime whose models are
   /// the machine's own, one it has not offered here, is left to the runtime,
   /// with its thinking level; so is a last permission mode it lacks, and a
-  /// last thinking level the model does not offer.
-  private func newChoices(_ kind: RuntimeKind) async -> (choices: RuntimeChoices, used: RuntimeChoices) {
+  /// last thinking level the model does not offer. `model`: the model asked
+  /// for in place of the defaults' and the last one, with the level that
+  /// goes with it.
+  private func newChoices(_ kind: RuntimeKind, model asked: String? = nil) async -> (choices: RuntimeChoices, used: RuntimeChoices) {
     let machineDefaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind, machineID: library.machineID))
+    var machineChoices = RuntimeChoices(machineDefaults?.value)
+    if let asked { machineChoices.model = asked }
     let defaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind))
     let lastUsed = await configurations.lastChoices(kind)
     await configurations.refresh(kind)
@@ -360,7 +350,7 @@ actor SessionManager {
        !modes.contains(where: { $0.id == permission }) {
       last.permission = nil
     }
-    let choices = RuntimeChoices.newSession(kind, machineDefaults: RuntimeChoices(machineDefaults?.value),
+    let choices = RuntimeChoices.newSession(kind, machineDefaults: machineChoices,
                                             defaults: RuntimeChoices(defaults?.value), last: last,
                                             levels: { configurations.thinkingLevels(kind, model: $0) })
     let used = RuntimeChoices(model: choices.model ?? lastUsed.model,
@@ -388,7 +378,7 @@ actor SessionManager {
                            configurations: configurations,
                            tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)),
                            firstMessages: firstMessages, historyTurns: historyTurns,
-                           seedsLastUsed: !chosenByCaller.contains(sessionID))
+                           seedsLastUsed: createdByPerson.remove(sessionID) != nil)
     hosts[sessionID] = host
     return host
   }
@@ -490,7 +480,8 @@ actor SessionHost {
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
   /// What its runtime opens with may say what the runtime was last used with
-  /// (`RuntimeConfigurations.seed`): not for choices another session or a bot made.
+  /// (`RuntimeConfigurations.seed`): only a session the person has just
+  /// started, never one another session or a bot started or reopened later.
   private let seedsLastUsed: Bool
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
@@ -779,14 +770,14 @@ actor SessionHost {
 
   /// What the runtime runs with now, without the choices it takes only as
   /// it starts again, which are given apart.
-  func inEffect() async -> (configuration: SessionConfiguration, pending: SessionChoices) {
+  /// While it is not running, it says what the runtime starts with next.
+  func inEffect() async -> (configuration: SessionConfiguration, running: Bool, pending: SessionChoices) {
+    guard live != nil else { return (shown, false, SessionChoices()) }
     var effective = shown
-    if live != nil {
-      effective.model = configuration.model
-      effective.thinking = configuration.thinking
-      effective.permission = configuration.permission
-    }
-    return (effective, pending)
+    effective.model = configuration.model
+    effective.thinking = configuration.thinking
+    effective.permission = configuration.permission
+    return (effective, true, pending)
   }
 
   /// What the runtime runs with after a change it refused part of: a runtime
@@ -1139,9 +1130,7 @@ actor SessionHost {
     adopt(await opened.configuration)
     await saveChoices()
     // Where nothing says yet what the runtime was last used with, this does.
-    // Only a session's first opening, before anything is said, so a session
-    // started with a caller's choices does not seed it after a restart either.
-    if seedsLastUsed, (try? await library.hasItems(sessionID)) == false {
+    if seedsLastUsed {
       configurations.seed(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
     }
     broadcast(.configuration(shown))
@@ -1246,11 +1235,18 @@ actor SessionHost {
                                          clearingThinking: clearing)
   }
 
-  /// The person's choices took: what is saved now is what the runtime was
-  /// last used with, for every machine's next new session.
-  func chosenByPerson() async {
-    await configurations.record(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking,
-                                                             permission: saved.permission))
+  /// The person's choices took: those, as saved now, are what the runtime
+  /// was last used with, for every machine's next new session. Only those:
+  /// another session or a bot may have made the others. A thinking level
+  /// belongs to its model, so the two are recorded together.
+  func chosenByPerson(_ choices: SessionChoices) async {
+    var last = await configurations.lastChoices(runtime.kind)
+    if choices.model != nil || choices.thinking != nil {
+      last.model = saved.model
+      last.thinking = saved.thinking
+    }
+    if choices.permission != nil { last.permission = saved.permission }
+    await configurations.record(runtime.kind, last)
   }
 
   private func nativeSessionGone() async throws {
