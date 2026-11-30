@@ -241,7 +241,14 @@ struct BotsSidebarSection: View {
         }
     }
 
-    @ViewBuilder private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
+    /// A group's heading and its bots, with the same space below as the sidebar's other
+    /// sections, so the bots after it read as outside the group.
+    private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
+        VStack(alignment: .leading, spacing: 0) { groupContents(item) }
+            .padding(.bottom, 10)
+    }
+
+    @ViewBuilder private func groupContents(_ item: PiBotSidebarLayout.Group) -> some View {
         let key = "bots:group:" + item.group.id
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
         DisclosureHeading(title: item.group.name, expanded: expanded) {
@@ -399,21 +406,22 @@ struct BotsSidebarSection: View {
         Button("Delete…", role: .destructive) { deletingBot = bot }
     }
 
-    /// Teams are one level deep: a manager or the orchestrator joins no team, and only a bot
-    /// that is not on a team can have one.
+    /// Teams are one level deep: a manager or the orchestrator joins no team, so they have no
+    /// Move to team; only a bot that is not on a team can have one.
     @ViewBuilder private func teamMenu(_ bot: PiBotSummary) -> some View {
         let leads = bot.teamLeads(in: bots.bots)
-        Menu("Move to team") {
-            ForEach(leads) { lead in
-                Button(lead.name) { Task { await bots.moveToTeam(botID: bot.id, managerID: lead.id) } }
-                    .disabled(bot.managerId == lead.id)
-            }
-            if bot.managerId != nil {
-                Divider()
-                Button("Remove from team") { Task { await bots.moveToTeam(botID: bot.id, managerID: nil) } }
+        if !leads.isEmpty {
+            Menu("Move to team") {
+                ForEach(leads) { lead in
+                    Button(lead.name) { Task { await bots.moveToTeam(botID: bot.id, managerID: lead.id) } }
+                        .disabled(bot.managerId == lead.id)
+                }
+                if bot.managerId != nil {
+                    Divider()
+                    Button("Remove from team") { Task { await bots.moveToTeam(botID: bot.id, managerID: nil) } }
+                }
             }
         }
-        .disabled(leads.isEmpty)
     }
 
     @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {

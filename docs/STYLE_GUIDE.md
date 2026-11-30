@@ -138,9 +138,10 @@ when an intentional design change is accepted.
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. Team members sit one step in under their
-  manager. A bot's context menu is Rename, Move up, Move down, Move to team, Move to
-  group (not on team members, who move with their manager) and Delete…; a move that does
-  not apply is disabled. The Forum is a row in the same section, above
+  manager, and a group's bots end with the same space below as the rail's sections. A
+  bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
+  orchestrator, which join no team), Move to group (not on team members, who move with
+  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same section, above
   the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
