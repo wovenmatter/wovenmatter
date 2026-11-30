@@ -323,8 +323,8 @@ when an intentional design change is accepted.
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
   workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
-  settings…, Out of usage). Names keep their capitals: the Forum, Trash, Admin Bot,
-  artifact kinds, and anything the user names. Empty-list rows (No pinned chats,
+  settings…, Out of usage). Names keep their capitals: the Forum, Trash, artifact
+  kinds, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent

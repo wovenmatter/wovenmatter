@@ -46,8 +46,8 @@ describe("reasoning levels", () => {
     const profiles = new ProfileStore({
       defaultId: "a",
       profiles: [
-        { id: "a", name: "A", reasoning: "high", fallbacks: [], pool: [] },
-        { id: "b", name: "B", main: "faux/think", reasoning: "low", pool: [] },
+        { id: "a", name: "A", reasoning: "high", memoryReasoning: "medium", fallbacks: [], pool: [] },
+        { id: "b", name: "B", main: "faux/think", reasoning: "low", memoryReasoning: "medium", pool: [] },
       ],
     });
     const edit = profiles.save({ id: "b", name: "B", main: "faux/think", guidance: "Be brief.", pool: [] });
@@ -63,7 +63,7 @@ describe("reasoning levels", () => {
     const profiles = new ProfileStore(
       {
         defaultId: "a",
-        profiles: [{ id: "a", name: "A", main: "faux/old", reasoning: "high", fallbacks: ["faux/new"], pool: [{ model: "faux/pool", useFor: "" }] }],
+        profiles: [{ id: "a", name: "A", main: "faux/old", reasoning: "high", memoryReasoning: "medium", fallbacks: ["faux/new"], pool: [{ model: "faux/pool", useFor: "" }] }],
       },
       {
         checkModel: (ref) => {
