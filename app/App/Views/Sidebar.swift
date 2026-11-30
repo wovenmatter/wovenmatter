@@ -1135,7 +1135,7 @@ struct NewChatDrawer: View {
         // A sign-in made outside the app, in Terminal say, shows here.
         .task {
             for machine in model.machines.onlineMachines where folderMachineID == nil || folderMachineID == machine.id {
-                model.machines.refreshHarnesses(on: machine.id)
+                Task { await model.machines.readRuntimes(on: machine.id, checkForUpdates: false) }
             }
         }
     }

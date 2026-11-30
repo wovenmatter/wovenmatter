@@ -87,7 +87,7 @@ final class MachinesStore {
         if activationObserver == nil {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshHarnessesIfStale() }
+                MainActor.assumeIsolated { self?.refreshThisMachineHarnessesIfStale() }
             }
         }
         following?.cancel()
@@ -101,7 +101,7 @@ final class MachinesStore {
     /// Follows this Mac's server's machine list, so a machine its server
     /// links after the list was first read still gets a direct connection.
     @ObservationIgnored private var following: Task<Void, Never>?
-    /// Reads harnesses again when the person comes back to the app.
+    /// Reads this Mac's harnesses again when the person comes back to the app.
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
 
     /// A machine that joins while an install runs reads as starting until it connects.
