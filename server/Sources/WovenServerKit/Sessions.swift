@@ -144,6 +144,19 @@ final class RuntimeConfigurations: Sendable {
     return RuntimeChoices((try? await library.setting(RuntimeChoices.lastUsedSetting(kind)))?.value)
   }
 
+  /// Records what the person chose in a chat over what `kind` was last used
+  /// with, read in the same turn of the writes, so two changes made at once
+  /// both hold.
+  func record(_ kind: RuntimeKind, updating: @escaping @Sendable (RuntimeChoices) -> RuntimeChoices) async {
+    await enqueue { library in
+      let key = RuntimeChoices.lastUsedSetting(kind)
+      let stored = RuntimeChoices((try? await library.setting(key))?.value)
+      let updated = updating(stored)
+      guard !updated.isEmpty, updated != stored else { return }
+      _ = try? await library.setSetting(key, to: updated.json)
+    }?.value
+  }
+
   /// Records what the person chose or started a chat with as what `kind`
   /// was last used with, for every machine's next new session.
   func record(_ kind: RuntimeKind, _ choices: RuntimeChoices) async {
@@ -305,10 +318,12 @@ actor SessionManager {
     var choices = newSession
     if let thinking = asked.thinking { choices.thinking = thinking }
     if let permission = asked.permission { choices.permission = permission }
-    if byPerson { createdByPerson.insert(id) }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission)
-    if byPerson { await configurations.record(kind, used) }
+    if byPerson {
+      createdByPerson.insert(id)
+      await configurations.record(kind, used)
+    }
     // Started without waiting for it: the session's lane is free while its
     // runtime opens, and whatever needs the runtime meanwhile waits for this
     // same opening. A runtime that cannot start yet still leaves a session
@@ -318,7 +333,10 @@ actor SessionManager {
   }
 
   /// What a new session with `kind` starts with when nothing is asked for.
-  func newSessionChoices(_ kind: RuntimeKind) async -> RuntimeChoices { await newChoices(kind).choices }
+  /// With `model`, what one with that model starts with.
+  func newSessionChoices(_ kind: RuntimeKind, model: String? = nil) async -> RuntimeChoices {
+    await newChoices(kind, model: model).choices
+  }
 
   /// What a new session with `kind` starts with (`RuntimeChoices.newSession`),
   /// and so what it was last used with once the person has started one: a
@@ -482,7 +500,7 @@ actor SessionHost {
   /// What its runtime opens with may say what the runtime was last used with
   /// (`RuntimeConfigurations.seed`): only a session the person has just
   /// started, never one another session or a bot started or reopened later.
-  private let seedsLastUsed: Bool
+  private var seedsLastUsed: Bool
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
        configurations: RuntimeConfigurations, tools: ToolAccess? = nil, firstMessages: FirstMessageHook? = nil,
@@ -1130,7 +1148,9 @@ actor SessionHost {
     adopt(await opened.configuration)
     await saveChoices()
     // Where nothing says yet what the runtime was last used with, this does.
+    // Its first opening only: a later one may run what another agent chose.
     if seedsLastUsed {
+      seedsLastUsed = false
       configurations.seed(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
     }
     broadcast(.configuration(shown))
@@ -1239,14 +1259,22 @@ actor SessionHost {
   /// was last used with, for every machine's next new session. Only those:
   /// another session or a bot may have made the others. A thinking level
   /// belongs to its model, so the two are recorded together.
+  /// A model chosen alone keeps the level last used with that same model;
+  /// with another, none was chosen.
   func chosenByPerson(_ choices: SessionChoices) async {
-    var last = await configurations.lastChoices(runtime.kind)
-    if choices.model != nil || choices.thinking != nil {
-      last.model = saved.model
-      last.thinking = saved.thinking
+    let now = saved
+    await configurations.record(runtime.kind) { last in
+      var next = last
+      if choices.thinking != nil {
+        next.model = now.model
+        next.thinking = now.thinking
+      } else if choices.model != nil {
+        if now.model != last.model { next.thinking = nil }
+        next.model = now.model
+      }
+      if choices.permission != nil { next.permission = now.permission }
+      return next
     }
-    if choices.permission != nil { last.permission = saved.permission }
-    await configurations.record(runtime.kind, last)
   }
 
   private func nativeSessionGone() async throws {

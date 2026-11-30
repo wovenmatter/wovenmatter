@@ -221,6 +221,25 @@ func aModelAskedForTakesTheLevelANewChatWithItWould() async throws {
                            as: ToolCaller(machineID: server.machineID, sessionID: lead.id))
   #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("low"),
           "\(text(started))")
+
+  // A model chosen alone in the picker keeps no level from another model, so the agent's is not recorded.
+  let worker = try #require(started.structuredContent?["sessionID"]?.string)
+  _ = await call(tools, "configure_session", ["sessionID": .string(worker), "thinking": .string("xhigh")],
+                 as: ToolCaller(machineID: server.machineID, sessionID: lead.id))
+  _ = try await client.call(ConfigureSession(sessionID: worker, model: "large"))
+  #expect(await lastUsed(server) == RuntimeChoices(model: "large", permission: "ask"))
+  // Two picks at once both hold.
+  async let level = client.call(ConfigureSession(sessionID: lead.id, thinking: "high"))
+  async let mode = client.call(ConfigureSession(sessionID: worker, permission: "auto"))
+  _ = try await (level, mode)
+  #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "high", permission: "auto"))
+
+  // A model named by its display name takes the level its id would.
+  let named = await call(tools, "start_session", ["runtime": .string(ChooserRuntime.kind.rawValue), "title": .string("N"),
+                                                  "message": .string("Go."), "model": .string("Small")],
+                         as: ToolCaller(machineID: server.machineID, sessionID: lead.id))
+  #expect(named.structuredContent?["model"] == .string("small") && named.structuredContent?["thinking"] == .string("high"),
+          "\(text(named))")
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -321,4 +340,21 @@ func choicesAreNamedByIdOrNameInThePersonsWords() throws {
   #expect(try ChoiceMatch.resolve("b/common", in: shared, what: "model") == "b/common")
 
   #expect(try Arguments(value: .object(["reasoning": .string("High"), "thinking": .string("high")])).thinkingLevel() == "high")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aModelNamedBeforeItsRuntimeRanTakesTheLevelItsIdWould() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, _) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  // Last used on another machine; this one's runtime has not said what it offers.
+  _ = try await server.library.setSetting(RuntimeChoices.lastUsedSetting(ChooserRuntime.kind),
+                                          to: RuntimeChoices(model: "large", thinking: "high").json)
+  let started = await call(tools, "start_session", ["runtime": .string(ChooserRuntime.kind.rawValue), "title": .string("W"),
+                                                    "message": .string("Go."), "model": .string("Large 2.5")],
+                           as: ToolCaller(machineID: server.machineID))
+  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("high"),
+          "\(text(started))")
 }

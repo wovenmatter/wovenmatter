@@ -345,8 +345,9 @@ private let sessionTools: [WovenTool] = [
         shown = try? await host.configure(SessionChoices())
       } else {
         do {
-          // A level left to the defaults stays with a model chosen by name that offers it.
-          shown = try await tools.choose(given, kind: runtime, host: host, keeping: given.thinking == nil ? session.thinking : nil).shown
+          // A level left to the defaults is the one a new chat with the model it runs would take.
+          shown = try await tools.choose(given, kind: runtime, host: host,
+                                         inheriting: given.thinking != nil ? nil : tools.newChatLevel(runtime)).shown
         } catch {
           // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
           guard try await tools.library.deleteSessionIfEmpty(session.id) else {
@@ -485,13 +486,20 @@ private let sessionTools: [WovenTool] = [
 ]
 
 private extension WovenTools {
+  /// The level a new chat with each model of `kind` would start with.
+  func newChatLevel(_ kind: RuntimeKind) -> @Sendable (String) async -> String? {
+    let sessions = sessions
+    return { model in await sessions.newSessionChoices(kind, model: model).thinking }
+  }
+
   /// Gives `given` to the session `host` runs, each named against what its
   /// runtime offers once it is open: the model and permission mode, then the
   /// thinking level among that model's own levels. Returns what it runs with,
   /// and whether a turn was running. A choice it refused, or left without a
   /// word (OpenCode a variant its model lacks), fails, saying what it runs
   /// with now: the others may have taken.
-  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost, keeping inherited: String? = nil) async throws
+  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
+              inheriting: (@Sendable (String) async -> String?)? = nil) async throws
     -> (shown: SessionConfiguration, duringTurn: Bool) {
     // Opened first, so each name is checked against this session's own lists.
     var shown = try await host.configure(SessionChoices())
@@ -507,7 +515,8 @@ private extension WovenTools {
       if let thinking = given.thinking {
         asked.thinking = try ChoiceMatch.resolve(SessionChoices(thinking: thinking), in: shown, kind: kind).thinking
         try await change(SessionChoices(thinking: asked.thinking))
-      } else if let level = inherited, shown.thinking != level, shown.thinkingLevels.contains(where: { $0.id == level }) {
+      } else if let inheriting, let model = shown.model, let level = await inheriting(model), shown.thinking != level,
+                shown.thinkingLevels.contains(where: { $0.id == level }) {
         // Not asked for, so a refusal of it leaves the runtime's own level.
         try? await change(SessionChoices(thinking: level))
       }

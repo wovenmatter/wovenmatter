@@ -286,7 +286,8 @@ behind one adapter interface in the server and are treated alike:
   its own, the runtime's default for new chats on that machine, else for
   every machine, else what it was last used with on any machine: a synced
   setting the owner writes when the person starts a chat or a change they
-  make takes (the choices they made, a level with its model), and after the
+  make takes (the choices they made, a level with its model, and a model
+  alone with the level last used only with that model), and after the
   runtime of a chat the person just started opens, only while it has none. A last
   thinking level comes only with its own model and when that model offers
   it. A last model or mode the runtime on that machine has said it lacks
