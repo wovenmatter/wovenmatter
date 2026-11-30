@@ -333,32 +333,35 @@ private let sessionTools: [WovenTool] = [
       let runtime = RuntimeKind(rawValue: try call.arguments.string("runtime"))
       guard await tools.sessions.supports(runtime) else { throw ToolFailure(await tools.sessions.missing(runtime.rawValue)) }
       let title = try call.arguments.string("title"), message = try call.arguments.string("message")
-      let asked = try tools.sessions.resolve(try call.arguments.sessionChoices(), kind: runtime,
-                                             current: await tools.sessions.newSessionChoices(runtime).model)
+      let given = try call.arguments.sessionChoices()
+      // Refused here, before any session, when the runtime has said what it offers.
+      let asked = try tools.sessions.resolve(given, kind: runtime, current: await tools.sessions.newSessionChoices(runtime).model)
       let session = try await tools.sessions.create(runtime: runtime, title: title, folderID: call.arguments.optionalString("folderID"),
                                                     asked: asked)
       let host = try await tools.sessions.host(for: session.id)
       var shown: SessionConfiguration?
-      if asked.isEmpty {
+      if given.isEmpty {
         // A runtime that cannot start yet still leaves a session to send to later.
         shown = try? await host.configure(SessionChoices())
       } else {
-        // Its runtime opens with them; one it did not take is asked for again, for its refusal.
         do {
-          let taken = try await host.configure(asked)
-          if let refused = refusal(asked, taken) { throw ToolFailure("\(runtime.rawValue) did not take those choices. \(refused)") }
-          shown = taken
+          shown = try await tools.choose(given, kind: runtime, host: host).shown
         } catch {
-          // Nothing was said in it, so nothing is lost.
           await tools.sessions.close(session.id)
-          try? await tools.library.deleteSession(session.id)
+          // Removed only while nothing was said in it: another caller may have found it meanwhile.
+          guard try await tools.library.hasItems(session.id) == false else {
+            throw ToolFailure("The first message was not sent. \(describe(error)) Session \(session.id) was kept: a message reached it meanwhile.")
+          }
+          try await tools.library.deleteSession(session.id)
           throw ToolFailure("No session was started. \(describe(error)) `list_models` shows what \(runtime.rawValue) offers.")
         }
       }
       try await host.send(message, attachments: [], author: try await tools.author(call.caller))
+      // What it runs with, as its runtime said, else as saved while it cannot start.
+      let fields = shown.map { choiceValues($0.model, $0.thinking, $0.permission) }
+        ?? choiceValues(session.model, session.thinking, session.permission)
       return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID)]
-        .merging(choiceValues(shown?.model ?? session.model, shown?.thinking ?? session.thinking,
-                              shown?.permission ?? session.permission)) { first, _ in first })
+        .merging(fields) { first, _ in first })
     }),
   WovenTool(
     name: "send_to_session",
@@ -395,7 +398,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "configure_session",
-    description: "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you manage (one you started or sent a message to), on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn goes on as it started and the change applies from its next turn. Fails while its machine is offline.",
+    description: "Change the model, thinking level (also called the reasoning or effort level) or permission mode of an agent session you manage (one you started or sent a message to), on any machine, as the person's picker does. Never your own.\nGive any of them, from `list_models`; returns what the session runs with now. While a turn runs (`turnRunning`), that turn may go on as it started; the change applies from its next turn at the latest. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to change.")].merging(choiceInputs) { first, _ in first }, required: ["sessionID"]),
     output: configuredShape.schema,
     forBots: true,
@@ -408,18 +411,9 @@ private let sessionTools: [WovenTool] = [
       guard !given.isEmpty else { throw ToolFailure("Give `model`, `thinking` or `permission`.") }
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
       _ = try await call.tools.manager(of: session, call.caller, "change")
-      let sessions = call.tools.sessions
-      let asked = try sessions.resolve(given, kind: session.runtime, current: session.model)
-      let running = sessions.board.current.contains { $0.sessionID == session.id && $0.run == .running }
-      let shown: SessionConfiguration
-      do {
-        shown = try await sessions.host(for: session.id).configure(asked)
-        // A runtime may leave a choice it lacks without a word (OpenCode a variant).
-        if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
-      } catch {
-        throw ToolFailure("\(session.runtime.rawValue) did not take that. \(describe(error)) `list_models` shows what it offers.")
-      }
-      return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(running)]
+      let host = try await call.tools.sessions.host(for: session.id)
+      let (shown, duringTurn) = try await call.tools.choose(given, kind: session.runtime, host: host)
+      return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(duringTurn)]
         .merging(choiceValues(shown.model, shown.thinking, shown.permission)) { first, _ in first })
     }),
   WovenTool(
@@ -436,6 +430,10 @@ private let sessionTools: [WovenTool] = [
       var owner = call.arguments.optionalString("machineID") ?? tools.machineID
       var session: Session?
       if let sessionID = call.arguments.optionalString("sessionID") {
+        // A session's own fields are its history, as `read_session` has them.
+        if !call.forwarded, !(await tools.allows(.history, call.caller)) {
+          throw ToolFailure("\(ToolGroup.history.title) is disabled for this \(call.caller.sessionID == nil ? "bot" : "session").")
+        }
         let found = try await tools.session(sessionID)
         guard found.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
         session = found
@@ -482,6 +480,44 @@ private let sessionTools: [WovenTool] = [
       return modelsShape.result(fields)
     }),
 ]
+
+private extension WovenTools {
+  /// Gives `given` to the session `host` runs, each named against what its
+  /// runtime offers once it is open: the model and permission mode, then the
+  /// thinking level among that model's own levels. Returns what it runs with,
+  /// and whether a turn was running. A choice it refused, or left without a
+  /// word (OpenCode a variant its model lacks), fails, saying what it runs
+  /// with now: the others may have taken.
+  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost) async throws
+    -> (shown: SessionConfiguration, duringTurn: Bool) {
+    var (shown, duringTurn) = try await host.change(SessionChoices())
+    do {
+      var asked = try sessions.resolve(SessionChoices(model: given.model, permission: given.permission), kind: kind,
+                                       current: shown.model)
+      if !asked.isEmpty {
+        let changed = try await host.change(asked)
+        shown = changed.shown
+        duringTurn = duringTurn || changed.duringTurn
+      }
+      if let thinking = given.thinking {
+        asked.thinking = try sessions.resolve(SessionChoices(thinking: thinking), kind: kind, current: shown.model).thinking
+        let changed = try await host.change(SessionChoices(thinking: asked.thinking))
+        shown = changed.shown
+        duringTurn = duringTurn || changed.duringTurn
+      }
+      if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
+    } catch {
+      let now = (try? await host.configure(SessionChoices())) ?? shown
+      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) It runs \(summary(now)) now.")
+    }
+    return (shown, duringTurn)
+  }
+}
+
+private func summary(_ configuration: SessionConfiguration) -> String {
+  ["model \(configuration.model ?? "unset")", "thinking level \(configuration.thinking ?? "unset")",
+   "permission mode \(configuration.permission ?? "unset")"].joined(separator: ", ")
+}
 
 /// What the runtime runs with instead of a choice asked, if it did not take one.
 private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {

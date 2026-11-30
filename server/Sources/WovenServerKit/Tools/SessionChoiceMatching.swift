@@ -33,22 +33,27 @@ enum ChoiceMatch {
     String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
   }
 
-  /// The id of the option `asked` names: one whose id or name it is, else
-  /// the only one whose id or name contains it ("6.2 sol" for
-  /// "gpt-6.2-sol"). `what` names the setting in a failure, which lists them.
+  /// The id of the option `asked` names: the one with that id, else the
+  /// only one whose id or name it is, else the only one whose id or name
+  /// contains it ("6.2 sol" for "gpt-6.2-sol"). Names may repeat (OpenCode's
+  /// providers), so one that fits several is refused with them listed.
+  /// `what` names the setting in a failure, which lists the options.
   static func resolve(_ asked: String, in options: [SessionOption], what: String) throws -> String {
+    if let exact = options.first(where: { $0.id == asked }) { return exact.id }
     let wanted = key(asked)
     for name in [wanted] + (spoken[wanted].map { [$0] } ?? []) {
-      if let exact = options.first(where: { $0.id == asked }) ?? options.first(where: { key($0.id) == name || key($0.name) == name }) {
-        return exact.id
-      }
+      let named = options.filter { key($0.id) == name || key($0.name) == name }
+      if named.count == 1 { return named[0].id }
+      if named.count > 1 { throw ambiguous(asked, named, what) }
     }
     let containing = wanted.isEmpty ? [] : options.filter { key($0.id).contains(wanted) || key($0.name).contains(wanted) }
     if containing.count == 1 { return containing[0].id }
-    if containing.count > 1 {
-      throw ToolFailure("“\(asked)” could be more than one \(what): \(listed(containing)). Give one of these.")
-    }
+    if containing.count > 1 { throw ambiguous(asked, containing, what) }
     throw ToolFailure("There is no \(what) “\(asked)”. There are: \(listed(options)).")
+  }
+
+  private static func ambiguous(_ asked: String, _ options: [SessionOption], _ what: String) -> ToolFailure {
+    ToolFailure("“\(asked)” could be more than one \(what): \(listed(options)). Give one of these ids.")
   }
 
   /// How people say a level that runtimes name in short ("Extra high" for

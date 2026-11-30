@@ -8,15 +8,16 @@ import WovenProtocol
 private let low = SessionOption(id: "low", name: "Low")
 private let high = SessionOption(id: "high", name: "High")
 
-/// A runtime with three models, each with thinking levels of its own, and
+/// A runtime with four models, each with thinking levels of its own or none, and
 /// two permission modes. As ACP runtimes do, it opens with each saved choice
 /// it can take and leaves the others, and refuses a choice it lacks when
 /// asked. Each turn waits for `release`.
 private final class ChooserRuntime: Runtime {
   static let kind = RuntimeKind(rawValue: "chooser")
   static let models = [SessionOption(id: "small", name: "Small"), SessionOption(id: "large", name: "Large 2.5"),
-                       SessionOption(id: "tiny", name: "Tiny")]
-  static let levels = ["small": [low, high], "large": [low, high, SessionOption(id: "xhigh", name: "Xhigh")], "tiny": [low]]
+                       SessionOption(id: "tiny", name: "Tiny"), SessionOption(id: "plain", name: "Plain")]
+  static let levels = ["small": [low, high], "large": [low, high, SessionOption(id: "xhigh", name: "Xhigh")], "tiny": [low],
+                       "plain": []]
   static let modes = [SessionOption(id: "ask", name: "Ask"), SessionOption(id: "auto", name: "Auto")]
   var kind: RuntimeKind { Self.kind }
   let release = StandInRuntime.Gate()
@@ -143,7 +144,7 @@ func sessionsAndBotsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
   // Each model with its levels, where it has run; and what a new chat starts with.
   let listed = await call(tools, "list_models", ["runtime": kind], as: caller)
   let offered = try #require(listed.structuredContent?["runtimes"]?.array?.first, "\(text(listed))")
-  #expect(offered["models"]?.array?.compactMap { $0["id"]?.string } == ["small", "large", "tiny"], "\(text(listed))")
+  #expect(offered["models"]?.array?.compactMap { $0["id"]?.string } == ["small", "large", "tiny", "plain"], "\(text(listed))")
   let small = offered["models"]?.array?.first { $0["id"]?.string == "small" }
   #expect(small?["thinkingLevels"]?.array?.compactMap { $0["id"]?.string } == ["low", "high"])
   #expect(offered["models"]?.array?.first { $0["id"]?.string == "large" }?["thinkingLevels"] == nil)
@@ -188,6 +189,11 @@ func sessionsAndBotsSeeAndChooseWhatAnotherSessionRunsWith() async throws {
   let twice = await call(tools, "configure_session", ["sessionID": .string(worker), "thinking": .string("low"), "effort": .string("high")],
                          as: caller)
   #expect(twice.isError && text(twice).contains("one setting"), "\(text(twice))")
+  // A level the new model lacks fails, and says the model it took.
+  let partly = await call(tools, "configure_session", ["sessionID": .string(worker), "model": .string("tiny"),
+                                                       "thinking": .string("high")], as: caller)
+  #expect(partly.isError && text(partly).contains("It runs model tiny, thinking level low, permission mode auto now."),
+          "\(text(partly))")
 
   // What another agent chose is not what the person's next new chat starts with.
   #expect(await lastUsed(server) == RuntimeChoices(model: "small", thinking: "low", permission: "ask"))
@@ -209,16 +215,54 @@ func aChoiceTheRuntimeDoesNotOfferStartsNoSession() async throws {
 
   // Refused before anything starts: a model it does not offer, and a name that fits more than one.
   let unknown = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "model": .string("huge")], as: caller)
-  #expect(unknown.isError && text(unknown).contains("small (Small), large (Large 2.5), tiny (Tiny)"), "\(text(unknown))")
+  #expect(unknown.isError && text(unknown).contains("small (Small), large (Large 2.5), tiny (Tiny), plain (Plain)"),
+          "\(text(unknown))")
   let level = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "thinking": .string("max")], as: caller)
   #expect(level.isError && text(level).contains("low (Low), high (High)"), "\(text(level))")
 
-  // A model that has not run yet takes its level as the session starts, and refuses it there.
+  // A model that has not run yet has its level checked against its own once it runs.
   let late = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."), "model": .string("tiny"),
                                                  "thinking": .string("High")], as: caller)
-  #expect(late.isError && text(late).contains("No session was started") && text(late).contains("tiny has no thinking level high"),
+  #expect(late.isError && text(late).contains("No session was started") && text(late).contains("no thinking level for tiny “High”")
+          && text(late).contains("It runs model tiny, thinking level low"),
           "\(text(late))")
   #expect(try await server.library.sessions(machineID: nil, includeArchived: true).count == before)
+
+  // A session's own fields are its history: a caller that may not read history sees only the runtimes.
+  _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: .array([.string(ToolGroup.sessions.rawValue)])))
+  let hidden = await call(tools, "list_models", ["sessionID": .string(lead.id)], as: caller)
+  #expect(hidden.isError && text(hidden).contains("Conversation history is disabled"), "\(text(hidden))")
+  #expect(!(await call(tools, "list_models", [:], as: caller)).isError)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func anAgentsChoicesOnARuntimeNotYetRunLeaveThePersonsOwnAlone() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  let kind = JSONValue.string(ChooserRuntime.kind.rawValue)
+  let agent = ToolCaller(machineID: server.machineID)
+  // The person's default level for new chats; no chat has run yet.
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(ChooserRuntime.kind), value: RuntimeChoices(thinking: "high").json))
+  let unknown = await call(tools, "list_models", ["runtime": kind], as: agent)
+  #expect(unknown.structuredContent?["runtimes"]?.array?.first?["optionsUnknown"] == .bool(true), "\(text(unknown))")
+
+  // Named by its display name before the runtime said what it offers, and the person's level kept.
+  let started = await call(tools, "start_session", ["runtime": kind, "title": .string("W"), "message": .string("Go."),
+                                                    "model": .string("Large 2.5")], as: agent)
+  #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("high"),
+          "\(text(started))")
+  // A model with no levels shows none, and keeps none.
+  let plain = await call(tools, "start_session", ["runtime": kind, "title": .string("P"), "message": .string("Go."),
+                                                  "model": .string("plain")], as: agent)
+  let plainID = try #require(plain.structuredContent?["sessionID"]?.string, "\(text(plain))")
+  #expect(plain.structuredContent?["model"] == .string("plain") && plain.structuredContent?["thinking"] == nil, "\(text(plain))")
+  #expect(try await eventually { try await server.library.session(plainID)?.thinking == nil })
+
+  // What those sessions opened with is not what the runtime was last used with.
+  #expect(await server.sessions.configurations.lastChoices(ChooserRuntime.kind) == RuntimeChoices())
 }
 
 @Test
@@ -239,5 +283,10 @@ func choicesAreNamedByIdOrNameInThePersonsWords() throws {
 
   let arguments = Arguments(value: .object(["effort": .string("xhigh")]))
   #expect(try arguments.sessionChoices() == SessionChoices(thinking: "xhigh"))
+  // A name two options share is refused; an exact id is not.
+  let shared = [SessionOption(id: "a/common", name: "Common model"), SessionOption(id: "b/common", name: "Common model")]
+  #expect(throws: ToolFailure.self) { try ChoiceMatch.resolve("Common model", in: shared, what: "model") }
+  #expect(try ChoiceMatch.resolve("b/common", in: shared, what: "model") == "b/common")
+
   #expect(try Arguments(value: .object(["reasoning": .string("High"), "thinking": .string("high")])).thinkingLevel() == "high")
 }

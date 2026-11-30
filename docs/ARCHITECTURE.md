@@ -519,11 +519,16 @@ window holds, and returns a screenshot; it saves nothing.
   runtime's id or its name, and the thinking level also as the reasoning or
   effort level; the owner checks it against what the runtime last reported.
   `start_session` saves the choices with the new session, so its runtime opens
-  with them, and fails, deleting the session before its first message, when
-  the runtime does not take one; each choice not made is the new-chat
+  with them, names them again against what the open runtime offers, and fails
+  before its first message when the runtime does not take one, deleting the
+  session while nothing was said in it; each choice not made is the new-chat
   default. `configure_session` is the picker's own change: during a turn it
-  applies from the next one. A caller's choices are never what the runtime was
-  last used with (`lastChoices`), which only the person's own choices set. A message from a session or a bot is
+  applies by the next turn at the latest. Either says what the runtime runs
+  with after a refusal, since a runtime applies each choice on its own. A
+  caller's choices are never what the runtime was last used with
+  (`lastChoices`), which only the person's own choices and sessions set.
+  `list_models` shows a session's own fields only to a caller that may read
+  conversation history. A message from a session or a bot is
   saved as theirs. A session reports back to a bot with `message_bot`, which
   the bot's chat saves as from that session. Only bots post to the Forum, with
   their own tools.
