@@ -242,7 +242,7 @@ struct ConversationComposer: View {
         .padding(.horizontal, 12)
         .padding(.vertical, Self.verticalPadding)
         .glassEffect(
-            .regular.interactive(),
+            .regular,
             in: RoundedRectangle(
                 cornerRadius: WovenMetrics.composerRadius,
                 style: .continuous
