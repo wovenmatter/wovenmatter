@@ -7,7 +7,7 @@ struct SettingsDictationView: View {
     let onBack: () -> Void
     var onOpenPermissions: () -> Void = {}
     @State private var records: [DictationRecord] = []
-    private let pageSize = 20
+    private let pageSize = 25
     @State private var page = 0
     @State private var hasNextPage = false
     @State private var loaded = false
