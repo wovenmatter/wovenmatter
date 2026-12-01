@@ -42,6 +42,8 @@ struct BotConversationSurface: View {
     @Bindable var bots: BotsStore
     let panelID: ChatPanelID
     let target: BotTarget
+    /// The window's active panel, whose chats are read as they show.
+    let isActive: Bool
     let context: String?
     let headerInsets: BotHeaderInsets
     let focusGeneration: Int?
@@ -90,6 +92,7 @@ struct BotConversationSurface: View {
                     bots: bots,
                     bot: bot,
                     target: target,
+                    isActive: isActive,
                     context: context,
                     headerInsets: headerInsets,
                     focusGeneration: focusGeneration,
@@ -118,6 +121,7 @@ struct BotConversationSurface: View {
             ForumWorkspace(
                 bots: bots,
                 target: target,
+                isActive: isActive,
                 context: context,
                 headerInsets: headerInsets,
                 focusGeneration: focusGeneration,
@@ -204,11 +208,28 @@ struct BotThreadResizer: View {
     }
 }
 
+/// Marks a main channel or the Forum read while it shows beside a thread in the active panel.
+/// The panel's own target, the thread, is marked by `WorkspaceView` as a chat is.
+struct MarksBotChatRead: ViewModifier {
+    let bots: BotsStore
+    let target: BotTarget
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if active { bots.markRead(target) } }
+            .onChange(of: active) { _, active in if active { bots.markRead(target) } }
+            // A reply that arrives while it shows is seen as it arrives.
+            .onChange(of: bots.isUnread(target)) { _, unread in if unread, active { bots.markRead(target) } }
+    }
+}
+
 /// The main channel and, on wide panels, a thread beside it. Narrow panels show one at a time.
 private struct BotConversationWorkspace: View {
     @Bindable var bots: BotsStore
     let bot: PiBotSummary
     let target: BotTarget
+    let isActive: Bool
     let context: String?
     let headerInsets: BotHeaderInsets
     let focusGeneration: Int?
@@ -230,6 +251,8 @@ private struct BotConversationWorkspace: View {
                 if split {
                     pane(conversationID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
+                        .modifier(MarksBotChatRead(bots: bots, target: BotTarget(machineID: target.machineID, botID: bot.id),
+                                                   active: isActive))
                     BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
                     threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
                         .frame(width: BotThreadSplit.clamped(threadWidth, available: geometry.size.width))
@@ -315,6 +338,7 @@ private struct BotConversationPane: View {
     let onOpenLink: (URL) -> Void
 
     @Environment(\.wovenTheme) private var theme
+    @State private var copyScope = UUID()
     @State private var attached: BotChatStore?
     @State private var following = true
     /// The newest content is out of view or behind the composer stack.
@@ -324,6 +348,8 @@ private struct BotConversationPane: View {
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var dismissedStatus: String?
+    /// The message the Library asked to show, marked for a moment.
+    @State private var highlightedID: Int?
 
     private var key: BotConversationKey { controller.key }
     private var threads: [PiBotThread] { bots.threads(for: bot.id) }
@@ -358,7 +384,7 @@ private struct BotConversationPane: View {
                     .padding(.bottom, 8)
             }
             ZStack(alignment: .bottom) {
-                transcript
+                transcript.environment(\.conversationCopyScope, copyScope)
                 bottomStack
             }
         }
@@ -478,8 +504,34 @@ private struct BotConversationPane: View {
                 following = true
                 jumpToEnd(proxy)
             }
+            .task(id: BotPendingJump(target: bots.pendingMessage, loading: controller.loading)) {
+                await showPendingMessage(proxy)
+            }
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
+    }
+
+    /// Scrolls to the message the Library chose, once this conversation has
+    /// loaded, paging in earlier saved messages until it is there.
+    private func showPendingMessage(_ proxy: ScrollViewProxy) async {
+        guard let target = bots.pendingMessage, target.botID == key.botID, !controller.loading,
+              target.conversationID == controller.viewedID, let id = controller.shownID(of: target) else { return }
+        var pages = 0
+        while !entries.contains(where: { $0.id == id }), controller.hasEarlierSaved, pages < 50, !Task.isCancelled {
+            await controller.loadEarlierSaved()
+            pages += 1
+        }
+        guard !Task.isCancelled else { return }
+        bots.pendingMessage = nil
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        following = false
+        shownMessages = max(shownMessages, entries.count - index)
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(100))
+        proxy.scrollTo(id, anchor: .top)
+        highlightedID = id
+        try? await Task.sleep(for: .seconds(2))
+        if highlightedID == id { highlightedID = nil }
     }
 
     private func jumpToEnd(_ proxy: ScrollViewProxy) {
@@ -538,6 +590,8 @@ private struct BotConversationPane: View {
                         onStartThread: { startThread(from: entry) },
                         onOpenThread: onOpenThread
                     )
+                    .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
+                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .id(entry.id)
                 }
                 ForEach(state.pending) { item in
@@ -597,7 +651,7 @@ private struct BotConversationPane: View {
     }
 
     private var composerAttachments: [AgentMessageAttachmentDraft] {
-        bots.drafts[key].attachments.map { file in
+        bots.drafts[key].images.map(AgentMessageAttachmentDraft.file) + bots.drafts[key].attachments.map { file in
             .file(AgentFileAttachmentDraft(id: file.id, kind: .file, fileName: file.name, mimeType: "text/plain",
                 sizeBytes: Int64(file.text.utf8.count), contentHash: "", localURL: file.url))
         }
@@ -642,13 +696,16 @@ private struct BotConversationPane: View {
             onSelectThinking: nil,
             onSelectPermission: nil,
             onAttachmentAction: { _ in chooseFiles() },
-            onRemoveAttachment: { id in bots.drafts[key].attachments.removeAll { $0.id == id } },
+            onRemoveAttachment: { id in
+                bots.drafts[key].attachments.removeAll { $0.id == id }
+                bots.drafts[key].images.removeAll { $0.id == id }
+            },
             onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
             onDropFiles: attach,
             onCommandNavigation: { _ in false },
             onSend: send,
             onStop: stopAction,
-            directAttachmentLabel: "Attach text or code files",
+            directAttachmentLabel: "Attach images, text or code files",
             onEscapeKey: escapeAction
         )
     }
@@ -657,8 +714,8 @@ private struct BotConversationPane: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-        panel.message = "Choose text or code files, each smaller than 80 KB."
+        panel.allowedContentTypes = PiBotAttachmentDraft.choosableTypes
+        panel.message = "Choose images, or text or code files each smaller than 80 KB."
         panel.begin { response in
             guard response == .OK else { return }
             _ = attach(panel.urls)
@@ -666,32 +723,39 @@ private struct BotConversationPane: View {
     }
 
     private func attach(_ urls: [URL]) -> Bool {
-        do {
-            let added = try urls.map(PiBotAttachmentDraft.read)
-            bots.drafts[key].attachments += added
-            controller.error = nil
-            return true
-        } catch {
-            controller.error = error.localizedDescription
-            return false
+        let drafts = bots.drafts
+        let key = key
+        let controller = controller
+        let server = bots.server
+        Task {
+            do {
+                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                try drafts[key].add(text: added.text, images: added.images)
+                controller.error = nil
+            } catch {
+                controller.error = error.localizedDescription
+            }
+            ComposerNativeTextView.releaseTemporaryAttachments(urls)
         }
+        return true
     }
 
     private func send() {
         let draft = bots.drafts[key]
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
         bots.drafts[key] = BotDraftStore.Draft()
         let drafts = bots.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, context: context)
+            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
             if !sent {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
+                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }
@@ -709,12 +773,9 @@ private struct BotMessageRow: View {
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
-    private enum Action: Hashable { case copy, startThread }
-    @State private var hovering = false
-    @State private var copied = false
-    @FocusState private var focusedAction: Action?
+    @Environment(\.conversationCopyScope) private var copyScope
 
-    private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
+    private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
     var body: some View {
         ConversationMessageRowLayout(trailing: entry.isUser) {
@@ -725,12 +786,20 @@ private struct BotMessageRow: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(WovenPalette.foreground)
                 }
-                if !entry.text.isEmpty {
+                if entry.isUser, !entry.attachments.isEmpty {
+                    ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
+                        ConversationAttachmentImages(images: entry.attachments)
+                    }
+                } else if !entry.text.isEmpty {
                     if entry.isUser {
                         ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
                     } else {
                         ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
                     }
+                }
+                // The files the bot handed back with `send_file`.
+                if !entry.isUser, !entry.attachments.isEmpty {
+                    ConversationHandedFiles(files: entry.attachments)
                 }
                 ForEach(entry.visualReplies, id: \.id) { reply in
                     ConversationHTMLRenderView(reference: reply)
@@ -748,46 +817,21 @@ private struct BotMessageRow: View {
                 if !replies.isEmpty {
                     BotThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
-                if !visualReplyOnly { actions }
+                ConversationMessageActions(
+                    text: visualReplyOnly ? nil : entry.text,
+                    createdAt: entry.createdAt,
+                    startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
+                )
+                .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
             }
             .frame(maxWidth: entry.isUser ? nil : .infinity, alignment: entry.isUser ? .trailing : .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .conversationMessageHover()
     }
 
-    private var actions: some View {
-        HStack(spacing: 4) {
-            Button {
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(entry.text, forType: .string)
-            } label: {
-                LucideIcon(glyph: copied ? .check : .copy, size: 13)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .focused($focusedAction, equals: .copy)
-            .help("Copy message")
-            .accessibilityLabel(copied ? "Message copied" : "Copy message")
-            if canStartThread {
-                Button(action: onStartThread) {
-                    HStack(spacing: 5) {
-                        LucideIcon(glyph: .gitBranch, size: 12)
-                        Text("Start thread").font(.system(size: 11.5, weight: .medium))
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .focused($focusedAction, equals: .startThread)
-            }
-        }
-        // Nearly invisible rather than hidden, so VoiceOver and the keyboard still reach them.
-        .opacity(hovering || focusedAction != nil ? 1 : 0.001)
-        .onChange(of: hovering) { _, isHovering in if !isHovering { copied = false } }
+    private var visualKeys: [String] {
+        entry.visualReplies.map { ConversationVisualReplyText.key(scope: copyScope, item: $0.id) }
     }
 }
 
@@ -985,4 +1029,10 @@ struct BotsUnavailableView: View {
         if bots.state == .off { return "Turn them on in Settings → Bots." }
         return bots.message
     }
+}
+
+/// What a pane waits on to show a message the Library chose.
+struct BotPendingJump: Equatable {
+    let target: BotMessageTarget?
+    let loading: Bool
 }

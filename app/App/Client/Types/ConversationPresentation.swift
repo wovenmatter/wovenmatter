@@ -1,4 +1,5 @@
 import Foundation
+import WovenProtocol
 
 // What one open chat shows: its messages and runs as the owning machine's
 // server reports them, and the presentations the transcript draws from them.
@@ -24,6 +25,11 @@ struct SessionMessageAttachment: Identifiable, Hashable, Sendable {
     let mimeType: String
     let sizeBytes: Int64
     let contentHash: String?
+
+    /// The attachment it shows, when its content is known.
+    var attachment: Attachment? {
+        contentHash.map { Attachment(name: fileName, mimeType: mimeType, digest: $0, size: sizeBytes) }
+    }
 }
 
 /// A note or chat attached to a message.

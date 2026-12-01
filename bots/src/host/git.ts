@@ -1,22 +1,20 @@
 import { createHash } from "node:crypto";
 
+import { HELPER_MOUNT } from "../environment/images.ts";
 import type { GitSetup } from "../protocol.ts";
 
 export type { GitSetup };
 
 /**
  * Settings → GitHub for bots: the public half of the user's GitHub SSH key while the bot may use
- * it, and the commit identity, from the server (`git.setup`). The key itself never enters the
- * container: git there signs through the in-container relay (helper/ssh-agent.mjs), whose requests
- * the runtime passes to the server (`git.agent`). The runtime writes the files below; git reads
- * them through the container's environment.
+ * it, token availability, and the commit identity (`git.setup`). SSH signatures and token requests
+ * go through the in-container relay (helper/ssh-agent.mjs) to the server (`git.agent`).
  */
-export const NO_GIT: GitSetup = { publicKey: null, identity: null };
+export const NO_GIT: GitSetup = { publicKey: null, hasToken: false, identity: null };
 
 /**
- * The container's /dev/shm, a tmpfs every container has: the key never reaches the container's
- * disk, the storage volume, or the snapshot an update commits. It is
- * empty after every container start and written again before the agent runs.
+ * The container's /dev/shm, a tmpfs for the socket and configuration. It is empty after a
+ * container start and written again before the agent runs.
  */
 export const CONTAINER_GIT_DIRECTORY = "/dev/shm/woven-github";
 
@@ -35,7 +33,7 @@ const join = (directory: string, name: string) => `${directory.replace(/\/$/, ""
 /** The relay's socket, which github.conf names as github.com's agent. */
 export const gitAgentSocket = (directory = CONTAINER_GIT_DIRECTORY) => join(directory, "agent.sock");
 
-/** File name → contents, or null to remove it. Only the public key is ever written. */
+/** File name → contents, or null to remove it. The files contain no private key or token. */
 export function gitFiles(setup: GitSetup, directory = CONTAINER_GIT_DIRECTORY): Record<string, string | null> {
   // With a key, github.com gets it alone; every other host keeps the user's own settings.
   const files: Record<string, string | null> = {
@@ -55,6 +53,7 @@ Include /etc/ssh/ssh_config
     "id_github.pub": null,
     "github.conf": null,
     gitconfig: null,
+    "bin/gh": `#!/bin/sh\nexec /usr/local/bin/node ${HELPER_MOUNT}/github-cli.mjs "$@"\n`,
   };
   if (setup.publicKey) {
     files["id_github.pub"] = `${setup.publicKey}\n`;
@@ -75,8 +74,13 @@ Include /etc/ssh/ssh_config
     if (identity.name) text += `\tname = ${gitQuoted(identity.name)}\n`;
     if (identity.email) text += `\temail = ${gitQuoted(identity.email)}\n`;
   }
-  // With a key, HTTPS remotes on GitHub use it too.
-  if (setup.publicKey) text += '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n';
+  if (setup.hasToken) {
+    // Reset other helpers for this host so they cannot persist the Woven token.
+    const launcher = join(directory, "bin/gh").replaceAll("'", "'\\''");
+    text += `[credential "https://github.com"]\n\thelper =\n\thelper = ${gitQuoted(`!'${launcher}' woven-git-credential`)}\n`;
+  } else if (setup.publicKey) {
+    text += '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n';
+  }
   if (text) files.gitconfig = text;
   return files;
 }
@@ -90,6 +94,8 @@ export function gitEnvironment(directory = CONTAINER_GIT_DIRECTORY): Record<stri
   return {
     GIT_SSH_COMMAND: `f='${join(directory, "ssh_config")}'; [ -f "$f" ] && set -- -F "$f" "$@"; exec ssh`,
     GIT_SSH_VARIANT: "ssh",
+    WOVEN_GITHUB_SOCKET: gitAgentSocket(directory),
+    WOVEN_GITHUB_BIN: join(directory, "bin"),
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "include.path",
     GIT_CONFIG_VALUE_0: join(directory, "gitconfig"),
@@ -107,7 +113,8 @@ export const WRITE_GIT_FILES = [
     "fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.chmodSync(directory,0o700);",
     "for(const [name,text] of Object.entries(files)){const file=path.join(directory,name);",
     "if(text===null){fs.rmSync(file,{force:true});continue}",
-    "const temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,text,{mode:0o600});fs.renameSync(temporary,file)}})",
+    "fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});",
+    "const temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,text,{mode:name==='bin/gh'?0o700:0o600});fs.renameSync(temporary,file)}})",
   ].join(""),
 ] as const;
 
@@ -123,6 +130,7 @@ export function validGitSetup(value: unknown): GitSetup {
   const control = /[\u0000-\u001f\u007f]/;
   return {
     publicKey,
+    hasToken: record.hasToken === true,
     identity: (name || email) && !control.test(name) && !control.test(email) ? { name, email } : null,
   };
 }

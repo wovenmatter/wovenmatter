@@ -21,14 +21,14 @@ struct SettingsBotsYouAndForum: View {
             )
             SettingsSummaryRow("Bots in the Forum", value: "\(active) of \(forum.bots.count)") {
                 ForumMemberSwitches(bots: bots)
-                SettingsNote("A bot that is in sees every post. Switched out, it sees none and leaves its threads. Admin Bot is out unless you switch it in.")
+                SettingsNote("A bot that is in sees every post. Switched out, it sees none and leaves its threads.")
             }
         }
     }
 }
 
-/// One value, kept with the bots: every bot is told it, and Admin Bot asks for it
-/// while it is missing.
+/// One value, kept with the bots: every bot is told it, and your first bot asks
+/// for it when it greets you.
 private struct SettingsBotsUserName: View {
     @Bindable var bots: BotsStore
     /// The field's text while it differs from what is saved.
@@ -42,7 +42,7 @@ private struct SettingsBotsUserName: View {
     var body: some View {
         SettingsSection {
             SettingsRow(title: "Your name",
-                        detail: "What your bots call you. Admin Bot asks for it when it is missing.") {
+                        detail: "What your bots call you. Your first bot asks for it, and any bot saves it when you tell it.") {
                 TextField(text: Binding(get: { text }, set: { draft = String($0.prefix(80)) }),
                           prompt: Text(verbatim: "Your name")) { Text("Your name") }
                     .labelsHidden()

@@ -14,6 +14,7 @@ import {
 import type { BotEnvironmentAdapter } from "./env.ts";
 import { BotEnvironment } from "./environment/container.ts";
 import { DockerEngineAPI } from "./environment/engine-api.ts";
+import { hostImages } from "./attachments.ts";
 import { type Forum, openForum, USER_NAME } from "./forum.ts";
 import { HostChannel } from "./host/channel.ts";
 import { ServerCredentials } from "./host/credentials.ts";
@@ -26,6 +27,7 @@ import { checkModelRoles, createBotModels, refreshBotModels } from "./models.ts"
 import { wovenTools } from "./woven-tools.ts";
 import { RuntimeOperations } from "./operations.ts";
 import { ProfileStore } from "./profiles.ts";
+import { BotRuns } from "./runs.ts";
 import { type BotServer, startServer } from "./server.ts";
 import type { SearchProviderId } from "./protocol.ts";
 import { SettingsService } from "./settings/service.ts";
@@ -104,6 +106,10 @@ export async function startRuntime(
   let refreshModels: (how?: Parameters<typeof refreshBotModels>[1]) => Promise<void> = async () => {};
   const settings = options.settings ?? (await SettingsStore.open(config.paths.settings));
   const host = new HostChannel(options.hostTimeoutMs ? { timeoutMs: options.hostTimeoutMs } : {});
+  const runs = new BotRuns({
+    notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
+    log,
+  });
   const credentials = new ServerCredentials(host.call);
   const git = new HostGitSource((botId) => host.call("git.setup", { botId }));
   const searchProvider = async (): Promise<SearchProviderId | undefined> =>
@@ -238,12 +244,14 @@ export async function startRuntime(
       registry,
       manager: platform.manager,
       titles,
+      images: hostImages(host.call),
       events: {
         post: (post) => {
           server?.forumPost(post);
           mirror?.scheduleForum();
         },
         thinking: (roomId, botIds) => server?.forumThinking(roomId, botIds),
+        running: (roomIds) => server?.broadcast({ type: "runs.forumChanged", roomIds }),
         changed: () => {
           server?.broadcast({ type: "forum.changed" });
           mirror?.scheduleForum();
@@ -254,7 +262,7 @@ export async function startRuntime(
     const room = forum;
     const opened = await BotManager.open({
       db,
-      ensureAdmin: true,
+      createFirstBot: true,
       onBotsChanged: () => {
         server?.botsChanged();
         void mirror?.sweep();
@@ -263,6 +271,7 @@ export async function startRuntime(
       onThreadsChanged: (botId) => {
         server?.threadsChanged(botId);
         mirror?.schedule(botId);
+        runs.threadsChanged(botId);
       },
       availability,
       onModelStatus: () => server?.botsChanged(),
@@ -276,10 +285,17 @@ export async function startRuntime(
             wovenTools(bot.id, host, install, {
               seated: async (conversationId) =>
                 Boolean(await forumStore.seatOfConversation(bot.id, conversationId)),
+              chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
+              sendingMachine: async (conversationId, inForum) =>
+                inForum
+                  ? room.sendingMachine(bot.id, conversationId)
+                  : (await self.get(bot.id)).sendingMachine(conversationId),
               check: async (conversationId) =>
                 void (await room.visualReplyRoom(bot.id, conversationId)),
               publish: async (conversationId, visualReply) =>
                 void (await room.postVisualReply(bot.id, conversationId, visualReply)),
+              publishFile: async (conversationId, attachment, caption) =>
+                void (await room.postFile(bot.id, conversationId, attachment, caption)),
             }),
           models,
           profile: () => profiles.resolve(self.assignedProfile(bot.id)),
@@ -305,18 +321,22 @@ export async function startRuntime(
       },
       onBotOpened: (bot) => {
         mirror?.attach(bot);
+        void runs.attach(bot);
         void room.botOpened(bot).catch((error: unknown) => log(`forum: ${String(error)}`));
       },
       forumConversations: (botId) => room.conversationsOf(botId),
       onBotClosed: (bot, reason) => {
+        runs.forget(bot.id);
         if (reason !== "closed") log(`bot ${bot.id} harness ${reason}`);
       },
       onBotDeleted: async (bot) => {
+        runs.forget(bot.id);
         await room.botDeleted(bot.id).catch((error: unknown) => log(`forum: ${String(error)}`));
         mirror?.schedule(bot.id);
         await env?.dispose(bot.id);
       },
       onBotPurged: async (botId) => {
+        runs.forget(botId);
         forgetBotMessages(platform, botId);
         await room.botPurged(botId).catch((error: unknown) => log(`forum: ${String(error)}`));
         await mirror?.purged(botId);
@@ -380,6 +400,7 @@ export async function startRuntime(
       environment: env?.kind ?? "none",
       onActivity: (botId) => env?.touch?.(botId),
       forum: room,
+      runs,
       user: {
         name: async () => (await platform.userName?.()) ?? "",
         setName: (name) => platform.setUserName?.(name) ?? Promise.resolve(""),
@@ -408,6 +429,7 @@ export async function startRuntime(
       reconciled,
       async close() {
         await server?.close();
+        runs.close();
         await room.close();
         await mirror?.close();
         await memory?.close();
@@ -426,6 +448,7 @@ export async function startRuntime(
     await server?.close().catch(() => {});
     await forum?.close().catch(() => {});
     await mirror?.close().catch(() => {});
+    runs.close();
     await memory?.close().catch(() => {});
     await manager?.close().catch(() => {});
     env?.close?.();

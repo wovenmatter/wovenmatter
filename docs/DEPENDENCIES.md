@@ -136,7 +136,10 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   (`bots/src/pi-durable-sdk.ts`), and packaging removes bots' own copy
   (`scripts/prune-bots-sdk.py`). One SDK update covers both. The bot base
   image and toolchain image build through the Engine API from `bots/image`
-  under content-hash tags.
+  under content-hash tags. The base image gets `gh` from Ubuntu's signed
+  package archive with the same update policy as Git and OpenSSH. Ubuntu's
+  package supports the token environment and pull request commands used here.
+  Docker image updates pick up Ubuntu's package updates.
 
 ## SDK updates on installed apps
 

@@ -2,7 +2,7 @@ import SwiftUI
 import WovenProtocol
 
 /// The Folders tab, where you find your way around: New Chat and New
-/// Artifact, All Workspaces, this device with Quick Chat and its own folders,
+/// Artifact, All workspaces, this device with Quick Chat and its own folders,
 /// then each machine's workspace, online or offline, with its agents and
 /// folders, then Trash, and Recents across everything.
 struct FoldersTab: View {
@@ -65,7 +65,7 @@ struct FoldersTab: View {
         .buttonStyle(FolderRowButtonStyle())
         .accessibilityIdentifier("folders-new-artifact")
         .folderRow()
-        row(glyph: .folderOpen, title: "All Workspaces", identifier: "folders-all") { push(.all) }
+        row(glyph: .folderOpen, title: "All workspaces", identifier: "folders-all") { push(.all) }
             .padding(.bottom, 4)
     }
 

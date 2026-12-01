@@ -60,10 +60,8 @@ extension BotsStore {
         _ = try await call("bots.setProfile", ["botId": .string(botID), "profileId": profileID.map(JSONValue.string) ?? .null])
     }
 
-    func setManager(botID: String, manager: Bool) async throws {
-        _ = try await call("bots.setManager", ["botId": .string(botID), "manager": .bool(manager)])
-    }
-
+    /// Puts a bot on `managerID`'s team, or off any team with nil. The server keeps teams one
+    /// level deep and makes a bot a manager exactly while someone is on its team.
     func setTeam(botID: String, managerID: String?) async throws {
         _ = try await call("bots.setTeam", ["botId": .string(botID), "managerId": managerID.map(JSONValue.string) ?? .null])
     }

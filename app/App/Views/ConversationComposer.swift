@@ -110,7 +110,7 @@ struct ConversationComposer: View {
             if let folderLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All Workspaces") { onSelectFolder?(nil) }
+                        Button("All workspaces") { onSelectFolder?(nil) }
                             .disabled(selectedFolderID == nil)
                         ForEach(availableFolders) { folder in
                             Button(folder.name) { onSelectFolder?(folder.id) }
@@ -200,7 +200,7 @@ struct ConversationComposer: View {
         .padding(.horizontal, 12)
         .padding(.vertical, Self.verticalPadding)
         .glassEffect(
-            .regular.interactive(),
+            .regular,
             in: RoundedRectangle(
                 cornerRadius: WovenMetrics.composerRadius,
                 style: .continuous

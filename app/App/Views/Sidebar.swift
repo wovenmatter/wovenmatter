@@ -187,6 +187,7 @@ struct SidebarNavigationPage: View {
             railHeader
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    topActions
                     BotsSidebar(
                         bots: bots,
                         selectedTarget: selectedBotTarget,
@@ -195,10 +196,7 @@ struct SidebarNavigationPage: View {
                         onSelect: actions.onSelectBot,
                         onOpenSettings: actions.onOpenBotSettings
                     )
-                    topActions
-                    allWorkspacesRow
-                    workspacesSection
-                    trashRow
+                    foldersSection
                     recentsSection
                 }
                 .padding(.horizontal, 8)
@@ -278,20 +276,12 @@ struct SidebarNavigationPage: View {
             }
             NewArtifactButton(action: actions.onCreateNote)
             RailRow(
-                icon: .calendarDays,
-                title: "Calendar",
-                hoverID: "destination:calendar",
-                selected: destination == .calendar
-            ) {
-                actions.onUtility(.calendar)
-            }
-            RailRow(
                 icon: .calendarClock,
-                title: "Scheduled Tasks",
-                hoverID: "destination:cron-jobs",
-                selected: destination == .cronJobs
+                title: "Scheduled tasks",
+                hoverID: "destination:scheduled-tasks",
+                selected: destination == .scheduledTasks
             ) {
-                actions.onUtility(.cronJobs)
+                actions.onUtility(.scheduledTasks)
             }
             RailRow(
                 icon: .libraryBig,
@@ -330,19 +320,32 @@ struct SidebarNavigationPage: View {
         .padding(.bottom, 10)
     }
 
+    /// All workspaces, each workspace and Trash, under one heading that collapses like Bots.
+    private var foldersSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            agentDisclosureHeading(title: "Folders", key: AgentDisclosureKey.folders)
+            if agentSectionExpanded(AgentDisclosureKey.folders) {
+                allWorkspacesRow
+                workspacesSection
+                trashRow
+            }
+        }
+        .padding(.bottom, 10)
+    }
+
     private var workspacesSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsLocalWorkspace {
                 let key = AgentDisclosureKey.localWorkspace
-                agentDisclosureHeading(title: "Local workspace", key: key)
+                agentDisclosureHeading(title: WorkspaceSidebarVisibility.localWorkspace.title, key: key)
                 if agentSectionExpanded(key) {
-                    workspaceContents(key: key, title: "Local workspace", machine: thisMachine)
+                    workspaceContents(key: key, title: WorkspaceSidebarVisibility.localWorkspace.title, machine: thisMachine)
                         .padding(.leading, 8)
                 }
             }
             if showsRemoteWorkspaces {
                 let key = AgentDisclosureKey.remoteWorkspaces
-                agentDisclosureHeading(title: "Remote workspaces", key: key)
+                agentDisclosureHeading(title: WorkspaceSidebarVisibility.remoteWorkspaces.title, key: key)
                 if agentSectionExpanded(key) {
                     VStack(alignment: .leading, spacing: 0) {
                         if otherMachines.isEmpty {
@@ -500,10 +503,10 @@ struct SidebarNavigationPage: View {
     private var allWorkspacesRow: some View {
         HStack(spacing: 0) {
             RailRow(
-                icon: .folderOpen, title: "All Workspaces", hoverID: "folder:all",
+                icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
                 selected: selectedFolderID == nil
             ) { actions.onSelectFolder(nil) }
-            newChatButton(label: "New chat in All Workspaces") { actions.onCreateChatInFolder(nil) }
+            newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
         }
         .padding(.bottom, 8)
     }
@@ -605,12 +608,12 @@ struct SidebarNavigationPage: View {
             ),
             titleVisibility: .visible
         ) {
-            Button("Remove Folder Only", role: .destructive) {
+            Button("Remove folder only", role: .destructive) {
                 deletingFolder = nil
                 actions.onDeleteFolder(folder.id, false)
             }
             if folder.managedRoot {
-                Button("Delete Folder and Directory", role: .destructive) {
+                Button("Delete folder and directory", role: .destructive) {
                     deletingFolder = nil
                     actions.onDeleteFolder(folder.id, true)
                 }
@@ -628,10 +631,9 @@ struct SidebarNavigationPage: View {
     private var recentsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             DisclosureHeading(title: "Recents", expanded: recentsOpen) { recentsOpen.toggle() }
-                .padding(.top, 8)
             if recentsOpen {
                 if recentItems.isEmpty {
-                    Text("No recent items.")
+                    Text("No recent items")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.foreground)
                         .padding(.horizontal, 12)
@@ -646,7 +648,8 @@ struct SidebarNavigationPage: View {
                                 hoverID: "recent-conversation:\(conversation.id)",
                                 selected: selectedConversationID == conversation.id,
                                 isRunningConversation: runningConversationIDs.contains(conversation.id),
-                                conversationID: conversation.id
+                                conversationID: conversation.id,
+                                isUnread: conversation.unread
                             ) {
                                 actions.onSelectConversation(conversation.id)
                             }
@@ -798,14 +801,14 @@ struct NewFolderPopover: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Folder").font(.system(size: 14, weight: .semibold))
+            Text("New folder").font(.system(size: 14, weight: .semibold))
             Text(workspaceTitle)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             if machine != nil {
                 Picker("Directory", selection: $linksExistingDirectory) {
-                    Text("Create New").tag(false)
-                    Text("Link Existing").tag(true)
+                    Text("Create new").tag(false)
+                    Text("Link existing").tag(true)
                 }
                 .pickerStyle(.segmented)
             }
@@ -853,7 +856,7 @@ struct NewFolderPopover: View {
 
     private func chooseDirectory() {
         let panel = NSOpenPanel()
-        panel.title = "Link Project Directory"
+        panel.title = "Link project directory"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -884,7 +887,7 @@ struct FolderReferencesPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Reference Locations").font(.system(size: 14, weight: .semibold))
+            Text("Reference locations").font(.system(size: 14, weight: .semibold))
             if let rootPath = folder.rootPath {
                 Text("Root: \(rootPath)").font(.system(size: 11.5)).textSelection(.enabled)
             }
@@ -941,7 +944,7 @@ struct FolderReferencesPopover: View {
 
     private func chooseLocations() {
         let panel = NSOpenPanel()
-        panel.title = "Link Reference Locations"
+        panel.title = "Link reference locations"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -1026,7 +1029,8 @@ struct DrawerChrome<Heading: View, Content: View>: View {
 
 struct NewChatDrawer: View {
     @Bindable var model: ApplicationModel
-    /// The machine of the selected folder: only its agents can start a chat there.
+    /// The machine of the selected folder. A folder is in one workspace, so
+    /// only that workspace's agents are listed.
     let folderMachineID: String?
     let onClose: () -> Void
     let onSelect: (WorkspaceAgent) -> Void
@@ -1034,18 +1038,17 @@ struct NewChatDrawer: View {
 
     private var thisMachine: Machine? { model.machines.thisMachine }
 
-    private var localAgents: [WorkspaceAgent] {
-        guard let thisMachine else { return [] }
-        return model.workspace.agents(on: thisMachine.id).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
+    private func agents(on machineID: String?) -> [WorkspaceAgent] {
+        guard let machineID else { return [] }
+        return model.workspace.agents(on: machineID).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
     }
+
+    private var localAgents: [WorkspaceAgent] { agents(on: thisMachine?.id) }
 
     /// Every other machine's agents, listed under that machine's name.
     private var remoteAgents: [(agent: WorkspaceAgent, machine: Machine)] {
         model.machines.otherMachines.flatMap { machine in
-            model.workspace.agents(on: machine.id)
-                .filter { _ in folderMachineID == nil || folderMachineID == machine.id }
-                .sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
-                .map { (agent: $0, machine: machine) }
+            agents(on: machine.id).map { (agent: $0, machine: machine) }
         }
     }
 
@@ -1074,60 +1077,77 @@ struct NewChatDrawer: View {
                 .foregroundStyle(WovenPalette.mutedForeground)
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                if folderMachineID == nil || folderMachineID == thisMachine?.id {
+                if let folderMachineID {
+                    folderAgentList(on: folderMachineID)
+                } else {
                     NewChatSection(
                         source: .acpDirect,
                         summary: NewChatAvailabilitySummary.available(count: localAgents.filter(isReady).count),
                         isExpanded: expansionBinding(for: .acpDirect)
                     ) {
                         ForEach(localAgents) { agent in
-                            Button {
-                                onSelect(agent)
-                            } label: {
-                                NewChatOptionCard(
-                                    icon: .terminal,
-                                    harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
-                                    title: agentDisplayName(agent),
-                                    detail: detail(agent, on: nil)
-                                )
-                            }
-                            .buttonStyle(WovenQuietButtonStyle())
-                            .disabled(!isReady(agent))
+                            agentButton(agent, on: nil)
                         }
                     }
-                }
-                NewChatSection(
-                    source: .remoteWorkspace,
-                    summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
-                    isExpanded: expansionBinding(for: .remoteWorkspace)
-                ) {
-                    if remoteAgents.isEmpty {
-                        NewChatEmptyCard(
-                            icon: .container,
-                            title: "No remote agents ready",
-                            detail: "Set up a remote agent in Settings."
-                        )
-                    } else {
-                        ForEach(remoteAgents, id: \.agent.id) { target in
-                            Button {
-                                onSelect(target.agent)
-                            } label: {
-                                NewChatOptionCard(
-                                    icon: target.machine.platform == .mac ? .monitor : .container,
-                                    harnessLogo: HarnessLogo(runtimeKind: target.agent.runtimeKind),
-                                    title: agentDisplayName(target.agent),
-                                    detail: detail(target.agent, on: target.machine)
-                                )
+                    NewChatSection(
+                        source: .remoteWorkspace,
+                        summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
+                        isExpanded: expansionBinding(for: .remoteWorkspace)
+                    ) {
+                        if remoteAgents.isEmpty {
+                            NewChatEmptyCard(
+                                icon: .container,
+                                title: "No remote agents ready",
+                                detail: "Set up a remote agent in Settings."
+                            )
+                        } else {
+                            ForEach(remoteAgents, id: \.agent.id) { target in
+                                agentButton(target.agent, on: target.machine)
                             }
-                            .buttonStyle(WovenQuietButtonStyle())
-                            .disabled(!isReady(target.agent))
-                            .accessibilityLabel("\(agentDisplayName(target.agent)) on \(target.machine.name)")
                         }
                     }
                 }
             }
             .padding(20)
         }
+        // A sign-in made outside the app, in Terminal say, shows here.
+        .task {
+            for machine in model.machines.onlineMachines where folderMachineID == nil || folderMachineID == machine.id {
+                Task { await model.machines.readRuntimes(on: machine.id, checkForUpdates: false) }
+            }
+        }
+    }
+
+    /// The folder's workspace agents alone, without the local and remote sections.
+    @ViewBuilder
+    private func folderAgentList(on machineID: String) -> some View {
+        let machine = model.machines.machine(id: machineID)
+        let folderAgents = agents(on: machineID)
+        if folderAgents.isEmpty {
+            NewChatEmptyCard(icon: .container, title: "No agents ready", detail: "Set up an agent in Settings.")
+        } else {
+            ForEach(folderAgents) { agent in
+                agentButton(agent, on: machine?.isThisMachine == false ? machine : nil)
+            }
+        }
+    }
+
+    /// One agent; `machine` is set for another machine's agent, nil for this Mac's.
+    private func agentButton(_ agent: WorkspaceAgent, on machine: Machine?) -> some View {
+        Button {
+            onSelect(agent)
+        } label: {
+            NewChatOptionCard(
+                icon: machine.map { $0.platform == .mac ? .monitor : .container } ?? .terminal,
+                harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
+                title: agentDisplayName(agent),
+                detail: detail(agent, on: machine)
+            )
+        }
+        .buttonStyle(WovenQuietButtonStyle())
+        .disabled(!isReady(agent))
+        .accessibilityLabel(machine.map { "\(agentDisplayName(agent)) on \($0.name)" }
+            ?? "\(agentDisplayName(agent)), \(detail(agent, on: nil))")
     }
 
     private func expansionBinding(
@@ -1399,7 +1419,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if pinnedOpen {
                             if content.pinnedChats.isEmpty {
-                                EmptyListRow(text: "No pinned chats.")
+                                EmptyListRow(text: "No pinned chats")
                             } else {
                                 ForEach(content.pinnedChats) { presentation in
                                     conversationRow(presentation)
@@ -1412,7 +1432,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if recentsOpen {
                             if content.recentChats.isEmpty {
-                                EmptyListRow(text: "No recent chats.")
+                                EmptyListRow(text: "No recent chats")
                             } else {
                                 ForEach(content.recentChats) { presentation in
                                     conversationRow(presentation)
@@ -1425,7 +1445,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if pinnedOpen {
                             if content.pinnedNotes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No pinned artifacts.")
+                                EmptyListRow(text: "No pinned artifacts")
                             } else {
                                 ForEach(content.pinnedNotes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
                                     noteRow(presentation)
@@ -1438,7 +1458,7 @@ struct SidebarWorkspacePage: View {
                         }
                         if recentsOpen {
                             if content.notes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No artifacts.")
+                                EmptyListRow(text: "No artifacts")
                             } else {
                                 ForEach(content.notes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
                                     noteRow(presentation)
@@ -1521,7 +1541,7 @@ struct SidebarWorkspacePage: View {
                 headerNavigationButton
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(selectedFolderName ?? "All Workspaces")
+                Text(selectedFolderName ?? "All workspaces")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Text("\(conversations.count) chats · \(notes.count) artifacts")
@@ -1556,8 +1576,8 @@ struct SidebarWorkspacePage: View {
                 .frame(width: 32, height: 32)
             }
             .buttonStyle(WovenIconButtonStyle())
-            .help("Back to Workspace")
-            .accessibilityLabel("Back to Workspace")
+            .help("Back to workspace")
+            .accessibilityLabel("Back to workspace")
         } else {
             Button(action: onCollapse) {
                 LucideIcon(glyph: .rightCollapse, size: 18)
@@ -1752,7 +1772,7 @@ struct ConversationListMeta: Equatable, Sendable {
             let name = folder.name.trimmingCharacters(in: .whitespacesAndNewlines)
             folderLabel = name.isEmpty ? "Untitled folder" : name
         } else {
-            folderLabel = "All Workspaces"
+            folderLabel = "All workspaces"
         }
 
         return ConversationListMeta(

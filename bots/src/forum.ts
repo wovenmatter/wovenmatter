@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
@@ -8,6 +8,7 @@ import {
   LiveDoc,
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
+import { attachmentsOf, type FileAttachment, type ImageLoader, type MessageAttachment } from "./attachments.ts";
 import { type Bot, type BotManager, NO_MODEL_MESSAGE, NotFoundError } from "./bots.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { errorIssue } from "./issues.ts";
@@ -49,6 +50,8 @@ const MAX_UNSEEN = 50;
 /** Forum posts before a thread's starting post that a thread seat starts with. */
 const THREAD_CONTEXT_POSTS = 20;
 const MAX_POST_CHARS = 100_000;
+/** How many of the person's recent posts keep the machine they were posted from. */
+const MAX_POST_MACHINES = 200;
 const READ_POST_CHARS = 2000;
 const PREVIEW_CHARS = 80;
 /** A repeating post still fires this long after its minute, for a check that ran late. */
@@ -65,6 +68,8 @@ export type ForumEvents = {
   readonly post?: (post: ForumPost) => void;
   /** The bots with a turn running in a room changed. */
   readonly thinking?: (roomId: number, botIds: string[]) => void;
+  /** The rooms where some bot has a turn running changed (`running()`). */
+  readonly running?: (roomIds: number[]) => void;
   /** What `state()` returns changed. */
   readonly changed?: () => void;
 };
@@ -76,6 +81,8 @@ export type ForumOptions = {
   readonly manager: () => BotManager;
   /** Titles for threads, from their first post; without it they stay untitled. */
   readonly titles?: TitleGenerator;
+  /** The images attached to posts, for the bots that hear them; without it bots get their names only. */
+  readonly images?: ImageLoader;
   readonly events?: ForumEvents;
   readonly log?: (message: string) => void;
   readonly now?: () => number;
@@ -112,15 +119,26 @@ type Outcome =
 const postWords = (post: ForumPostRecord | undefined) =>
   post ? (post.visualReply ? post.visualReply.title : post.text) : "";
 
+/** The most images one seat input shows; the names of the rest are in its words. */
+const MAX_INPUT_IMAGES = 20;
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** What a post says in words: its text, or for a visual reply its title (bots never see its HTML). */
+/** A file on a post that a model can be shown as an image (`MessageAttachment`). */
+const isImage = (attachment: FileAttachment) => attachmentsOf([attachment]).length > 0;
+
+/**
+ * What a post says in words: its text, or for a visual reply its title (bots never see its HTML),
+ * and the names of the images attached to it, which a seat is shown after its input's words.
+ */
 const postText = (post: ForumPostRecord) =>
   post.visualReply
     ? `[a visual reply${post.visualReply.title ? `: ${post.visualReply.title}` : ""}]`
-    : post.text;
+    : [post.text, ...(post.attachments ?? []).map((attachment) => `[${isImage(attachment) ? "image" : "file"}: ${attachment.name}]`)]
+        .filter(Boolean)
+        .join(" ");
 
 const list = (items: readonly string[]) =>
   items.length <= 1
@@ -191,10 +209,15 @@ export class Forum {
   readonly #registry: BotRegistry;
   readonly #manager: () => BotManager;
   readonly #titles: TitleGenerator | undefined;
+  readonly #images: ImageLoader | undefined;
   readonly #events: ForumEvents;
   readonly #log: (message: string) => void;
   readonly #now: () => number;
   readonly #seats = new Map<string, SeatState>();
+  /** The machine each recent post of the person was posted from, by post id; the newest kept. */
+  readonly #postMachines = new Map<number, string>();
+  /** Per seat (`botId:conversationId`), the machine of the person's post its latest input carried. */
+  readonly #seatMachines = new Map<string, string>();
   /** Each room's title being made, awaited at close. */
   readonly #titling = new Map<number, Promise<void>>();
   /** Bots whose seats are held while their environment updates, with the rooms that were stopped. */
@@ -204,12 +227,15 @@ export class Forum {
   #ticking = false;
   #started = false;
   #closed = false;
+  /** `running()` as the `running` event last said it. */
+  #lastRunning = "";
 
   constructor(options: ForumOptions) {
     this.store = options.store;
     this.#registry = options.registry;
     this.#manager = options.manager;
     this.#titles = options.titles;
+    this.#images = options.images;
     this.#events = options.events ?? {};
     this.#log = options.log ?? (() => {});
     this.#now = options.now ?? Date.now;
@@ -271,16 +297,16 @@ export class Forum {
     return (await this.#registry.note(PAUSED))?.text === "1";
   }
 
-  /** Whether a bot is in the Forum: the user's choice, else every bot but Admin Bot. */
+  /** Whether a bot is in the Forum: the user's choice, else in. */
   async isActive(record: BotRecord): Promise<boolean> {
-    return (await this.store.activeChoices()).get(record.id) ?? record.kind !== "admin";
+    return (await this.store.activeChoices()).get(record.id) ?? true;
   }
 
   /** Live bots that are in the Forum. */
   async #activeBots(): Promise<BotRecord[]> {
     const choices = await this.store.activeChoices();
     return (await this.#registry.list()).filter(
-      (record) => choices.get(record.id) ?? record.kind !== "admin",
+      (record) => choices.get(record.id) ?? true,
     );
   }
 
@@ -446,7 +472,7 @@ export class Forum {
       latestPostId: await this.store.latestPostId(),
       bots: live.map((record) => ({
         botId: record.id,
-        active: choices.get(record.id) ?? record.kind !== "admin",
+        active: choices.get(record.id) ?? true,
       })),
       threads,
     };
@@ -470,6 +496,7 @@ export class Forum {
         ...(record.botId ? { botId: record.botId } : {}),
         name: record.name,
         text: record.text,
+        ...(record.attachments?.length ? { attachments: record.attachments.map((attachment) => ({ ...attachment })) } : {}),
         ...(record.visualReply ? { visualReply: record.visualReply } : {}),
         ...(record.mentions.length ? { mentions: [...record.mentions] } : {}),
         ...(record.scheduled ? { scheduled: true as const } : {}),
@@ -537,14 +564,37 @@ export class Forum {
     return bots.sort();
   }
 
+  /** The rooms where some bot has a turn running, ascending: the Forum's and its threads'. */
+  running(): number[] {
+    const rooms = new Set<number>();
+    for (const [key, seat] of this.#seats) {
+      if (seat.waiting > 0) rooms.add(this.#parse(key)[0]);
+    }
+    return [...rooms].sort((a, b) => a - b);
+  }
+
+  /** Every change to a seat's turns comes through here: the room's bots, then the rooms. */
   #emitThinking(roomId: number): void {
     this.#events.thinking?.(roomId, this.thinking(roomId));
+    const running = this.running();
+    if (running.join(",") === this.#lastRunning) return;
+    this.#lastRunning = running.join(",");
+    this.#events.running?.(running);
   }
 
   async #emitPost(record: ForumPostRecord | undefined): Promise<void> {
     if (!record) return;
     const [post] = await this.#wire([record]);
     if (post) this.#events.post?.(post);
+  }
+
+  /**
+   * The machine whose app the person posted the newest post a seat's latest input carried from, so
+   * the turn that answers uses that Mac's Woven browser window. An input of bots' posts alone
+   * clears it. Kept in memory only.
+   */
+  sendingMachine(botId: string, conversationId: number): string | undefined {
+    return this.#seatMachines.get(`${botId}:${conversationId}`);
   }
 
   // MARK: Posting
@@ -558,8 +608,12 @@ export class Forum {
     readonly scheduled?: boolean;
     /** The person's open notes, for the bots that hear the post (`contextNote`). */
     readonly context?: string;
+    /** Images the person attached, in the host server's content store. */
+    readonly attachments?: readonly MessageAttachment[];
+    /** The machine whose app the person posted from (`sendingMachine`). */
+    readonly fromMachine?: string;
   }): Promise<ForumPost> {
-    if (!input.text.trim()) throw new ForumError("a post needs some text");
+    if (!input.text.trim() && !input.attachments?.length) throw new ForumError("a post needs some text or an image");
     if (input.text.length > MAX_POST_CHARS) throw new ForumError("that post is too long");
     const room = await this.#room(input.roomId);
     await this.#seatBots();
@@ -582,9 +636,17 @@ export class Forum {
         scheduled: input.scheduled === true,
         auto: false,
         ...(input.context ? { context: input.context } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments.map((attachment) => ({ ...attachment })) } : {}),
       },
       { join },
     );
+    if (input.fromMachine) {
+      this.#postMachines.set(record.id, input.fromMachine);
+      for (const id of this.#postMachines.keys()) {
+        if (this.#postMachines.size <= MAX_POST_MACHINES) break;
+        this.#postMachines.delete(id);
+      }
+    }
     await this.#published(record, room);
     return (await this.#wire([record]))[0] as ForumPost;
   }
@@ -668,6 +730,34 @@ export class Forum {
    * its own in that seat's room, in order with what it posts. It answers no mention: the reply the
    * bot owes is still its words.
    */
+  /**
+   * A file the bot handed back with `send_file` from its seat (`conversationId`): a post of its own
+   * in that seat's room, with the caption as its text, in order with what it posts. Like a visual
+   * reply it answers no mention.
+   */
+  async postFile(
+    botId: string,
+    conversationId: number,
+    attachment: FileAttachment,
+    caption: string,
+  ): Promise<ForumPostRecord> {
+    const { record, room } = await this.visualReplyRoom(botId, conversationId);
+    const post = await this.store.addPost({
+      roomId: room.id,
+      author: "bot",
+      botId,
+      name: record.name,
+      text: caption,
+      mentions: [],
+      scheduled: false,
+      auto: false,
+      origin: conversationId,
+      attachments: [attachment],
+    });
+    await this.#published(post, room);
+    return post;
+  }
+
   async postVisualReply(
     botId: string,
     conversationId: number,
@@ -1127,10 +1217,7 @@ export class Forum {
       const instructions = await this.#instructions(room, botId, user);
       if (agent.instructions !== instructions) await conversation.configure({ instructions }, ctx);
       const to = unseen.at(-1)?.id ?? seat.cursor;
-      const submission = await conversation.submit(
-        {
-          type: "input",
-          content: await this.#input({
+      const input = await this.#input({
             room,
             seat,
             botId,
@@ -1140,7 +1227,16 @@ export class Forum {
             reminders,
             missed: options.missed === true,
             ...(options.note ? { note: options.note } : {}),
-          }),
+          });
+      // The turn's Woven browser calls use the window the person's newest post here came from.
+      const person = unseen.findLast((post) => post.author === "user");
+      const machine = person && this.#postMachines.get(person.id);
+      if (machine) this.#seatMachines.set(`${botId}:${conversation.id}`, machine);
+      else this.#seatMachines.delete(`${botId}:${conversation.id}`);
+      const submission = await conversation.submit(
+        {
+          type: "input",
+          content: await this.#withImages(input.text, input.attachments),
           // A working bot gets it at its next step; `steeringMode: "all"` places all that queued.
           whenBusy: "steer",
           entry: { kind: DELIVERY_KIND, data: { room: roomId, to } },
@@ -1179,11 +1275,16 @@ export class Forum {
     readonly missed: boolean;
     /** Said first: why the seat's last turn was stopped. */
     readonly note?: string;
-  }): Promise<string> {
+  }): Promise<{ readonly text: string; readonly attachments: readonly MessageAttachment[] }> {
     const { room, seat, botId, user, unseen, owed, reminders, missed } = input;
     const User = user === "the user" ? "The user" : user;
-    const line = (post: ForumPostRecord) =>
-      `#${post.id} ${this.#author(post, botId, User)}: ${postText(post)}`;
+    // The images of the posts shown, in the order their names appear.
+    const attachments: MessageAttachment[] = [];
+    const line = (post: ForumPostRecord) => {
+      // Only images are shown to the model; other files are named in the words.
+      attachments.push(...attachmentsOf(post.attachments ?? []));
+      return `#${post.id} ${this.#author(post, botId, User)}: ${postText(post)}`;
+    };
     // Its own unseen posts are the ones it made elsewhere: its seat does not know of them.
     const unseenLine = (post: ForumPostRecord) =>
       post.botId === botId
@@ -1234,7 +1335,24 @@ export class Forum {
     // The person's open notes when they last posted, said first, as a chat message carries them.
     const context = unseen.findLast((post) => post.author === "user" && post.context)?.context;
     if (context) parts.unshift(contextNote(context));
-    return parts.join("\n\n");
+    return { text: parts.join("\n\n"), attachments };
+  }
+
+  /**
+   * A seat's input with the images its posts carry after its words. An image the server can no
+   * longer give leaves its name in the words, so the bot still hears the post.
+   */
+  async #withImages(
+    text: string,
+    attachments: readonly MessageAttachment[],
+  ): Promise<string | (TextContent | ImageContent)[]> {
+    if (!attachments.length || !this.#images) return text;
+    // Providers take a limited number of images in one request: a long catch-up shows the newest.
+    const images = await this.#images(attachments.slice(-MAX_INPUT_IMAGES)).catch((error: unknown) => {
+      this.#log(`forum: the images of a post could not be read: ${String(error)}`);
+      return [];
+    });
+    return images.length ? [{ type: "text", text }, ...images] : text;
   }
 
   /**

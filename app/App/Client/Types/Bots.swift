@@ -1,5 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
+import WovenProtocol
 
 // What the bots views show, as the bots' host's server reports it.
 
@@ -56,7 +57,6 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
-    let isAdmin: Bool
     let manager: Bool
     let managerId: String?
     let orchestrator: Bool
@@ -68,13 +68,20 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
 
     /// What a bot does, separate from its name.
     var role: String {
-        if isAdmin { return "Admin" }
         if orchestrator { return "Orchestrator" }
         return manager ? "Manager" : "Bot"
     }
 
-    /// "none" for no team, "manager" when it leads one, or its manager's id.
-    var placement: String { manager ? "manager" : (managerId ?? "none") }
+    /// Whether it can go on a team: teams are one level deep, so not while it manages one,
+    /// and never the orchestrator, which is above every team.
+    var canJoinTeam: Bool { !orchestrator && !manager }
+
+    /// The bots whose team it can join, in list order: any other bot that is not on a team
+    /// itself. Joining one that has no team yet makes it a manager.
+    func teamLeads(in bots: [PiBotSummary]) -> [PiBotSummary] {
+        guard canJoinTeam else { return [] }
+        return bots.filter { $0.id != id && $0.managerId == nil }
+    }
 }
 
 struct PiBotThread: Equatable, Identifiable, Sendable {
@@ -107,8 +114,9 @@ struct PiBotGroup: Equatable, Identifiable, Sendable {
     let position: Int
 }
 
-/// Sidebar placement: Admin Bot, then the orchestrator, then groups in their stored order,
-/// then everyone else. Team members nest under their manager when both are in the same list.
+/// Sidebar placement: the orchestrator, then every bot outside a group, then the groups
+/// in their stored order. Within each list bots keep their stored order, and team members
+/// nest under their manager when both are in the same list.
 struct PiBotSidebarLayout: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
         let bot: PiBotSummary
@@ -126,11 +134,13 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     let groups: [Group]
     let ungrouped: [Row]
 
+    /// Every row from top to bottom: the order Settings → Bots lists bots in too.
+    var rows: [Row] { pinned + ungrouped + groups.flatMap(\.rows) }
+
     init(bots: [PiBotSummary], groups: [PiBotGroup]) {
         let known = Set(groups.map(\.id))
-        let admin = bots.filter(\.isAdmin)
-        let orchestrator = bots.filter { !$0.isAdmin && $0.orchestrator && ($0.groupId.map(known.contains) != true) }
-        let top = Set((admin + orchestrator).map(\.id))
+        let orchestrator = bots.filter { $0.orchestrator && ($0.groupId.map(known.contains) != true) }
+        let top = Set(orchestrator.map(\.id))
         let orchestratorIDs = Set(orchestrator.map(\.id))
         let remaining = bots.filter { !top.contains($0.id) }
         func isInGroup(_ bot: PiBotSummary) -> Bool { bot.groupId.map(known.contains) == true }
@@ -139,8 +149,7 @@ struct PiBotSidebarLayout: Equatable, Sendable {
             !isInGroup($0) && $0.managerId.map(orchestratorIDs.contains) == true && !$0.manager
         }
         let memberIDs = Set(orchestratorMembers.map(\.id))
-        pinned = admin.map { Row(bot: $0, isTeamMember: false) }
-            + orchestrator.map { Row(bot: $0, isTeamMember: false) }
+        pinned = orchestrator.map { Row(bot: $0, isTeamMember: false) }
             + orchestratorMembers.map { Row(bot: $0, isTeamMember: true) }
         self.groups = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map { group in
             Group(group: group, rows: Self.rows(remaining.filter { $0.groupId == group.id }))
@@ -149,53 +158,39 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     }
 
     private static func rows(_ bots: [PiBotSummary]) -> [Row] {
+        let here = Set(bots.map(\.id))
         var result: [Row] = []
-        var placed = Set<String>()
-        for manager in bots where manager.manager {
-            result.append(Row(bot: manager, isTeamMember: false))
-            placed.insert(manager.id)
-            for member in bots where member.managerId == manager.id && !member.manager {
+        for bot in bots where !(bot.managerId.map(here.contains) ?? false) {
+            result.append(Row(bot: bot, isTeamMember: false))
+            for member in bots where member.managerId == bot.id {
                 result.append(Row(bot: member, isTeamMember: true))
-                placed.insert(member.id)
             }
         }
-        for bot in bots where !placed.contains(bot.id) { result.append(Row(bot: bot, isTeamMember: false)) }
         return result
     }
-}
 
-/// Settings order for bots: the orchestrator, each team, then bots on no team; Admin Bot apart.
-struct PiBotTeamLayout: Equatable, Sendable {
-    struct Row: Equatable, Identifiable, Sendable {
-        let bot: PiBotSummary
-        let isMember: Bool
-        var id: String { bot.id }
-    }
-    let rows: [Row]
-    let admin: PiBotSummary?
-
-    init(_ bots: [PiBotSummary]) {
-        admin = bots.first(where: \.isAdmin)
-        let orchestrator = bots.first { !$0.isAdmin && $0.orchestrator }
-        let managers = bots.filter { !$0.isAdmin && $0.manager }
-        let managerIDs = Set(managers.map(\.id))
-        func members(of manager: PiBotSummary) -> [PiBotSummary] {
-            bots.filter { $0.managerId == manager.id && !$0.manager && $0.id != orchestrator?.id }
+    /// Every bot's id in the order shown after moving `botID` one place up (-1) or down (1)
+    /// in its own list: among its team's members for a member, else among the bots and teams
+    /// beside it, where a manager moves with its team. Nil when it is already at that end.
+    func order(moving botID: String, by offset: Int) -> [String]? {
+        // Each list as blocks: a bot and the members shown under it.
+        var lists: [[[String]]] = ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
+            rows.reduce(into: [[String]]()) { blocks, row in
+                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
+            }
         }
-        var rows: [Row] = []
-        if let orchestrator {
-            rows.append(Row(bot: orchestrator, isMember: false))
-            if orchestrator.manager { rows += members(of: orchestrator).map { Row(bot: $0, isMember: true) } }
+        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
+              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
+              let m = lists[l][b].firstIndex(of: botID) else { return nil }
+        if m == 0 {
+            guard lists[l].indices.contains(b + offset) else { return nil }
+            lists[l].swapAt(b, b + offset)
+        } else {
+            // A member moves among the members; its manager stays first.
+            guard m + offset >= 1, m + offset < lists[l][b].count else { return nil }
+            lists[l][b].swapAt(m, m + offset)
         }
-        for manager in managers where manager.id != orchestrator?.id {
-            rows.append(Row(bot: manager, isMember: false))
-            rows += members(of: manager).map { Row(bot: $0, isMember: true) }
-        }
-        rows += bots.filter { bot in
-            !bot.isAdmin && bot.id != orchestrator?.id && !bot.manager
-                && !(bot.managerId.map(managerIDs.contains) ?? false)
-        }.map { Row(bot: $0, isMember: false) }
-        self.rows = rows
+        return lists.flatMap { $0.flatMap { $0 } }
     }
 }
 
@@ -207,11 +202,14 @@ struct PiBotDisplayEntry: Equatable, Identifiable, Sendable {
     let conversationId: Int
     let isUser: Bool
     let text: String
+    let createdAt: Date
     let error: String?
     let issue: BotReplyIssue?
-    let isStopped: Bool
+    var isStopped: Bool
     /// Visual replies the bot published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Images the person attached to their message, or the files the bot handed back with `send_file`.
+    var attachments: [Attachment] = []
 
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
@@ -232,7 +230,8 @@ struct PiBotConversationState: Equatable, Sendable {
     var pending: [Pending] = []
 }
 
-/// A text file on its way into a message. Bots take attachments as message text.
+/// A text file on its way into a message. Bots take text files as message text,
+/// and images as images (`BotDraftStore.Draft.images`).
 struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
     static let maxFileBytes = 80_000
     static let maxMessageCharacters = 100_000
@@ -245,7 +244,7 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
         var errorDescription: String? {
             switch self {
             case .tooLarge: "Attach text files smaller than 80 KB."
-            case .notText: "Attachments currently support text, code, and CSV files. Images and binary documents are not supported yet."
+            case .notText: "Attach images, or text, code and CSV files. Other documents are not supported yet."
             case .binary: "This file contains binary data. Choose a text file."
             }
         }
@@ -270,6 +269,27 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
         if data.contains(0) { throw Problem.binary }
         guard let text = String(data: data, encoding: .utf8) else { throw Problem.binary }
         return PiBotAttachmentDraft(name: url.lastPathComponent, text: text, url: url)
+    }
+
+    /// What the file chooser offers: images and the text files bots read.
+    static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
+
+    /// Files dropped, pasted or chosen in a bot's or the Forum's composer:
+    /// images go into the host's content store, to reach the model as images;
+    /// text files become message text.
+    @MainActor
+    static func stage(_ urls: [URL], server: ServerConnection?) async throws
+        -> (text: [PiBotAttachmentDraft], images: [AgentFileAttachmentDraft]) {
+        var text: [PiBotAttachmentDraft] = []
+        var images: [AgentFileAttachmentDraft] = []
+        for url in urls {
+            if MessageAttachmentStaging.isImage(url) {
+                images.append(try await MessageAttachmentStaging.stage(url, server: server))
+            } else {
+                text.append(try read(url))
+            }
+        }
+        return (text, images)
     }
 
     /// The message text for a draft and its attachments.
@@ -414,6 +434,7 @@ struct PiBotProfile: Equatable, Identifiable, Sendable {
     let reasoning: String
     let fallbacks: [String]
     let memoryModel: String?
+    let memoryReasoning: String
     let guidance: String?
     let pool: [PoolModel]
     let isDefault: Bool
@@ -442,6 +463,7 @@ struct PiBotProfileDraft: Equatable, Sendable {
     var reasoning = "high"
     var fallbacks: [Fallback] = []
     var memoryModel = ""
+    var memoryReasoning = "medium"
     var guidance = ""
     var pool: [PoolEntry] = []
 
@@ -450,6 +472,7 @@ struct PiBotProfileDraft: Equatable, Sendable {
         id = profile.id; name = profile.name; main = profile.main; reasoning = profile.reasoning
         fallbacks = profile.fallbacks.map { Fallback(model: $0) }
         memoryModel = profile.memoryModel ?? ""
+        memoryReasoning = profile.memoryReasoning
         guidance = profile.guidance ?? ""
         pool = profile.pool.map { PoolEntry(model: $0.model, useFor: $0.useFor) }
     }

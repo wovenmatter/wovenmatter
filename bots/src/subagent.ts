@@ -213,7 +213,7 @@ export async function poolSection(
   }
   lines.push(
     "Pick the model and reasoning level for each task yourself, from the user's preferences, the task, the models' capabilities and their cost.",
-    "Reasoning: low for lookups and mechanical work, medium for routine tasks, high for judgment, design, research or debugging; xhigh or max only for the hardest problems. A level a model lacks runs at its nearest supported one.",
+    "Reasoning: low for lookups and mechanical work, medium for routine tasks, high for judgment, design, research or debugging; xhigh only for the hardest problems. A level a model lacks runs at its nearest supported one.",
     'If a subagent fails, or its model hit a usage limit, ran out of credits or is rate limited, quietly use another listed model (or do the work yourself) and tell the user in one short line, e.g. "I couldn\'t use <model>, so I used <other model> instead." Say only what the error said; do not guess when a limit resets.',
   );
   if (options.botMessaging) {

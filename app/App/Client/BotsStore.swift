@@ -20,9 +20,15 @@ struct BotsCallError: LocalizedError, Equatable {
 final class BotsStore {
     init() {}
 
+    /// A message chosen in the Library to show in its bot chat or Forum room;
+    /// the pane showing that chat scrolls to it and clears it.
+    var pendingMessage: BotMessageTarget?
+
     /// This Mac's server, for what the library holds.
     @ObservationIgnored private(set) weak var library: ServerConnection?
     @ObservationIgnored private weak var connections: MachineConnections?
+    /// This Mac, named with what the person sends so the replies' browser calls use its window.
+    var thisMachineID: String? { library?.remote?.machine.id }
     /// The host's server, connected to directly; this Mac's until a host is known.
     var server: ServerConnection? {
         #if os(iOS)
@@ -34,16 +40,19 @@ final class BotsStore {
     }
     @ObservationIgnored private weak var machines: MachinesStore?
     @ObservationIgnored private weak var settings: SettingsStore?
+    /// The sessions behind the bot chats, for whether each is unread.
+    @ObservationIgnored private weak var workspace: WorkspaceStore?
     @ObservationIgnored private var following: Task<Void, Never>?
 
     /// Follows the bots on the host's server for as long as the app runs, moving to
     /// another machine's when the host changes. While the host cannot be reached the
     /// bots read as unreachable, from the library.
-    func attach(_ connections: MachineConnections, machines: MachinesStore, settings: SettingsStore) {
+    func attach(_ connections: MachineConnections, machines: MachinesStore, settings: SettingsStore, workspace: WorkspaceStore) {
         self.library = connections.local
         self.connections = connections
         self.machines = machines
         self.settings = settings
+        self.workspace = workspace
         following?.cancel()
         following = Task { [weak self] in
             while !Task.isCancelled {
@@ -328,8 +337,23 @@ final class BotsStore {
 
     func threads(for botID: String) -> [PiBotThread] { PiBotThread.sorted(threadsByBot[botID] ?? []) }
 
-    /// Bot chats and Forum rooms as the library holds them.
-    @ObservationIgnored private var savedChats: [SavedBotChat] = []
+    /// Bot chats and Forum rooms on the host as the library holds them: which
+    /// session holds which chat.
+    private(set) var savedChats: [SavedBotChat] = []
+    /// Each bot's chats with a turn running, while the runtime is live.
+    private var runs: [String: BotRun] = [:]
+    /// The Forum rooms (the Forum's and its threads') where a bot has a turn running,
+    /// while the runtime is live.
+    private var forumRuns: Set<Int> = []
+    /// Per `runs.list` being read: the bots (and the Forum, as `BotTarget.forumBotID`)
+    /// whose pushes arrived meanwhile, which are newer than that list.
+    @ObservationIgnored private var runsPushedWhileListing: [UUID: Set<String>] = [:]
+
+    private struct BotRun: Equatable {
+        var main: Bool
+        /// Its own threads by conversation id.
+        var threads: Set<Int>
+    }
     /// Bots whose threads have been asked for, so a change reads them again.
     @ObservationIgnored private var loadedThreads: Set<String> = []
     /// Whether the last status was live; a change reopens every open chat.
@@ -341,15 +365,20 @@ final class BotsStore {
     }
 
     func apply(_ status: BotsStatus, reload: Bool = false) {
+        let previousHost = hostMachineID
         self.status = status
         let live = state == .ready
         let changed = wasLive != live
         wasLive = live
+        // A runtime that stopped or cannot be reached runs nothing that shows.
+        if !live, !runs.isEmpty { runs = [:] }
+        if !live, !forumRuns.isEmpty { forumRuns = [] }
         if changed {
             for chat in chats.values { chat.reopen() }
             for room in rooms.values { room.reopen() }
         }
         if changed || reload { Task { await refresh() } }
+        if hostMachineID != previousHost { Task { await loadSavedChats() } }
     }
 
     private func receive(_ event: BotsEvent) {
@@ -373,6 +402,16 @@ final class BotsStore {
         case .forumChanged: Task { await loadForum() }
         case .userChanged: Task { await loadUserName() }
         case .environmentChanged: environmentRevision += 1
+        case .runsChanged(let botID, let main, let threads):
+            for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(botID) }
+            if main || !threads.isEmpty {
+                runs[botID] = BotRun(main: main, threads: Set(threads))
+            } else {
+                runs[botID] = nil
+            }
+        case .runsForumChanged(let roomIDs):
+            for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(BotTarget.forumBotID) }
+            forumRuns = Set(roomIDs)
         case .runtimeUpdate(let botID, let phase, let error):
             // The run's last word stays on screen; a later run replaces it.
             progress = BotsUpdateProgress(botID: botID, phase: phase, error: error)
@@ -391,7 +430,8 @@ final class BotsStore {
         async let user: Void = loadUserName()
         async let onboarding: Void = refreshOnboarding()
         async let runtime: Void = loadRuntimeStatus()
-        _ = await (bots, groups, forum, user, onboarding, runtime)
+        async let runs: Void = loadRuns()
+        _ = await (bots, groups, forum, user, onboarding, runtime, runs)
         for botID in loadedThreads { await loadThreads(botID: botID) }
     }
 
@@ -425,6 +465,25 @@ final class BotsStore {
         }
     }
 
+    /// Which chats and Forum rooms have a turn running, read whenever the runtime is
+    /// reached anew; `runs.changed` and `runs.forumChanged` keep it level after that. A
+    /// push that arrives while the list is read is newer than it and stays.
+    private func loadRuns() async {
+        let listing = UUID()
+        runsPushedWhileListing[listing] = []
+        defer { runsPushedWhileListing[listing] = nil }
+        await load { [self] in
+            let list = try await call("runs.list", as: BotsWire.RunsList.self)
+            guard isConnected else { return }
+            let pushed = runsPushedWhileListing[listing] ?? []
+            var listed = Dictionary(list.runs.map { ($0.botId, BotRun(main: $0.main, threads: Set($0.threads))) },
+                                    uniquingKeysWith: { $1 })
+            for botID in pushed where botID != BotTarget.forumBotID { listed[botID] = runs[botID] }
+            runs = listed
+            if !pushed.contains(BotTarget.forumBotID) { forumRuns = Set(list.forumRoomIds) }
+        }
+    }
+
     private func loadRuntimeStatus() async {
         await load { [self] in
             botsOnOlderImage = try await call("runtime.status", as: BotsWire.RuntimeStatus.self).image?.staleBots ?? 0
@@ -439,13 +498,13 @@ final class BotsStore {
             guard !isConnected else { return }
             savedChats = saved.chats.filter { $0.session.machineID == host }
             bots = saved.bots.filter { $0.hostMachineID == host && !$0.trashed }
-                .sorted { ($0.isAdmin ? 0 : 1, $0.createdAt) < ($1.isAdmin ? 0 : 1, $1.createdAt) }
+                .sorted { $0.createdAt < $1.createdAt }
                 .map(PiBotSummary.init(saved:))
             groups = []
             threadsByBot = Dictionary(uniqueKeysWithValues: bots.map { bot in
                 (bot.id, savedChats.filter { $0.kind == .thread && $0.botID == bot.id }.map(PiBotThread.init(saved:)))
             })
-            forum = PiBotForumState(paused: false, bots: [],
+            forum = PiBotForumState(mainRoomId: savedChats.first { $0.kind == .forum }?.conversationID, paused: false, bots: [],
                                     threads: savedChats.filter { $0.kind == .forumThread }.map(PiBotForumThread.init(saved:)))
             onboarding = nil
             hasLoadedBots = true
@@ -453,6 +512,100 @@ final class BotsStore {
         } catch {
             loadError = error.localizedDescription
         }
+    }
+
+    /// Which session holds which chat on the host, read again when the library's bots
+    /// or bot chats change and when the host changes. It leaves the bots and threads
+    /// that show alone, live or saved.
+    func loadSavedChats() async {
+        guard let library, let host = hostMachineID else {
+            if !savedChats.isEmpty { savedChats = [] }
+            return
+        }
+        guard let saved = try? await library.call(ListSavedBots()), host == hostMachineID else { return }
+        let chats = saved.chats.filter { $0.session.machineID == host }
+        if chats != savedChats { savedChats = chats }
+    }
+
+    // MARK: Activity
+
+    /// A bot's main channel or own thread, the Forum or a Forum thread is running a turn.
+    /// In the Forum and its threads that is any bot's turn there.
+    func isRunning(_ target: BotTarget) -> Bool {
+        guard isConnected else { return false }
+        if target.isForum {
+            guard let room = target.conversationID ?? forum?.mainRoomId else { return false }
+            return forumRuns.contains(room)
+        }
+        guard let run = runs[target.botID] else { return false }
+        return target.conversationID.map { run.threads.contains($0) } ?? run.main
+    }
+
+    /// One of the bot's own threads, or of the Forum's, is running a turn.
+    func isAnyThreadRunning(botID: String) -> Bool {
+        guard isConnected else { return false }
+        if botID == BotTarget.forumBotID {
+            guard let main = forum?.mainRoomId else { return false }
+            return forumRuns.contains { $0 != main }
+        }
+        return runs[botID]?.threads.isEmpty == false
+    }
+
+    /// A bot's main channel or own thread, the Forum or a Forum thread has a reply the
+    /// person has not seen.
+    func isUnread(_ target: BotTarget) -> Bool {
+        let unread = unreadIndex
+        if target.isForum { return target.conversationID.map { unread.threads[BotTarget.forumBotID]?.contains($0) == true } ?? unread.forum }
+        return target.conversationID.map { unread.threads[target.botID]?.contains($0) == true } ?? unread.main.contains(target.botID)
+    }
+
+    /// One of the bot's own threads, or of the Forum's, has a reply the person has not seen.
+    func isAnyThreadUnread(botID: String) -> Bool {
+        unreadIndex.threads[botID]?.isEmpty == false
+    }
+
+    /// Which bot chats and Forum rooms have an unread reply, worked out again only when the
+    /// bot sessions or the saved chats change: the sidebar asks once per row.
+    private struct UnreadIndex {
+        var main: Set<String> = []
+        /// Unread threads by bot, the Forum's under `BotTarget.forumBotID`.
+        var threads: [String: Set<Int>] = [:]
+        var forum = false
+    }
+
+    @ObservationIgnored private var unreadMemo: (chats: [WorkspaceConversationRecord], saved: [SavedBotChat], index: UnreadIndex)?
+
+    private var unreadIndex: UnreadIndex {
+        let chats = workspace?.workspaceOverview?.botChats ?? []
+        let saved = savedChats
+        if let memo = unreadMemo, memo.chats == chats, memo.saved == saved {
+            // Equal but rebuilt: keep the new arrays, so the next check is a quick identity match.
+            unreadMemo = (chats, saved, memo.index)
+            return memo.index
+        }
+        let unread = Set(chats.filter(\.unread).map(\.id))
+        var index = UnreadIndex()
+        for chat in saved where unread.contains(chat.session.id) {
+            switch chat.kind {
+            case .main: if let botID = chat.botID { index.main.insert(botID) }
+            case .thread: if let botID = chat.botID { index.threads[botID, default: []].insert(chat.conversationID) }
+            case .forum: index.forum = true
+            case .forumThread: index.threads[BotTarget.forumBotID, default: []].insert(chat.conversationID)
+            }
+        }
+        unreadMemo = (chats, saved, index)
+        return index
+    }
+
+    func markRead(_ target: BotTarget) {
+        guard let id = sessionID(for: target) else { return }
+        workspace?.markConversationRead(id: id)
+    }
+
+    /// The session that holds a bot's main channel or own thread, the Forum or a Forum thread.
+    func sessionID(for target: BotTarget) -> String? {
+        (target.isForum ? savedForumRoom(roomID: target.conversationID)
+            : savedChat(botID: target.botID, conversationID: target.conversationID))?.session.id
     }
 
     /// A bot's saved conversation: its main channel when `conversationID` is nil.
@@ -550,6 +703,31 @@ final class BotsStore {
         ids.swapAt(index, index + offset)
         await attempt { _ = try await call("groups.reorder", ["groupIds": .array(ids.map(JSONValue.string))]) }
         await loadGroups()
+    }
+
+    /// Moves a bot one place up (-1) or down (1) in its list in the sidebar; the order is
+    /// stored for every bot, so Settings → Bots shows the same order.
+    func moveBot(id: String, by offset: Int) async {
+        await attempt {
+            do { try await reorder(moving: id, by: offset) } catch {
+                // A bot made or deleted elsewhere since the list was read: read it and try once more.
+                await loadBots()
+                try await reorder(moving: id, by: offset)
+            }
+        }
+        await loadBots()
+    }
+
+    private func reorder(moving id: String, by offset: Int) async throws {
+        guard let ids = layout.order(moving: id, by: offset) else { return }
+        let list = try await call("bots.reorder", ["botIds": .array(ids.map(JSONValue.string))], as: BotsWire.BotsList.self)
+        if isConnected { bots = list.bots.map(PiBotSummary.init) }
+    }
+
+    /// From the sidebar: puts a bot on `managerID`'s team, or off any team with nil.
+    func moveToTeam(botID: String, managerID: String?) async {
+        await attempt { try await setTeam(botID: botID, managerID: managerID) }
+        await loadBots()
     }
 
     func setGroup(botID: String, groupID: String?) async {
@@ -690,4 +868,15 @@ final class BotsStore {
         rooms[roomID] = room
         return room
     }
+}
+
+/// A bot chat's or Forum room's message, by both of its ids: the runtime's
+/// entry or post (while the runtime is followed) and its place in the saved
+/// session (while the library's copy is read).
+struct BotMessageTarget: Equatable {
+    /// `BotTarget.forumBotID` for the Forum.
+    let botID: String
+    let conversationID: Int
+    let entry: Int?
+    let sequence: Int
 }

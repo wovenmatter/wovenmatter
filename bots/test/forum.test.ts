@@ -40,6 +40,22 @@ describe("a Forum reply a mentioned bot owes", () => {
     await dir.cleanup();
   });
 
+  it("takes a file a bot handed back from its seat as a post of its own, which others hear by name", async () => {
+    await start({ brain: () => ({ say: "noted" }) });
+    await t.forum.postAsUser({ text: "Morning", mentions: [] });
+    await t.settle();
+    const main = await t.forum.store.mainRoom();
+    const seat = await t.forum.store.seat(main.id, ada.id);
+    const report = { name: "report.pdf", mimeType: "application/pdf", digest: "d".repeat(64), size: 5 * 1024 * 1024 };
+    await t.forum.postFile(ada.id, seat?.conversationId ?? 0, report, "The report");
+    await t.settle();
+    const post = t.posts.at(-1);
+    expect(post).toMatchObject({ botId: ada.id, text: "The report", attachments: [report] });
+    // Kept whole, though it is no image a model is shown.
+    expect((await t.forum.store.post(post?.id ?? 0))?.attachments).toEqual([report]);
+    expect((await t.heard(max)).at(-1)).toContain("Ada: The report [file: report.pdf]");
+  });
+
   it("is posted from its final message when it did not post itself", async () => {
     await start({
       brain: (turn) => ({ say: turn.bot === "Ada" ? "I am fixing the build." : "nothing to add" }),
@@ -101,6 +117,9 @@ describe("a Forum reply a mentioned bot owes", () => {
     }
     expect(await t.db.all(`SELECT * FROM ${FORUM_UNANSWERED_TABLE}`)).toEqual([]);
     expect(t.forum.thinking(thread.roomId)).toEqual([]);
+    // The sidebar is told the thread no longer runs.
+    expect(t.forum.running()).toEqual([]);
+    expect(t.running.at(-1)).toEqual([]);
     expect((await t.forum.state()).threads).toEqual([]);
     // The parent post stays in the Forum and can start a thread again.
     expect(await t.log()).toEqual(["user: a topic"]);
@@ -139,5 +158,49 @@ describe("a Forum reply a mentioned bot owes", () => {
     expect(await t.log(thread.roomId)).toEqual(["user: @Ada in the thread", "Ada: an answer"]);
     const asked = (await t.forum.store.postsAfter(main.id, 0)).find((post) => post.text === "@Ada in the Forum");
     expect((await t.forum.store.unanswered([asked?.id ?? 0])).get(asked?.id ?? 0)?.[0]?.reason).toBe("its reply was stopped");
+  });
+
+  it("says which rooms have a bot's turn running, each room apart, until the last turn there ends", async () => {
+    let releaseForum!: () => void;
+    let releaseThread!: () => void;
+    const inForum = new Promise((resolve) => (releaseForum = () => resolve(undefined)));
+    const inThread = new Promise((resolve) => (releaseThread = () => resolve(undefined)));
+    await start({
+      brain: (turn) =>
+        turn.user.includes("@Ada in the Forum")
+          ? { say: "a Forum answer", after: inForum }
+          : turn.user.includes("@Ada in the thread")
+            ? { say: "a thread answer", after: inThread }
+            : { say: "noted" },
+    });
+    const root = await t.forum.postAsUser({ text: "a topic" });
+    await t.settle();
+    expect(t.forum.running()).toEqual([]);
+    const thread = await t.forum.createThread(root.id);
+    const main = await t.forum.store.mainRoom();
+    const until = async (rooms: number[]) => {
+      for (let tries = 0; t.forum.running().join(",") !== rooms.join(","); tries += 1) {
+        if (tries > 300) throw new Error(`running stayed ${t.forum.running().join(",")}, not ${rooms.join(",")}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+
+    await t.forum.postAsUser({ text: "@Ada in the Forum", mentions: [ada.id] });
+    await until([main.id]);
+    await t.forum.postAsUser({ roomId: thread.roomId, text: "@Ada in the thread", mentions: [ada.id] });
+    await until([main.id, thread.roomId]);
+    releaseThread();
+    await until([main.id]);
+    releaseForum();
+    await t.settle();
+    expect(t.forum.running()).toEqual([]);
+
+    // Each change is said once, in order, ending with none.
+    const said = t.running.map((rooms) => rooms.join(","));
+    expect(said.every((rooms, index) => index === 0 || rooms !== said[index - 1])).toBe(true);
+    const both = said.indexOf([main.id, thread.roomId].join(","));
+    expect(both).toBeGreaterThanOrEqual(0);
+    expect(said.slice(both)).toContain(String(main.id));
+    expect(said.at(-1)).toBe("");
   });
 });

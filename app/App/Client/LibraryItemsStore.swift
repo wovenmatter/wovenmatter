@@ -5,47 +5,59 @@ import UIKit
 #endif
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import WovenProtocol
 
-/// Files, links and saved artifacts agents produced, as the Library page lists them.
+/// The links, images and files exchanged in chats, as the Library page lists them.
 @MainActor
 @Observable
 final class LibraryItemsStore {
-    /// The items that match the last query, newest first unless it asked otherwise.
+    /// The Library page's filters, search and order, kept while the app runs.
+    var query = LibraryQuery()
+    /// The items that match the last query.
     private(set) var items: [WorkspaceLibraryItem] = []
-    /// Every machine and agent that has items, for the filters.
-    private(set) var facets: [LibraryFacet] = []
-    private(set) var hasMore = false
+    /// Every place, folder and runtime with items, for the filters.
+    private(set) var places: [LibraryPlace] = []
+    private(set) var folders: [LibraryFolder] = []
+    private(set) var runtimes: [RuntimeKind] = []
+    /// The page shown, from 0, and whether another follows it.
+    var page = 0
+    private(set) var hasNextPage = false
     private(set) var loading = false
+    /// Read once, so the empty page can say whether there is anything at all.
+    private(set) var loaded = false
+    /// Changes whenever chats change, so a shown Library reads again.
+    private(set) var revision = 0
+    /// Distinct images, newest first, for adding one to a Page.
+    private(set) var images: [WorkspaceLibraryItem] = []
+    /// Items whose file is being fetched to this Mac.
+    private(set) var preparing: Set<String> = []
     /// The last command that failed, until dismissed.
     private(set) var error: String?
     /// Why the list could not be read.
     private(set) var loadError: String?
 
-    let savedArtifacts = SavedArtifactsStore()
-
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machines: MachinesStore?
-    /// The server's item behind each listed item, by `WorkspaceLibraryItem.id`.
-    @ObservationIgnored private var entries: [String: WovenProtocol.LibraryItem] = [:]
-    /// The server's agent behind each facet, by `LibraryFacet.agentID`.
-    @ObservationIgnored private var agentsByID: [String: LibraryAgent] = [:]
+    @ObservationIgnored private weak var settings: SettingsStore?
     @ObservationIgnored private var generation = 0
 
     init() {}
 
-    func attach(_ server: ServerConnection, machines: MachinesStore) {
+    func attach(_ server: ServerConnection, machines: MachinesStore, settings: SettingsStore) {
         self.server = server
         self.machines = machines
-        savedArtifacts.attach(server, machines: machines)
+        self.settings = settings
     }
 
-    /// The day the date filters count from.
-    var today: Date { Date() }
+    /// Chats or folders changed in the library.
+    func libraryChanged() { revision += 1 }
 
-    /// Reads items matching `query`. `more` asks for the next page; `preserveCount`
-    /// keeps as many items as are already shown.
-    func load(query: LibraryQuery, more: Bool = false, preserveCount: Bool = false) async {
+    /// Items on one page, so a long history is read and drawn a page at a time.
+    static let pageSize = 25
+
+    /// Reads the page `page` of the items matching `query`.
+    func load(query: LibraryQuery) async {
         generation += 1
         let current = generation
         guard let server, server.isConnected else {
@@ -54,25 +66,28 @@ final class LibraryItemsStore {
         }
         loading = true
         defer { if current == generation { loading = false } }
-        let pageSize = 100
         let request = ListLibraryItems(
-            machineIDs: query.machines.map { Array($0) },
-            runtimes: query.harnesses.map { $0.map(Self.runtime(harness:)) },
-            agents: query.agents.map { $0.compactMap { agentsByID[$0] } },
             fromPerson: query.sender.map { $0 == .me },
-            kind: query.kind, since: query.since, until: query.until,
+            places: query.places.isEmpty ? nil : Array(query.places),
+            runtimes: query.runtimes.isEmpty ? nil : Array(query.runtimes),
+            kinds: query.kinds.isEmpty ? nil : Array(query.kinds),
+            since: query.dateRange.start(),
             search: query.search, oldestFirst: query.oldestFirst,
-            offset: more ? items.count : 0,
-            limit: more || !preserveCount ? pageSize : min(500, max(pageSize, items.count)))
+            offset: page * Self.pageSize, limit: Self.pageSize)
         do {
-            let page = try await server.call(request)
+            let read = try await server.call(request)
             guard current == generation else { return }
-            for item in page.items { entries[Self.identifier(item)] = item }
-            let mapped = page.items.map(workspaceItem)
-            items = more ? items + mapped : mapped
-            hasMore = page.more
-            facets = page.agents.map(facet)
-            for agent in page.agents { agentsByID[Self.agentID(agent)] = agent }
+            // A page emptied by deletions gives way to the one before it.
+            if read.items.isEmpty, page > 0 {
+                page -= 1
+                return
+            }
+            folders = read.folders
+            items = read.items.map(workspaceItem)
+            hasNextPage = read.more
+            places = read.places
+            runtimes = read.runtimes
+            loaded = true
             loadError = nil
         } catch {
             guard current == generation else { return }
@@ -80,9 +95,22 @@ final class LibraryItemsStore {
         }
     }
 
-    /// Opens a web link in the browser, or the item's file in the preview.
+    /// Reads the distinct images sent in chats.
+    func loadImages() async {
+        guard let server, server.isConnected else { return }
+        do {
+            let page = try await server.call(ListLibraryItems(kinds: [.image], limit: 500))
+            folders = page.folders
+            var seen = Set<String>()
+            images = page.items.filter { seen.insert($0.attachment?.digest ?? $0.id).inserted }.map(workspaceItem)
+        } catch {
+            self.error = DatabasesStore.message(error)
+        }
+    }
+
+    /// Opens a link in the browser, or an image or file in the preview.
     func open(_ item: WorkspaceLibraryItem, onOpenFile: @escaping @MainActor (URL, String?) -> Void) {
-        if item.storage == .link, item.isWebLink, let url = URL(string: item.source) {
+        if let url = item.webURL {
             #if os(macOS)
             NSWorkspace.shared.open(url)
             #else
@@ -91,11 +119,50 @@ final class LibraryItemsStore {
             return
         }
         Task {
-            do {
-                onOpenFile(try await fileURL(id: item.id), nil)
-            } catch {
-                self.error = DatabasesStore.message(error)
+            guard let file = await file(for: item) else { return }
+            onOpenFile(file, "library:" + item.id)
+        }
+    }
+
+    #if os(macOS)
+    /// Saves a copy of an image or file where the person chooses, Downloads first.
+    func download(_ item: WorkspaceLibraryItem) {
+        Task {
+            guard let file = await file(for: item) else { return }
+            let panel = NSSavePanel()
+            panel.title = "Download"
+            panel.nameFieldStringValue = file.lastPathComponent
+            panel.canCreateDirectories = true
+            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            if let type = UTType(filenameExtension: file.pathExtension) { panel.allowedContentTypes = [type] }
+            let result = await withCheckedContinuation { continuation in
+                panel.begin { continuation.resume(returning: $0) }
             }
+            guard result == .OK, let destination = panel.url else { return }
+            do {
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.copyItem(at: file, to: destination)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    #endif
+
+    /// A local copy of an image's or file's content, fetched through this Mac's
+    /// server (which fetches it from another machine when it lacks it), or nil
+    /// with `error` set.
+    func file(for item: WorkspaceLibraryItem) async -> URL? {
+        guard let attachment = item.attachment else { return nil }
+        preparing.insert(item.id)
+        defer { preparing.remove(item.id) }
+        do {
+            return try await ContentFiles.file(digest: attachment.digest, name: attachment.name, server: server)
+        } catch {
+            self.error = DatabasesStore.message(error)
+            return nil
         }
     }
 
@@ -105,26 +172,15 @@ final class LibraryItemsStore {
     }
 
     /// The message an item was sent in, for a chat that is no longer listed.
-    func sourceMessage(id: String) async throws -> String {
-        let entry = try await entry(id: id)
+    func sourceMessage(_ item: WorkspaceLibraryItem) async throws -> String {
         guard let server, server.isConnected else { throw ClientError.notConnected }
-        guard let item = try await server.call(SessionItems(sessionID: entry.sessionID, ids: [entry.sessionItemID])).first else {
+        guard let message = try await server.call(SessionItems(sessionID: item.conversationID, ids: [item.messageID])).first else {
             throw LibraryFailure(message: "That message is no longer in its chat.")
         }
-        switch item.content {
-        case .userMessage(let text, _), .assistantMessage(let text): return text
+        switch message.content {
+        case .userMessage(let text, _), .assistantMessage(let text, _): return text
         default: throw LibraryFailure(message: "That message has no text.")
         }
-    }
-
-    /// A local copy of an item's file, fetched by its content.
-    func fileURL(id: String) async throws -> URL {
-        let entry = try await entry(id: id)
-        if let attachment = entry.attachment {
-            return try await ContentFiles.file(digest: attachment.digest, name: attachment.name, server: server)
-        }
-        if let path = localPath(entry) { return URL(fileURLWithPath: path) }
-        throw LibraryFailure(message: "This file is not on this Mac.")
     }
 
     /// A local copy of a message attachment, fetched by its content digest.
@@ -133,140 +189,31 @@ final class LibraryItemsStore {
         try await ContentFiles.file(digest: contentHash, name: fileName, server: server)
     }
 
-    // MARK: Mapping
+    // MARK: Names
 
-    private func entry(id: String) async throws -> WovenProtocol.LibraryItem {
-        if let entry = entries[id] { return entry }
-        guard let server, server.isConnected else { throw ClientError.notConnected }
-        for item in try await Self.allItems(server) { entries[Self.identifier(item)] = item }
-        guard let entry = entries[id] else { throw LibraryFailure(message: "That item is no longer in the Library.") }
-        return entry
-    }
-
-    /// Every library item, oldest first.
-    static func allItems(_ server: ServerConnection) async throws -> [WovenProtocol.LibraryItem] {
-        var items: [WovenProtocol.LibraryItem] = []
-        while true {
-            let page = try await server.call(ListLibraryItems(oldestFirst: true, offset: items.count, limit: 500))
-            items += page.items
-            if !page.more || page.items.isEmpty { return items }
+    /// The workspace a machine's chats are listed under in the sidebar.
+    func workspaceName(_ machineID: String) -> String {
+        if let machine = machines?.machine(id: machineID) {
+            return settings?.sidebarName(of: machine) ?? machine.name
         }
+        return "Removed machine"
     }
 
-    private static func identifier(_ item: WovenProtocol.LibraryItem) -> String {
-        WorkspaceLibraryItem.identifier(messageID: item.sessionItemID, source: item.source)
-    }
-
-    private static func agentID(_ agent: LibraryAgent) -> String {
-        if let kind = AgentRuntimeKind(runtime: agent.runtime) { return WorkspaceAgent.id(machineID: agent.machineID, runtime: kind) }
-        return agent.machineID + "/" + agent.runtime.rawValue
-    }
-
-    private static func harness(_ runtime: RuntimeKind) -> String {
-        AgentRuntimeKind(runtime: runtime)?.rawValue ?? runtime.rawValue
-    }
-
-    private static func runtime(harness: String) -> RuntimeKind {
-        AgentRuntimeKind(rawValue: harness)?.runtime ?? RuntimeKind(rawValue: harness)
-    }
-
-    private func machineName(_ id: String) -> String {
-        machines?.machine(id: id)?.name ?? id
-    }
-
-    /// A file path the item names that exists on this Mac, for an item from this Mac's sessions.
-    private func localPath(_ item: WovenProtocol.LibraryItem) -> String? {
-        guard item.agent.machineID == machines?.thisMachine?.id,
-              let path = LibraryFileReference.path(item.source), path.hasPrefix("/"),
-              FileManager.default.fileExists(atPath: path) else { return nil }
-        return path
-    }
-
-    private func facet(_ agent: LibraryAgent) -> LibraryFacet {
-        LibraryFacet(machineID: agent.machineID, machineName: machineName(agent.machineID),
-                     harness: Self.harness(agent.runtime), agentID: Self.agentID(agent),
-                     agentName: AgentRuntimeKind(runtime: agent.runtime)?.displayName ?? agent.runtime.rawValue)
+    func folderName(_ place: LibraryPlace) -> String {
+        guard let folderID = place.folderID else { return place.machineID.map(workspaceName) ?? "Bots" }
+        if folderID.isEmpty { return "No folder" }
+        return folders.first { $0.id == folderID }?.name ?? "Folder"
     }
 
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
-        let isWebLink = ["http", "https"].contains(URL(string: item.source)?.scheme?.lowercased() ?? "")
-        let storage: LibraryStorage, hasContent: Bool
-        if item.attachment != nil {
-            (storage, hasContent) = (.attachment, true)
-        } else if isWebLink {
-            (storage, hasContent) = (.link, false)
-        } else if localPath(item) != nil {
-            (storage, hasContent) = (.retained, true)
+        let place: String
+        if item.runtime == .bots {
+            place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Bots"
         } else {
-            (storage, hasContent) = (.unavailable, false)
+            let folder = item.folderID.flatMap { id in folders.first { $0.id == id }?.name }
+            place = [workspaceName(item.machineID), folder].compactMap { $0 }.joined(separator: " › ")
         }
-        let facet = facet(item.agent)
-        return WorkspaceLibraryItem(
-            id: Self.identifier(item), conversationID: item.sessionID, messageID: item.sessionItemID,
-            conversationTitle: item.sessionTitle, machineID: facet.machineID, machineName: facet.machineName,
-            harness: facet.harness, agentID: facet.agentID, agentName: facet.agentName,
-            sender: item.fromPerson ? .me : .agent, kind: item.kind, title: item.title, source: item.source,
-            sentAt: item.sentAt, hasContent: hasContent, storage: storage, error: nil)
-    }
-}
-
-/// Files agents saved on any machine, as Saved Artifacts lists them: every
-/// distinct file sent in a chat, by its content.
-@MainActor
-@Observable
-final class SavedArtifactsStore {
-    private(set) var items: [SavedArtifactLibraryItem] = []
-    private(set) var loading = false
-    /// Items whose file is being fetched to this Mac.
-    private(set) var preparing: Set<String> = []
-    var error: String?
-
-    @ObservationIgnored private weak var server: ServerConnection?
-    @ObservationIgnored private weak var machines: MachinesStore?
-
-    init() {}
-
-    func attach(_ server: ServerConnection, machines: MachinesStore) {
-        self.server = server
-        self.machines = machines
-    }
-
-    func refresh() async {
-        guard let server, server.isConnected, !loading else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            var seen = Set<String>()
-            var result: [SavedArtifactLibraryItem] = []
-            for item in try await LibraryItemsStore.allItems(server).reversed() {
-                guard let attachment = item.attachment, seen.insert(attachment.digest).inserted else { continue }
-                let machineID = item.agent.machineID
-                result.append(SavedArtifactLibraryItem(
-                    id: attachment.digest, title: attachment.name, mediaType: attachment.mimeType,
-                    byteCount: attachment.size, machineID: machineID,
-                    machineName: machines?.machine(id: machineID)?.name ?? machineID))
-            }
-            if result != items { items = result }
-        } catch {
-            self.error = DatabasesStore.message(error)
-        }
-    }
-
-    /// A local copy of the item's file, or `nil` with `error` set.
-    func prepare(_ item: SavedArtifactLibraryItem) async -> URL? {
-        preparing.insert(item.id)
-        defer { preparing.remove(item.id) }
-        do {
-            return try await ContentFiles.file(digest: item.id, name: item.title, server: server)
-        } catch {
-            self.error = DatabasesStore.message(error)
-            return nil
-        }
-    }
-
-    func open(_ item: SavedArtifactLibraryItem, onOpenFile: @escaping @MainActor (URL, String?) -> Void) async {
-        guard let url = await prepare(item) else { return }
-        onOpenFile(url, "saved-artifact:" + item.id)
+        return WorkspaceLibraryItem(item: item, placeName: place)
     }
 }
 
@@ -310,6 +257,20 @@ enum ContentFiles {
             try? fileManager.removeItem(at: partial)
             throw error
         }
+    }
+
+    /// Keeps bytes this Mac just stored (an image attached in a composer)
+    /// where `file` would fetch them to, and returns that file.
+    static func keep(_ data: Data, digest: String, name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "Woven Content", directoryHint: .isDirectory)
+            .appending(path: safe(digest), directoryHint: .isDirectory)
+        let base = safe(name)
+        let url = folder.appending(path: base.isEmpty ? "file" : base)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private static func safe(_ component: String) -> String {

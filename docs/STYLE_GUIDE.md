@@ -63,7 +63,7 @@ when an intentional design change is accepted.
   connection state; each workspace's page, the local one included, shows its
   status, then **Appears as**: its name under Remote workspaces in every Mac's
   sidebar, which leaves the machine's name as it is. Never add an "Unavailable
-  workspace" group: folders whose workspace is not listed stay in All Workspaces. A message sent to a Mac or Linux session
+  workspace" group: folders whose workspace is not listed stay in All workspaces. A message sent to a Mac or Linux session
   shows at once with quiet caption progress ("Sending to …", "Starting on …"),
   never a spinner. A chat starts with its first message, wherever it is begun; a
   chat not started yet already offers its model and thinking level. Quick Chat
@@ -136,13 +136,22 @@ when an intentional design change is accepted.
   the website parts, then the contact and policy links, and at the bottom the
   one switch, which applies to the library. Change the page and the policy
   together.
-- **Bots:** the Bots section sits above New chat in the navigation rail, using the
+- **Bots:** the Bots section sits below Settings and above Folders in the navigation rail, using the
   rail's own disclosure headings and rows. There is one "Bots" heading, for the one
   machine that runs bots; machines still running bots from before that rule are named
   in one quiet row that opens Settings. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
-  created. Thread dropdowns start closed. The Forum is a row in the same section, above
-  Admin Bot, with the same chevron and thread rows and "Paused" as its trailing word.
+  created. Thread dropdowns start closed. A bot's row and its thread rows show the working
+  sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
+  theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
+  that room. Only team members are indented, one step in
+  under their manager; a group's bots are not. The section lists New bot, the Forum, the bots outside groups, then the groups,
+  which sit together like the workspaces under Folders, 8 points below the bot rows
+  above them, as under All workspaces. A
+  bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
+  orchestrator, which join no team), Move to group (not on team members, who move with
+  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same section, above
+  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while
@@ -191,19 +200,22 @@ when an intentional design change is accepted.
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
   reachable. Native harnesses sign in on their own agent pages.
-- **GitHub:** one SSH key and git identity for agents and bots on every
-  machine; there is no per-bot, per-workspace or per-harness GitHub key. The SSH
-  key section shows the key's name and fingerprint with a Ready status, the
-  public key in monospace, then Copy public key, Add key on GitHub, and Remove
-  key; Generate a key (Replace with a new key, after asking) and Paste an
-  existing private key follow. The private key is never shown after saving. Git
-  identity is a Name and Email form with Save identity; blank fields keep each
-  machine's own git settings. With a key, Where the key goes lists New places get
-  the key, then each machine (This Mac first, other Macs, Linux machines) with
-  its bots indented beneath it, each with a switch on the right; a machine turned
-  off turns off its bots. One note says a place turned off stops at its next git
-  command, and an offline one when it's next online. There is no How it works
-  section. The landing row shows Key added or No key.
+- **GitHub:** one SSH key, access token, and git identity for agents and bots
+  across machines. The SSH key section shows the key's name and fingerprint
+  with a Ready status, the public key in monospace, then Copy public key, Add
+  key on GitHub, and Remove key. Generate a key (Replace with a new key, after
+  asking) and Paste an existing private key follow. Access token shows Saved
+  with Replace token and Remove token, or offers Add token. Always show
+  Create token on GitHub as a quiet link to GitHub's fine-grained token page.
+  Use a secure field for entry and clear it after saving. Git identity is a
+  Name and Email form with Save identity. Blank fields keep each machine's
+  own git settings. With either credential, Where credentials go lists New
+  places get credentials, then each machine (This Mac first, other Macs,
+  Linux machines) with its bots
+  indented beneath it, each with a switch on the right. Turning off a machine
+  also turns off its bots. One note explains that access stops for new
+  credential requests after the change syncs. The landing row shows which
+  credentials are present.
 - **Agent setup:** Pi Durable links to Subscriptions & API Keys with a one-line
   description and how many are connected, then shows Models, Defaults for new
   chats, and More. Models holds the default model, In the composer, and Fallbacks. Add
@@ -318,13 +330,15 @@ when an intentional design change is accepted.
   height, with matching button frames and minimal space between hover fills and
   dividers. Use the shared asset-toolbar metrics, including for tab-close and
   sidebar reveal buttons. Keep a single ellipsis menu without a second chevron.
-- **Calendar:** keep the four-item legend below the selected-day list. Use the
-  saved category colors for event markers and recurrence labels. Default to
-  British Racing Green events, royal blue scheduled tasks, purple recurring
-  events, and Cognac recurring scheduled tasks. The picker offers Cognac, British
-  Racing Green, lighter green, royal blue, purple, red, pink, orange, yellow, and
-  black. Choices persist and may be reused across categories.
 - **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in Green and Cognac, cream in Dark) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in Dark. Shared controls use the sidebar foreground environment only inside the rails.
+- **Sidebar labels:** capitalize only the first word of every label in both rails:
+  rows, section headings, context menu items, popover titles and their buttons,
+  button help and status words (New chat, Set up bots, Scheduled tasks, All
+  workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
+  settings…, Out of usage). Names keep their capitals: the Forum, Trash, artifact
+  kinds, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
+  No recent items) end without a period; full sentences keep theirs. Docs and
+  other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent
   or a bot reads.
   - **Machine:** a Mac or Linux computer on your tailnet, with or without Woven
@@ -343,7 +357,7 @@ when an intentional design change is accepted.
     Never a workspace.
   - **Device:** only an iPhone or iPad (Settings → Apple Devices). Never a machine.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
-  - Keep "This Mac" where the text is about the Mac itself, and All Workspaces as
+  - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
     the no-folder choice.
 - **Workspaces:** one list with the local workspace as a status row and remote workspaces
   as rows that open their detail. Forms for adding
@@ -369,9 +383,11 @@ when an intentional design change is accepted.
   folder, scoped to that workspace. Pinned folders lead the list without a separate
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. All Workspaces sits above the workspaces, Trash below them,
-  and Recents remains global. Never add an Unassigned workspace section: folderless
-  chats appear in All Workspaces and still have an execution owner. Folder hover cards match chat previews and show the
+  share that same single level, with no second level of nesting. One Folders
+  heading, collapsing like Bots and Recents, holds All workspaces above the
+  workspaces and Trash below them; the workspace headings sit at its level, not
+  indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
+  chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow
@@ -412,8 +428,7 @@ when an intentional design change is accepted.
   edge with the header controls using the same 12-point side inset.
 - **Artifacts:** call everything people create in the library an **artifact**:
   Notes, Pages, Sheets and Apps. Never call them assets in the interface. Label the
-  creation picker **New Artifact** and the Library's general saved-output
-  collection **Saved Artifacts**. New Artifact lists Note, Page, Sheet, App, each
+  creation picker **New Artifact**. Artifacts are not in the Library. New Artifact lists Note, Page, Sheet, App, each
   with a one-line description that says what it is. Apps are interactive apps your
   agent builds, usually on live data; data connections are optional. The Artifacts
   sidebar filters these types. Preserve the existing HTML sandbox. Describe an App
@@ -422,6 +437,23 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
+- **Library:** one stream of the links, images and files exchanged with agents,
+  with no collection switch. Under the title and **Search Library**, one row of
+  filter menus in one style: Sender, Workspace, Agent type, Type (Links, Images,
+  Files) and Time span; the order menu sits at the title's right. Each menu
+  starts with its All choice ("All workspaces", "All types", "All time"), then
+  a separator, then the choices. Workspace lists This Mac, then the remote
+  workspaces by their sidebar names, each with its folders indented under it
+  (No folder last). Each menu's label is
+  plain 12-point medium text saying what it shows ("All types", "Images",
+  "Research", "2 workspaces"), in the primary color while it narrows the list,
+  and each choice in effect has a native checkmark. Choose to add a choice; a
+  menu with nothing chosen shows everything. The stream shows 25 items a page
+  with Dictation History's pager under them (first, previous, the page number,
+  next); new filters or words go back to the first page. Clicking anywhere off
+  the search field ends typing in it. Inside menus toggles use the native style, never the app's
+  switches. A row offers Open for a link, Preview and Download for an image or
+  file, and Show in conversation.
 - **Pages:** make the flowing document the primary experience. Reuse the native
   Notes editor for contiguous text, lists, formatting and tables. Use one outer
   scroll surface; text grows to fit rather than becoming a scroll box per
@@ -559,12 +591,18 @@ when an intentional design change is accepted.
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
   on hover, while zoomed, or with focus. Copy takes the whole answer: the
-  visual reply's text, then the reply's. Under the reply, Copy and the files it
-  refers to share one wrapping row, as tall as a file chip in every state;
-  Copy's hover box is the size of the panel buttons' and starts a label gap
-  below the text (the row an entry gap below it when it holds files); a link in the text to one
-  of those files opens it as its chip does, and one to a file without a chip
-  stays plain text. In reply text,
+  visual reply's text, then the reply's. Images the agent handed back
+  (`send_file`) show as pictures an entry gap under the reply, at its leading
+  edge, as the person's show in their bubble. Under a message in an agent
+  chat or bot chat, Copy and the saved timestamp appear on hover or when an
+  action has keyboard focus. Bot chats also show Start Thread between them
+  when the message can start a thread. Both chats use the same icon button
+  and reserve the action row's height even when it is hidden. In agent chats,
+  the reply's file chips stay visible beside the actions in the wrapping row,
+  an entry gap below the reply. A link in the text to one of those files opens
+  it as its chip does, and one to a file without a chip stays plain text.
+  In bot chats and the Forum, the pictures and chips of handed-back files
+  follow the bot's words. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row
@@ -646,7 +684,7 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
   its chevron its threads. At regular width the list sits beside the open
   channel. With no machine running bots it says what bots are and that they are
   set up on a Mac, with Connect your Mac while no machine is connected.
-- **Folders:** New Chat, New Artifact, All Workspaces, then This iPhone (or This
+- **Folders:** New Chat, New Artifact, All workspaces, then This iPhone (or This
   iPad) with Quick Chat and its folders, then each machine with its agents and
   folders, then Trash and Recents, in a 760-point column. Headings fold. A
   folder's page shows its details, its chats and artifacts, and New in its

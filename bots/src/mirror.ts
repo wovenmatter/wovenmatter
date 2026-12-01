@@ -8,7 +8,7 @@ import type { HostChannel } from "./host/channel.ts";
 import type { MirrorBot, MirrorConversation, MirrorForum, MirrorItem } from "./protocol.ts";
 import type { ForumStore } from "./storage/forum.ts";
 import type { BotRecord } from "./storage/registry.ts";
-import { hiddenInput, messageText, publishedVisualReply } from "./transcript.ts";
+import { handedFile, hiddenInput, inputAttachments, messageText, publishedVisualReply } from "./transcript.ts";
 
 /** Items (or posts) in one push. */
 export const MIRROR_BATCH = 200;
@@ -48,7 +48,8 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
       if (message.role === "user") {
         const text = messageText(message);
         const from = sender(entry);
-        if (text) {
+        const attachments = inputAttachments(entry);
+        if (text || attachments.length) {
           built.push({
             key: "",
             conversationId: entry.conversationId,
@@ -56,6 +57,7 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             kind: "user",
             text,
             ...(from ? { from } : {}),
+            ...(attachments.length ? { attachments } : {}),
           });
         }
         continue;
@@ -96,6 +98,18 @@ export function mirrorItems(entries: readonly EntryRecord[]): { items: Built[]; 
             failed: result ? result.isError : true,
           },
         });
+        // A file `send_file` handed back is the bot's message with it, after the call, as a session saves it.
+        const handed = handedFile(result);
+        if (handed) {
+          built.push({
+            key: "",
+            conversationId: entry.conversationId,
+            createdAt,
+            kind: "assistant",
+            text: handed.caption,
+            attachments: [handed.attachment],
+          });
+        }
       }
       flush();
       if (message.stopReason === "error") {
@@ -292,7 +306,6 @@ export class LibraryMirror {
     const bot: MirrorBot["bot"] = {
       id: record.id,
       name: record.name,
-      kind: record.kind,
       manager: record.manager,
       ...(record.managerId ? { managerId: record.managerId } : {}),
       orchestrator: record.orchestrator,
@@ -392,6 +405,7 @@ export class LibraryMirror {
           ...(post.botId ? { botId: post.botId } : {}),
           name: post.name,
           text: post.text,
+          ...(post.attachments?.length ? { attachments: post.attachments.map((attachment) => ({ ...attachment })) } : {}),
           ...(post.visualReply ? { visualReply: post.visualReply } : {}),
           createdAt: Date.parse(post.createdAt),
         })),

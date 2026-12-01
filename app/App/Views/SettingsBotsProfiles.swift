@@ -71,7 +71,7 @@ struct BotSettingsProfiles: View {
             SettingsValueRow(label: "Reasoning", value: profile.reasoning.capitalized)
             SettingsValueRow(label: "Fallbacks", value: fallbacks.isEmpty ? "None" : fallbacks.joined(separator: " → "))
             SettingsValueRow(label: "Model pool", value: profile.pool.isEmpty ? "Main model only" : "Main model + " + profile.pool.map(\.model).joined(separator: ", "))
-            SettingsValueRow(label: "Memory extraction", value: profile.memoryModel ?? "Active main model")
+            SettingsValueRow(label: "Memory extraction", value: "\(profile.memoryModel ?? "Active main model") · \(profile.memoryReasoning.capitalized)")
             SettingsValueRow(label: "Used by", value: users.isEmpty ? "No bots" : users.joined(separator: ", "))
             HStack(spacing: 8) {
                 Button("Edit") { editing = profile.id }.disabled(editing != nil)

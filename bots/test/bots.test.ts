@@ -2,11 +2,17 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Bot, BotRuleError, NotFoundError } from "../src/bots.ts";
+import { type Bot, BotRuleError, FIRST_BOT_NAME, NotFoundError } from "../src/bots.ts";
+import { openSharedDatabase } from "../src/storage/database.ts";
+import { FORUM_BOTS_TABLE } from "../src/storage/forum.ts";
 import {
+  BotRegistry,
   BOTS_TABLE,
+  botPrefix,
+  FIRST_BOT_NOTE,
   MEMORY_TABLE,
   NOTES_TABLE,
+  ORDER_TABLE,
   prefixedObjects,
   THREADS_TABLE,
 } from "../src/storage/registry.ts";
@@ -100,7 +106,8 @@ describe("bot lifecycle", () => {
       expect(await t.manager.restore(alpha.id)).toMatchObject({ id: alpha.id, name: "Alpha" });
       expect(await t.manager.restore(alpha.id)).toBeUndefined();
       expect(await t.manager.listDeleted()).toEqual([]);
-      expect((await t.manager.list()).map((record) => record.name)).toEqual(["Alpha", "Beta"]);
+      // A restored bot comes back last in the list.
+      expect((await t.manager.list()).map((record) => record.name)).toEqual(["Beta", "Alpha"]);
 
       const restored = await t.manager.get(alpha.id);
       expect(restored.harness).not.toBe(bot.harness);
@@ -174,10 +181,10 @@ describe("bot lifecycle", () => {
     }
   });
 
-  it("purges only a deleted bot, never Admin Bot: every row and table of it, nothing of the others", async () => {
+  it("purges only a deleted bot: every row and table of it, nothing of the others", async () => {
     const purged: string[] = [];
     const t = await openTestManager(join(dir.path, "bots.sqlite"), {
-      ensureAdmin: true,
+      createFirstBot: true,
       onBotPurged: async (botId) => {
         purged.push(botId);
         return { removed: true };
@@ -186,7 +193,6 @@ describe("bot lifecycle", () => {
     try {
       const a = await t.manager.create("Alpha");
       const b = await t.manager.create("Beta");
-      await t.manager.setManager(a.id, true);
       await t.manager.setTeam(b.id, a.id);
       const alpha = await t.manager.get(a.id);
       const sent = await alpha.send("remember me");
@@ -209,11 +215,8 @@ describe("bot lifecycle", () => {
       const betaObjects = await prefixedObjects(t.db, b.prefix);
       const betaThreads = await t.manager.registry.listThreads(b.id);
 
-      // Live bots and Admin Bot are refused; nothing is touched.
+      // Live bots are refused; nothing is touched.
       await expect(t.manager.purge(a.id)).rejects.toThrow(BotRuleError);
-      const admin = await t.manager.admin();
-      if (!admin) throw new Error("no admin");
-      await expect(t.manager.purge(admin.id)).rejects.toThrow(BotRuleError);
       expect((await prefixedObjects(t.db, a.prefix)).length).toBeGreaterThan(0);
 
       await t.manager.delete(a.id);
@@ -229,6 +232,7 @@ describe("bot lifecycle", () => {
       // Every table under its prefix, its thread rows and its registry row are gone.
       expect(await prefixedObjects(t.db, a.prefix)).toEqual([]);
       expect(await t.db.all(`SELECT * FROM ${THREADS_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
+      expect(await t.db.all(`SELECT * FROM ${ORDER_TABLE} WHERE bot_id = ?`, a.id)).toEqual([]);
       expect(await t.db.all(`SELECT * FROM ${BOTS_TABLE} WHERE id = ?`, a.id)).toEqual([]);
       expect(await t.db.all(`SELECT id FROM ${BOTS_TABLE} WHERE manager_id = ?`, a.id)).toEqual([]);
       expect(await t.manager.listDeleted()).toEqual([]);
@@ -239,11 +243,123 @@ describe("bot lifecycle", () => {
       // Other bots and shared tables are untouched, and Beta still works.
       expect(await prefixedObjects(t.db, b.prefix)).toEqual(betaObjects);
       expect(await t.manager.registry.listThreads(b.id)).toEqual(betaThreads);
-      expect((await t.manager.list()).map((bot) => bot.name)).toEqual(["Admin Bot", "Beta"]);
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME, "Beta"]);
       expect(await t.manager.registry.note("account")).toMatchObject({ text: "plans" });
-      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 1 });
+      expect(await t.db.get(`SELECT count(*) AS n FROM ${NOTES_TABLE}`)).toEqual({ n: 2 });
       const again = await beta.send("still here?");
       await expect(again.submission.wait(ctx)).resolves.toMatchObject({ status: "done" });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("makes one first bot on the first start, an ordinary bot that greets once and never comes back", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    let t = await openTestManager(path, { createFirstBot: true });
+    const first = await t.manager.firstBot();
+    try {
+      expect((await t.manager.list()).map((bot) => bot.name)).toEqual([FIRST_BOT_NAME]);
+      if (!first) throw new Error("no first bot");
+      const bot = await t.manager.get(first.id);
+      expect(await bot.greet()).toBe(true);
+      expect(await bot.greet()).toBe(false);
+      // The greeting's input reaches the model, never the chat.
+      expect(await bot.firstUserText((await bot.main()).id)).toBeUndefined();
+
+      // Nothing about it is fixed: it is renamed, leads a team, orchestrates, and is deleted.
+      const helper = await t.manager.create("Helper");
+      await t.manager.rename(first.id, "Juniper");
+      await t.manager.setTeam(helper.id, first.id);
+      await t.manager.setOrchestrator(first.id);
+      expect(await t.manager.record(first.id)).toMatchObject({
+        name: "Juniper",
+        manager: true,
+        orchestrator: true,
+      });
+      await t.manager.delete(first.id);
+      await t.manager.purge(first.id);
+      await t.manager.delete(helper.id);
+      await t.manager.purge(helper.id);
+    } finally {
+      await t.close();
+    }
+    // A restart with no bots left makes none.
+    t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect(await t.manager.list()).toEqual([]);
+      expect(await t.manager.firstBot()).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("opens a first bot whose start stopped before it opened, rather than making another", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    const id = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
+    const stopped = await openSharedDatabase(path);
+    const registry = new BotRegistry(stopped);
+    await registry.createTables();
+    await registry.insertFirstBot({
+      id,
+      name: FIRST_BOT_NAME,
+      prefix: botPrefix(id),
+      createdAt: new Date().toISOString(),
+      manager: false,
+      orchestrator: false,
+    });
+    await stopped.close();
+    const t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect((await t.manager.list()).map((bot) => bot.id)).toEqual([id]);
+      expect((await t.manager.firstBot())?.id).toBe(id);
+      expect(await (await t.manager.get(id)).greet()).toBe(true);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("turns an earlier release's Admin Bot into an ordinary first bot, out of the Forum as it was", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    const admin = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
+    const ada = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
+    const earlier = await openSharedDatabase(path);
+    await earlier.exec(`
+      CREATE TABLE bot_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL) STRICT;
+      CREATE TABLE ${BOTS_TABLE} (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, schema_prefix TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL, deleted_at TEXT, kind TEXT NOT NULL DEFAULT 'bot',
+        is_manager INTEGER NOT NULL DEFAULT 0, manager_id TEXT, profile TEXT,
+        group_id TEXT REFERENCES bot_groups(id) ON DELETE SET NULL,
+        is_orchestrator INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE UNIQUE INDEX bot_bots_one_admin ON ${BOTS_TABLE}(kind) WHERE kind = 'admin';
+    `);
+    await earlier.run(
+      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, kind) VALUES (?, 'Admin Bot', ?, '2026-11-01T00:00:00.000Z', 'admin'), (?, 'Ada', ?, '2026-11-02T00:00:00.000Z', 'bot')`,
+      admin,
+      botPrefix(admin),
+      ada,
+      botPrefix(ada),
+    );
+    await earlier.close();
+
+    const t = await openTestManager(path, { createFirstBot: true });
+    try {
+      expect((await t.manager.list()).map((bot) => [bot.id, bot.name])).toEqual([
+        [admin, "Admin Bot"],
+        [ada, "Ada"],
+      ]);
+      expect(await t.manager.registry.note(FIRST_BOT_NOTE)).toMatchObject({ text: admin });
+      expect(await t.db.all(`SELECT bot_id, active FROM ${FORUM_BOTS_TABLE}`)).toEqual([
+        { bot_id: admin, active: 0 },
+      ]);
+      expect(
+        await t.db.all(`SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`),
+      ).toEqual([]);
+      expect(
+        await t.db.all("SELECT name FROM sqlite_master WHERE name = 'bot_bots_one_admin'"),
+      ).toEqual([]);
+      expect((await t.manager.rename(admin, "Juniper")).name).toBe("Juniper");
     } finally {
       await t.close();
     }
@@ -258,3 +374,273 @@ async function texts(bot: Bot, conversationId?: number): Promise<string[]> {
     return shown ? [shown.text] : [];
   });
 }
+
+describe("teams, groups and order", () => {
+  let dir: Awaited<ReturnType<typeof tempDir>>;
+  beforeEach(async () => {
+    dir = await tempDir();
+  });
+  afterEach(async () => {
+    await dir.cleanup();
+  });
+
+  const names = async (t: Awaited<ReturnType<typeof openTestManager>>) =>
+    (await t.manager.list()).map((bot) => bot.name);
+
+  it("makes a bot a manager exactly while someone is on its team", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const lead = await t.manager.create("Lead");
+      const a = await t.manager.create("A");
+      const b = await t.manager.create("B");
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false });
+
+      await t.manager.setTeam(a.id, lead.id);
+      await t.manager.setTeam(b.id, lead.id);
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: true });
+      expect(await t.manager.record(a.id)).toMatchObject({ manager: false, managerId: lead.id });
+
+      await t.manager.setTeam(a.id, undefined);
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: true });
+      // The last member leaving ends the team.
+      await t.manager.setTeam(b.id, undefined);
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false });
+
+      // A member that is deleted no longer counts; restoring brings it back on no team.
+      await t.manager.setTeam(a.id, lead.id);
+      await t.manager.delete(a.id);
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false });
+      const restored = await t.manager.restore(a.id);
+      expect(restored?.managerId).toBeUndefined();
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false });
+
+      // A bot created by a team member joins that team; one created by a bot on no team does not.
+      await t.manager.setTeam(b.id, lead.id);
+      const byMember = await t.manager.create("By member", { createdBy: b.id });
+      expect(byMember.managerId).toBe(lead.id);
+      const byLoner = await t.manager.create("By loner", { createdBy: a.id });
+      expect(byLoner.managerId).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("keeps teams one level deep", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const lead = await t.manager.create("Lead");
+      const member = await t.manager.create("Member");
+      const other = await t.manager.create("Other");
+      const orchestrator = await t.manager.create("Orchestrator");
+      await t.manager.setTeam(member.id, lead.id);
+
+      // Nobody joins a member's team, and a manager joins nobody's.
+      await expect(t.manager.setTeam(other.id, member.id)).rejects.toThrow(BotRuleError);
+      await expect(t.manager.create("Deep", { managerId: member.id })).rejects.toThrow(BotRuleError);
+      await expect(t.manager.setTeam(lead.id, other.id)).rejects.toThrow(BotRuleError);
+      await expect(t.manager.setTeam(other.id, other.id)).rejects.toThrow(BotRuleError);
+
+      // The orchestrator is never on a team, but may lead one.
+      await t.manager.setOrchestrator(orchestrator.id);
+      await expect(t.manager.setTeam(orchestrator.id, lead.id)).rejects.toThrow(BotRuleError);
+      await t.manager.setTeam(other.id, orchestrator.id);
+      expect(await t.manager.record(orchestrator.id)).toMatchObject({ manager: true });
+
+      // Moving a member to another team, then off any team.
+      await t.manager.setTeam(member.id, orchestrator.id);
+      expect(await t.manager.record(member.id)).toMatchObject({ managerId: orchestrator.id });
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false });
+      await t.manager.setTeam(member.id, undefined);
+      expect((await t.manager.record(member.id)).managerId).toBeUndefined();
+      // Once its team is empty, a former manager can join a team.
+      await t.manager.setTeam(lead.id, orchestrator.id);
+      expect(await t.manager.record(lead.id)).toMatchObject({ managerId: orchestrator.id });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("keeps a team in its manager's group: members move only with their manager", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const work = await t.manager.createGroup("Work");
+      const home = await t.manager.createGroup("Home");
+      const lead = await t.manager.create("Lead");
+      const member = await t.manager.create("Member");
+      await t.manager.setGroup(lead.id, work.id);
+      await t.manager.setGroup(member.id, home.id);
+
+      // Joining puts the bot in its manager's group.
+      await t.manager.setTeam(member.id, lead.id);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: work.id });
+      const created = await t.manager.create("Created", { managerId: lead.id });
+      expect(created.groupId).toBe(work.id);
+      expect((await t.manager.record(created.id)).groupId).toBe(work.id);
+
+      // A member is not moved on its own; moving its manager takes the whole team.
+      await expect(t.manager.setGroup(member.id, home.id)).rejects.toThrow(BotRuleError);
+      await t.manager.setGroup(lead.id, home.id);
+      for (const id of [lead.id, member.id, created.id]) {
+        expect((await t.manager.record(id)).groupId).toBe(home.id);
+      }
+      await t.manager.setGroup(lead.id, null);
+      expect((await t.manager.record(member.id)).groupId).toBeUndefined();
+
+      // Leaving the team keeps the bot where it is.
+      await t.manager.setGroup(lead.id, work.id);
+      await t.manager.setTeam(member.id, undefined);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: work.id });
+      await t.manager.setGroup(member.id, home.id);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: home.id });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("never builds a team two levels deep, even from changes made at once", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const a = await t.manager.create("A");
+      const m = await t.manager.create("M");
+      const x = await t.manager.create("X");
+      const results = await Promise.allSettled([
+        t.manager.setTeam(a.id, m.id),
+        t.manager.setTeam(m.id, x.id),
+      ]);
+      expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const bots = await t.manager.list();
+      for (const bot of bots) {
+        const lead = bots.find((other) => other.id === bot.managerId);
+        expect(lead?.managerId).toBeUndefined();
+      }
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("shows a member in its manager's group whatever group it was stored in", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const work = await t.manager.createGroup("Work");
+      const home = await t.manager.createGroup("Home");
+      const lead = await t.manager.create("Lead");
+      const member = await t.manager.create("Member");
+      await t.manager.setGroup(lead.id, work.id);
+      await t.manager.setTeam(member.id, lead.id);
+      // As an earlier release could leave it: the member stored in another group.
+      await t.db.run(`UPDATE ${BOTS_TABLE} SET group_id = ? WHERE id = ?`, home.id, member.id);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: work.id });
+      await t.manager.setTeam(member.id, undefined);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: work.id });
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("deletes a manager and its team links in one go", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const work = await t.manager.createGroup("Work");
+      const lead = await t.manager.create("Lead");
+      const member = await t.manager.create("Member");
+      await t.manager.setGroup(lead.id, work.id);
+      await t.manager.setTeam(member.id, lead.id);
+      await t.manager.setOrchestrator(lead.id);
+      await t.manager.delete(lead.id);
+      expect(await t.manager.record(member.id)).toMatchObject({ groupId: work.id });
+      expect((await t.manager.record(member.id)).managerId).toBeUndefined();
+      const restored = await t.manager.restore(lead.id);
+      expect(restored).toMatchObject({ orchestrator: false, manager: false });
+      expect(restored?.managerId).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("hands a team to a new manager, which takes the team's group and place", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const work = await t.manager.createGroup("Work");
+      const lead = await t.manager.create("Lead");
+      const a = await t.manager.create("A");
+      const b = await t.manager.create("B");
+      const outsider = await t.manager.create("Outsider");
+      await t.manager.setGroup(lead.id, work.id);
+      await t.manager.setTeam(a.id, lead.id);
+      await t.manager.setTeam(b.id, lead.id);
+
+      await t.manager.replaceManager(lead.id, b.id);
+      expect(await t.manager.record(b.id)).toMatchObject({ manager: true, groupId: work.id });
+      expect(await t.manager.record(lead.id)).toMatchObject({ manager: false, managerId: b.id });
+      expect(await t.manager.record(a.id)).toMatchObject({ managerId: b.id });
+      expect((await t.manager.record(b.id)).managerId).toBeUndefined();
+      expect(await names(t)).toEqual(["B", "A", "Lead", "Outsider"]);
+
+      await expect(t.manager.replaceManager(outsider.id, a.id)).rejects.toThrow(BotRuleError);
+
+      // Bots kept before the order existed swap places as shown too.
+      await t.db.run(`DELETE FROM ${ORDER_TABLE}`);
+      await t.manager.replaceManager(b.id, a.id);
+      expect(await names(t)).toEqual(["Lead", "B", "A", "Outsider"]);
+
+      // The orchestrator never joins the team it hands over, so it must keep someone on it.
+      const orchestrator = await t.manager.create("Orchestrator");
+      const only = await t.manager.create("Only");
+      await t.manager.setTeam(only.id, orchestrator.id);
+      await t.manager.setOrchestrator(orchestrator.id);
+      await expect(t.manager.replaceManager(orchestrator.id, only.id)).rejects.toThrow(BotRuleError);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("lists bots kept before the order existed by age, ahead of bots made since", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const a = await t.manager.create("A");
+      await t.manager.create("B");
+      await t.db.run(`DELETE FROM ${ORDER_TABLE}`);
+      await t.manager.create("C");
+      expect(await names(t)).toEqual(["A", "B", "C"]);
+      await t.manager.setTeam(a.id, (await t.manager.list())[2]?.id);
+      expect(await names(t)).toEqual(["A", "B", "C"]);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("keeps one order for every bot: new and restored bots go last", async () => {
+    const path = join(dir.path, "bots.sqlite");
+    let t = await openTestManager(path);
+    const ids: string[] = [];
+    try {
+      for (const name of ["A", "B", "C"]) ids.push((await t.manager.create(name)).id);
+      const [a, b, c] = ids as [string, string, string];
+      expect(await names(t)).toEqual(["A", "B", "C"]);
+      expect((await t.manager.reorder([c, a, b])).map((bot) => bot.name)).toEqual(["C", "A", "B"]);
+
+      // Every live bot exactly once.
+      await expect(t.manager.reorder([c, a])).rejects.toThrow();
+      await expect(t.manager.reorder([c, a, a])).rejects.toThrow();
+      await expect(t.manager.reorder([c, a, b, botPrefix(a)])).rejects.toThrow();
+      expect(await names(t)).toEqual(["C", "A", "B"]);
+
+      await t.manager.create("D");
+      expect(await names(t)).toEqual(["C", "A", "B", "D"]);
+      await t.manager.delete(c);
+      const live = (await t.manager.list()).map((bot) => bot.id);
+      await t.manager.reorder([...live].reverse());
+      expect(await names(t)).toEqual(["D", "B", "A"]);
+      await t.manager.restore(c);
+      expect(await names(t)).toEqual(["D", "B", "A", "C"]);
+    } finally {
+      await t.close();
+    }
+    t = await openTestManager(path);
+    try {
+      expect(await names(t)).toEqual(["D", "B", "A", "C"]);
+    } finally {
+      await t.close();
+    }
+  });
+});

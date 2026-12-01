@@ -4,6 +4,7 @@ import AppKit
 import UIKit
 #endif
 import SwiftUI
+import WovenProtocol
 
 /// What a transcript's rows and views ask its chat to do. One object for the
 /// chat view's life, so rows compare equal from pass to pass; the chat sets
@@ -100,18 +101,25 @@ struct MessageRow: View, Equatable {
             }
             .fixedSize(horizontal: false, vertical: true)
         } else if message.role == .user {
+            let text = message.senderKind == .goal ? "Continuing toward the goal." : message.content
             ConversationMessageRowLayout {
                 VStack(alignment: .trailing, spacing: ConversationMetrics.labelGap) {
                     WorkspaceIncomingAgentHeader(message: message)
                     ConversationUserMessage(
-                        content: message.senderKind == .goal ? "Continuing toward the goal." : message.content,
+                        content: text,
                         attachments: message.attachments,
                         references: message.references,
                         onOpenAttachment: { actions.openAttachment($0) }
                     )
+                    #if os(macOS)
+                    ConversationMessageActions(text: text, createdAt: message.createdAt)
+                    #endif
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            .conversationMessageHover()
+            #endif
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
@@ -126,11 +134,17 @@ struct MessageRow: View, Equatable {
         let reply = display.reply
         // Text the work transcript leaves to the response below it.
         let hasResponseText = display.hasResponseText
+        // The files the agent handed back show with the reply, even one with no words (on a Mac).
+        #if os(macOS)
+        let handedFiles = message.attachments.compactMap(\.attachment)
+        #else
+        let handedFiles: [Attachment] = []
+        #endif
         let showsReply = ConversationMessageLayout.showsAssistantBody(
             content: message.content,
             displayedBody: reply,
             failedRunError: run?.status == .failed ? run?.error : nil
-        )
+        ) || !handedFiles.isEmpty
         // This answer's visual replies, in the order they show, as Copy reads them.
         let visualKeys: [String] = activities.compactMap(\.activity.htmlRender)
             .map { ConversationVisualReplyText.key(scope: copyScope, item: $0.id) }
@@ -150,25 +164,34 @@ struct MessageRow: View, Equatable {
                     )
                 }
                 if showsReply {
-                    response(reply, hasResponseText: hasResponseText)
+                    response(reply, hasResponseText: hasResponseText, handedFiles: handedFiles)
                     // Copy takes the whole answer: the visual replies' text above the reply's.
                     .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                 } else if !hasResponseText, let run, run.status != .running, !visualKeys.isEmpty {
                     // An answer that is only a visual reply can be copied too:
                     // the page's readable text, from the same action row.
+                    #if os(macOS)
+                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                        .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
+                        .padding(.top, ConversationMetrics.entryGap)
+                    #else
                     ConversationVisualReplyCopyButton(keys: visualKeys)
                         .frame(minHeight: ConversationMetrics.actionRowHeight)
                         // Its hover box reaches past the row; the gap keeps it clear of the page.
                         .padding(.top, ConversationMetrics.entryGap)
+                    #endif
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
+        #if os(macOS)
+        .conversationMessageHover()
+        #endif
     }
 
-    private func response(_ reply: String, hasResponseText: Bool) -> ConversationResponse {
+    private func response(_ reply: String, hasResponseText: Bool, handedFiles: [Attachment]) -> ConversationResponse {
         let isCut = !isStreaming && (run?.status == .cancelled || run?.status == .failed)
         // The running turn's dots, under the text it is writing.
         let showsRunningDots = run?.status == .running && hasResponseText
@@ -180,10 +203,13 @@ struct MessageRow: View, Equatable {
             showsRunningDots: showsRunningDots,
             fileRow: ConversationFileRow(messageID: message.libraryItemID) { [actions, libraryItemID = message.libraryItemID] source in
                 try await actions.resolveFile(libraryItemID, source)
-            }
+            },
+            handedFiles: handedFiles,
+            createdAt: message.createdAt
         )
         #else
-        return ConversationResponse(content: reply, isStreaming: isStreaming, isCut: isCut, showsRunningDots: showsRunningDots)
+        return ConversationResponse(content: reply, isStreaming: isStreaming, isCut: isCut, showsRunningDots: showsRunningDots,
+                                    createdAt: message.createdAt)
         #endif
     }
 }
@@ -193,14 +219,37 @@ struct ConversationUserMessage: View {
     let attachments: [SessionMessageAttachment]
     let references: [SessionMessageReference]
     var onOpenAttachment: ((SessionMessageAttachment) -> Void)? = nil
+    /// Images show as pictures on a Mac; other files, and images it cannot fetch, as chips. A phone shows chips.
+    private var images: [Attachment] {
+        #if os(macOS)
+        attachments.compactMap { attachment in
+            guard attachment.kind == .image, let digest = attachment.contentHash else { return nil }
+            return Attachment(name: attachment.fileName, mimeType: attachment.mimeType, digest: digest, size: attachment.sizeBytes)
+        }
+        #else
+        []
+        #endif
+    }
+
+    private var files: [SessionMessageAttachment] {
+        #if os(macOS)
+        attachments.filter { $0.kind != .image || $0.contentHash == nil }
+        #else
+        attachments
+        #endif
+    }
+
     var body: some View {
         ConversationUserBubble(content: content, hasAttachments: !attachments.isEmpty || !references.isEmpty) {
-            if !attachments.isEmpty || !references.isEmpty {
+            #if os(macOS)
+            if !images.isEmpty { ConversationAttachmentImages(images: images) }
+            #endif
+            if !files.isEmpty || !references.isEmpty {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 150), spacing: ConversationMetrics.labelGap)],
                     spacing: ConversationMetrics.labelGap
                 ) {
-                    ForEach(attachments) { attachment in
+                    ForEach(files) { attachment in
                         Button { onOpenAttachment?(attachment) } label: {
                             PersistedAttachmentChip(
                                 icon: attachment.kind == .image ? "photo" : "doc",
@@ -257,8 +306,9 @@ struct PersistedAttachmentChip: View {
     }
 }
 
-/// Copy for an answer that is only a visual reply: the page's readable text,
-/// with the reply's own quiet Copy look.
+#if os(iOS)
+/// Copy for an answer that is only a visual reply on a phone: the page's
+/// readable text, with the reply's own quiet Copy look.
 struct ConversationVisualReplyCopyButton: View {
     let keys: [String]
     @State private var copied = false
@@ -279,10 +329,6 @@ struct ConversationVisualReplyCopyButton: View {
         .padding(.leading, -(ConversationMetrics.iconButtonBox - 13) / 2)
         .help("Copy complete response")
         .accessibilityLabel(copied ? "Response copied" : "Copy response")
-        #if os(macOS)
-        // `copy-visual` presses it (debug builds only).
-        .debugRequest("copy-visual", copy)
-        #endif
     }
 
     private func copy() {
@@ -290,13 +336,9 @@ struct ConversationVisualReplyCopyButton: View {
         Task { @MainActor in
             guard let text = await ConversationVisualReplyText.text(of: keys),
                   ConversationVisualReplyText.claim(press) else { return }
-            #if os(macOS)
-            NSPasteboard.general.clearContents()
-            copied = NSPasteboard.general.setString(text, forType: .string)
-            #else
             UIPasteboard.general.string = text
             copied = true
-            #endif
         }
     }
 }
+#endif

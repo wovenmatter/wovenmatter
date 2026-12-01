@@ -17,7 +17,6 @@ struct LucideGlyph: Hashable, Sendable {
     static let house = Self("house")
     static let squarePen = Self("square-pen")
     static let fileText = Self("file-text")
-    static let calendarDays = Self("calendar-days")
     static let calendarClock = Self("calendar-clock")
     static let libraryBig = Self("library-big")
     static let database = Self("database")
@@ -64,7 +63,6 @@ struct LucideGlyph: Hashable, Sendable {
     static let panelRightOpen = Self("panel-right-open", stroke: "s175")
     static let panelLeftClose = Self("panel-left-close", stroke: "s175")
     static let rotate = Self("rotate-ccw", stroke: "s175")
-    static let calendarDaysControl = Self("calendar-days", stroke: "s175")
     static let calendarClockControl = Self("calendar-clock", stroke: "s175")
     static let libraryBigControl = Self("library-big", stroke: "s175")
     static let alertTriangle = Self("triangle-alert", stroke: "s175")
@@ -339,9 +337,6 @@ enum WovenTheme: String, CaseIterable, Identifiable {
 }
 
 struct WovenPalette {
-    static let calendarTask = Color(wovenColor: WovenColors.calendarTask)
-    static let calendarRecurringEvent = Color(wovenColor: WovenColors.calendarRecurringEvent)
-    static let calendarRecurringTask = Color(wovenColor: WovenColors.calendarRecurringTask)
     static let foreground = Color(wovenColor: WovenColors.foreground)
     static let mutedForeground = Color(wovenColor: WovenColors.mutedForeground)
     static let primary = Color(wovenColor: WovenColors.primary)

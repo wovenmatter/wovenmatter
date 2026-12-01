@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type Conversation,
@@ -9,11 +10,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type BotHarnessOptions, defaultAgent } from "./agent.ts";
+import type { MessageAttachment } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
 import type { ProfileStore } from "./profiles.ts";
+import type { BotConversation, MessageRouting } from "./protocol.ts";
 import { sharedDatabaseView } from "./storage/database.ts";
 import {
   type BotRecord,
@@ -44,12 +47,27 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
-/** A request that breaks a bot rule (Admin Bot is locked; teams are one level deep). */
+/** A request that breaks a bot rule (teams are one level deep; one orchestrator). */
 export class BotRuleError extends Error {
   override name = "BotRuleError";
 }
 
-export const ADMIN_NAME = "Admin Bot";
+/** The name of the bot made at first start, until the user names it. */
+export const FIRST_BOT_NAME = "Bot";
+
+/** A new bot's record, under a new id. */
+function newRecord(name: string, managerId?: string): BotRecord {
+  const id = randomUUID();
+  return {
+    id,
+    name: checkName(name),
+    prefix: botPrefix(id),
+    createdAt: new Date().toISOString(),
+    manager: false,
+    orchestrator: false,
+    ...(managerId ? { managerId } : {}),
+  };
+}
 
 /** A bot name: trimmed, 1-80 characters. */
 function checkName(name: string): string {
@@ -70,6 +88,8 @@ export class Bot {
   readonly #hasModel: () => boolean;
   /** Set before greet's first await: two setMainModel calls can't both greet. */
   #greeting = false;
+  /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
+  readonly #sendingMachines = new Map<number, string>();
   /**
    * The conversations this bot hears the Forum through (set by the app). They are its own, like
    * the main channel and threads, but never listed with them: no client opens one.
@@ -133,15 +153,35 @@ export class Bot {
     return changed;
   }
 
-  /** The main channel when `conversationId` is omitted, otherwise one of this bot's threads. */
-  async conversation(conversationId?: number): Promise<Conversation> {
+  /** Resolve a chat on this bot. Only a reply can fall back after a thread disappears. */
+  async conversation(conversationId?: number, routing?: MessageRouting): Promise<Conversation> {
     const main = await this.main();
-    if (conversationId === undefined || conversationId === main.id) return main;
+    if (conversationId === undefined || (conversationId === main.id && routing !== "thread")) return main;
     const thread = await this.#registry.getThread(this.id, conversationId);
-    if (!thread) throw new NotFoundError(`no thread ${conversationId} on bot ${this.id}`);
-    const conversation = await this.harness.conversation(toConversationId(conversationId), ctx);
-    if (!conversation) throw new NotFoundError(`thread ${conversationId} has no conversation`);
-    return conversation;
+    const conversation = thread && (await this.harness.conversation(toConversationId(conversationId), ctx));
+    if (conversation) return conversation;
+    if (routing === "reply") return main;
+    throw new NotFoundError(`no thread ${conversationId} on bot "${this.record.name}" (${this.id})`);
+  }
+
+  /** The sender's chat as it was when it sent a message. */
+  async chat(id: number): Promise<BotConversation | undefined> {
+    if (id === (await this.main()).id) return { id };
+    const thread = await this.#registry.getThread(this.id, id);
+    if (thread) return { id, threadTitle: thread.title || "Untitled thread" };
+    return undefined;
+  }
+
+  /** Where the most recent message from this bot to this chat came from. */
+  async replyTo(conversationId: number, botId: string): Promise<number | undefined> {
+    for await (const entry of this.ownEntries(conversationId, 0, "descending")) {
+      const data = entry.data;
+      if (entry.kind !== "bot.input" || !data || typeof data !== "object" || Array.isArray(data)) continue;
+      const sender = data.fromBot;
+      if (!sender || typeof sender !== "object" || Array.isArray(sender) || sender.botId !== botId) continue;
+      return typeof sender.conversationId === "number" ? sender.conversationId : undefined;
+    }
+    return undefined;
   }
 
   /**
@@ -185,21 +225,38 @@ export class Bot {
     context?: string,
     options: {
       readonly hidden?: boolean;
+      readonly routing?: MessageRouting;
+      /** The bot and chat a bot-to-bot message came from, for routing replies. */
+      readonly fromBot?: { readonly botId: string; readonly conversationId?: number };
       /** An agent session sent it: saved in the library as from that session. */
       readonly from?: { readonly name: string; readonly sessionId: string };
+      /** The machine whose app the person sent it from (`sendingMachine`). */
+      readonly fromMachine?: string;
+      /** Images the person attached: what the model sees, and the references the entry keeps. */
+      readonly images?: {
+        readonly attachments: readonly MessageAttachment[];
+        readonly content: readonly ImageContent[];
+      };
     } = {},
   ) {
+    const conversation = await this.conversation(conversationId, options.routing);
     if (!this.#hasModel()) throw new Error(NO_MODEL_MESSAGE);
-    const conversation = await this.conversation(conversationId);
     // A just-chosen model reaches each bot's conversations a moment after the profile saves.
     if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
     const note = this.#note();
+    const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
+      .filter(Boolean)
+      .join("\n\n");
+    const images = options.images?.content ?? [];
+    // Before the turn can call a tool.
+    if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
+    else this.#sendingMachines.delete(conversation.id);
     const submission = await conversation.submit(
       {
         type: "input",
-        content: [note, round === 0 && context ? contextNote(context) : undefined, text]
-          .filter(Boolean)
-          .join("\n\n"),
+        content: images.length
+          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+          : words,
         whenBusy: "steer",
         // Hidden inputs reach the model but never the chat (transcript.ts).
         entry: {
@@ -208,14 +265,28 @@ export class Bot {
             round,
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
+            ...(options.fromBot ? { fromBot: { ...options.fromBot } } : {}),
+            // The chat and the library copy show these; the model has the images themselves.
+            ...(options.images?.attachments.length
+              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
+              : {}),
           },
         },
       },
       ctx,
     );
     const main = await this.main();
-    if (conversation.id !== main.id) this.#titles?.request(this.id, conversation.id, text);
+    if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
     return { conversation, submission };
+  }
+
+  /**
+   * The machine whose app the person sent a conversation's latest message from, so the turn that
+   * answers it uses that Mac's Woven browser window. Any other message (from a bot, a session or a
+   * schedule) clears it. Kept in memory only.
+   */
+  sendingMachine(conversationId: number): string | undefined {
+    return this.#sendingMachines.get(conversationId);
   }
 
   /**
@@ -269,19 +340,6 @@ export class Bot {
     };
     await this.#registry.addThread(record);
     return record;
-  }
-
-  /**
-   * A new thread for a piece of work, such as a task assigned from a Woven Page. It forks the
-   * main channel at its newest entry, so the bot keeps what it knows. An empty main channel has
-   * nothing to fork; it returns undefined and the work goes to the main channel itself.
-   */
-  async startThread(): Promise<ThreadRecord | undefined> {
-    const main = await this.main();
-    const page = await main.entries({ order: "descending" }, 1, undefined, ctx);
-    const newest = page.items[0]?.id;
-    if (newest === undefined) return undefined;
-    return this.fork({ entryId: newest });
   }
 
   /**
@@ -374,18 +432,18 @@ export class Bot {
   }
 
   /**
-   * Admin Bot's first turn right after the user picks its model in first-run setup, so its
-   * greeting arrives without the user writing first. Only while its main channel is empty: it
-   * happens once, never for other bots. Returns whether it started.
+   * The first bot's first turn right after the user picks the default model in first-run setup,
+   * so its greeting arrives without the user writing first. Only while its main channel is empty:
+   * it happens once. Returns whether it started.
    */
   async greet(): Promise<boolean> {
-    if (this.record.kind !== "admin" || this.#greeting) return false;
+    if (this.#greeting) return false;
     this.#greeting = true;
     try {
       const main = await this.main();
       const page = await main.entries({ order: "descending" }, 1, undefined, ctx);
       if (page.items.length > 0) return false;
-      await this.send(GREETING_PROMPT, undefined, 0, undefined, { hidden: true });
+      await this.send(greetingPrompt(this.record.name), undefined, 0, undefined, { hidden: true });
       return true;
     } catch (error) {
       this.#greeting = false;
@@ -505,8 +563,8 @@ export type BotManagerOptions = {
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */
   readonly onRecovered?: (bot: BotRecord, report: RecoveryReport) => void;
-  /** Create the Admin Bot on open when there is none (the app does; most tests do not). */
-  readonly ensureAdmin?: boolean;
+  /** Create the first bot on the first open (the app does; most tests do not). */
+  readonly createFirstBot?: boolean;
   /** A bot was created, deleted, restored or moved between teams (pushes a refresh to clients). */
   readonly onBotsChanged?: () => void;
   readonly onGroupsChanged?: () => void;
@@ -558,13 +616,17 @@ export type PurgeResult = {
 /** How long a `returned` status is reported after the switch back. */
 export const RETURNED_STATUS_MS = 10 * 60_000;
 
-/** The hidden input that starts Admin Bot's first conversation (`Bot.greet`). */
-export const GREETING_PROMPT =
-  "[Automatic message from Woven Matter, not written by the user] The user just chose your model in first-run setup and opened this chat. Start your first conversation now, as your instructions describe.";
+/** The hidden input that starts the first bot's first conversation (`Bot.greet`). */
+export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
+- Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever bot they want.
+- Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
+- Check settings_status and list_profiles, then say which providers are signed in and which model their bots use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
+End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles).`;
 
 /** Why a bot can't take a message: its profile has no main model yet. */
 export const NO_MODEL_MESSAGE =
-  "No model selected yet. Choose one with Admin Bot or in Bot settings → Profiles.";
+  "No model selected yet. Choose one in Settings → Bots → Profiles.";
 
 /** The model a profile runs right now: the first available of main and its fallbacks. */
 export function effectiveModel(
@@ -599,6 +661,8 @@ export class BotManager {
   #closed = false;
 
   readonly #options: BotManagerOptions;
+  /** The tail of the team changes queued so far (see `#teamChange`). */
+  #teams: Promise<unknown> = Promise.resolve();
 
   private constructor(options: BotManagerOptions) {
     this.#options = options;
@@ -613,8 +677,10 @@ export class BotManager {
   static async open(options: BotManagerOptions): Promise<BotManager> {
     const manager = new BotManager(options);
     await manager.registry.createTables();
-    if (options.ensureAdmin && !(await manager.registry.admin())) {
-      await manager.#insert(ADMIN_NAME, { kind: "admin", manager: false });
+    // The first bot and its note are one write. Opening it is like any bot's on every start: a
+    // start that fails opens the same bot again next time.
+    if (options.createFirstBot && !(await manager.registry.firstBot())) {
+      await manager.registry.insertFirstBot(newRecord(FIRST_BOT_NAME));
     }
     options.profiles?.onChange(() => manager.#profilesChanged());
     options.availability?.onChange(() => void manager.#reapplyAll());
@@ -822,9 +888,10 @@ export class BotManager {
     this.#options.onBotsChanged?.();
   }
 
-  /** The Admin Bot (undefined only without `ensureAdmin`). */
-  admin(): Promise<BotRecord | undefined> {
-    return this.registry.admin();
+  /** The bot made at first start, while it is live: the one onboarding greets with. */
+  async firstBot(): Promise<BotRecord | undefined> {
+    const id = await this.registry.firstBot();
+    return id ? this.registry.get(id) : undefined;
   }
 
   /** A live bot's record, or a NotFoundError. */
@@ -835,43 +902,33 @@ export class BotManager {
   }
 
   /**
-   * Create a bot. With `managerId` it joins that manager's team. `createdBy` is the bot that
-   * asked for it (an agent tool): a bot created by a manager or a team member joins that team.
+   * Create a bot, last in the list. With `managerId` it joins that bot's team (and group).
+   * `createdBy` is the bot that asked for it (an agent tool): a bot created by a manager or a team
+   * member joins that team.
    */
   async create(
     name: string,
     options: { readonly managerId?: string; readonly createdBy?: string } = {},
   ): Promise<BotRecord> {
-    let managerId = options.managerId;
-    if (managerId === undefined && options.createdBy) {
-      const creator = await this.record(options.createdBy);
-      managerId = creator.manager ? creator.id : creator.managerId;
-    }
-    if (managerId !== undefined) await this.#requireManager(managerId);
-    const record = await this.#insert(name, {
-      kind: "bot",
-      manager: false,
-      ...(managerId ? { managerId } : {}),
+    const record = await this.#teamChange(async () => {
+      let managerId = options.managerId;
+      if (managerId === undefined && options.createdBy) {
+        const creator = await this.record(options.createdBy);
+        managerId = creator.manager ? creator.id : creator.managerId;
+      }
+      if (managerId !== undefined) await this.#requireLead(managerId);
+      const record = newRecord(name, managerId);
+      await this.registry.insert(record);
+      return record;
     });
+    await this.#start(record.id);
     this.#options.onBotsChanged?.();
-    return record;
+    // As stored: its group comes from its manager.
+    return this.record(record.id);
   }
 
-  async #insert(
-    name: string,
-    team: Pick<BotRecord, "kind" | "manager" | "managerId">,
-  ): Promise<BotRecord> {
-    const trimmed = checkName(name);
-    const id = randomUUID();
-    const record: BotRecord = {
-      id,
-      name: trimmed,
-      prefix: botPrefix(id),
-      createdAt: new Date().toISOString(),
-      orchestrator: false,
-      ...team,
-    };
-    await this.registry.insert(record);
+  /** Opens a newly stored bot and its main channel. */
+  async #start(id: string): Promise<void> {
     try {
       const bot = await this.get(id);
       await bot.main();
@@ -880,7 +937,6 @@ export class BotManager {
       await this.delete(id).catch(() => {});
       throw error;
     }
-    return record;
   }
 
   /** The open bot, opening (or reopening after a failure) its Harness on demand. */
@@ -976,13 +1032,9 @@ export class BotManager {
   async delete(id: string): Promise<boolean> {
     const record = await this.registry.get(id);
     if (!record) return false;
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot cannot be deleted");
-    if (!(await this.registry.markDeleted(id))) return false;
-    // Deleting a manager ungroups its team; a deleted bot comes back on no team. Deleting the orchestrator
-    // bot just clears the slot.
-    if (record.manager) await this.registry.moveMembers(id, undefined);
-    await this.registry.setTeam(id, { manager: false });
-    if (record.orchestrator) await this.registry.setOrchestrator(undefined);
+    // Deleting a manager breaks up its team; a deleted bot comes back on no team. Deleting the
+    // orchestrator bot just clears the slot.
+    if (!(await this.#teamChange(() => this.registry.deleteBot(id)))) return false;
     this.#options.onBotsChanged?.();
     const open = this.#bots.get(id);
     this.#bots.delete(id);
@@ -1003,16 +1055,13 @@ export class BotManager {
 
   /**
    * Permanently remove a soft-deleted bot: the user's explicit "Delete permanently" in Settings →
-   * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots and
-   * the Admin Bot are refused. The database part (registry row, threads, every table of its Pi
+   * Bots → Deleted bots (`bots.purge`); no agent or orchestrator tool may call this. Live bots are
+   * refused. The database part (registry row, threads, every table of its Pi
    * Durable session) is one transaction; then `onBotPurged` removes its container and workspace
    * volume. An environment failure does not undo the data purge; it is reported in the result.
    */
   async purge(id: string): Promise<PurgeResult> {
     if (this.#closed) throw new Error("bot manager is closed");
-    if ((await this.registry.admin())?.id === id) {
-      throw new BotRuleError("the Admin Bot cannot be deleted");
-    }
     if (await this.registry.get(id)) {
       throw new BotRuleError("only deleted bots can be deleted permanently; delete it first");
     }
@@ -1053,73 +1102,89 @@ export class BotManager {
     return this.record(id);
   }
 
-  async #requireManager(id: string): Promise<BotRecord> {
-    const manager = await this.registry.get(id);
-    if (!manager) throw new NotFoundError(`no bot ${id}`);
-    if (!manager.manager) throw new BotRuleError(`${manager.name} is not a manager`);
-    return manager;
-  }
-
-  async #requireTeamable(id: string): Promise<BotRecord> {
-    const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot is never on a team");
-    return record;
+  /**
+   * A bot that can lead a team: any live bot that is not on a team itself (teams are one level
+   * deep). It becomes the team's manager when the first bot joins.
+   */
+  async #requireLead(id: string): Promise<BotRecord> {
+    const lead = await this.record(id);
+    if (lead.managerId) {
+      const above = await this.registry.get(lead.managerId);
+      throw new BotRuleError(
+        `${lead.name} is on ${above?.name ?? "another bot"}'s team; teams are one level deep`,
+      );
+    }
+    return lead;
   }
 
   /**
-   * Promote a bot to manager (it leaves any team it was on: managers have no manager) or demote
-   * it (its team is ungrouped).
+   * Put a bot on `managerId`'s team, or off any team with `undefined`. Joining puts it in its
+   * manager's group. Teams are one level deep: a bot that manages a team cannot join one, and a
+   * team member cannot have one. A bot manages a team exactly while someone is on it.
    */
-  async setManager(id: string, manager: boolean): Promise<BotRecord> {
-    const record = await this.#requireTeamable(id);
-    if (manager) {
-      await this.registry.setTeam(id, { manager: true });
-    } else if (record.manager) {
-      await this.registry.moveMembers(id, undefined);
-      await this.registry.setTeam(id, { manager: false });
-    }
-    this.#options.onBotsChanged?.();
-    return this.record(id);
+  setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
+    return this.#teamChange(() => this.#setTeam(id, managerId));
   }
 
-  /** Put a bot on `managerId`'s team, or off any team with `undefined`. */
-  async setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
-    const record = await this.#requireTeamable(id);
+  async #setTeam(id: string, managerId: string | undefined): Promise<BotRecord> {
+    const record = await this.record(id);
     if (managerId !== undefined) {
-      if (record.manager) throw new BotRuleError(`${record.name} is a manager; demote it first`);
+      if (managerId === id) throw new BotRuleError("a bot cannot be on its own team");
       if (record.orchestrator) {
         throw new BotRuleError(
           `${record.name} is the orchestrator, above every team; clear it first`,
         );
       }
-      if (managerId === id) throw new BotRuleError("a bot cannot manage itself");
-      await this.#requireManager(managerId);
+      if (record.manager) {
+        throw new BotRuleError(
+          `${record.name} manages a team; move its members off or hand the team to one of them first`,
+        );
+      }
+      await this.#requireLead(managerId);
     }
-    await this.registry.setTeam(id, {
-      manager: record.manager,
-      ...(managerId ? { managerId } : {}),
-    });
+    if (managerId === record.managerId) return record;
+    await this.registry.setTeam(id, managerId);
     this.#options.onBotsChanged?.();
     return this.record(id);
   }
 
   /**
-   * Give a team a new manager: `newManagerId` is promoted and takes over every member, and the old
-   * manager stays on the team as a member (unless it is the orchestrator, which is never on a team).
+   * Give a team a new manager: `newManagerId` leaves any team it is on, takes the team's group and
+   * place in the list and every member, and the old manager stays on the team as a member (unless
+   * it is the orchestrator, which is never on a team).
    */
-  async replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
-    const old = await this.#requireManager(managerId);
-    const next = await this.#requireTeamable(newManagerId);
-    if (next.id === old.id) return old;
-    if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
-    await this.registry.setTeam(next.id, { manager: true });
-    await this.registry.moveMembers(old.id, next.id, next.id);
-    await this.registry.setTeam(old.id, {
-      manager: false,
-      ...(old.orchestrator ? {} : { managerId: next.id }),
+  replaceManager(managerId: string, newManagerId: string): Promise<BotRecord> {
+    return this.#teamChange(async () => {
+      const old = await this.record(managerId);
+      if (!old.manager) throw new BotRuleError(`${old.name} does not manage a team`);
+      const next = await this.record(newManagerId);
+      if (next.id === old.id) return old;
+      if (next.manager) throw new BotRuleError(`${next.name} already manages a team`);
+      if (old.orchestrator) {
+        // The orchestrator never joins a team, so someone else must stay on it.
+        const others = (await this.registry.list()).filter(
+          (bot) => bot.managerId === old.id && bot.id !== next.id,
+        );
+        if (!others.length) {
+          throw new BotRuleError(
+            `${next.name} would lead an empty team: ${old.name} is the orchestrator and cannot join it`,
+          );
+        }
+      }
+      await this.registry.replaceManager(old.id, next.id, !old.orchestrator);
+      this.#options.onBotsChanged?.();
+      return this.record(next.id);
     });
-    this.#options.onBotsChanged?.();
-    return this.record(next.id);
+  }
+
+  /**
+   * Team changes run one at a time: each reads the teams, checks the one-level rule and writes,
+   * so two at once can never both pass the checks and leave a team two levels deep.
+   */
+  #teamChange<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#teams.then(work, work);
+    this.#teams = run.catch(() => {});
+    return run;
   }
 
   /**
@@ -1127,15 +1192,13 @@ export class BotManager {
    * current one, which becomes a normal bot and keeps its team. `undefined` clears the slot.
    * Returns the new orchestrator.
    */
-  async setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
-    if (id !== undefined) {
-      const record = await this.record(id);
-      if (record.kind === "admin")
-        throw new BotRuleError("the Admin Bot can't be the orchestrator");
-    }
-    await this.registry.setOrchestrator(id);
-    this.#options.onBotsChanged?.();
-    return id === undefined ? undefined : this.record(id);
+  setOrchestrator(id: string | undefined): Promise<BotRecord | undefined> {
+    return this.#teamChange(async () => {
+      if (id !== undefined) await this.record(id);
+      await this.registry.setOrchestrator(id);
+      this.#options.onBotsChanged?.();
+      return id === undefined ? undefined : this.record(id);
+    });
   }
 
   listGroups() {
@@ -1166,9 +1229,19 @@ export class BotManager {
     return groups;
   }
 
-  async setGroup(id: string, groupId: string | null): Promise<BotRecord> {
+  /** Move a bot to a group (null: none). Its team comes with it; a team member moves with its manager. */
+  setGroup(id: string, groupId: string | null): Promise<BotRecord> {
+    return this.#teamChange(() => this.#setGroup(id, groupId));
+  }
+
+  async #setGroup(id: string, groupId: string | null): Promise<BotRecord> {
     const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError("the Admin Bot cannot be grouped");
+    if (record.managerId) {
+      const lead = await this.registry.get(record.managerId);
+      throw new BotRuleError(
+        `${record.name} is on ${lead?.name ?? "another bot"}'s team; move ${lead?.name ?? "its manager"} to move it`,
+      );
+    }
     if (
       groupId !== null &&
       !(await this.registry.listGroups()).some((group) => group.id === groupId)
@@ -1180,13 +1253,16 @@ export class BotManager {
     return this.record(id);
   }
 
-  /**
-   * Rename a bot. Admin Bot keeps its fixed name; every other bot (the orchestrator and managers
-   * included) can be renamed freely. Roles never change a name.
-   */
+  /** Put every live bot in the order of `ids` (each exactly once): the order the sidebar and Settings show. */
+  async reorder(ids: readonly string[]): Promise<BotRecord[]> {
+    await this.registry.reorder(ids);
+    this.#options.onBotsChanged?.();
+    return this.list();
+  }
+
+  /** Rename a bot. Roles never change a name. */
   async rename(id: string, name: string): Promise<BotRecord> {
     const record = await this.record(id);
-    if (record.kind === "admin") throw new BotRuleError(`the Admin Bot is always "${ADMIN_NAME}"`);
     const trimmed = checkName(name);
     if (trimmed !== record.name) {
       await this.registry.rename(id, trimmed);

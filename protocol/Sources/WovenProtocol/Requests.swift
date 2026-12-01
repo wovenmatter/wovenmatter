@@ -199,11 +199,16 @@ public struct SendTurn: Request {
   public var text: String
   public var attachments: [Attachment]
   public var context: String?
-  public init(sessionID: String, text: String, attachments: [Attachment] = [], context: String? = nil) {
+  /// The machine whose app the person sent it from: the browser calls of
+  /// the turn that answers it use that Mac's window.
+  public var fromMachine: String?
+  public init(sessionID: String, text: String, attachments: [Attachment] = [], context: String? = nil,
+              fromMachine: String? = nil) {
     self.sessionID = sessionID
     self.text = text
     self.attachments = attachments
     self.context = context
+    self.fromMachine = fromMachine
   }
 
   public init(from decoder: any Decoder) throws {
@@ -212,6 +217,7 @@ public struct SendTurn: Request {
     text = try container.decode(String.self, forKey: .text)
     attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     context = try container.decodeIfPresent(String.self, forKey: .context)
+    fromMachine = try container.decodeIfPresent(String.self, forKey: .fromMachine)
   }
 }
 

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MEMORY_REASONING,
   DEFAULT_REASONING,
   isReasoning,
   type PoolModel,
@@ -14,7 +15,7 @@ export class ProfileError extends Error {}
 /** The most main-model fallbacks a profile may list. */
 export const MAX_FALLBACKS = 5;
 
-/** What a client or Admin Bot sends to create or replace a profile. */
+/** What a client or a bot sends to create or replace a profile. */
 export type ProfileInput = {
   readonly id: string;
   readonly name: string;
@@ -26,6 +27,8 @@ export type ProfileInput = {
   readonly fallbacks?: readonly string[];
   /** Memory extraction model; omitted, null or "": the active main model. */
   readonly memoryModel?: string | null;
+  /** Memory extraction's reasoning level; omitted: unchanged (medium for a new profile). */
+  readonly memoryReasoning?: string;
   /** Model preferences: free text for choosing subagent models. */
   readonly guidance?: string;
   /** Additional subagent models with optional notes. */
@@ -91,7 +94,7 @@ export class ProfileStore {
   save(input: ProfileInput, options: { readonly create?: boolean } = {}): Promise<Profile> {
     return this.#change((set) => {
       const current = set.profiles.find((entry) => entry.id === input.id.trim());
-      const profile = this.#validate(input, current?.reasoning ?? DEFAULT_REASONING);
+      const profile = this.#validate(input, current);
       const exists = current !== undefined;
       if (options.create && exists)
         throw new ProfileError(`profile "${profile.id}" already exists`);
@@ -99,6 +102,25 @@ export class ProfileStore {
       const profiles = exists
         ? set.profiles.map((entry) => (entry.id === profile.id ? profile : entry))
         : [...set.profiles, profile];
+      return { next: { ...set, profiles }, result: profile };
+    });
+  }
+
+  /**
+   * Make `model` the default profile's main model, and no longer one of its fallbacks: onboarding's
+   * pick, applied to the default profile as it is when the change runs.
+   */
+  setDefaultMain(model: string): Promise<Profile> {
+    return this.#change((set) => {
+      const current = set.profiles.find((entry) => entry.id === set.defaultId);
+      if (!current) throw new ProfileError(`no profile "${set.defaultId}"`);
+      // Only the pick is checked: the rest was checked when saved, and a model that has left a
+      // catalog since must not block the one that replaces it.
+      this.#checkModel(model);
+      const { fallbacks: _, ...rest } = current;
+      const fallbacks = (current.fallbacks ?? []).filter((ref) => ref !== model);
+      const profile: Profile = { ...rest, main: model, ...(fallbacks.length ? { fallbacks } : {}) };
+      const profiles = set.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
       return { next: { ...set, profiles }, result: profile };
     });
   }
@@ -124,7 +146,16 @@ export class ProfileStore {
     });
   }
 
-  #validate(input: ProfileInput, currentReasoning: Profile["reasoning"]): Profile {
+  #checkModel(ref: string): void {
+    try {
+      parseModelRef(ref);
+    } catch {
+      throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
+    }
+    this.#options.checkModel?.(ref);
+  }
+
+  #validate(input: ProfileInput, current: Profile | undefined): Profile {
     const id = input.id.trim();
     if (!PROFILE_ID.test(id)) {
       throw new ProfileError(
@@ -133,17 +164,10 @@ export class ProfileStore {
     }
     const name = input.name.trim();
     if (!name || name.length > 80) throw new ProfileError("profile name is required (max 80)");
-    const check = (ref: string) => {
-      try {
-        parseModelRef(ref);
-      } catch {
-        throw new ProfileError(`invalid model "${ref}": expected provider/model-id`);
-      }
-      this.#options.checkModel?.(ref);
-    };
+    const check = (ref: string) => this.#checkModel(ref);
     const main = input.main?.trim() || undefined;
     if (main) check(main);
-    const reasoning = input.reasoning ?? currentReasoning;
+    const reasoning = input.reasoning ?? current?.reasoning ?? DEFAULT_REASONING;
     if (!isReasoning(reasoning)) {
       throw new ProfileError(`unknown reasoning level "${reasoning}": ${REASONING.join(", ")}`);
     }
@@ -168,6 +192,13 @@ export class ProfileStore {
     }
     const memoryModel = input.memoryModel?.trim() || undefined;
     if (memoryModel) check(memoryModel);
+    const memoryReasoning =
+      input.memoryReasoning ?? current?.memoryReasoning ?? DEFAULT_MEMORY_REASONING;
+    if (!isReasoning(memoryReasoning)) {
+      throw new ProfileError(
+        `unknown memory extraction reasoning level "${memoryReasoning}": ${REASONING.join(", ")}`,
+      );
+    }
     const guidance = input.guidance?.trim();
     if (guidance && guidance.length > 4000)
       throw new ProfileError("model preferences are too long (max 4000)");
@@ -178,6 +209,7 @@ export class ProfileStore {
       reasoning,
       ...(fallbacks.length ? { fallbacks } : {}),
       ...(memoryModel ? { memoryModel } : {}),
+      memoryReasoning,
       ...(guidance ? { guidance } : {}),
       pool,
     };
@@ -207,6 +239,7 @@ export function describeProfile(profile: Profile, defaultId: string) {
     reasoning: profile.reasoning,
     ...(profile.fallbacks?.length ? { fallbacks: [...profile.fallbacks] } : {}),
     ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
+    memoryReasoning: profile.memoryReasoning,
     ...(profile.guidance ? { guidance: profile.guidance } : {}),
     pool: profile.pool.map((entry) => ({ model: entry.model, useFor: entry.useFor })),
     ...(profile.id === defaultId ? { default: true } : {}),

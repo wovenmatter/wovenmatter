@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → GitHub: one SSH key and commit identity for git everywhere Woven works.
+/// Settings → GitHub: shared credentials and commit identity.
 struct SettingsGitHubView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
@@ -9,20 +9,46 @@ struct SettingsGitHubView: View {
     @Environment(\.openURL) private var openURL
     @State private var pasting = false
     @State private var privateKey = ""
+    @State private var editingToken = false
+    @State private var token = ""
     @State private var name: String?
     @State private var email: String?
     @State private var confirmation: Confirmation?
 
     private enum Confirmation: Identifiable {
-        case replace, remove
+        case replace, remove, removeToken
         var id: Self { self }
-        var title: String { self == .replace ? "Replace the SSH key with a new one?" : "Remove the SSH key?" }
-        var message: String {
-            self == .replace
-                ? "The current key stops working for Woven on every machine. Add the new public key to GitHub afterwards."
-                : "Agents and bots on every machine stop using it for GitHub. Remove it from your GitHub account too."
+        var title: String {
+            switch self {
+            case .replace: "Replace the SSH key with a new one?"
+            case .remove: "Remove the SSH key?"
+            case .removeToken: "Remove the GitHub token?"
+            }
         }
-        var action: String { self == .replace ? "Replace" : "Remove key" }
+
+        var message: String {
+            switch self {
+            case .replace: "The current key stops working for Woven on every machine. Add the new public key to GitHub afterwards."
+            case .remove: "Agents and bots on every machine stop using it for GitHub. Remove it from your GitHub account too."
+            case .removeToken: "Agents and bots lose access to the token as your machines sync. Revoke it on GitHub to stop any copies from working."
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .replace: "Replace"
+            case .remove: "Remove key"
+            case .removeToken: "Remove token"
+            }
+        }
+
+        var command: GitHubSettingsCommand {
+            switch self {
+            case .replace: .generate
+            case .remove: .removeKey
+            case .removeToken: .setToken(nil)
+            }
+        }
     }
 
     private var store: SettingsStore { model.settings }
@@ -30,14 +56,15 @@ struct SettingsGitHubView: View {
     var body: some View {
         SettingsPage(
             title: "GitHub",
-            detail: "One SSH key and commit identity for git everywhere Woven works: agents on this Mac and your other Macs, Linux machines, and bots.",
+            detail: "Use the same SSH key, access token, and commit identity for agents and bots across your machines.",
             reservesRailControlSpace: reservesRailControlSpace,
             onBack: onBack
         ) {
             if let snapshot = store.github {
                 keySection(snapshot)
+                tokenSection(snapshot)
                 identitySection(snapshot)
-                if snapshot.key != nil { accessSection(snapshot) }
+                if snapshot.key != nil || snapshot.hasToken { accessSection(snapshot) }
                 if let error = store.githubError { SettingsError(error) }
             } else if let error = store.githubError {
                 SettingsError(error)
@@ -46,13 +73,18 @@ struct SettingsGitHubView: View {
             }
         }
         .task { await store.loadGitHub() }
-        .onDisappear { privateKey = ""; pasting = false }
+        .onDisappear { privateKey = ""; pasting = false; token = ""; editingToken = false }
         .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { item in
             Button(item.action, role: .destructive) {
                 confirmation = nil
-                Task { await store.runGitHub(item == .replace ? .generate : .removeKey) }
+                Task {
+                    if await store.runGitHub(item.command), item == .removeToken {
+                        token = ""
+                        editingToken = false
+                    }
+                }
             }
             Button("Cancel", role: .cancel) { confirmation = nil }
         } message: { item in
@@ -138,6 +170,58 @@ struct SettingsGitHubView: View {
         .padding(.top, 4)
     }
 
+    private func tokenSection(_ snapshot: GitHubSettings) -> some View {
+        SettingsSection(title: "Access token", detail: "Used to open and update pull requests with GitHub CLI and to use GitHub over HTTPS.") {
+            if snapshot.hasToken {
+                SettingsRow(title: "GitHub token") {
+                    SettingsStatus("Saved", tone: .good)
+                }
+            } else {
+                SettingsEmpty("No GitHub token yet.")
+            }
+            GitHubLinkButton(title: "Create token on GitHub", url: "https://github.com/settings/personal-access-tokens/new") {
+                openURL($0)
+            }
+            if editingToken {
+                SettingsField("GitHub token") {
+                    SecureField("Paste a personal access token", text: $token)
+                        .wovenInput()
+                        .privacySensitive()
+                }
+                HStack(spacing: 8) {
+                    Button("Save token") {
+                        Task {
+                            if await store.runGitHub(.setToken(token)) {
+                                token = ""
+                                editingToken = false
+                            }
+                        }
+                    }
+                    .buttonStyle(WovenPrimaryButtonStyle())
+                    .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") {
+                        token = ""
+                        editingToken = false
+                        store.githubError = nil
+                    }
+                    .buttonStyle(SettingsQuietButtonStyle())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button(snapshot.hasToken ? "Replace token" : "Add token") { editingToken = true }
+                        .buttonStyle(SettingsQuietButtonStyle())
+                    if snapshot.hasToken {
+                        Button { confirmation = .removeToken } label: {
+                            BotSettingsActionLabel(title: "Remove token", glyph: .trash)
+                        }
+                        .buttonStyle(SettingsQuietButtonStyle())
+                    }
+                }
+            }
+        }
+        .disabled(store.githubBusy)
+    }
+
     // MARK: Identity
 
     private func identitySection(_ snapshot: GitHubSettings) -> some View {
@@ -173,14 +257,14 @@ struct SettingsGitHubView: View {
         }
     }
 
-    // MARK: Where the key goes
+    // MARK: Where credentials go
 
     private func accessSection(_ snapshot: GitHubSettings) -> some View {
         let places = GitHubPlace.list(model.machines.machines, bots: model.bots)
         let listed = places.flatMap { [$0.id] + $0.bots.map(\.id) }
-        return SettingsSection(title: "Where the key goes",
-                               detail: "Agents and bots use the key only where it's on. Your name and email apply everywhere.") {
-            SettingsToggleRow(title: "New places get the key", detail: "Machines and bots you add later.",
+        return SettingsSection(title: "Where credentials go",
+                               detail: "Agents and bots can use your GitHub credentials where access is on. Your name and email apply everywhere.") {
+            SettingsToggleRow(title: "New places get credentials", detail: "Machines and bots you add later.",
                               isOn: Binding(get: { snapshot.access.newPlaces }, set: { value in
                                   Task { await store.runGitHub(.setNewPlaces(value, listed: listed)) }
                               }))
@@ -199,7 +283,7 @@ struct SettingsGitHubView: View {
                         .padding(.leading, 26)
                 }
             }
-            SettingsNote("Turning a place off stops it at its next git command; a place that's offline stops when it's next online.")
+            SettingsNote("Turning access off stops new credential requests. Offline machines receive the change when they sync.")
         }
         .disabled(store.githubBusy)
     }

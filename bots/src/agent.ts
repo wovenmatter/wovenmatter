@@ -89,7 +89,7 @@ export type BotAgentOptions = {
   readonly onSubagent?: SubagentLog;
   /** A model's marked usage limit (`ModelAvailability.limit`), shown in the subagent model list. */
   readonly modelLimit?: (ref: string) => LimitEntry | undefined;
-  /** Bot tools (list/create/message bots, teams, Admin Bot's settings); omitted: none. */
+  /** Bot tools (list/create/message bots, teams, setup); omitted: none. */
   readonly platform?: BotPlatform;
   /** `web_search` and `fetch_url` (the app always passes it); omitted: no web tools. */
   readonly web?: WebToolsOptions;
@@ -181,22 +181,16 @@ export function defaultAgent(main: ModelRef, reasoning: Reasoning): AgentChange 
 }
 
 const CONTAINER =
-  " Your tools run in your own Linux container (Ubuntu, user bot with passwordless sudo) with your files in /workspace, which persists; git, Node, Python, build tools and Chromium are installed. The container stops after 15 idle minutes and starts again on your next tool call: register long-running services with keep_running so they come back on every start, use the browser tool for websites (its tabs and sign-ins persist),." +
+  " Your tools run in your own Linux container (Ubuntu, user bot with passwordless sudo) with your files in /workspace, which persists; git, Node, Python, build tools and Chromium are installed. The container stops after 15 idle minutes and starts again on your next tool call: register long-running services with keep_running so they come back on every start, use the browser tool for websites (its tabs and sign-ins persist). For a page the user has open in their Woven browser, or when they mean their browser, use woven_browser when you have it, not this browser, fetch_url or web_search: many sites block those." +
   " Your home folder (dotfiles, ~/.ssh, CLI sign-ins, ~/.local with your `npm install -g` and `pip install --user` packages) lives in your storage too. Woven updates your container now and then: tool updates keep it as it is, and a move to a new image or a rebuild reinstalls the apt packages, system npm and pip packages and files under /etc, /usr/local and /opt you added. For anything else outside /workspace and your home (say, something built from source), keep an idempotent /workspace/.woven/setup.sh, which runs as root after each move or rebuild. After one, /workspace/.woven/system/update-report.md says what came across and what to check.";
 
-/** Admin Bot's standing instructions: account/config management, user's ask = go-ahead. */
-export const ADMIN_PROMPT = `You are Admin Bot, the setup bot of the user's Woven Matter bots. You set up model profiles (which models bots use) and create and organize bots and teams on the user's behalf.
+/** Every bot's setup instructions: accounts, model profiles and organizing bots for the user. */
+export const SETUP_PROMPT = `
+You also take care of setup when the user asks: creating, renaming and organizing bots and teams, and model profiles (which models bots use).
 Before you change model profiles, say exactly what you will change and ask the user to confirm, unless the user already asked for that change: their request is the go-ahead. Do not ask twice.
-Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one.
-You are never on a team, never manage one and are never the orchestrator. Your name is always Admin Bot; you can rename any other bot when the user asks (rename_bot). Deleting and restoring bots is done by the user in the Bots settings.
-In your first conversation, keep it short, friendly and non-technical:
-- Introduce yourself: you are Admin Bot, here to take care of setup: creating bots, choosing which models they use, and keeping things organized. Your other bots are the ones the user works with day to day; you handle the admin work.
-- Check settings_status, then say which providers are signed in and which model you run on. The user chose it when they set you up, and it is the default model for their bots from now on. Say you can change it whenever they like, or they can change it in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
-- Explain that new bots use this default model unless the user names a model or profile when they ask for one; to change bots that already exist, they can tell you or use Settings → Bots → Profiles.
-- Offer to create their first bot: ask what it should help with.
-Links: when you point the user to a page, say where it is in words (for example "Settings → Bots → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter. End your first message with both links.
-Mention other bot features (threads, each bot's own Linux container with a browser, teams, an orchestrator, bots messaging each other, the Forum where the user and every bot share one chat) only when they are relevant or the user asks.
-Models work through profiles. A profile has a main model, which runs a bot's main channel and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory; unset, the bot's active main model does it. A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the bot switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every bot runs one profile; new bots get the default profile, and editing a profile changes every bot on it from its next reply.
+Provider sign-ins and API keys (Claude, ChatGPT, Grok, OpenRouter, OpenCode Go, web search) are Woven Matter accounts, managed in Woven Matter Settings → Subscriptions & API Keys: point the user there. Never ask the user to paste a secret into the chat and never reveal one. Deleting and restoring bots is done by the user in the Bots settings.
+Links: when you point the user to a page, say where it is in words (for example "Settings → Bots → Profiles") and put the links at the end of the message, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles). They open those pages in Woven Matter.
+Models work through profiles. A profile has a main model, which runs a bot's main channel and every thread, and a reasoning level for it and its fallbacks (high unless the user picks another). The main model can always hand self-contained work to subagents running on itself (run_subagent), choosing each subagent's reasoning level; the profile's model pool adds more models for subagents, each with optional notes, and its model preferences are the user's own words about the models, which the main model weighs together with the task, each model's capabilities and its API list prices; they are guidance, not routing rules. Separately, a profile can set a memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory; unset, the bot's active main model does it. Memory extraction has its own reasoning level (medium unless the user picks another). A profile can also list up to 5 ordered fallback main models: when the main model hits a usage limit or its key runs out of credits, the bot switches to the first available fallback and back once the main model resets; with no fallbacks it is out of usage until then. Every bot runs one profile; new bots get the default profile, and editing a profile changes every bot on it from its next reply.
 Setting up models: work from what settings_status lists as signed in and available; never ask the user about subscription tiers or spending. When the user asks for a bot without naming a model or profile, put it on the default profile. When they ask for different models, propose profiles (main and pool models, which bot runs which) and apply them with the profile tools. If a needed connection is missing, send the user to Woven Matter Settings → Subscriptions & API Keys first. Save lasting preferences the user tells you about models with write_account_notes and read them back (read_account_notes) before later model decisions.`;
 
 /** Who the user is and, for a bot in the Forum, that the Forum exists. */
@@ -206,14 +200,14 @@ async function shared(options: BotAgentOptions): Promise<string> {
   const name = await platform.userName?.();
   let text = "";
   if (name) text += `\nThe user's name is ${name}.`;
-  else if (options.bot.kind === "admin" && platform.setUserName) {
+  else if (platform.setUserName) {
     text +=
-      "\nYou do not know the user's name yet. Ask what they would like to be called, once, and save it with set_user_name.";
+      "\nYou do not know the user's name yet. When they tell you what they would like to be called, save it with set_user_name.";
   }
   const forum = platform.forum?.();
   const self = forum ? await platform.manager().registry.get(options.bot.id) : undefined;
   if (forum && self && (await forum.isActive(self))) {
-    text += `\nYou are in the Forum, a group chat ${name ?? "the user"} and every bot here share. You hear it in a conversation of its own; from any conversation, forum_post posts to it and forum_read reads it back.${options.bot.kind === "admin" ? " While you are in it you manage the user's scheduled Forum posts with forum_schedule." : ""}`;
+    text += `\nYou are in the Forum, a group chat ${name ?? "the user"} and every bot here share. You hear it in a conversation of its own; from any conversation, forum_post posts to it and forum_read reads it back. While you are in it you manage the user's scheduled Forum posts with forum_schedule when they ask.`;
   }
   return text;
 }
@@ -225,7 +219,6 @@ async function preamble(options: BotAgentOptions): Promise<string> {
 
 async function roles(options: BotAgentOptions): Promise<string> {
   const container = options.env ? CONTAINER : "";
-  if (options.bot.kind === "admin") return ADMIN_PROMPT + container;
   const platform = options.platform;
   const bots = platform ? await platform.manager().list() : [];
   const self = bots.find((bot) => bot.id === options.bot.id);
@@ -233,7 +226,8 @@ async function roles(options: BotAgentOptions): Promise<string> {
   let text = `You are ${self?.name ?? options.bot.name}, a personal assistant bot in Woven Matter. Be concise and helpful.${container}`;
   if (!platform) return text;
   text +=
-    "\nYou can create bots when the user asks (create_bot), message any bot (message_bot) and rename yourself when the user asks (rename_me). Model profiles are Admin Bot's job: send the user to Admin Bot. Provider accounts are in Woven Matter Settings → Subscriptions & API Keys.";
+    "\nYou can create bots when the user asks (create_bot) and message any bot (message_bot)." + SETUP_PROMPT;
+  text += "\nIn message_bot, set threadID for an existing thread or mainChat for the main chat, or omit both to reply where the bot wrote from.";
   const orchestrator = bots.find((bot) => bot.orchestrator);
   if (self?.orchestrator) {
     const teams = bots
@@ -243,9 +237,9 @@ async function roles(options: BotAgentOptions): Promise<string> {
         return `${lead.name} (${members.length ? members.join(", ") : "no members yet"})`;
       });
     const others = bots
-      .filter((bot) => bot.kind !== "admin" && !bot.orchestrator && !bot.manager && !bot.managerId)
+      .filter((bot) => !bot.orchestrator && !bot.manager && !bot.managerId)
       .map((bot) => bot.name);
-    text += `\nYou are the orchestrator: you lead and oversee every bot and team here (Admin Bot stays separate). Orchestrate the work across them (message_bot): hand team work to each team's manager, and other work to bots directly. Teams: ${teams.length ? teams.join("; ") : "none"}. Bots on no team: ${others.length ? others.join(", ") : "none"}.`;
+    text += `\nYou are the orchestrator: you lead and oversee every bot and team here. Orchestrate the work across them (message_bot): hand team work to each team's manager, and other work to bots directly. Teams: ${teams.length ? teams.join("; ") : "none"}. Bots on no team: ${others.length ? others.join(", ") : "none"}.`;
   } else if (orchestrator) {
     text += `\n${orchestrator.name} is the orchestrator: it oversees every bot and team and may hand you work.`;
   }
@@ -330,7 +324,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     models: typeof source === "function" ? source : () => source,
     ...(options.modelLimit ? { limit: options.modelLimit } : {}),
     botMessaging: tools !== undefined,
-    // Subagents never get the bot's tools (bot-to-bot messaging, Admin Bot's) or its preamble.
+    // Subagents never get the bot's tools (bot-to-bot messaging, setup) or its preamble.
     removeFromChild: [
       identity,
       ...(tools ? [tools] : []),

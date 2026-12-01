@@ -52,7 +52,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
 
   // The bot lives on the Studio; the Laptop has a folder of its own.
   try await a.server.library.saveBotMirror(BotMirror(
-    bot: .init(id: "b1", name: "Scout", isAdmin: false, manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
                createdAt: Date()),
     chats: [], items: [], checkpoint: "bot:b1", upTo: 0))
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("woven-repo-\(UUID().uuidString)")
@@ -88,6 +88,15 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   let map = listed.structuredContent?["sessions"]?.array?.first { $0["id"]?.string == sessionID }
   #expect(map?["title"]?.string == "Map" && map?["runtime"]?.string == StandInRuntime.kind.rawValue
           && map?["machine"]?.string == "Laptop" && map?["state"]?.string == "running", "\(text(listed))")
+  // The Laptop says what its runtimes offer, and changes the session it runs.
+  let models = await tools.call("list_models", arguments: .object(["folderID": .string(folder.id)]), caller: bot)
+  let offered = models.structuredContent?["runtimes"]?.array?.first { $0["runtime"]?.string == StandInRuntime.kind.rawValue }
+  #expect(models.structuredContent?["machine"]?.string == "Laptop"
+          && offered?["models"]?.array?.compactMap { $0["id"]?.string } == ["stand-in"], "\(text(models))")
+  let changed = await tools.call("configure_session", arguments: .object([
+    "sessionID": .string(sessionID), "model": .string("Stand-in")]), caller: bot)
+  #expect(changed.structuredContent?["model"]?.string == "stand-in" && changed.structuredContent?["turnRunning"] == .bool(true),
+          "\(text(changed))")
   let reading = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot)
   #expect(reading.structuredContent?["title"]?.string == "Map" && reading.structuredContent?["machine"]?.string == "Laptop"
           && reading.structuredContent?["state"]?.string == "running", "\(text(reading))")

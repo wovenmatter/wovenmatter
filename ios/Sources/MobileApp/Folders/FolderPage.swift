@@ -217,7 +217,7 @@ struct AllWorkspacesPage: View {
         .folderList()
         .refreshable { await model.app.workspace.refresh() }
         .mobilePageSurface()
-        .navigationTitle("All Workspaces")
+        .navigationTitle("All workspaces")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

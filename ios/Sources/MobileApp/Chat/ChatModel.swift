@@ -152,7 +152,7 @@ final class ChatModel {
     func attach(_ files: [(url: URL, mimeType: String)]) async {
         let key = draftKey
         do {
-            attachments[key, default: []] += try await app.sessions.stageMessageAttachments(files)
+            attachments[key, default: []] += try await app.sessions.stageMessageAttachments(files.map(\.url))
         } catch {
             self.error = error.localizedDescription
         }

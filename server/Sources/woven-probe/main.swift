@@ -110,8 +110,8 @@ func describe(_ content: ItemContent) -> String {
   switch content {
   case .userMessage(let text, let attachments):
     return "you: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")
-  case .assistantMessage(let text):
-    return "assistant: \(text)"
+  case .assistantMessage(let text, let attachments):
+    return "assistant: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")
   case .toolCall(let call):
     var line = "tool \(call.kind?.rawValue ?? call.name): \(call.title ?? call.name)"
     if let plan = call.plan { line += " " + plan.map { "[\($0.status.rawValue)] \($0.text)" }.joined(separator: "; ") }
@@ -433,7 +433,7 @@ do {
   case "bots":
     let saved = try await client.call(ListSavedBots())
     for bot in saved.bots {
-      out("bot \(bot.id)\t\(bot.name)\t\(bot.isAdmin ? "admin" : "bot")\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
+      out("bot \(bot.id)\t\(bot.name)\thost \(bot.hostMachineID)" + (bot.trashed ? "\ttrashed" : ""))
     }
     for chat in saved.chats {
       out("chat \(chat.session.id)\t\(chat.kind.rawValue)\t\(chat.session.title)\tconversation \(chat.conversationID)"

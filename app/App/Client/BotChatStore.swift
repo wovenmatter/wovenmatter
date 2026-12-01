@@ -55,6 +55,10 @@ final class BotChatStore {
     }
 
     /// In a thread, only what was said in the thread. Inherited history stays with its parent.
+    /// The id a message shows under here: the runtime's entry while it is
+    /// followed, the saved item's place while the library's copy is read.
+    func shownID(of target: BotMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
+
     var visibleEntries: [PiBotDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
@@ -184,7 +188,7 @@ final class BotChatStore {
     }
 
     /// Reports whether the server took the message, so the composer keeps it otherwise.
-    func send(text: String, context: String?) async -> Bool {
+    func send(text: String, images: [Attachment] = [], context: String?) async -> Bool {
         guard isReady, let viewedID, let bots else { return false }
         if text.count > PiBotAttachmentDraft.maxMessageCharacters {
             error = "Message and attachments must total fewer than 100,000 characters."
@@ -198,7 +202,9 @@ final class BotChatStore {
         state.pending.append(.init(id: pendingID, text: text))
         var fields: [String: JSONValue] = ["botId": .string(key.botID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text)]
+        if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
+        if let machine = bots.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
             _ = try await bots.call("message.send", fields)
             return true
@@ -274,6 +280,10 @@ final class ForumRoomStore {
     }
 
     var isThread: Bool { key.conversationID != nil }
+
+    /// The id a post shows under here: the runtime's post while it is
+    /// followed, the saved item's place while the library's copy is read.
+    func shownID(of target: BotMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
 
     /// Ready to take a post: subscribed, loaded, and showing the room asked for.
     var isReady: Bool {
@@ -380,7 +390,7 @@ final class ForumRoomStore {
     }
 
     /// Reports whether the server took the post, so the composer keeps it otherwise.
-    func send(text: String, mentions: [String], everyone: Bool, context: String?) async -> Bool {
+    func send(text: String, images: [Attachment] = [], mentions: [String], everyone: Bool, context: String?) async -> Bool {
         guard isReady, let roomID, let bots else { return false }
         if text.count > PiBotAttachmentDraft.maxMessageCharacters {
             error = "Message and attachments must total fewer than 100,000 characters."
@@ -394,9 +404,11 @@ final class ForumRoomStore {
         pending.append(.init(id: pendingID, text: text))
         defer { pending.removeAll { $0.id == pendingID } }
         var fields: [String: JSONValue] = ["roomId": .integer(Int64(roomID)), "text": .string(text)]
+        if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
         if everyone { fields["everyone"] = .bool(true) }
         else if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
+        if let machine = bots.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
             let result = try await bots.call("forum.post", fields, as: BotsWire.ForumPostResult.self)
             // The push usually got here first; either way the post is shown once.
@@ -477,6 +489,18 @@ final class BotDraftStore {
     struct Draft: Equatable {
         var text = ""
         var attachments: [PiBotAttachmentDraft] = []
+        /// Images, already in the bots' host's content store.
+        var images: [AgentFileAttachmentDraft] = []
+
+        /// Adds what was staged, each image once; refuses images past what one message takes.
+        mutating func add(text: [PiBotAttachmentDraft], images added: [AgentFileAttachmentDraft]) throws {
+            let new = added.filter { image in !images.contains { $0.contentHash == image.contentHash } }
+            guard images.count + new.count <= AgentMessageAttachmentLimits.maximumCount else {
+                throw AgentMessageAttachmentError.tooManyFiles(maximum: AgentMessageAttachmentLimits.maximumCount)
+            }
+            attachments += text
+            images += new
+        }
     }
     private var drafts: [BotConversationKey: Draft] = [:]
 

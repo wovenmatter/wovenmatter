@@ -155,7 +155,7 @@ private func botUsage(_ database: DatabaseFile, bot: String, conversation: Int, 
   #expect(sessions == ["b1/1": 4, "b1/3": 2, "forum/1": 3])
 
   try await library.saveBotMirror(BotMirror(
-    bot: BotMirror.Bot(id: "b1", name: "Ada", isAdmin: false, manager: false, managerID: nil, orchestrator: false, trashed: false,
+    bot: BotMirror.Bot(id: "b1", name: "Ada", manager: false, managerID: nil, orchestrator: false, trashed: false,
                        createdAt: Date()),
     chats: [BotMirror.Chat(sessionID: "chat-1", botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
                            title: "Ada", pinned: false, createdAt: Date())],

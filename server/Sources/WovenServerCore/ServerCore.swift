@@ -269,14 +269,15 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
       throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
     }
     try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments,
-                                                         delivered: context.map { "\($0)\n\n\(request.text)" })
+                                                         delivered: context.map { "\($0)\n\n\(request.text)" },
+                                                         fromMachine: request.fromMachine)
     return Done()
   }
   router.on(ConfigureSession.self) { request, _ in
     let host = try await sessions.host(for: request.sessionID)
-    let shown = try await host.configure(SessionChoices(model: request.model, thinking: request.thinking,
-                                                        permission: request.permission))
-    await host.chosenByPerson()
+    let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    let shown = try await host.configure(chosen)
+    await host.chosenByPerson(chosen, as: shown)
     return shown
   }
   router.on(AnswerPrompt.self) { request, _ in

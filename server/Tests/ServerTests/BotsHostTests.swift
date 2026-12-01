@@ -26,6 +26,7 @@ private final class StandInBotsRuntime: Sendable {
   private struct State {
     var transport: (any MessageTransport)?
     var received: [JSONValue] = []
+    var deletedThreads: Set<Int> = []
     var hostReplies: [String: CheckedContinuation<JSONValue, any Error>] = [:]
     var listener: Listener?
     var launches = 0
@@ -90,6 +91,17 @@ private final class StandInBotsRuntime: Sendable {
             .object(["botId": message["botId"] ?? .null, "conversationId": .integer(1), "mainConversationId": .integer(1),
                      "entries": .array([]), "running": .bool(false), "subscriptionId": message["id"] ?? .null])
           case "conversation.close": .object(["closed": .bool(true)])
+          case "thread.delete":
+            state.withLock { state in
+              if let id = message["conversationId"]?.int { state.deletedThreads.insert(id) }
+              return .object(["deleted": .bool(true)])
+            }
+          case "message.send":
+            state.withLock { state in
+              let destination = message["conversationId"]?.int ?? 1
+              let deletedReply = message["routing"]?.string == "reply" && state.deletedThreads.contains(destination)
+              return .object(["conversationId": .integer(Int64(deletedReply ? 1 : destination)), "submissionId": .integer(1)])
+            }
           default: .object(["asked": message])
           }
           push(.object(["type": .string("result"), "id": message["id"] ?? .null, "data": data]))
@@ -274,6 +286,28 @@ private func json(_ text: String) -> JSONValue {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func botsRuntimeReadsAnAttachedImageByDigestOnly() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  let image = Data("not really a png".utf8)
+  let digest = try await host.server.library.storeContent(image)
+  let reply = try await runtime.host("content.file", .object(["digest": .string(digest)]))
+  let path = try #require(reply["path"]?.string)
+  #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == image)
+  // Content no machine holds, and anything but a digest, are refused.
+  await #expect(throws: (any Error).self) {
+    try await runtime.host("content.file", .object(["digest": .string(String(repeating: "b", count: 64))]))
+  }
+  await #expect(throws: (any Error).self) {
+    try await runtime.host("content.file", .object(["digest": .string("../../library.sqlite")]))
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
 func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   let runtime = StandInBotsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
@@ -289,7 +323,8 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
        {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello",
-        "from": {"name": "Build", "sessionId": "s-1"}},
+        "from": {"name": "Build", "sessionId": "s-1"},
+        "attachments": [{"name": "Pasted Image.png", "mimeType": "image/png", "digest": "\(String(repeating: "a", count: 64))", "size": 68}]},
        {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
        {"key": "4.1", "conversationId": 1, "createdAt": 2001, "kind": "thinking", "text": "Look first."},
        {"key": "4.2", "conversationId": 1, "createdAt": 2002, "kind": "tool",
@@ -316,7 +351,9 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   let items = try await client.call(SessionItems(sessionID: main.session.id))
   #expect(items.map(\.sequence) == [1, 2, 3, 4])
   #expect(items.map(\.content) == [
-    .userMessage(text: "Hello"), .assistantMessage(text: "Hi"),
+    .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
+                                                         digest: String(repeating: "a", count: 64), size: 68)]),
+    .assistantMessage(text: "Hi"),
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
   ])
@@ -691,6 +728,56 @@ func aSessionMessagesABotAsItself() async throws {
   #expect(sent["context"]?.string?.contains(session.id) == true)
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aSessionRepliesToTheLatestBotThreadOrToMainWhenItWasDeleted() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+  let tools = try #require(await host.server.bots.toolsForTests)
+
+  let first = BotConversation(id: 7, threadTitle: "Build changes")
+  let started = try await botCall(runtime, "b1", "start_session", [
+    "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Build"), "message": .string("Build it."),
+  ], conversation: first)
+  let sessionID = try #require(started.structuredContent?["sessionID"]?.string, Comment(rawValue: started.textContent))
+  let caller = ToolCaller(machineID: host.server.machineID, sessionID: sessionID)
+  func message(_ destination: [String: JSONValue]) async -> ToolResult {
+    var arguments = destination
+    arguments["botID"] = .string("b1")
+    arguments["text"] = .string("Done.")
+    return await tools.call("message_bot", arguments: .object(arguments), caller: caller)
+  }
+  func reply(_ destination: [String: JSONValue] = [:]) async throws -> Int {
+    let result = await message(destination)
+    return try #require(result.structuredContent?["conversationID"]?.int, Comment(rawValue: result.textContent))
+  }
+  #expect(try await reply() == first.id)
+
+  let latest = BotConversation(id: 9, threadTitle: "Review changes")
+  let sent = try await botCall(runtime, "b1", "send_to_session", [
+    "sessionID": .string(sessionID), "text": .string("Please review it too."),
+  ], conversation: latest)
+  try #require(!sent.isError)
+  #expect(try await reply() == latest.id)
+  let earlierThread: JSONValue = .integer(Int64(first.id))
+  #expect(try await reply(["threadID": earlierThread]) == first.id)
+  #expect(try await reply(["mainChat": .bool(true)]) == 1)
+  #expect(await message(["threadID": earlierThread, "mainChat": .bool(true)]).isError)
+  let items = try await client.call(SessionItems(sessionID: sessionID))
+  #expect(items.compactMap { $0.author?.botConversation } == [first, latest])
+
+  // Reopen the session host and recover its last reply destination from the saved author.
+  await host.server.sessions.close(sessionID)
+  #expect(try await reply() == latest.id)
+
+  _ = try await client.call(BotsCall(request: .object([
+    "type": .string("thread.delete"), "botId": .string("b1"), "conversationId": .integer(Int64(latest.id)),
+  ])))
+  #expect(try await reply() == 1)
+}
+
 // MARK: Woven tools for bots
 
 /// The names of the Woven tools a bot is offered, or nil when it may use none.
@@ -702,9 +789,10 @@ private func offered(_ runtime: StandInBotsRuntime, _ botID: String) async throw
 
 /// A bot's call, as the runtime makes it.
 private func botCall(_ runtime: StandInBotsRuntime, _ botID: String, _ name: String,
-                     _ arguments: [String: JSONValue] = [:]) async throws -> ToolResult {
-  try await runtime.host("tools.call", .object(["botId": .string(botID), "name": .string(name), "arguments": .object(arguments)]))
-    .decode(ToolResult.self)
+                     _ arguments: [String: JSONValue] = [:], conversation: BotConversation? = nil) async throws -> ToolResult {
+  var params: [String: JSONValue] = ["botId": .string(botID), "name": .string(name), "arguments": .object(arguments)]
+  if let conversation { params["conversation"] = try JSONValue(encoding: conversation) }
+  return try await runtime.host("tools.call", .object(params)).decode(ToolResult.self)
 }
 
 @Test(.timeLimit(.minutes(1)))

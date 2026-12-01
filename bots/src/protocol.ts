@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
@@ -6,6 +7,14 @@ import type { DisplayEntry } from "./transcript.ts";
 
 const botId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
+/** A Woven machine's identifier. */
+const machineId = z.string().min(1).max(200);
+
+/** A bot's main chat or one of its threads. A Forum seat is neither. */
+export type BotConversation = { readonly id: number; readonly threadTitle?: string };
+
+const messageRouting = z.enum(["thread", "reply"]);
+export type MessageRouting = z.infer<typeof messageRouting>;
 const modelRefText = z.string().min(3).max(200);
 const requestId = z.union([z.string().max(64), z.number().int()]);
 const roomId = z.number().int().positive();
@@ -45,28 +54,27 @@ export const requestSchema = z.discriminatedUnion("type", [
     name: z.string().min(1).max(80),
     managerId: botId.optional(),
   }),
-  // The Admin Bot is rejected: it cannot be deleted.
   z.object({ id: requestId, type: z.literal("bots.delete"), botId }),
   // User-only, from Settings → Bots → Deleted bots. Never exposed to agent tools.
   z.object({ id: requestId, type: z.literal("bots.listDeleted") }),
   z.object({ id: requestId, type: z.literal("bots.restore"), botId }),
   // User-only "Delete permanently": a soft-deleted bot's data, container and workspace volume.
-  // Live bots and the Admin Bot are refused. Never exposed to agent tools.
+  // Live bots are refused. Never exposed to agent tools.
   z.strictObject({ id: requestId, type: z.literal("bots.purge"), botId }),
-  // Rename any bot but Admin Bot (its name is fixed).
   z.strictObject({
     id: requestId,
     type: z.literal("bots.rename"),
     botId,
     name: z.string().min(1).max(80),
   }),
-  // Teams (Settings → Bots). One level: managers have no manager; Admin Bot is never on a team.
+  // Every live bot exactly once, in the order the sidebar and Settings → Bots show.
   z.strictObject({
     id: requestId,
-    type: z.literal("bots.setManager"),
-    botId,
-    manager: z.boolean(),
+    type: z.literal("bots.reorder"),
+    botIds: z.array(botId).max(1000),
   }),
+  // Teams (sidebar and Settings → Bots). One level: a manager has no manager, and a bot manages
+  // a team exactly while someone is on it.
   z.strictObject({
     id: requestId,
     type: z.literal("bots.setTeam"),
@@ -79,14 +87,14 @@ export const requestSchema = z.discriminatedUnion("type", [
     managerId: botId,
     newManagerId: botId,
   }),
-  // The optional orchestrator (at most one, above every team; never Admin Bot). null clears it.
+  // The optional orchestrator (at most one, above every team). null clears it.
   z.strictObject({
     id: requestId,
     type: z.literal("bots.setOrchestrator"),
     botId: botId.nullable(),
   }),
-  // First-run onboarding: sign in to a provider, then (if Admin Bot's profile's main model is
-  // not available) pick that main model; Admin Bot then sets up profiles in chat.
+  // First-run onboarding: sign in to a provider, then (if the default profile's main model is
+  // not available) pick that main model; the first bot then greets the user and helps with setup.
   z.strictObject({ id: requestId, type: z.literal("onboarding.status") }),
   z.strictObject({
     id: requestId,
@@ -108,6 +116,8 @@ export const requestSchema = z.discriminatedUnion("type", [
       fallbacks: z.array(modelRefText).max(5).optional(),
       /** Memory extraction model; omitted or null: the active main model. */
       memoryModel: modelRefText.nullable().optional(),
+      /** Memory extraction's reasoning level; omitted: unchanged (new: medium). */
+      memoryReasoning: z.enum(REASONING).optional(),
       /** Model preferences. */
       guidance: z.string().max(4000).optional(),
       pool: z
@@ -175,10 +185,15 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("message.send"),
     botId,
     conversationId: conversationId.optional(),
-    /** Starts a new thread for this message instead of using `conversationId`. */
-    newThread: z.literal(true).optional(),
-    text: z.string().min(1).max(100_000),
+    /** An explicit thread must exist; a reply falls back to the main channel. */
+    routing: messageRouting.optional(),
+    /** May be empty when the message is images alone. */
+    text: z.string().max(100_000),
+    /** Images the person attached, in the host server's content store. */
+    attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
+    /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
+    fromMachine: machineId.optional(),
     /** Set by the server: an agent session sent this (`message_bot`), saved as from it. */
     from: z
       .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
@@ -266,13 +281,18 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("forum.post"),
     /** The Forum itself when omitted, otherwise a thread. */
     roomId: roomId.optional(),
-    text: z.string().min(1).max(100_000),
+    /** May be empty when the post is images alone. */
+    text: z.string().max(100_000),
+    /** Images the person attached, in the host server's content store. */
+    attachments: messageAttachments.optional(),
     /** Bots the user asks for a reply. */
     mentions: z.array(botId).max(1000).optional(),
     /** Ask every bot in the room. */
     everyone: z.boolean().optional(),
     /** The person's open notes when they posted, for the bots in the room, as a chat message's. */
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
+    /** The machine whose app the person posted from: the replies' Woven browser calls use its window. */
+    fromMachine: machineId.optional(),
     deliveryId: z.string().min(1).max(128).optional(),
   }),
   z.strictObject({ id: requestId, type: z.literal("forum.thread.create"), postId }),
@@ -320,6 +340,9 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("forum.schedules.delete"),
     scheduleId: z.string().min(1).max(64),
   }),
+  // Every bot's chats and Forum room with a turn running now; `runs.changed` and
+  // `runs.forumChanged` pushes follow.
+  z.strictObject({ id: requestId, type: z.literal("runs.list") }),
   // What bots call the user ("" clears it).
   z.strictObject({ id: requestId, type: z.literal("user.get") }),
   z.strictObject({ id: requestId, type: z.literal("user.setName"), name: z.string().max(80) }),
@@ -332,7 +355,6 @@ export type BotSummary = {
   id: string;
   name: string;
   createdAt: string;
-  kind: "admin" | "bot";
   manager: boolean;
   managerId?: string;
   groupId?: string;
@@ -378,6 +400,8 @@ export type ProfileSummary = {
   fallbacks?: string[];
   /** Memory extraction model (absent: the active main model). */
   memoryModel?: string;
+  /** Memory extraction's reasoning level, on whichever model extracts. */
+  memoryReasoning: string;
   /** Model preferences. */
   guidance?: string;
   pool: PoolModelSummary[];
@@ -386,15 +410,14 @@ export type ProfileSummary = {
 export type ProfilesList = { defaultId: string; profiles: ProfileSummary[] };
 
 export type OnboardingStatus = {
-  adminId: string;
-  /** Admin Bot's profile and its main model ("" until one is chosen). */
+  /** The default profile and its main model ("" until one is chosen). */
   profileId: string;
   mainModel: string;
   /** The main model belongs to a signed-in (or keyed) provider. */
   mainModelAvailable: boolean;
   /** Any model provider account is configured. */
   signedIn: boolean;
-  /** Show onboarding: nothing is signed in, or Admin Bot's main model is not available. */
+  /** Show onboarding: nothing is signed in, or the default main model is not available. */
   needed: boolean;
 };
 export type DeletedBotSummary = BotSummary & { deletedAt: string };
@@ -418,6 +441,8 @@ export type ForumPost = {
   /** The author's name when it posted ("" for a user without one). */
   name: string;
   text: string;
+  /** Images the person attached to the post, or the file a bot handed back with `send_file`. */
+  attachments?: FileAttachment[];
   /** A visual reply the bot published with `render_html` in this room; the post has no text then. */
   visualReply?: VisualReply;
   /** Bots the user asked for a reply. */
@@ -483,6 +508,12 @@ export type ForumScheduleSummary = {
   nextAt?: number;
 };
 
+/**
+ * A bot's chats with a turn running: its main channel, and its own threads by conversation id,
+ * ascending. Never its Forum seats, subagents or background work.
+ */
+export type BotRun = { botId: string; main: boolean; threads: number[] };
+
 export type ConversationSnapshot = {
   subscriptionId?: string | number;
   botId: string;
@@ -533,6 +564,13 @@ export type ServerMessage =
       phase: "stopping" | "updating" | "updated" | "rolledBack" | "skipped" | "done";
       error?: string;
     }
+  /** A bot's chats with a turn running changed; `main: false, threads: []` when none is. */
+  | ({ type: "runs.changed" } & BotRun)
+  /**
+   * The Forum rooms where some bot has a turn running changed: the Forum's and its threads', by
+   * room id, ascending. Sent to every client, unlike `forum.thinking`.
+   */
+  | { type: "runs.forumChanged"; roomIds: number[] }
   | HostRequest;
 
 export type EnvironmentState = "missing" | "running" | "stopped" | "unavailable";
@@ -641,6 +679,7 @@ export type Replies = {
   "groups.delete": { deleted: true };
   "groups.reorder": { groups: SidebarGroup[] };
   "bots.setGroup": { bot: BotSummary };
+  "bots.reorder": { bots: BotSummary[] };
   "bots.list": { bots: BotSummary[] };
   "bots.create": { bot: BotSummary };
   "bots.delete": { deleted: boolean };
@@ -654,7 +693,6 @@ export type Replies = {
     environment?: { removed: boolean; error?: string };
   };
   "bots.rename": { bot: BotSummary };
-  "bots.setManager": { bot: BotSummary };
   "bots.setTeam": { bot: BotSummary };
   "bots.replaceManager": { bot: BotSummary };
   "bots.setOrchestrator": { bot: BotSummary | null };
@@ -705,6 +743,8 @@ export type Replies = {
   "forum.schedules.list": { schedules: ForumScheduleSummary[] };
   "forum.schedules.save": { schedules: ForumScheduleSummary[] };
   "forum.schedules.delete": { schedules: ForumScheduleSummary[] };
+  /** Only the bots with something running, and the Forum rooms where a bot has a turn running. */
+  "runs.list": { runs: BotRun[]; forumRoomIds: number[] };
   "user.get": { name: string };
   "user.setName": { name: string };
 };
@@ -723,9 +763,10 @@ export type HostCredential =
 
 export type SearchProviderId = "exa" | "brave" | "firecrawl";
 
-/** Settings → GitHub for one bot: the public half of the key while the bot may use it, and the commit identity. */
+/** Settings → GitHub for one bot, without secret values. */
 export type GitSetup = {
   readonly publicKey: string | null;
+  readonly hasToken: boolean;
   readonly identity: { readonly name: string; readonly email: string } | null;
 };
 
@@ -756,6 +797,11 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: an agent session that sent it (`message_bot`), not the person. */
   from?: { name: string; sessionId: string };
+  /**
+   * user: images the person attached; assistant: the file the bot handed back with `send_file`. In
+   * the server's content store.
+   */
+  attachments?: FileAttachment[];
 };
 
 /** One bot's conversations and the finished items above the server's checkpoint. */
@@ -763,7 +809,6 @@ export type MirrorBot = {
   bot: {
     id: string;
     name: string;
-    kind: "admin" | "bot";
     manager: boolean;
     managerId?: string;
     orchestrator: boolean;
@@ -789,6 +834,8 @@ export type MirrorForum = {
     botId?: string;
     name: string;
     text: string;
+    /** Images the person attached, or the file a bot handed back; in the server's content store. */
+    attachments?: FileAttachment[];
     /** A visual reply the bot published here, saved as a reference to the server's content. */
     visualReply?: VisualReply;
     /** Epoch ms. */
@@ -848,19 +895,36 @@ export type HostMethods = {
         };
   };
   /** One Woven tool call, carried out by the server (which checks access again). */
-  /** `forum`: the bot calls from its Forum seat, not one of its own chats. */
   "tools.call": {
-    params: { botId: string; name: string; arguments: Record<string, unknown>; forum?: true };
+    params: {
+      botId: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      forum?: true;
+      conversation?: BotConversation;
+      /** `send_file`: the file at `path` in the bot's files, as the runtime read it (base64). */
+      file?: { path: string; data: string };
+      /** The machine whose app the person sent the message this turn answers from. */
+      fromMachine?: string;
+    };
     data: {
       /** A success's value as JSON text first, then any images; a failure's text. */
       content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
       isError: boolean;
       /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
       structuredContent?: Record<string, unknown>;
-      /** What the bot is not shown: the visual reply `render_html` published. */
-      _meta?: { wovenVisualReply?: VisualReply };
+      /**
+       * What the bot is not shown: the visual reply `render_html` published, and the file `send_file`
+       * handed back with its caption.
+       */
+      _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
+  /**
+   * The file the server keeps content in, by its digest (an image attached to a message or post),
+   * fetched from another machine first when this one lacks it.
+   */
+  "content.file": { params: { digest: string }; data: { path: string } };
   "mirror.checkpoints": { params: Empty; data: MirrorCheckpoints };
   "mirror.bot": { params: MirrorBot; data: Empty };
   "mirror.forum": { params: MirrorForum; data: Empty };

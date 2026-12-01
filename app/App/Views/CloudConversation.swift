@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WovenProtocol
 
 private struct ConversationMessageRow: Identifiable {
     let message: WorkspaceMessageRecord
@@ -122,7 +123,7 @@ struct CloudConversation: View {
                                 title: agent.map { "New conversation with \(agentDisplayName($0))" } ?? "Choose a conversation",
                                 detail: agent == nil
                                     ? "Choose New chat to select an agent, or open an existing conversation."
-                                    : "Choose a conversation from All Workspaces."
+                                    : "Choose a conversation from All workspaces."
                             )
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
@@ -384,12 +385,11 @@ struct CloudConversation: View {
         let actions = rowActions
         guard !actions.isRetired else { return actions }
         actions.openAttachment = { attachment in openAttachment(attachment) }
-        // Only the library, never this view: a file dragged out finishes resolving
-        // after its panel has closed (`retire` keeps it).
-        let library = model.library
-        actions.resolveFile = { libraryItemID, source in
-            try await library.fileURL(id: WorkspaceLibraryItem.identifier(messageID: libraryItemID, source: source))
-        }
+        // Nothing of this view: a file dragged out finishes resolving after its
+        // panel has closed (`retire` keeps it). A reply's file is a path on the
+        // machine its session ran on, so it opens only from a session on this Mac.
+        let isOnThisMac = conversation.map { $0.machineID == model.machines.thisMachine?.id } ?? false
+        actions.resolveFile = { _, source in try ConversationFileRow.localFile(source, isOnThisMac: isOnThisMac) }
         actions.newSession = { onNewSession?() }
         actions.transcriptInteraction = {
             transcriptOwnsScroll = true
@@ -567,8 +567,8 @@ struct CloudConversation: View {
                 return { Task { await session.stop() } }
             },
             folderLabel: conversation.map { current in
-                model.workspace.folder(id: current.folderID)?.name ?? "All Workspaces"
-            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All Workspaces" },
+                model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
+            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
             availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
             selectedFolderID: conversation?.folderID,
             folderMachineID: conversation?.machineID,

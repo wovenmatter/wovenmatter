@@ -26,7 +26,8 @@ struct BotsList: View {
                         .accessibilityIdentifier("bots-status")
                 }
                 forumRow
-                ForEach(bots.layout.pinned) { row in botRow(row) }
+                // As on the Mac: the bots outside groups, then the groups.
+                ForEach(bots.layout.pinned + bots.layout.ungrouped) { row in botRow(row) }
                 ForEach(bots.layout.groups) { group in
                     Text(group.group.name)
                         .font(.footnote.weight(.semibold))
@@ -37,7 +38,6 @@ struct BotsList: View {
                         .accessibilityAddTraits(.isHeader)
                     ForEach(group.rows) { row in botRow(row) }
                 }
-                ForEach(bots.layout.ungrouped) { row in botRow(row) }
             }
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
@@ -84,7 +84,7 @@ struct BotsList: View {
         let isOpen = expanded.contains(bot.id)
         let target = BotTarget(machineID: host, botID: bot.id)
         return VStack(alignment: .leading, spacing: 2) {
-            BotsListRow(glyph: bot.isAdmin ? .settings : bot.manager ? .circleUser : .bot, title: bot.name,
+            BotsListRow(glyph: bot.manager ? .circleUser : .bot, title: bot.name,
                         trailing: Self.statusLabel(bot), expanded: isOpen, selected: selected == target,
                         onOpen: { onOpen(target) }, onToggle: { toggle(bot.id) })
                 .accessibilityIdentifier("bots-bot-\(bot.id)")

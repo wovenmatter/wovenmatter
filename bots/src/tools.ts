@@ -9,8 +9,8 @@ import type { BotRecord } from "./storage/registry.ts";
 import { displayEntry } from "./transcript.ts";
 
 /**
- * What bot tools reach: the bot manager, and (for Admin Bot) settings. Late-bound, because the
- * app opens the manager before settings exist.
+ * What bot tools reach: the bot manager and settings. Late-bound, because the app opens the
+ * manager before settings exist.
  */
 export type BotPlatform = {
   readonly manager: () => BotManager;
@@ -56,9 +56,8 @@ export function describeBot(record: BotRecord) {
   return {
     id: record.id,
     name: record.name,
-    ...(record.kind === "admin" ? { admin: true } : {}),
     ...(record.manager ? { manager: true } : {}),
-    ...(record.managerId ? { managerId: record.managerId } : {}),
+    ...(record.managerId ? { managerID: record.managerId } : {}),
     ...(record.orchestrator ? { orchestrator: true } : {}),
   };
 }
@@ -122,7 +121,7 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "list_bots",
       description:
-        "List every bot on this machine: id, name, whether it is Admin Bot, the orchestrator or a team manager, and its manager.",
+        "List every bot on this machine: id, name, whether it is the orchestrator or a team manager, and its manager.",
       parameters: Type.Object({}),
       replay: "safe",
       execute: () => run(async () => (await platform.manager().list()).map(describeBot)),
@@ -142,36 +141,53 @@ function commonTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "message_bot",
       description:
-        "Send a message to another bot's main channel. It is queued if that bot is busy and does not wait for a reply; the other bot can answer with message_bot.",
+        "Send a message to another bot without waiting for a reply. By default it goes to the chat the target bot most recently messaged this chat from. If that chat is gone, the message came from the Forum, or the bot has never messaged this chat, it goes to the target's main chat. Set threadID to send to an existing thread or mainChat to send straight to the main chat. These choices are mutually exclusive.",
       parameters: Type.Object({
-        botId: Type.String({ description: "Target bot id (from list_bots)" }),
+        botID: Type.String({ description: "Target bot id (from list_bots)" }),
         text: Type.String({ description: "The message" }),
+        threadID: Type.Optional(Type.Integer({ minimum: 0, description: "An existing thread of the target bot" })),
+        mainChat: Type.Optional(Type.Boolean({ description: "Send to the main chat" })),
       }),
       execute: (args, api) =>
         run(async () => {
-          if (args.botId === botId) throw new Error("a bot cannot message itself");
+          if (args.mainChat && args.threadID !== undefined) {
+            throw new Error("Choose either `threadID` or `mainChat`.");
+          }
+          if (args.botID === botId) throw new Error("a bot cannot message itself");
           const manager = platform.manager();
-          const sender = await manager.record(botId);
-          const target = await manager.get(args.botId);
+          const sender = await manager.get(botId);
+          const target = await manager.get(args.botID);
           // A request is the chain of bot-to-bot messages after one user message.
-          const round = (await (await manager.get(botId)).round(api.conversationId)) + 1;
+          const round = (await sender.round(api.conversationId)) + 1;
           const maxRounds = platform.maxRoundsPerRequest ?? 5;
           if (round > maxRounds) {
             throw new Error(
               `bot-to-bot round limit reached (${maxRounds} per request); reply to the user instead`,
             );
           }
-          if (!limiter(platform).take(botId, args.botId)) {
+          if (!limiter(platform).take(botId, args.botID)) {
             throw new Error(
               `message limit reached: at most ${platform.maxMessagesPerHourPerPair ?? 30} messages per hour to ${target.record.name}`,
             );
           }
-          await target.send(
-            `[Message from bot "${sender.name}" (id ${sender.id})]\n${args.text}`,
-            undefined,
+          const chat = await sender.chat(api.conversationId);
+          const destination = args.mainChat
+            ? undefined
+            : args.threadID ?? (await sender.replyTo(api.conversationId, target.id));
+          const origin = chat?.threadTitle
+            ? ` in its thread “${chat.threadTitle}” (conversation ${chat.id})`
+            : chat ? ` in its main channel (conversation ${chat.id})` : "";
+          const { conversation } = await target.send(
+            `[Message from bot "${sender.record.name}" (id ${sender.id})${origin}]\n${args.text}`,
+            destination,
             round,
+            undefined,
+            {
+              routing: args.threadID === undefined ? "reply" : "thread",
+              fromBot: { botId, ...(chat ? { conversationId: chat.id } : {}) },
+            },
           );
-          return `Delivered to ${(await manager.record(args.botId)).name}.`;
+          return `Delivered to ${target.record.name} (conversation ${conversation.id}).`;
         }),
     }),
   ];
@@ -197,9 +213,9 @@ function historyTools(botId: string, platform: BotPlatform) {
     defineTool({
       name: "read_thread",
       description:
-        "Read one of your own threads (or your main channel) as a compact transcript: its own messages, newest last. Thread ids come from search_history.",
+        "Read one of your own threads (or your main channel) as a compact transcript: its own messages, newest last. Pass the conversation id from search_history as threadID.",
       parameters: Type.Object({
-        threadId: Type.Integer({ description: "Conversation id of your thread or main channel" }),
+        threadID: Type.Integer({ description: "Conversation id of your thread or main channel" }),
         limit: Type.Optional(
           Type.Integer({ minimum: 1, maximum: 200, description: "Newest messages (default 40)" }),
         ),
@@ -208,7 +224,7 @@ function historyTools(botId: string, platform: BotPlatform) {
       execute: (args) =>
         run(async () => {
           const bot = await platform.manager().get(botId);
-          const conversation = await bot.conversation(args.threadId);
+          const conversation = await bot.conversation(args.threadID);
           const thread = (await bot.conversations()).find(
             (item) => item.conversationId === conversation.id,
           );
@@ -281,63 +297,8 @@ function historyTools(botId: string, platform: BotPlatform) {
   ];
 }
 
-/** Non-Admin Bots: rename themselves, start a team under themselves and add or remove members. */
-function teamTools(botId: string, platform: BotPlatform) {
-  return [
-    defineTool({
-      name: "rename_me",
-      description:
-        "Change your own name when the user asks. Your role (orchestrator, manager or bot) stays as it is.",
-      parameters: Type.Object({
-        name: Type.String({ description: "Your new name (1-80 characters)" }),
-      }),
-      execute: (args) =>
-        run(async () => describeBot(await platform.manager().rename(botId, args.name))),
-    }),
-    defineTool({
-      name: "my_team",
-      description:
-        "Manage your own team or role when the user asks. start: become a team manager (you leave any team you are on). add/remove: put another bot on or off your team (you must be a manager). stop: stop managing (your team is ungrouped). become_orchestrator: become the orchestrator, which oversees every bot and team (replaces the current orchestrator; you leave any team you are on, a team you manage stays). stop_orchestrator: stop being the orchestrator.",
-      parameters: Type.Object({
-        action: Type.Union([
-          Type.Literal("start"),
-          Type.Literal("add"),
-          Type.Literal("remove"),
-          Type.Literal("stop"),
-          Type.Literal("become_orchestrator"),
-          Type.Literal("stop_orchestrator"),
-        ]),
-        botId: Type.Optional(Type.String({ description: "The bot to add or remove" })),
-      }),
-      execute: (args) =>
-        run(async () => {
-          const manager = platform.manager();
-          if (args.action === "start") return describeBot(await manager.setManager(botId, true));
-          if (args.action === "stop") return describeBot(await manager.setManager(botId, false));
-          if (args.action === "become_orchestrator") {
-            await manager.setOrchestrator(botId);
-            return describeBot(await manager.record(botId));
-          }
-          if (args.action === "stop_orchestrator") {
-            if (!(await manager.record(botId)).orchestrator)
-              throw new Error("you are not the orchestrator");
-            await manager.setOrchestrator(undefined);
-            return describeBot(await manager.record(botId));
-          }
-          if (!args.botId) throw new Error("botId is required");
-          const self = await manager.record(botId);
-          if (!self.manager) throw new Error("you are not a team manager; start a team first");
-          if (args.action === "add") return describeBot(await manager.setTeam(args.botId, botId));
-          const member = await manager.record(args.botId);
-          if (member.managerId !== botId) throw new Error(`${member.name} is not on your team`);
-          return describeBot(await manager.setTeam(args.botId, undefined));
-        }),
-    }),
-  ];
-}
-
-/** Admin Bot only: teams on the user's behalf, model profiles, and account/config management. */
-function adminTools(platform: BotPlatform) {
+/** Every bot: bots and teams on the user's behalf, model profiles, and account/config management. */
+function setupTools(botId: string, platform: BotPlatform) {
   const settings = () => {
     const found = platform.settings?.();
     if (!found) throw new Error("settings are not available on this server");
@@ -347,30 +308,32 @@ function adminTools(platform: BotPlatform) {
     defineTool({
       name: "rename_bot",
       description:
-        "Rename a bot (id from list_bots) when the user asks. Any bot but Admin Bot, whose name is fixed; roles stay as they are.",
+        "Rename a bot (id from list_bots), or yourself, when the user asks. Roles stay as they are.",
       parameters: Type.Object({
-        botId: Type.String(),
+        botID: Type.Optional(Type.String({ description: "The bot to rename; omit for yourself" })),
         name: Type.String({ description: "The new name (1-80 characters)" }),
       }),
       execute: (args) =>
-        run(async () => describeBot(await platform.manager().rename(args.botId, args.name))),
+        run(async () =>
+          describeBot(await platform.manager().rename(args.botID ?? botId, args.name)),
+        ),
     }),
     defineTool({
       name: "set_team",
       description:
-        "Organize teams for the user. promote/demote: make a bot a team manager or not (demoting ungroups its team). join: put botId on managerId's team. leave: take botId off its team. replace_manager: make botId the new manager of managerId's team (the old manager stays as a member). make_orchestrator: make botId the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botId is ignored).",
+        "Organize teams when the user asks. botID and managerID default to yourself. Teams are one level deep, and a bot manages a team exactly while someone is on it. join: put botID on managerID's team (managerID becomes its manager; it must not be on a team itself, and botID must not manage one). leave: take botID off its team (a manager whose last member leaves no longer manages). replace_manager: make botID the new manager of managerID's team (the old manager stays as a member). make_orchestrator: make botID the one optional orchestrator, which oversees every bot and team (replaces the current one, which keeps its team; the new one leaves any team it is on and keeps a team it manages). clear_orchestrator: no orchestrator (botID is ignored).",
       parameters: Type.Object({
         action: Type.Union([
-          Type.Literal("promote"),
-          Type.Literal("demote"),
           Type.Literal("join"),
           Type.Literal("leave"),
           Type.Literal("replace_manager"),
           Type.Literal("make_orchestrator"),
           Type.Literal("clear_orchestrator"),
         ]),
-        botId: Type.Optional(Type.String()),
-        managerId: Type.Optional(Type.String()),
+        botID: Type.Optional(Type.String({ description: "The bot; omit for yourself" })),
+        managerID: Type.Optional(
+          Type.String({ description: "The team's manager; omit for yourself" }),
+        ),
       }),
       execute: (args) =>
         run(async () => {
@@ -379,26 +342,18 @@ function adminTools(platform: BotPlatform) {
             await manager.setOrchestrator(undefined);
             return "There is no orchestrator now.";
           }
-          if (!args.botId) throw new Error("botId is required");
+          const target = args.botID ?? botId;
+          const lead = args.managerID ?? botId;
           switch (args.action) {
             case "make_orchestrator":
-              await manager.setOrchestrator(args.botId);
-              return describeBot(await manager.record(args.botId));
-            case "promote":
-              return describeBot(await manager.setManager(args.botId, true));
-            case "demote":
-              return describeBot(await manager.setManager(args.botId, false));
+              await manager.setOrchestrator(target);
+              return describeBot(await manager.record(target));
             case "leave":
-              return describeBot(await manager.setTeam(args.botId, undefined));
+              return describeBot(await manager.setTeam(target, undefined));
             case "join":
-            case "replace_manager": {
-              if (!args.managerId) throw new Error("managerId is required");
-              return describeBot(
-                args.action === "join"
-                  ? await manager.setTeam(args.botId, args.managerId)
-                  : await manager.replaceManager(args.managerId, args.botId),
-              );
-            }
+              return describeBot(await manager.setTeam(target, lead));
+            case "replace_manager":
+              return describeBot(await manager.replaceManager(lead, target));
           }
         }),
     }),
@@ -441,7 +396,7 @@ const poolEntry = Type.Object({
   ),
 });
 
-/** Admin Bot: model profiles, which bot runs which, and the user's account notes. */
+/** Model profiles, which bot runs which, and the user's account notes. */
 function profileTools(platform: BotPlatform, settings: () => SettingsService) {
   const store = (): ProfileStore => {
     const found = platform.manager().profiles;
@@ -474,7 +429,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "save_profile",
-      description: `Create (create: true) or replace a model profile. main runs the main channel and threads of every bot on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the bot is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. Models must be listed by settings_status. Changes apply from each bot's next reply. ${confirm}`,
+      description: `Create (create: true) or replace a model profile. main runs the main channel and threads of every bot on it; reasoning (optional; new profiles: high) is the reasoning level of main and its fallbacks, each running its nearest supported level; omit it to keep the current one; fallbacks (optional, ordered, at most 5) are main models to switch to when main hits a usage limit or runs out of credits (none: the bot is out of usage until the limit resets); pool lists additional models for subagents (run_subagent; the main model can always run subagents on itself, so pool may be empty); guidance is the model preferences: the user's own words about the models (e.g. "Opus writes nicer code", "double-check Astra"), weighed by the main model, never enforced; memoryModel (optional) is the memory extraction model, which reviews new conversation messages and saves useful facts into the bot's memory on the extraction schedule and when idle; omit it to use the active main model. It never affects chat or subagents. memoryReasoning (optional; new profiles: medium) is memory extraction's reasoning level on whichever model extracts; omit it to keep the current one. Models must be listed by settings_status. Changes apply from each bot's next reply. ${confirm}`,
       parameters: Type.Object({
         id: Type.String({ description: "lowercase letters, digits, - and _" }),
         name: Type.String(),
@@ -504,6 +459,12 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
               "Memory extraction model, provider/model-id; omit for the active main model",
           }),
         ),
+        memoryReasoning: Type.Optional(
+          Type.Union(
+            REASONING.map((level) => Type.Literal(level)),
+            { description: "Reasoning level of memory extraction" },
+          ),
+        ),
         create: Type.Optional(Type.Boolean()),
       }),
       execute: (args) =>
@@ -523,6 +484,7 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
               ...(args.fallbacks ? { fallbacks: args.fallbacks } : {}),
               pool: args.pool,
               ...(args.memoryModel ? { memoryModel: args.memoryModel } : {}),
+              ...(args.memoryReasoning ? { memoryReasoning: args.memoryReasoning } : {}),
               ...(args.guidance !== undefined ? { guidance: args.guidance } : {}),
             },
             { create: args.create === true },
@@ -552,14 +514,14 @@ function profileTools(platform: BotPlatform, settings: () => SettingsService) {
     }),
     defineTool({
       name: "set_bot_profile",
-      description: `Choose which profile a bot runs (bot ids from list_bots); omit profileId for the default. Applies from the bot's next reply. ${confirm}`,
+      description: `Choose which profile a bot runs (bot ids from list_bots); omit profileID for the default. Applies from the bot's next reply. ${confirm}`,
       parameters: Type.Object({
-        botId: Type.String(),
-        profileId: Type.Optional(Type.String()),
+        botID: Type.String(),
+        profileID: Type.Optional(Type.String()),
       }),
       execute: (args) =>
         run(async () => {
-          const record = await platform.manager().setProfile(args.botId, args.profileId);
+          const record = await platform.manager().setProfile(args.botID, args.profileID);
           return `${record.name} now runs profile "${store().resolve(record.profile).id}".`;
         }),
     }),
@@ -615,7 +577,7 @@ export function botTools(record: BotRecord, platform: BotPlatform): Extension {
     tools: [
       ...commonTools(record.id, platform),
       ...historyTools(record.id, platform),
-      ...(record.kind === "admin" ? adminTools(platform) : teamTools(record.id, platform)),
+      ...setupTools(record.id, platform),
     ],
   });
 }

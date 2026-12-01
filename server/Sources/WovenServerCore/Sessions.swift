@@ -120,6 +120,15 @@ package final class RuntimeConfigurations: Sendable {
     levels.withLock { $0[kind]?[model] } ?? shared.withLock { $0[kind]?.modelThinkingLevels[model] }
   }
 
+  /// Every thinking level any of `kind`'s models offered, here or on any machine.
+  func allThinkingLevels(_ kind: RuntimeKind) -> [SessionOption] {
+    let own = levels.withLock { $0[kind] ?? [:] }
+    let theirs = shared.withLock { $0[kind]?.modelThinkingLevels ?? [:] }
+    var seen = Set<String>()
+    return ((configuration(kind)?.thinkingLevels ?? []) + own.values.joined() + theirs.values.joined())
+      .filter { seen.insert($0.id).inserted }
+  }
+
   /// Reads what `kind` last reported on any machine again: another machine
   /// may have written it since, with levels of models not seen here.
   package func refresh(_ kind: RuntimeKind) async {
@@ -134,6 +143,19 @@ package final class RuntimeConfigurations: Sendable {
     await writes.withLock { $0 }?.value
     guard let library else { return RuntimeChoices() }
     return RuntimeChoices((try? await library.setting(RuntimeChoices.lastUsedSetting(kind)))?.value)
+  }
+
+  /// Records what the person chose in a chat over what `kind` was last used
+  /// with, read in the same turn of the writes, so two changes made at once
+  /// both hold.
+  func record(_ kind: RuntimeKind, updating: @escaping @Sendable (RuntimeChoices) -> RuntimeChoices) async {
+    await enqueue { library in
+      let key = RuntimeChoices.lastUsedSetting(kind)
+      let stored = RuntimeChoices((try? await library.setting(key))?.value)
+      let updated = updating(stored)
+      guard !updated.isEmpty, updated != stored else { return }
+      _ = try? await library.setSetting(key, to: updated.json)
+    }?.value
   }
 
   /// Records what the person chose or started a chat with as what `kind`
@@ -220,6 +242,9 @@ package actor SessionManager {
   private let toolAccess: (@Sendable (ToolGrant) -> ToolAccess?)?
   private var hosts: [String: SessionHost] = [:]
   private var watcher: Task<Void, Never>?
+  /// Sessions the person has just started here, until their host exists:
+  /// only what those open with may say what a runtime was last used with.
+  private var createdByPerson: Set<String> = []
   package nonisolated let board = RunBoard()
   package nonisolated let configurations: RuntimeConfigurations
   /// The catalog a session's runtime is given in its own process, where the
@@ -269,9 +294,12 @@ package actor SessionManager {
   /// meanwhile, with those, so it is ready when the person sends; until
   /// then the chat shows them, with the options the runtime last reported.
   /// `byPerson`: the person started it, so what it starts with is what the
-  /// runtime was last used with, written before the reply.
+  /// runtime was last used with, written before the reply. `asked`: choices
+  /// another session or a bot made, over those, which change nothing the
+  /// person's next new session starts with; an asked model's level is what
+  /// a new chat with that model would start with.
   package func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
-                      byPerson: Bool = false) async throws -> Session {
+                      byPerson: Bool = false, asked: SessionChoices = SessionChoices()) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -291,10 +319,16 @@ package actor SessionManager {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
       directory = url.path
     }
-    let (choices, used) = await newChoices(kind)
+    let (newSession, used) = await newChoices(kind, model: asked.model)
+    var choices = newSession
+    if let thinking = asked.thinking { choices.thinking = thinking }
+    if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission)
-    if byPerson { await configurations.record(kind, used) }
+    if byPerson {
+      createdByPerson.insert(id)
+      await configurations.record(kind, used)
+    }
     // Started without waiting for it: the session's lane is free while its
     // runtime opens, and whatever needs the runtime meanwhile waits for this
     // same opening. A runtime that cannot start yet still leaves a session
@@ -303,15 +337,25 @@ package actor SessionManager {
     return try await library.session(id) ?? session
   }
 
+  /// What a new session with `kind` starts with when nothing is asked for.
+  /// With `model`, what one with that model starts with.
+  func newSessionChoices(_ kind: RuntimeKind, model: String? = nil) async -> RuntimeChoices {
+    await newChoices(kind, model: model).choices
+  }
+
   /// What a new session with `kind` starts with (`RuntimeChoices.newSession`),
   /// and so what it was last used with once the person has started one: a
   /// choice left to the runtime keeps the last one. A last model this
   /// machine's runtime has said it lacks, or for a runtime whose models are
   /// the machine's own, one it has not offered here, is left to the runtime,
   /// with its thinking level; so is a last permission mode it lacks, and a
-  /// last thinking level the model does not offer.
-  private func newChoices(_ kind: RuntimeKind) async -> (choices: RuntimeChoices, used: RuntimeChoices) {
+  /// last thinking level the model does not offer. `model`: the model asked
+  /// for in place of the defaults' and the last one, with the level that
+  /// goes with it.
+  private func newChoices(_ kind: RuntimeKind, model asked: String? = nil) async -> (choices: RuntimeChoices, used: RuntimeChoices) {
     let machineDefaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind, machineID: library.machineID))
+    var machineChoices = RuntimeChoices(machineDefaults?.value)
+    if let asked { machineChoices.model = asked }
     let defaults = try? await library.setting(RuntimeChoices.defaultsSetting(kind))
     let lastUsed = await configurations.lastChoices(kind)
     await configurations.refresh(kind)
@@ -329,7 +373,7 @@ package actor SessionManager {
        !modes.contains(where: { $0.id == permission }) {
       last.permission = nil
     }
-    let choices = RuntimeChoices.newSession(kind, machineDefaults: RuntimeChoices(machineDefaults?.value),
+    let choices = RuntimeChoices.newSession(kind, machineDefaults: machineChoices,
                                             defaults: RuntimeChoices(defaults?.value), last: last,
                                             levels: { configurations.thinkingLevels(kind, model: $0) })
     let used = RuntimeChoices(model: choices.model ?? lastUsed.model,
@@ -341,6 +385,9 @@ package actor SessionManager {
   /// The host of a session this machine owns. A session another machine
   /// owns is refused with `notOwner`: its live view is on that machine. One
   /// a device owns cannot be reached at all.
+  /// The session's host when one is open; never opens one.
+  package func openHost(for sessionID: String) -> SessionHost? { hosts[sessionID] }
+
   package func host(for sessionID: String) async throws -> SessionHost {
     if let host = hosts[sessionID] { return host }
     guard let session = try await library.session(sessionID) else {
@@ -353,12 +400,15 @@ package actor SessionManager {
       throw ProtocolError(.failed, "This machine has no \(session.runtime.rawValue) runtime.")
     }
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
+    let botReplyConversations = try await library.botReplyConversations(in: sessionID)
     if let host = hosts[sessionID] { return host }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
                            configurations: configurations,
                            tools: toolAccess?(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)),
                            sessionTools: toolAccess == nil ? inProcessTools.current.map { SessionTools($0, sessionID: sessionID) } : nil,
-                           firstMessages: firstMessages, historyTurns: historyTurns)
+                           firstMessages: firstMessages, historyTurns: historyTurns,
+                           seedsLastUsed: createdByPerson.remove(sessionID) != nil,
+                           botReplyConversations: botReplyConversations)
     hosts[sessionID] = host
     return host
   }
@@ -436,6 +486,11 @@ package actor SessionHost {
   private var stops = 0
   /// Who stopped the running turn, when another session or a bot did.
   private var stoppedBy: String?
+  /// The machine whose app the person sent the message the session's turn
+  /// answers from, so the turn's browser calls use that Mac's window. A
+  /// message from anyone else that starts a turn clears it; a goal's next
+  /// turn keeps it. Live state: it is not saved.
+  private(set) var sendingMachine: String?
   /// The turn running continues a goal, and whether it has said or done anything.
   private var goalTurn = false
   private var turnActed = false
@@ -458,13 +513,22 @@ package actor SessionHost {
   /// The sequence of the session's last saved item, read when the runtime
   /// opens and kept by each save, so a call's start needs no read.
   private var lastSequence: Int?
+  /// The latest chat each bot wrote from, kept with the live session.
+  private var botReplyConversations: [String: BotConversation]
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
+  /// What its runtime opens with may say what the runtime was last used with
+  /// (`RuntimeConfigurations.seed`): only a session the person has just
+  /// started, never one another session or a bot started or reopened later.
+  private var seedsLastUsed: Bool
 
   package init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
                configurations: RuntimeConfigurations, tools: ToolAccess? = nil, sessionTools: SessionTools? = nil,
-               firstMessages: FirstMessageHook? = nil, historyTurns: HistoryTurnHook? = nil) {
+               firstMessages: FirstMessageHook? = nil, historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
+               botReplyConversations: [String: BotConversation] = [:]) {
     self.sessionTools = sessionTools
+    self.botReplyConversations = botReplyConversations
+    self.seedsLastUsed = seedsLastUsed
     self.firstMessages = firstMessages
     self.historyTurns = historyTurns
     self.tools = tools
@@ -526,6 +590,8 @@ package actor SessionHost {
     return shown
   }
 
+  package func botReplyConversation(for botID: String) -> BotConversation? { botReplyConversations[botID] }
+
   /// `author` marks a message another session or a bot sent through the
   /// Woven MCP; the runtime is told who it is from. `delivered`, when set,
   /// is what the runtime is sent in place of `text`, which is what is saved.
@@ -533,8 +599,9 @@ package actor SessionHost {
   /// it is refused as busy instead.
   /// `goal` is the goal a turn toward it is for: it is not sent once that
   /// goal is no longer the session's.
+  /// `fromMachine` is the machine whose app the person sent it from.
   package func send(_ text: String, attachments: [Attachment], author: ItemAuthor? = nil, delivered override: String? = nil,
-                    steers: Bool = true, goal: String? = nil) async throws {
+                    steers: Bool = true, goal: String? = nil, fromMachine: String? = nil) async throws {
     // Sends go one at a time, through their saves, while a steer frees the
     // lane for the runtime's reply.
     await enterSending()
@@ -568,18 +635,24 @@ package actor SessionHost {
       files.append(TurnAttachment(name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, file: file))
     }
     let delivered = override ?? author.map { author in
+      let thread = author.botConversation.flatMap { conversation in
+        conversation.threadTitle.map { " in its thread “\($0)” (conversation \(conversation.id))" }
+      }
       let from = if let sessionID = author.sessionID {
         "the agent session “\(author.name)” (\(sessionID))"
       } else if let botID = author.botID {
-        "the bot \(author.name) (\(botID), whom `message_bot` reaches)"
+        "the bot \(author.name) (id \(botID))\(thread ?? "")"
       } else {
         "an agent outside Woven Matter"
       }
-      return "This message is from \(from), not the person.\n\n" + text
+      let reply = if author.botID != nil {
+        thread == nil ? " Use `message_bot` to reply." : " `message_bot` replies to that thread by default."
+      } else { "" }
+      return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
     let turn = Turn(text: delivered, attachments: files)
     if run == .running {
-      if try await steer(turn, saving: text, attachments: attachments, author: author) { return }
+      if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) { return }
       // The runtime's turn ended as the message came. Once that end is
       // through, the message starts the next turn.
       for _ in 0..<200 where run == .running {
@@ -593,6 +666,9 @@ package actor SessionHost {
     if author == nil {
       interrupted = false
       idleGoalTurns = 0
+      sendingMachine = fromMachine
+    } else if !continuesGoal {
+      sendingMachine = nil
     }
     goalTurn = continuesGoal
     runtimeTurn = false
@@ -620,7 +696,8 @@ package actor SessionHost {
   /// The lane is free while the runtime answers: the turn may meanwhile
   /// need it for a Woven tool (`publish`, `goalMet`), Stop needs it, and its
   /// output so far comes through and is saved first.
-  private func steer(_ turn: Turn, saving text: String, attachments: [Attachment], author: ItemAuthor?) async throws -> Bool {
+  private func steer(_ turn: Turn, saving text: String, attachments: [Attachment], author: ItemAuthor?,
+                     fromMachine: String?) async throws -> Bool {
     guard let live else { return false }
     let stopsBefore = stops
     leave()
@@ -642,6 +719,7 @@ package actor SessionHost {
       interrupted = false
       idleGoalTurns = 0
       goalTurn = false
+      sendingMachine = fromMachine
     }
     await saving { try await self.finishAssistant() }
     try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)
@@ -671,6 +749,18 @@ package actor SessionHost {
     try await finish(.visualReply(reply), id: UUID().uuidString.lowercased())
   }
 
+  /// Saves a file the agent handed the person (`send_file`) as its message,
+  /// with the caption as its text, where it came: after the text so far, which
+  /// is finished as its own item, and before what the turn says next. Its
+  /// content is already in the content store.
+  func hand(_ attachment: Attachment, caption: String) async throws {
+    await enter()
+    defer { leave() }
+    turnActed = true
+    await saving { try await self.finishAssistant() }
+    try await finish(.assistantMessage(text: caption, attachments: [attachment]), id: UUID().uuidString.lowercased())
+  }
+
   /// When a turn ends and the session still has a goal, the next turn asks
   /// the runtime to continue toward it. Not after an interruption or a failed
   /// turn, nor while a question waits or after the person dismissed one; the
@@ -693,18 +783,24 @@ package actor SessionHost {
   /// Stop and messages go on meanwhile. With no choices it only starts the
   /// runtime, as for a new session.
   package func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    try await change(choices).shown
+  }
+
+  /// `configure`, and whether a turn was running as the choices were given
+  /// to the runtime: that turn may go on with what it started with.
+  package func change(_ choices: SessionChoices) async throws -> (shown: SessionConfiguration, duringTurn: Bool) {
     await enter()
     defer { leave() }
     guard run != .nativeSessionGone else { throw Self.goneError }
     let live = try await openLive(lettingGo: true)
     guard !choices.isEmpty else {
       await saveChoices()
-      return shown
+      return (shown, run == .running)
     }
     guard run == .running else {
       try await apply(choices, to: live)
       await saveChoices()
-      return shown
+      return (shown, false)
     }
     let current = generation
     leave()
@@ -718,7 +814,10 @@ package actor SessionHost {
       failure = error
     }
     await enter()
-    if let failure { throw failure }
+    if let failure {
+      await takeIn(live, current)
+      throw failure
+    }
     if let reported, generation == current {
       // A pending choice of the same setting is replaced, also by the value in effect.
       pending = SessionChoices(model: choices.model == nil ? pending.model : nil,
@@ -733,7 +832,27 @@ package actor SessionHost {
       if run != .running { await applyPending() }
     }
     await saveChoices()
-    return shown
+    return (shown, true)
+  }
+
+  /// What the runtime runs with now, without the choices it takes only as
+  /// it starts again, which are given apart.
+  /// While it is not running, it says what the runtime starts with next.
+  func inEffect() async -> (configuration: SessionConfiguration, running: Bool, pending: SessionChoices) {
+    guard live != nil else { return (shown, false, SessionChoices()) }
+    var effective = shown
+    effective.model = configuration.model
+    effective.thinking = configuration.thinking
+    effective.permission = configuration.permission
+    return (effective, true, pending)
+  }
+
+  /// What the runtime runs with after a change it refused part of: a runtime
+  /// applies each choice on its own, so the others may have taken.
+  private func takeIn(_ live: any RuntimeSession, _ generation: Int? = nil) async {
+    guard self.live != nil, generation == nil || generation == self.generation else { return }
+    adopt(await live.configuration)
+    await saveChoices()
   }
 
   /// Gives the runtime choices while no turn runs. A choice it takes only as
@@ -747,6 +866,9 @@ package actor SessionHost {
       await saveChoices()
       await shutDown()
       _ = try await openLive()
+    } catch {
+      await takeIn(live)
+      throw error
     }
   }
 
@@ -849,7 +971,7 @@ package actor SessionHost {
         inProgress.append(item)
         broadcast(.itemStarted(item))
       }
-      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text) = inProgress[index].content {
+      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text, _) = inProgress[index].content {
         inProgress[index].content = .assistantMessage(text: text + delta)
       }
       broadcast(.text(itemID: id, delta: delta))
@@ -1078,7 +1200,11 @@ package actor SessionHost {
     adopt(await opened.configuration)
     await saveChoices()
     // Where nothing says yet what the runtime was last used with, this does.
-    configurations.seed(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
+    // Its first opening only: a later one may run what another agent chose.
+    if seedsLastUsed {
+      seedsLastUsed = false
+      configurations.seed(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking, permission: saved.permission))
+    }
     broadcast(.configuration(shown))
     Task { [weak self] in
       for await event in opened.events { await self?.handle(event, generation: current) }
@@ -1169,21 +1295,46 @@ package actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   /// A thinking level belongs to its model: another model with none shown
-  /// keeps none.
+  /// keeps none, and so does a running model with none selected.
   private func saveChoices() async {
     let shown = shown
     let otherModel = shown.model != nil && shown.model != saved.model
-    saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (otherModel ? nil : saved.thinking),
+    let noneSelected = live != nil && shown.model != nil && shown.thinking == nil
+    let clearing = otherModel || noneSelected
+    saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (clearing ? nil : saved.thinking),
                            permission: shown.permission ?? saved.permission)
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission,
-                                         clearingThinking: otherModel)
+                                         clearingThinking: clearing)
   }
 
-  /// The person's choices took: what is saved now is what the runtime was
-  /// last used with, for every machine's next new session.
-  package func chosenByPerson() async {
-    await configurations.record(runtime.kind, RuntimeChoices(model: saved.model, thinking: saved.thinking,
-                                                             permission: saved.permission))
+  /// The person's choices took: those, as saved now, are what the runtime
+  /// was last used with, for every machine's next new session. Only those:
+  /// another session or a bot may have made the others. A thinking level
+  /// belongs to its model, so the two are recorded together.
+  /// A model chosen alone keeps the level last used with that same model;
+  /// with another, none was chosen.
+  /// `shown`: what the change replied with, which they saw.
+  /// A choice the runtime did not take, as OpenCode may leave a level
+  /// without a word, is not theirs, nor is the model it would go with.
+  package func chosenByPerson(_ choices: SessionChoices, as shown: SessionConfiguration) async {
+    let now = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking, permission: shown.permission ?? saved.permission)
+    var choices = choices
+    if let model = choices.model, model != now.model { choices.model = nil }
+    if let thinking = choices.thinking, thinking != now.thinking { choices.thinking = nil }
+    if let permission = choices.permission, permission != now.permission { choices.permission = nil }
+    guard !choices.isEmpty else { return }
+    await configurations.record(runtime.kind) { [choices] last in
+      var next = last
+      if choices.thinking != nil {
+        next.model = now.model
+        next.thinking = now.thinking
+      } else if choices.model != nil {
+        if now.model != last.model { next.thinking = nil }
+        next.model = now.model
+      }
+      if choices.permission != nil { next.permission = now.permission }
+      return next
+    }
   }
 
   private func nativeSessionGone() async throws {
@@ -1274,6 +1425,9 @@ package actor SessionHost {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,
                                               endingTurn: endingTurn)
       lastSequence = item.sequence
+      if case .userMessage = content, let botID = author?.botID {
+        botReplyConversations[botID] = author?.botConversation
+      }
       inProgress.removeAll { $0.id == id }
       broadcast(.itemFinished(item))
     } catch {

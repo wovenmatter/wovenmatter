@@ -77,15 +77,19 @@ public struct Table: Sendable {
   /// clears its other columns with a new stamp, so it can be set again.
   let naturalKey: [String]?
   let indexes: [[String]]
+  /// For a local table worked out from other tables, fills it when it is
+  /// created, as SQLite fills an index.
+  let build: (@Sendable (Connection) throws -> Void)?
 
   init(_ name: String, _ rule: SyncRule, _ columns: [Column], parents: [Parent] = [], naturalKey: [String]? = nil,
-       indexes: [[String]] = []) {
+       indexes: [[String]] = [], build: (@Sendable (Connection) throws -> Void)? = nil) {
     self.name = name
     self.rule = rule
     self.columns = columns
     self.parents = parents
     self.naturalKey = naturalKey
     self.indexes = indexes
+    self.build = build
   }
 
   public var synced: Bool { rule != .local }
@@ -180,12 +184,12 @@ public enum Schema {
     Table("settings", .newestWins, [
       .text("value", "null"),
     ], naturalKey: []),
-    // Scheduled tasks, calendar events, timers and wake-ups; each belongs to
+    // Scheduled tasks, timers and wake-ups; each belongs to
     // the machine that runs it, and only that machine writes it. What has
     // fired is local state (`schedule_state`).
     Table("schedules", .newestWins, [
       .text("machine_id", ""),
-      // "task", "event", "timer" or "wakeUp".
+      // "task", "timer" or "wakeUp".
       .text("kind", ""),
       .text("title", ""),
       .text("details", ""),
@@ -199,14 +203,11 @@ public enum Schema {
       .text("thinking"),
       .text("permission"),
       .integer("starts_at"),
-      .integer("ends_at"),
-      .integer("all_day", 0),
       .text("time_zone", ""),
       // `Recurrence` as JSON.
       .text("recurrence"),
       // Excluded occurrence indexes, as a JSON array.
       .text("excluded", "[]"),
-      .integer("on_calendar", 1),
       .integer("enabled", 1),
       .text("created_by"),
       .text("edited_by"),
@@ -236,8 +237,6 @@ public enum Schema {
     Table("bots", .newestWins, [
       .text("machine_id", ""),
       .text("name", ""),
-      // "admin" or "bot".
-      .text("kind", "bot"),
       .integer("manager", 0),
       .text("manager_id"),
       .integer("orchestrator", 0),
@@ -435,6 +434,25 @@ public enum Schema {
       .key("key"),
       .text("value", ""),
     ]),
+    // The Library's index of the links, images and files in messages, worked
+    // out from `session_items` by the writer as it writes them (`LibraryIndex`).
+    // `id` is `session_item_id:index`.
+    Table(LibraryIndex.table, .local, [
+      .key("id"),
+      .text("session_id", ""),
+      .text("session_item_id", ""),
+      .integer("sequence", 0),
+      // The person sent it; otherwise an agent or bot sent it to them.
+      .integer("from_person", 0),
+      // "link", "image" or "file".
+      .text("kind", ""),
+      .text("title", ""),
+      // A link's address.
+      .text("url"),
+      // An image's or file's `Attachment` as JSON.
+      .text("attachment"),
+      .integer("sent_at", 0),
+    ], indexes: [["session_item_id"], ["session_id"], ["sent_at"]], build: LibraryIndex.build),
     // The content store's index: files this machine holds, by digest.
     Table("files", .local, [
       .key("digest"),
@@ -457,13 +475,15 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Never removes or rewrites anything.
+  /// missing columns and indexes. Removes only what `convertEarlier` finds.
   static func apply(to connection: Connection) throws {
+    try convertEarlier(connection)
     for table in tables {
       let existing = Set(try connection.query("SELECT name FROM pragma_table_info(?)", [.text(table.name)])
         .compactMap { $0.text("name") })
       if existing.isEmpty {
         try connection.execute(table.createSQL)
+        try table.build?(connection)
       } else {
         for column in table.allColumns where !existing.contains(column.name) {
           try connection.execute("ALTER TABLE \(table.name) ADD COLUMN \(column.definition)")
@@ -473,6 +493,15 @@ public enum Schema {
         let name = ([table.name] + columns).joined(separator: "_")
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
+    }
+  }
+
+  /// Columns earlier releases kept that are gone now, each found by its
+  /// name and removed.
+  static func convertEarlier(_ connection: Connection) throws {
+    // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
+    if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
+      try connection.execute("ALTER TABLE bots DROP COLUMN kind")
     }
   }
 }

@@ -50,20 +50,20 @@ struct BotSettingsBots: View {
     }
 
     private func botsSection(_ live: [PiBotSummary], profiles: [PiBotProfile]) -> some View {
-        let layout = PiBotTeamLayout(live)
+        let layout = PiBotSidebarLayout(bots: live, groups: bots.groups)
         return SettingsSection(title: "Bots", detail: "Each bot's name, profile, and team. Teams are optional.") {
-            SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every bot and team; Admin Bot stays apart.") {
+            SettingsRow(title: "Orchestrator", detail: "Optional. Oversees every bot and team.") {
                 BotSettingsReferencePicker(selection: live.first(where: \.orchestrator)?.id ?? "",
-                    options: [.init("", "None")] + live.filter { !$0.isAdmin }.map { .init($0.id, $0.name) },
+                    options: [.init("", "None")] + live.map { .init($0.id, $0.name) },
                     label: "Orchestrator") { id in act { try await bots.setOrchestrator(botID: id.isEmpty ? nil : id) } }
             }
             ForEach(layout.rows) { row in
-                botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isMember ? 16 : 0)
+                botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isTeamMember ? 16 : 0)
             }
-            if let admin = layout.admin { botRow(admin, all: live, profiles: profiles) }
             SettingsHelp {
-                SettingsNote("Teams are one level deep: a manager hands work to the bots on its team. An orchestrator sits above every team.")
-                SettingsNote("Admin Bot's name is fixed. Rename any other bot here, or by asking it or Admin Bot.")
+                SettingsNote("Teams are one level deep: a manager hands work to the bots on its team, and a bot is a manager while its team has anyone on it. An orchestrator sits above every team.")
+                SettingsNote("Right-click a bot in the sidebar to move it up or down, or to another team. The order there is the order here.")
+                SettingsNote("Rename a bot here, or by asking any bot.")
             }
         }
     }
@@ -72,14 +72,8 @@ struct BotSettingsBots: View {
         SettingsSummaryRow(bot.name, value: botSummary(bot, all: all, profiles: profiles)) {
             name(bot, all: all)
             SettingsRow(title: "Profile") { profilePicker(bot, profiles: profiles) }
-            if bot.isAdmin {
-                SettingsRow(title: "Team") {
-                    Text("Never on a team").font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
-                }
-            } else {
-                SettingsRow(title: "Team") { teamPicker(bot, all: all) }
-                handoffPicker(bot, all: all)
-            }
+            if bot.canJoinTeam { SettingsRow(title: "Team") { teamPicker(bot, all: all) } }
+            handoffPicker(bot, all: all)
         }
     }
 
@@ -101,7 +95,7 @@ struct BotSettingsBots: View {
 
     @ViewBuilder private func handoffPicker(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
         let members = all.filter { $0.managerId == bot.id }
-        if !bot.isAdmin, bot.manager, !members.isEmpty {
+        if bot.manager, !members.isEmpty {
             SettingsRow(title: "Hand team to") {
                 BotSettingsReferencePicker(selection: "", options: [.init("", "Choose a member…")] + members.map { .init($0.id, $0.name) },
                     label: "Hand \(bot.name)'s team to") { id in
@@ -119,32 +113,20 @@ struct BotSettingsBots: View {
         }
     }
 
+    /// Only for a bot that can go on a team: a manager or the orchestrator has no picker.
     private func teamPicker(_ bot: PiBotSummary, all: [PiBotSummary]) -> some View {
-        BotSettingsReferencePicker(selection: bot.placement,
-            options: [.init("none", "No team"), .init("manager", "Manager")]
-                + all.filter { !$0.isAdmin && $0.manager && $0.id != bot.id && !bot.orchestrator }
-                    .map { .init($0.id, "On \($0.name)'s team") }, label: "Team for \(bot.name)") { place(bot, placement: $0) }
-    }
-
-    private func place(_ bot: PiBotSummary, placement: String) {
-        let work: @MainActor () -> Void = {
-            act {
-                if placement == "manager" { try await bots.setManager(botID: bot.id, manager: true); return }
-                if bot.manager { try await bots.setManager(botID: bot.id, manager: false) }
-                if placement != "none" { try await bots.setTeam(botID: bot.id, managerID: placement) }
-                else if bot.managerId != nil { try await bots.setTeam(botID: bot.id, managerID: nil) }
-            }
+        BotSettingsReferencePicker(selection: bot.managerId ?? "",
+            options: [.init("", "No team")] + bot.teamLeads(in: all).map { .init($0.id, "On \($0.name)'s team") },
+            label: "Team for \(bot.name)") { id in
+            act { try await bots.setTeam(botID: bot.id, managerID: id.isEmpty ? nil : id) }
         }
-        if placement != "manager", bot.manager, live?.contains(where: { $0.managerId == bot.id }) == true {
-            state.confirm("\(bot.name)'s team will be ungrouped. Continue?", action: "Continue", destructive: false, work: work)
-        } else { work() }
     }
 
     /// Each bot's container: its state, Stop, and Rebuild, which recreates it
     /// from a clean image, keeps its storage and carries over what it installed.
     private func containersSection(_ live: [PiBotSummary]) -> some View {
         SettingsSection(title: "Containers", detail: "A stopped bot starts again on its next tool call.") {
-            ForEach(live.filter { !$0.isAdmin }) { bot in
+            ForEach(live) { bot in
                 SettingsRow(title: bot.name, detail: environments[bot.id]?.stateText) {
                     if environments[bot.id]?.state == .running {
                         Button { act { try await bots.stopBot(id: bot.id) } } label: { BotSettingsActionLabel(title: "Stop", glyph: .close) }
@@ -160,7 +142,7 @@ struct BotSettingsBots: View {
         }
         .task(id: "\(state.bots.isConnected):\(state.bots.environmentRevision):\(refreshes)") {
             guard state.bots.isConnected else { return }
-            for bot in live where !bot.isAdmin {
+            for bot in live {
                 await state.load { environments[bot.id] = try await bots.environment(botID: bot.id) }
             }
         }
@@ -228,14 +210,13 @@ private struct BotSettingsBotName: View {
     @FocusState private var focused: Bool
 
     private var note: String? {
-        if bot.isAdmin { return "Settings and other bots" }
         if bot.orchestrator && !(bot.manager && !members.isEmpty) { return "Oversees every bot and team" }
-        if bot.manager { return members.isEmpty ? "No members yet" : "Team: " + members.map(\.name).joined(separator: ", ") }
+        if bot.manager { return "Team: " + members.map(\.name).joined(separator: ", ") }
         return nil
     }
 
     var body: some View {
-        if let draft, !bot.isAdmin {
+        if let draft {
             SettingsRow(title: "Name") {
                 TextField("", text: Binding(get: { self.draft ?? "" }, set: { self.draft = String($0.prefix(80)) }))
                     .wovenInput().frame(width: 220).accessibilityLabel("New name for \(bot.name)")
@@ -250,12 +231,8 @@ private struct BotSettingsBotName: View {
             }
         } else {
             SettingsRow(title: "Name", detail: note) {
-                if bot.isAdmin {
-                    Text(bot.name).font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
-                } else {
-                    Button("Rename") { draft = bot.name }
-                        .accessibilityLabel("Rename \(bot.name)")
-                }
+                Button("Rename") { draft = bot.name }
+                    .accessibilityLabel("Rename \(bot.name)")
             }
         }
     }

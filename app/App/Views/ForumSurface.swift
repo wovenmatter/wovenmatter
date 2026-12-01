@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ForumWorkspace: View {
     @Bindable var bots: BotsStore
     let target: BotTarget
+    let isActive: Bool
     /// The person's open notes, sent with a post as a chat message sends them.
     let context: String?
     let headerInsets: BotHeaderInsets
@@ -28,6 +29,7 @@ struct ForumWorkspace: View {
                 if split {
                     pane(roomID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
+                        .modifier(MarksBotChatRead(bots: bots, target: .forum(machineID: target.machineID), active: isActive))
                     BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
                     threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
                         .frame(width: BotThreadSplit.clamped(threadWidth, available: geometry.size.width))
@@ -108,6 +110,8 @@ private struct ForumPane: View {
     @State private var endObscured = false
     @State private var isUserScrolling = false
     @State private var shownPosts = ForumPane.postPage
+    /// The post the Library asked to show, marked for a moment.
+    @State private var highlightedID: Int?
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var pausing = false
@@ -300,8 +304,34 @@ private struct ForumPane: View {
                 following = true
                 jumpToEnd(proxy)
             }
+            .task(id: BotPendingJump(target: bots.pendingMessage, loading: controller.loading)) {
+                await showPendingPost(proxy)
+            }
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
+    }
+
+    /// Scrolls to the post the Library chose, once this room has loaded,
+    /// paging in earlier posts until it is there.
+    private func showPendingPost(_ proxy: ScrollViewProxy) async {
+        guard let target = bots.pendingMessage, target.botID == BotTarget.forumBotID, !controller.loading,
+              target.conversationID == controller.roomID, let id = controller.shownID(of: target) else { return }
+        var pages = 0
+        while !posts.contains(where: { $0.id == id }), controller.state.hasEarlier, pages < 50, !Task.isCancelled {
+            await controller.loadEarlier()
+            pages += 1
+        }
+        guard !Task.isCancelled else { return }
+        bots.pendingMessage = nil
+        guard let index = posts.firstIndex(where: { $0.id == id }) else { return }
+        following = false
+        shownPosts = max(shownPosts, posts.count - index)
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(100))
+        proxy.scrollTo(id, anchor: .top)
+        highlightedID = id
+        try? await Task.sleep(for: .seconds(2))
+        if highlightedID == id { highlightedID = nil }
     }
 
     private func jumpToEnd(_ proxy: ScrollViewProxy) {
@@ -355,6 +385,8 @@ private struct ForumPane: View {
                         canStartThread: controller.isReady,
                         onOpenThread: { openThread(from: post) }
                     )
+                    .background(post.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
+                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .id(post.id)
                 }
                 ForEach(controller.pending) { item in
@@ -446,7 +478,7 @@ private struct ForumPane: View {
     }
 
     private var composerAttachments: [AgentMessageAttachmentDraft] {
-        bots.drafts[key].attachments.map { file in
+        bots.drafts[key].images.map(AgentMessageAttachmentDraft.file) + bots.drafts[key].attachments.map { file in
             .file(AgentFileAttachmentDraft(id: file.id, kind: .file, fileName: file.name, mimeType: "text/plain",
                 sizeBytes: Int64(file.text.utf8.count), contentHash: "", localURL: file.url))
         }
@@ -478,13 +510,16 @@ private struct ForumPane: View {
             onSelectThinking: nil,
             onSelectPermission: nil,
             onAttachmentAction: { _ in chooseFiles() },
-            onRemoveAttachment: { id in bots.drafts[key].attachments.removeAll { $0.id == id } },
+            onRemoveAttachment: { id in
+                bots.drafts[key].attachments.removeAll { $0.id == id }
+                bots.drafts[key].images.removeAll { $0.id == id }
+            },
             onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
             onDropFiles: attach,
             onCommandNavigation: { _ in false },
             onSend: send,
             onStop: stopAction,
-            directAttachmentLabel: "Attach text or code files",
+            directAttachmentLabel: "Attach images, text or code files",
             mentions: composerMentions
         )
     }
@@ -508,8 +543,8 @@ private struct ForumPane: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-        panel.message = "Choose text or code files, each smaller than 80 KB."
+        panel.allowedContentTypes = PiBotAttachmentDraft.choosableTypes
+        panel.message = "Choose images, or text or code files each smaller than 80 KB."
         panel.begin { response in
             guard response == .OK else { return }
             _ = attach(panel.urls)
@@ -517,21 +552,27 @@ private struct ForumPane: View {
     }
 
     private func attach(_ urls: [URL]) -> Bool {
-        do {
-            let added = try urls.map(PiBotAttachmentDraft.read)
-            bots.drafts[key].attachments += added
-            controller.error = nil
-            return true
-        } catch {
-            controller.error = error.localizedDescription
-            return false
+        let drafts = bots.drafts
+        let key = key
+        let controller = controller
+        let server = bots.server
+        Task {
+            do {
+                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                try drafts[key].add(text: added.text, images: added.images)
+                controller.error = nil
+            } catch {
+                controller.error = error.localizedDescription
+            }
+            ComposerNativeTextView.releaseTemporaryAttachments(urls)
         }
+        return true
     }
 
     private func send() {
         let draft = bots.drafts[key]
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         // Mentions come from what was typed, never from an attached file's text.
         let mentions = draftMentions
         following = true
@@ -540,12 +581,13 @@ private struct ForumPane: View {
         let drafts = bots.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, mentions: mentions.botIDs, everyone: mentions.everyone,
-                                             context: context)
+            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), mentions: mentions.botIDs,
+                                             everyone: mentions.everyone, context: context)
             if !sent {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
+                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }
@@ -574,7 +616,10 @@ private struct ForumPostRow: View {
                         .foregroundStyle(WovenPalette.foreground)
                 }
                 if post.isUser {
-                    ConversationUserBubble(content: post.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
+                    ConversationUserBubble(content: post.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           hasAttachments: !post.attachments.isEmpty) {
+                        if !post.attachments.isEmpty { ConversationAttachmentImages(images: post.attachments) }
+                    }
                     if post.isScheduled {
                         Text("Scheduled")
                             .font(.system(size: 11.5))
@@ -583,7 +628,11 @@ private struct ForumPostRow: View {
                 } else if let visualReply = post.visualReply {
                     ConversationHTMLRenderView(reference: visualReply)
                 } else {
-                    ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    if !post.text.isEmpty {
+                        ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    }
+                    // A file the bot handed back with `send_file`, posted from its seat.
+                    if !post.attachments.isEmpty { ConversationHandedFiles(files: post.attachments) }
                 }
                 ForEach(post.unanswered) { note in
                     InlineError(text: "\(note.name) didn't answer: \(note.reason)")
@@ -689,6 +738,7 @@ private struct ForumThreadOrigin: View {
                     ConversationHTMLRenderView(reference: visualReply)
                 } else {
                     ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    if !post.attachments.isEmpty { ConversationHandedFiles(files: post.attachments) }
                 }
             }
         }
@@ -789,15 +839,13 @@ private struct ForumMembersButton: View {
     }
 }
 
-/// One "In the Forum" switch per bot, Admin Bot last. Used here and in Settings → Bots.
+/// One "In the Forum" switch per bot. Used here and in Settings → Bots.
 struct ForumMemberSwitches: View {
     @Bindable var bots: BotsStore
     @State private var changing = Set<String>()
 
-    private var ordered: [PiBotSummary] { bots.bots.filter { !$0.isAdmin } + bots.bots.filter(\.isAdmin) }
-
     var body: some View {
-        ForEach(ordered) { bot in
+        ForEach(bots.bots) { bot in
             Toggle(bot.name, isOn: Binding(
                 get: { bots.forum?.isActive(bot.id) == true },
                 set: { active in
@@ -936,25 +984,25 @@ private struct ForumSchedulesButton: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CalendarField("Schedule a post") {
+            FormField("Schedule a post") {
                 TextField("What to post", text: $draft.text, axis: .vertical)
                     .lineLimit(1...4)
-                    .modifier(CalendarInputStyle())
+                    .modifier(FormInputStyle())
                     .accessibilityLabel("What to post")
             }
             HStack(alignment: .top, spacing: 12) {
-                CalendarField("Repeat") {
-                    CalendarMenuPicker(title: "Repeat", selection: $draft.repeat, options: PiBotForumSchedule.Repeat.allCases) { $0.title }
+                FormField("Repeat") {
+                    FormMenuPicker(title: "Repeat", selection: $draft.repeat, options: PiBotForumSchedule.Repeat.allCases) { $0.title }
                 }
                 if draft.repeat == .weekly {
-                    CalendarField("Day") {
-                        CalendarMenuPicker(title: "Day", selection: $draft.weekday, options: Array(0..<7)) {
+                    FormField("Day") {
+                        FormMenuPicker(title: "Day", selection: $draft.weekday, options: Array(0..<7)) {
                             PiBotForumSchedule.weekdayName($0) ?? ""
                         }
                     }
                 }
             }
-            CalendarField(draft.repeat == .once ? "When" : "Time") {
+            FormField(draft.repeat == .once ? "When" : "Time") {
                 if draft.repeat == .once {
                     DatePicker("When", selection: $draft.date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
                         .labelsHidden().datePickerStyle(.compact)

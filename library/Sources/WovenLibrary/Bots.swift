@@ -8,18 +8,16 @@ public struct BotMirror: Sendable {
   public struct Bot: Sendable {
     public var id: String
     public var name: String
-    public var isAdmin: Bool
     public var manager: Bool
     public var managerID: String?
     public var orchestrator: Bool
     public var trashed: Bool
     public var createdAt: Date
 
-    public init(id: String, name: String, isAdmin: Bool, manager: Bool, managerID: String?, orchestrator: Bool,
+    public init(id: String, name: String, manager: Bool, managerID: String?, orchestrator: Bool,
                 trashed: Bool, createdAt: Date) {
       self.id = id
       self.name = name
-      self.isAdmin = isAdmin
       self.manager = manager
       self.managerID = managerID
       self.orchestrator = orchestrator
@@ -129,7 +127,7 @@ extension Library {
 
   private static func saveBot(_ bot: BotMirror.Bot, machineID: String, _ writer: Writer) throws {
     let values: [String: SQLValue] = [
-      "machine_id": .text(machineID), "name": .text(bot.name), "kind": .text(bot.isAdmin ? "admin" : "bot"),
+      "machine_id": .text(machineID), "name": .text(bot.name),
       "manager": .integer(bot.manager ? 1 : 0), "manager_id": bot.managerID.map(SQLValue.text) ?? .null,
       "orchestrator": .integer(bot.orchestrator ? 1 : 0), "trashed": .integer(bot.trashed ? 1 : 0),
       "created_at": .integer(millis(bot.createdAt)),
@@ -173,7 +171,7 @@ extension Library {
       """, [.text("forum:\(machineID):%"), .text(String(postID))]).first?.text("body")
     guard let body, let content = try? Wire.decoder.decode(ItemContent.self, from: Data(body.utf8)) else { return nil }
     switch content {
-    case .userMessage(let text, _), .assistantMessage(let text): return threadTitle(fromPost: text)
+    case .userMessage(let text, _), .assistantMessage(let text, _): return threadTitle(fromPost: text)
     default: return nil
     }
   }
@@ -314,12 +312,12 @@ extension Library {
   /// machine is away.
   public func savedBots() async throws -> SavedBots {
     let rows = try await read { db in
-      (try db.query("SELECT * FROM bots WHERE deleted = 0 ORDER BY kind = 'admin' DESC, created_at, id"),
+      (try db.query("SELECT * FROM bots WHERE deleted = 0 ORDER BY created_at, id"),
        try db.query("SELECT * FROM bot_chats WHERE deleted = 0"))
     }
     let bots = rows.0.map { row in
       SavedBot(id: row.text("id") ?? "", hostMachineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-               isAdmin: row.text("kind") == "admin", manager: row.bool("manager"), managerID: row.text("manager_id"),
+               manager: row.bool("manager"), managerID: row.text("manager_id"),
                orchestrator: row.bool("orchestrator"), trashed: row.bool("trashed"), createdAt: row.date("created_at"))
     }
     let sessions = Dictionary(try await self.sessions(includeArchived: true).filter { $0.runtime == .bots }.map { ($0.id, $0) },

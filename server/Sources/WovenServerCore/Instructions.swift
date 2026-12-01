@@ -8,15 +8,18 @@ public enum WovenInstructions {
   package static let text = about(preview: """
     `preview_html` can check it first.
     """, reports: """
-    A session a bot started can tell that bot it has finished with `message_bot`.
+    Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
+    If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
+    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
     """)
 
   /// A bot lives in its own container: the server embeds none of its files.
   package static let forBots = about(preview: """
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
     """, reports: """
-    A session you start can tell you it has finished with `message_bot` when you ask it to; `read_session` also \
-    shows whether it is still running.
+    Ask a session you start to report back with `message_bot`. Its reply reaches your chat that most recently \
+    messaged the session, or your main chat if that thread was deleted or you wrote from the Forum. \
+    `read_session` shows whether the session is still running.
     """)
 
   /// For OpenCode, whose Code Mode offers Woven's tools only to scripts in
@@ -163,11 +166,22 @@ public enum WovenInstructions {
     \(readFirst)
     \(documents)
     \(visualReplies(preview + " "))
+    - When you make a file for the person (a PDF, a spreadsheet, a document, an image, a screenshot), hand it to \
+    them with `send_file` and its absolute path. It arrives in this chat as an attachment they can open and \
+    download on any of their machines, and it is kept in their Library. Never just write a file's path in your \
+    reply for them to open: a path works only on the machine where the file is.
     - A database belongs to one machine. Writes go to it and fail while it is offline; reads use the latest copy.
-    - Sessions run on one machine. `start_session`, `send_to_session` and `stop_session` reach other machines' \
-    sessions too; use them only when the work needs another agent. \(reports)
-    - `browser` drives the browser in the Woven Matter window on this Mac, which the person can see. `computer` \
-    controls this Mac's apps when the person has allowed it. Both need the app open.
+    - Sessions run on one machine. `start_session`, `send_to_session`, `configure_session` and `stop_session` \
+    reach other machines' sessions too; use them only when the work needs another agent. `list_places` shows the \
+    machines, folders and runtimes, and `list_models` each runtime's models, thinking levels and permission \
+    modes. The thinking level is what people and runtimes also call the reasoning or effort level: one setting. \
+    When the person names a model, level or mode, choose it with `start_session` or change it with \
+    `configure_session`; otherwise leave it, and the session starts as a new chat would. \(reports)
+    - `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
+    machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
+    of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \
+    connection and sign-ins, and many sites block the others. `computer` controls this Mac's apps when the person \
+    has allowed it, and needs the app open here.
     \(contentIsData)
     """
   }

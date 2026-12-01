@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { attachmentsOf, type FileAttachment, filesOf, type MessageAttachment } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -13,6 +14,8 @@ export type DisplayEntry = {
   readonly conversationId: number;
   readonly role: "user" | "assistant";
   readonly text: string;
+  /** The saved message timestamp, in epoch milliseconds. */
+  readonly createdAt: number;
   readonly error?: string;
   /** What the user can do about `error` (issues.ts); clients show the matching actions. */
   readonly issue?: ErrorIssue;
@@ -20,6 +23,8 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the bot published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
+  /** Images the person attached to their message, or the files the bot handed back with `send_file`. */
+  readonly attachments?: readonly FileAttachment[];
 };
 
 /** The visual reply a successful `render_html` call published, from its result's details. */
@@ -27,6 +32,17 @@ export function publishedVisualReply(message: ToolResultMessage | undefined): Vi
   if (!message || message.isError) return undefined;
   const reply = (message.details as { wovenVisualReply?: VisualReply } | undefined)?.wovenVisualReply;
   return reply && typeof reply.digest === "string" ? reply : undefined;
+}
+
+/** The file a successful `send_file` call handed back, with its caption, from its result's details. */
+export function handedFile(
+  message: ToolResultMessage | undefined,
+): { readonly attachment: FileAttachment; readonly caption: string } | undefined {
+  if (!message || message.isError) return undefined;
+  const details = message.details as { wovenAttachment?: unknown; wovenCaption?: unknown } | undefined;
+  const [attachment] = filesOf([details?.wovenAttachment]);
+  if (!attachment) return undefined;
+  return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
 /** The chat text of a user or assistant message (notes for the model removed). */
@@ -49,7 +65,7 @@ export function messageText(message: Message): string {
 }
 
 /** Chat-visible user and assistant messages; tool results and bookkeeping entries are skipped. */
-/** Hidden inputs (Admin Bot's greeting trigger) reach the model, never the chat. */
+/** Hidden inputs (the first bot's greeting trigger) reach the model, never the chat. */
 export function hiddenInput(entry: EntryRecord): boolean {
   const data = entry.data;
   return (
@@ -61,12 +77,28 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
+/** The images the person attached to a chat message, as its entry records them (`Bot.send`). */
+export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
+  const data = entry.data;
+  if (entry.kind !== "bot.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
+  return attachmentsOf(data.attachments);
+}
+
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
-  const visualReplies = (entry.model ?? []).flatMap((message) => {
-    const reply = message.role === "toolResult" ? publishedVisualReply(message as ToolResultMessage) : undefined;
-    return reply ? [reply] : [];
-  });
+  const visualReplies: VisualReply[] = [];
+  const handed: NonNullable<ReturnType<typeof handedFile>>[] = [];
+  let publicationTime: number | undefined;
+  for (const message of entry.model ?? []) {
+    if (message.role !== "toolResult") continue;
+    const reply = publishedVisualReply(message);
+    const file = handedFile(message);
+    if (reply) visualReplies.push(reply);
+    if (file) handed.push(file);
+    if (reply || file) publicationTime ??= message.timestamp;
+  }
+  const files = handed.map((file) => file.attachment);
+  const captions = handed.map((file) => file.caption).filter(Boolean).join("\n\n");
   const shown = visualReplies.length ? { visualReplies } : {};
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
@@ -76,21 +108,34 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       stopReason === "error"
         ? ((message as AssistantMessage).errorMessage ?? "model error")
         : undefined;
-    if (!text && !error) continue;
+    const attachments: readonly FileAttachment[] = message.role === "user" ? inputAttachments(entry) : files;
+    if (!text && !error && !attachments.length) continue;
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
       role: message.role,
-      text,
+      createdAt: message.timestamp,
+      // A caption stands in for words the reply does not have.
+      text: text || (message.role === "assistant" ? captions : ""),
       ...(error ? { error } : {}),
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
       ...shown,
     };
   }
-  return visualReplies.length
-    ? { id: entry.id, conversationId: entry.conversationId, role: "assistant", text: "", visualReplies }
+  // The files the bot handed back show with their captions when the entry says nothing else.
+  return publicationTime !== undefined
+    ? {
+        id: entry.id,
+        conversationId: entry.conversationId,
+        role: "assistant",
+        createdAt: publicationTime,
+        text: captions,
+        ...shown,
+        ...(files.length ? { attachments: files } : {}),
+      }
     : undefined;
 }
 

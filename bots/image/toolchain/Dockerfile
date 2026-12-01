@@ -13,11 +13,11 @@ RUN apt-get update \
 
 # Node from the official archive, checksum-verified. It links libatomic, which ../Dockerfile
 # installs too.
-ARG NODE_VERSION=26.13.1
+ARG NODE_VERSION=26.14.0
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
-      amd64) arch=x64; sum=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778 ;; \
-      arm64) arch=arm64; sum=80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d ;; \
+      amd64) arch=x64; sum=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c ;; \
+      arm64) arch=arm64; sum=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7 ;; \
       *) echo "unsupported architecture" >&2; exit 1 ;; \
     esac; \
     mkdir -p /opt/woven-toolchain/node /opt/woven-toolchain/bin; \
@@ -29,7 +29,7 @@ RUN set -eu; \
     /opt/woven-toolchain/bin/node --version
 
 # Playwright with Chromium.
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_VERSION=1.65.2
 # Node's archive npm is bootstrap-only. Use the same integrity-verified private
 # npm and locked vendor repairs as managed CLI installs and SDK updates. Its
 # builtin npmrc sends root's global installs to /usr/local in the bot container

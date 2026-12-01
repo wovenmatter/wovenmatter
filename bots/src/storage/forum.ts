@@ -1,17 +1,25 @@
 import { randomUUID } from "node:crypto";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
+import { type FileAttachment, filesOf } from "../attachments.ts";
 import type { VisualReply } from "../protocol.ts";
 
 /** The Forum's shared tables. Bot tables start with `bot_<32 hex>_`, so these never collide. */
 export const FORUM_ROOMS_TABLE = "bot_forum_rooms";
 export const FORUM_POSTS_TABLE = "bot_forum_posts";
 export const FORUM_BOTS_TABLE = "bot_forum_bots";
+/** Each bot's Forum switch; a bot with no row is in. */
+export const FORUM_BOTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS ${FORUM_BOTS_TABLE} (
+  bot_id TEXT PRIMARY KEY, active INTEGER NOT NULL
+) STRICT;`;
 export const FORUM_SEATS_TABLE = "bot_forum_seats";
 export const FORUM_OWED_TABLE = "bot_forum_owed";
 export const FORUM_UNANSWERED_TABLE = "bot_forum_unanswered";
 export const FORUM_SCHEDULES_TABLE = "bot_forum_schedules";
 /** Every conversation a bot has heard a room through, kept after its seat goes, for the library copy. */
 export const FORUM_SEAT_CONVERSATIONS_TABLE = "bot_forum_seat_conversations";
+
+/** The files on a post (the person's images, a bot's `send_file`), as JSON references (`FileAttachment`). */
+export const FORUM_POST_ATTACHMENTS_TABLE = "bot_forum_post_attachments";
 
 /** The entry kind of a seat's inputs; its data says how far the input takes the seat. */
 export const DELIVERY_KIND = "forum.delivery";
@@ -48,6 +56,11 @@ export type ForumPostRecord = {
   readonly context?: string;
   /** A visual reply the bot published from its seat; the post has no text then. */
   readonly visualReply?: VisualReply;
+  /**
+   * Images the person attached, or the file a bot handed back with `send_file` from its seat; the
+   * post may have no text then.
+   */
+  readonly attachments?: readonly FileAttachment[];
   readonly createdAt: string;
 };
 
@@ -112,6 +125,8 @@ type PostRow = {
   /** JSON: the visual reply's reference; the HTML is in the server's content store. */
   visual_reply: string | null;
   context: string | null;
+  /** JSON: the files' references; the bytes are in the server's content store. */
+  attachments: string | null;
 };
 type SeatRow = {
   room_id: number;
@@ -134,8 +149,16 @@ type ScheduleRow = {
   created_at: string;
 };
 
-const POST_COLUMNS =
-  "id, room_id, author, bot_id, name, text, mentions, is_scheduled, is_auto, origin_conversation, created_at, visual_reply, context";
+const POST_COLUMNS = `id, room_id, author, bot_id, name, text, mentions, is_scheduled, is_auto, origin_conversation, created_at, visual_reply, context, (SELECT attachments FROM ${FORUM_POST_ATTACHMENTS_TABLE} WHERE post_id = ${FORUM_POSTS_TABLE}.id) AS attachments`;
+
+function attachmentList(json: string | null): FileAttachment[] {
+  if (json === null) return [];
+  try {
+    return filesOf(JSON.parse(json));
+  } catch {
+    return [];
+  }
+}
 
 function stringList(json: string): string[] {
   try {
@@ -189,6 +212,7 @@ const toPost = (row: PostRow): ForumPostRecord => ({
   ...(row.origin_conversation === null ? {} : { origin: row.origin_conversation }),
   ...(row.context ? { context: row.context } : {}),
   ...withVisualReply(visualReplyOf(row.visual_reply)),
+  ...((attachments) => (attachments.length ? { attachments } : {}))(attachmentList(row.attachments)),
   createdAt: row.created_at,
 });
 
@@ -239,9 +263,10 @@ export class ForumStore {
           origin_conversation INTEGER, created_at TEXT NOT NULL, visual_reply TEXT, context TEXT
         ) STRICT;
         CREATE INDEX IF NOT EXISTS ${FORUM_POSTS_TABLE}_room ON ${FORUM_POSTS_TABLE} (room_id, id);
-        CREATE TABLE IF NOT EXISTS ${FORUM_BOTS_TABLE} (
-          bot_id TEXT PRIMARY KEY, active INTEGER NOT NULL
+        CREATE TABLE IF NOT EXISTS ${FORUM_POST_ATTACHMENTS_TABLE} (
+          post_id INTEGER PRIMARY KEY, attachments TEXT NOT NULL
         ) STRICT;
+        ${FORUM_BOTS_TABLE_SQL}
         CREATE TABLE IF NOT EXISTS ${FORUM_SEATS_TABLE} (
           room_id INTEGER NOT NULL, bot_id TEXT NOT NULL, conversation_id INTEGER,
           baseline INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0,
@@ -365,6 +390,10 @@ export class ForumStore {
       );
       await tx.run(`DELETE FROM ${FORUM_OWED_TABLE} WHERE room_id = ?`, roomId);
       await tx.run(`DELETE FROM ${FORUM_SEATS_TABLE} WHERE room_id = ?`, roomId);
+      await tx.run(
+        `DELETE FROM ${FORUM_POST_ATTACHMENTS_TABLE} WHERE post_id IN (SELECT id FROM ${FORUM_POSTS_TABLE} WHERE room_id = ?)`,
+        roomId,
+      );
       await tx.run(`DELETE FROM ${FORUM_POSTS_TABLE} WHERE room_id = ?`, roomId);
       return true;
     });
@@ -396,6 +425,13 @@ export class ForumStore {
         post.context ?? null,
       );
       if (!row) throw new Error("the post was not stored");
+      if (post.attachments?.length) {
+        await tx.run(
+          `INSERT INTO ${FORUM_POST_ATTACHMENTS_TABLE} (post_id, attachments) VALUES (?, ?)`,
+          row.id,
+          JSON.stringify(post.attachments),
+        );
+      }
       for (const botId of options.join ?? []) {
         await tx.run(
           `INSERT OR IGNORE INTO ${FORUM_SEATS_TABLE} (room_id, bot_id) VALUES (?, ?)`,

@@ -181,8 +181,11 @@ public final class WovenServer: Sendable {
         })
       }
       if let listen = options.listen {
-        let listener = try await Listener.start(.tcp(host: listen.host, port: listen.port)) { transport, address in
-          guard let address, let name = await tailnet.caller(at: address) else {
+        // Identified before the upgrade, so a caller from outside the tailnet
+        // is never upgraded.
+        let listener = try await Listener.start(.tcp(host: listen.host, port: listen.port),
+                                                identify: { await tailnet.caller(at: $0) }) { transport, name in
+          guard let name else {
             transport.close()
             return
           }

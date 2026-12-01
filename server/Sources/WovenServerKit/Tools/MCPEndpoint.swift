@@ -211,12 +211,12 @@ private final class MCPConnection: @unchecked Sendable {
   private func caller(_ grant: ToolGrant, _ params: JSONValue) async -> ToolCaller? {
     switch grant {
     case .session(let id):
-      return ToolCaller(machineID: tools.machineID, sessionID: id)
+      return ToolCaller(machineID: tools.machineID, sessionID: id, fromMachine: await tools.sendingMachine(of: id))
     case .runtime(let kind):
       // OpenCode names its native session in each call.
       guard let native = params["_meta"]?["ai.opencode/sessionID"]?.string,
             let id = try? await tools.library.session(runtime: kind, nativeHandle: native) else { return nil }
-      return ToolCaller(machineID: tools.machineID, sessionID: id)
+      return ToolCaller(machineID: tools.machineID, sessionID: id, fromMachine: await tools.sendingMachine(of: id))
     case .outside:
       return ToolCaller(machineID: tools.machineID)
     }
@@ -241,17 +241,6 @@ private final class MCPConnection: @unchecked Sendable {
 }
 
 // MARK: Outside agents
-
-/// The setting for one machine's outside agents: `{"enabled": Bool, "groups": [name]}`.
-private func outsideAgentsKey(_ machineID: String) -> String { "tools.outside.\(machineID)" }
-
-/// Whether this machine answers outside agents, and the groups they may use;
-/// until set, off with the standard groups.
-private func outsideAgents(_ library: Library) async -> (isEnabled: Bool, groups: Set<ToolGroup>) {
-  let value = (try? await library.setting(outsideAgentsKey(library.machineID)))?.value
-  let groups = value?["groups"]?.array.map { Set($0.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) }) }
-  return (value?["enabled"]?.bool == true, groups ?? ToolGroup.standard)
-}
 
 func registerOutsideAgents(_ router: inout Router, keys: ToolKeys, library: Library) {
   @Sendable func access() async -> OutsideAgentAccess {

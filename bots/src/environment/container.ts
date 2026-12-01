@@ -345,8 +345,8 @@ export class BotEnvironment implements BotEnvironmentAdapter {
     try {
       const setup = await this.#options.git(botId);
       if (!setup) return;
-      // github.conf names the relay's socket: it listens before git can ask it.
-      if (setup.publicKey) await this.#relay(botId);
+      // Git and gh can ask for credentials as soon as the files are in place.
+      if (setup.publicKey || setup.hasToken) await this.#relay(botId);
       const digest = gitDigest(setup);
       if (!force && this.#gitWritten.get(botId) === digest) return;
       const directory = this.#options.gitDirectory ?? CONTAINER_GIT_DIRECTORY;

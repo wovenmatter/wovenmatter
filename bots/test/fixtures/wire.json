@@ -3,7 +3,6 @@
     "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
     "name": "Ada",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "kind": "bot",
     "manager": false,
     "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -31,7 +30,6 @@
     "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "name": "Max",
     "createdAt": "2026-11-19T09:30:00.000Z",
-    "kind": "bot",
     "manager": false,
     "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
     "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -69,6 +67,7 @@
     "conversationId": 4,
     "role": "assistant",
     "text": "Partial answer",
+    "createdAt": 1795080601000,
     "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
     "issue": "limit",
     "stopped": true,
@@ -90,20 +89,23 @@
       "id": 12,
       "conversationId": 1,
       "role": "user",
-      "text": "Why does the build fail?"
+      "text": "Why does the build fail?",
+      "createdAt": 1795080600000
     },
     "entries": [
       {
         "id": 12,
         "conversationId": 1,
         "role": "user",
-        "text": "Why does the build fail?"
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
       },
       {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,
@@ -272,6 +274,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -284,7 +287,6 @@
     ]
   },
   "OnboardingStatus": {
-    "adminId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
     "profileId": "default",
     "mainModel": "openai-codex/gpt-6-sol",
     "mainModelAvailable": true,
@@ -426,8 +428,8 @@
     "image": {
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.04",
-      "node": "26.13.1",
-      "playwright": "1.65.1",
+      "node": "26.14.0",
+      "playwright": "1.65.2",
       "staleBots": 1,
       "outdatedBots": 2
     }
@@ -475,6 +477,7 @@
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,
@@ -571,6 +574,22 @@
     "phase": "rolledBack",
     "error": "health check failed"
   },
+  "message.runs.changed": {
+    "type": "runs.changed",
+    "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+    "main": true,
+    "threads": [
+      4,
+      9
+    ]
+  },
+  "message.runs.forumChanged": {
+    "type": "runs.forumChanged",
+    "roomIds": [
+      1,
+      7
+    ]
+  },
   "reply.groups.list": {
     "groups": [
       {
@@ -611,7 +630,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -636,13 +654,43 @@
       }
     }
   },
+  "reply.bots.reorder": {
+    "bots": [
+      {
+        "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "name": "Ada",
+        "createdAt": "2026-11-19T09:30:00.000Z",
+        "manager": false,
+        "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+        "orchestrator": false,
+        "profileId": "default",
+        "profileName": "Default",
+        "defaultProfile": true,
+        "modelStatus": {
+          "kind": "fallback",
+          "at": 1795080600000,
+          "primary": "openai-codex/gpt-6-sol",
+          "active": "anthropic/claude-opus-5",
+          "limits": [
+            {
+              "model": "openai-codex/gpt-6-sol",
+              "account": "ChatGPT account",
+              "kind": "five_hour",
+              "resetsAt": 1795084200000,
+              "retryAt": 1795084200000
+            }
+          ]
+        }
+      }
+    ]
+  },
   "reply.bots.list": {
     "bots": [
       {
         "id": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
-        "name": "Admin Bot",
+        "name": "Bot",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "kind": "admin",
         "manager": false,
         "orchestrator": false,
         "profileId": "default",
@@ -653,7 +701,6 @@
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "kind": "bot",
         "manager": false,
         "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -684,7 +731,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -718,7 +764,6 @@
         "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "name": "Max",
         "createdAt": "2026-11-19T09:30:00.000Z",
-        "kind": "bot",
         "manager": false,
         "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -751,7 +796,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -789,37 +833,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
-      "manager": false,
-      "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
-      "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
-      "orchestrator": false,
-      "profileId": "default",
-      "profileName": "Default",
-      "defaultProfile": true,
-      "modelStatus": {
-        "kind": "fallback",
-        "at": 1795080600000,
-        "primary": "openai-codex/gpt-6-sol",
-        "active": "anthropic/claude-opus-5",
-        "limits": [
-          {
-            "model": "openai-codex/gpt-6-sol",
-            "account": "ChatGPT account",
-            "kind": "five_hour",
-            "resetsAt": 1795084200000,
-            "retryAt": 1795084200000
-          }
-        ]
-      }
-    }
-  },
-  "reply.bots.setManager": {
-    "bot": {
-      "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
-      "name": "Ada",
-      "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -849,7 +862,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -879,7 +891,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -908,7 +919,6 @@
     "bot": null
   },
   "reply.onboarding.status": {
-    "adminId": "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4",
     "profileId": "default",
     "mainModel": "openai-codex/gpt-6-sol",
     "mainModelAvailable": true,
@@ -925,6 +935,7 @@
         "anthropic/claude-opus-5"
       ],
       "memoryModel": "openai/gpt-6-mini",
+      "memoryReasoning": "medium",
       "guidance": "Prefer the cheaper model for research.",
       "pool": [
         {
@@ -947,6 +958,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -970,6 +982,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -993,6 +1006,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -1016,6 +1030,7 @@
           "anthropic/claude-opus-5"
         ],
         "memoryModel": "openai/gpt-6-mini",
+        "memoryReasoning": "medium",
         "guidance": "Prefer the cheaper model for research.",
         "pool": [
           {
@@ -1032,7 +1047,6 @@
       "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
       "name": "Ada",
       "createdAt": "2026-11-19T09:30:00.000Z",
-      "kind": "bot",
       "manager": false,
       "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
       "groupId": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
@@ -1091,20 +1105,23 @@
       "id": 12,
       "conversationId": 1,
       "role": "user",
-      "text": "Why does the build fail?"
+      "text": "Why does the build fail?",
+      "createdAt": 1795080600000
     },
     "entries": [
       {
         "id": 12,
         "conversationId": 1,
         "role": "user",
-        "text": "Why does the build fail?"
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
       },
       {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,
@@ -1330,8 +1347,8 @@
     "image": {
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.04",
-      "node": "26.13.1",
-      "playwright": "1.65.1",
+      "node": "26.14.0",
+      "playwright": "1.65.2",
       "staleBots": 1,
       "outdatedBots": 2
     }
@@ -1647,6 +1664,20 @@
   "reply.forum.schedules.delete": {
     "schedules": []
   },
+  "reply.runs.list": {
+    "runs": [
+      {
+        "botId": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
+        "main": false,
+        "threads": [
+          4
+        ]
+      }
+    ],
+    "forumRoomIds": [
+      7
+    ]
+  },
   "reply.user.get": {
     "name": "Sam"
   },
@@ -1711,6 +1742,7 @@
     "id": "h-git.setup",
     "data": {
       "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada",
+      "hasToken": true,
       "identity": {
         "name": "Sam",
         "email": "sam@example.com"
@@ -1775,7 +1807,6 @@
       "bot": {
         "id": "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b",
         "name": "Ada",
-        "kind": "bot",
         "manager": false,
         "managerId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
         "orchestrator": false,

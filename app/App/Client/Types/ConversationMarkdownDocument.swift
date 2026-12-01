@@ -23,7 +23,7 @@ struct ConversationMarkdownDocument: Sendable {
     static func isLiveLink(_ url: URL) -> Bool { isSafeExternalLink(url) || WovenAppLink(url) != nil }
 
     /// A link to a local file, as the reply's file chips are found.
-    static func isFileLink(_ url: URL) -> Bool { LibraryFileReference.path(url.absoluteString) != nil }
+    static func isFileLink(_ url: URL) -> Bool { ReplyFiles.path(url.absoluteString) != nil }
 
     static func isSafeExternalLink(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }

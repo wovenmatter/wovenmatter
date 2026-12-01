@@ -122,14 +122,14 @@ private let machineShape = Shape([
 private let placesShape = Shape(["machines": Field.list(machineShape), "runtimes": Field.strings])
 
 private let libraryListing = Listing(name: "items", item: Shape([
-  "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string, "sessionID": Field.string,
-  "sessionTitle": Field.string, "sentAt": Field.string,
+  "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string,
+  "sentByPerson": Field.boolean, "sessionID": Field.string, "sessionTitle": Field.string, "sentAt": Field.string,
 ]))
 
 private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     input: schema([:]),
     output: placesShape.schema,
     readOnly: true,
@@ -165,19 +165,19 @@ private let placeTools: [WovenTool] = [
     }),
   WovenTool(
     name: "search_library",
-    description: "Search the library of links and files sent in every chat: title, address or file name, the chat it was in, when.",
-    input: schema(["query": text("Words to look for."), "kind": choice(["file", "link", "photo"], "Only this kind.")]),
+    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat, bot chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
+    input: schema(["query": text("Words to look for."),
+                   "kind": choice(LibraryItemKind.allCases.map(\.rawValue), "Only this kind.")]),
     output: libraryListing.shape.schema,
     readOnly: true,
     groups: [.library],
     run: { call in
-      var items = try await call.tools.library.libraryItems()
-      if let kind = call.arguments.optionalString("kind") { items = items.filter { $0.kind.rawValue == kind } }
-      if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
-        items = items.filter { "\($0.title) \($0.source) \($0.sessionTitle)".lowercased().contains(query) }
-      }
-      return libraryListing.result(items.prefix(100).map {
-        libraryListing.item(["kind": .string($0.kind.rawValue), "title": .text($0.title), "source": .text($0.source),
+      let kinds = call.arguments.optionalString("kind").flatMap(LibraryItemKind.init(rawValue:)).map { [$0] }
+      let page = try await call.tools.library.libraryItems(
+        ListLibraryItems(kinds: kinds, search: call.arguments.optionalString("query") ?? "", limit: 100))
+      return libraryListing.result(page.items.map {
+        libraryListing.item(["kind": .string($0.kind.rawValue), "title": .text($0.title),
+                             "source": .text($0.url ?? $0.attachment?.name ?? $0.title), "sentByPerson": .bool($0.fromPerson),
                              "sessionID": .string($0.sessionID), "sessionTitle": .text($0.sessionTitle), "sentAt": .time($0.sentAt)])
       })
     }),
@@ -186,10 +186,12 @@ private let placeTools: [WovenTool] = [
 // MARK: Bots and the Forum
 
 private let botListing = Listing(name: "bots", item: Shape([
-  "id": Field.string, "name": Field.string, "admin": Field.boolean, "manager": Field.boolean, "orchestrator": Field.boolean,
+  "id": Field.string, "name": Field.string, "manager": Field.boolean, "orchestrator": Field.boolean,
 ], required: ["id"]))
 
-private let botMessageShape = Shape(["botID": Field.string, "newThread": Field.boolean], required: ["botID"])
+private let botMessageShape = Shape([
+  "botID": Field.string, "conversationID": Field.integer,
+], required: ["botID", "conversationID"])
 
 private let botTools: [WovenTool] = [
   WovenTool(
@@ -201,14 +203,23 @@ private let botTools: [WovenTool] = [
     forBots: false,
     run: { call in
       botListing.result(try await call.tools.library.savedBots().bots.filter { !$0.trashed }.map {
-        botListing.item(["id": .string($0.id), "name": .string($0.name), "admin": .bool($0.isAdmin),
+        botListing.item(["id": .string($0.id), "name": .string($0.name),
                          "manager": .bool($0.manager), "orchestrator": .bool($0.orchestrator)])
       })
     }),
   WovenTool(
     name: "message_bot",
-    description: "Send a message to a bot's main chat (or a new thread).\nThe bot answers in its own time; read its chat later. Fails while the machine that runs the bots is offline.",
-    input: schema(["botID": text("The bot."), "text": text("The message."), "newThread": flag("Start a new thread for it.")],
+    description: """
+      Send a message to a bot. By default it goes to the chat the bot most recently messaged this session from. \
+      If that chat is gone, the last message came from the Forum, or the bot never messaged this session, \
+      it goes to the main chat.
+      Set `threadID` for an existing thread of this bot or `mainChat` to go straight to the main chat. \
+      These choices are mutually exclusive. Returns the `conversationID` that received the message. \
+      The bot answers in its own time. Fails while the machine that runs the bots is offline.
+      """,
+    input: schema(["botID": text("The bot."), "text": text("The message."),
+                   "threadID": integer("An existing thread of this bot."),
+                   "mainChat": flag("Send to the main chat.")],
                   required: ["botID", "text"]),
     output: botMessageShape.schema,
     forBots: false,
@@ -224,18 +235,30 @@ private let botTools: [WovenTool] = [
           "This message is from the agent session “\(author.name)” (\($0)), not the person; `send_to_session` reaches it."
         } ?? "This message is from an agent outside Woven Matter, not the person."),
       ]
-      let newThread = call.arguments.bool("newThread") == true
-      if newThread { request["newThread"] = .bool(true) }
+      let mainChat = call.arguments.bool("mainChat") == true
+      let threadID = call.arguments.int("threadID")
+      if let given = call.arguments["threadID"], given != .null, (threadID ?? -1) < 0 {
+        throw ToolFailure("Give a nonnegative integer `threadID` for an existing thread of this bot.")
+      }
+      if let threadID {
+        guard !mainChat else { throw ToolFailure("Choose either `threadID` or `mainChat`.") }
+        request["conversationId"] = .integer(Int64(threadID))
+        request["routing"] = .string("thread")
+      } else if !mainChat, let sessionID = author.sessionID,
+                let conversation = try await tools.sessions.host(for: sessionID).botReplyConversation(for: botID) {
+        request["conversationId"] = .integer(Int64(conversation.id))
+        request["routing"] = .string("reply")
+      }
       // Saved in the bot's chat as from that session, not the person.
       if let sessionID = author.sessionID {
         request["from"] = .object(["name": .string(String(author.name.prefix(200))), "sessionId": .string(sessionID)])
       }
-      _ = try await call.machine.bots.call(.object(request), caller: tools.localCaller)
-      return botMessageShape.result(["botID": .string(botID), "newThread": .bool(newThread)])
+      let reply = try await call.machine.bots.call(.object(request), caller: tools.localCaller)
+      return botMessageShape.result(["botID": .string(botID), "conversationID": reply["conversationId"]])
     }),
 ]
 
-// MARK: Carried out by the UI on this Mac
+// MARK: Carried out by the UI on a Mac
 
 private let browserActions = ["tabs", "open", "focus", "close", "navigate", "snapshot", "screenshot", "click", "fill", "type",
                               "press", "scroll", "hover", "select", "check", "drag", "evaluate", "upload", "dialog", "download",
@@ -252,7 +275,11 @@ private let uiTools: [WovenTool] = [
   WovenTool(
     name: "browser",
     description: """
-      Use the browser in the Woven Matter window on this Mac, which the person sees: open pages, read them, act on them.
+      Use the person's own browser, in the Woven Matter window they see: open pages, read them, act on them.
+      It has their connection, their sign-ins and the pages they have open, and many sites block other browsers, \
+      so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
+      browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
+      used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -274,8 +301,15 @@ private let uiTools: [WovenTool] = [
     images: true,
     groups: [.browser],
     run: { call in
-      automationResult(try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID),
-                       action: call.arguments.optionalString("action") ?? "")
+      // The caller's server chose the window; a forwarded call is carried out here.
+      if call.forwarded { return try await browserHere(call) }
+      guard let window = await call.tools.browserWindow(for: call.caller) else {
+        throw ToolFailure("The browser needs the Woven Matter app open on one of the person's Macs, and it is not open on any that can be reached. Ask the person to open it, or do without.")
+      }
+      var result = try await call.forward(to: window.machineID)
+      if result == nil { result = try await browserHere(call) }
+      guard let result else { throw ToolFailure("The browser did not answer.") }
+      return window.note.map { adding(note: $0, to: result) } ?? result
     }),
   WovenTool(
     name: "computer",
@@ -346,12 +380,31 @@ private let uiTools: [WovenTool] = [
     }),
 ]
 
+/// A browser call carried out by the UI on this Mac.
+private func browserHere(_ call: ToolRequest) async throws -> ToolResult {
+  automationResult(
+    try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                 absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
+    action: call.arguments.optionalString("action") ?? "")
+}
+
+/// A browser result with `note` saying which window it used, on a success
+/// and a failure alike.
+private func adding(note: String, to result: ToolResult) -> ToolResult {
+  guard !result.isError else { return .error(result.textContent + "\n\n" + note) }
+  let images = result.content.filter { if case .image = $0 { true } else { false } }
+  var fields = result.structuredContent?.objectValue ?? [:]
+  fields["note"] = .string(note)
+  return .structured(.object(fields), images: images, meta: result.meta)
+}
+
 /// What `browser` returns beside its images: the JSON object an action
 /// answers with (`{url, title}`, `{tabId}`), its list under the action's
 /// name (`tabs`, `downloads`), an evaluated `value`, or its `text` (a
-/// snapshot's tree).
+/// snapshot's tree); `note` when it used another window than the one the
+/// person sent their message from.
 private let browserShape = Shape([
-  "text": Field.string, "tabs": Field.list(Field.object), "downloads": Field.list(Field.object), "items": Field.list(.object([:])),
+  "note": Field.string, "text": Field.string, "tabs": Field.list(Field.object), "downloads": Field.list(Field.object), "items": Field.list(.object([:])),
   "value": .object([:]), "tabId": Field.string, "url": Field.string, "title": Field.string,
 ])
 

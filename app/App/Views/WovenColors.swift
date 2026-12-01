@@ -28,9 +28,6 @@ enum WovenColors {
     static let success = adaptive(light: 0x0D8F5A, dark: darkGreen)
     static let warning = adaptive(light: 0xF59E0B, dark: 0xF5B84D)
     static let danger = adaptive(light: 0xEF4444, dark: 0xFF8383)
-    static let calendarTask = adaptive(light: 0x4169E1, dark: 0x91A7EF)
-    static let calendarRecurringEvent = adaptive(light: 0x7462A6, dark: 0xB5A5DC)
-    static let calendarRecurringTask = adaptive(light: 0x9A5A2A, dark: darkCognac)
 
     #if os(macOS)
     static func isDark(_ appearance: NSAppearance) -> Bool {

@@ -36,7 +36,7 @@ import type {
 export const FIXTURES = fileURLToPath(new URL("./fixtures/wire.json", import.meta.url));
 
 const ADA = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
-const ADMIN = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
+const FIRST = "0b9e1c2d-3f4a-4b5c-8d6e-7f8091a2b3c4";
 const MAX = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const GROUP = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const AT = "2026-11-19T09:30:00.000Z";
@@ -48,7 +48,6 @@ const bot = {
   id: ADA,
   name: "Ada",
   createdAt: AT,
-  kind: "bot",
   manager: false,
   managerId: MAX,
   groupId: GROUP,
@@ -73,11 +72,10 @@ const bot = {
   },
 } satisfies BotSummary;
 
-const admin = {
-  id: ADMIN,
-  name: "Admin Bot",
+const first = {
+  id: FIRST,
+  name: "Bot",
   createdAt: AT,
-  kind: "admin",
   manager: false,
   orchestrator: false,
   profileId: "default",
@@ -96,12 +94,13 @@ const thread = {
   createdAt: AT,
 } satisfies ThreadSummary;
 
-const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?" } satisfies DisplayEntry;
+const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS } satisfies DisplayEntry;
 const failedEntry = {
   id: 13,
   conversationId: 4,
   role: "assistant",
   text: "Partial answer",
+  createdAt: MS + 1_000,
   error: "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
   issue: "limit",
   stopped: true,
@@ -152,7 +151,7 @@ const forumState = {
   latestPostId: 7,
   bots: [
     { botId: ADA, active: true },
-    { botId: ADMIN, active: false },
+    { botId: FIRST, active: false },
   ],
   threads: [forumThread],
 } satisfies ForumState;
@@ -187,6 +186,7 @@ const profile = {
   reasoning: "high",
   fallbacks: ["anthropic/claude-opus-5"],
   memoryModel: "openai/gpt-6-mini",
+  memoryReasoning: "medium",
   guidance: "Prefer the cheaper model for research.",
   pool: [{ model: "openrouter/qwen-4", useFor: "bulk summaries" }],
   default: true,
@@ -195,7 +195,6 @@ const profile = {
 const profiles = { defaultId: "default", profiles: [profile] } satisfies ProfilesList;
 
 const onboarding = {
-  adminId: ADMIN,
   profileId: "default",
   mainModel: "openai-codex/gpt-6-sol",
   mainModelAvailable: true,
@@ -268,7 +267,7 @@ const accounts = {
 const runtimeStatus = {
   environment: "mac-vm",
   bots: 3,
-  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.04", node: "26.13.1", playwright: "1.65.1", staleBots: 1, outdatedBots: 2 },
+  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.04", node: "26.14.0", playwright: "1.65.2", staleBots: 1, outdatedBots: 2 },
 } satisfies RuntimeStatus;
 
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
@@ -289,6 +288,8 @@ const pushes = {
   "message.user.changed": { type: "user.changed" },
   "message.bots.environment.changed": { type: "bots.environment.changed", botId: ADA, state: "stopped" },
   "message.runtime.update": { type: "runtime.update", botId: ADA, phase: "rolledBack", error: "health check failed" },
+  "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
+  "message.runs.forumChanged": { type: "runs.forumChanged", roomIds: [1, 7] },
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
@@ -298,14 +299,14 @@ const replies = {
   "groups.delete": { deleted: true },
   "groups.reorder": { groups: [group] },
   "bots.setGroup": { bot },
-  "bots.list": { bots: [admin, bot] },
+  "bots.reorder": { bots: [bot] },
+  "bots.list": { bots: [first, bot] },
   "bots.create": { bot },
   "bots.delete": { deleted: true },
   "bots.listDeleted": { bots: [deleted] },
   "bots.restore": { restored: true, bot },
   "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "the engine is unavailable" } },
   "bots.rename": { bot },
-  "bots.setManager": { bot },
   "bots.setTeam": { bot },
   "bots.replaceManager": { bot },
   "bots.setOrchestrator": { bot: null },
@@ -355,6 +356,7 @@ const replies = {
   "forum.schedules.list": { schedules: [schedule] },
   "forum.schedules.save": { schedules: [schedule] },
   "forum.schedules.delete": { schedules: [] },
+  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }], forumRoomIds: [7] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
 } satisfies Replies;
@@ -377,14 +379,14 @@ const hostCalls = {
     { provider: "openai-codex", credential: { type: "oauth", access: "access", refresh: "refresh", expires: MS, accountId: "acct" } },
     {},
   ),
-  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", identity: { name: "Sam", email: "sam@example.com" } }),
+  ...host("git.setup", { botId: ADA }, { publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ada", hasToken: true, identity: { name: "Sam", email: "sam@example.com" } }),
   ...host("git.agent", { botId: ADA, message: "AAAAAQs=" }, { message: "AAAAAQw=" }),
   ...host("tools.access", { botId: ADA }, { allowed: false }),
   ...host("mirror.checkpoints", {}, { bots: { [ADA]: 12 }, forum: 7, seats: { [ADA]: 20 } }),
   ...host(
     "mirror.bot",
     {
-      bot: { id: ADA, name: "Ada", kind: "bot", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
+      bot: { id: ADA, name: "Ada", manager: false, managerId: MAX, orchestrator: false, deleted: false, createdAt: AT },
       conversations: [
         { conversationId: 1, kind: "main", createdAt: AT },
         { conversationId: 4, kind: "thread", parentConversationId: 1, title: "Build failures", pinned: true, createdAt: AT },

@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import Foundation
 import Observation
 import WovenProtocol
@@ -83,6 +86,14 @@ final class MachinesStore {
     func attach(_ connections: MachineConnections) {
         self.connections = connections
         connections.whenChanged { [weak self] in self?.connectionsChanged() }
+        #if os(macOS)
+        if activationObserver == nil {
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshThisMachineHarnessesIfStale() }
+            }
+        }
+        #endif
         following?.cancel()
         let local = connections.local
         following = Task { [weak self] in
@@ -94,6 +105,8 @@ final class MachinesStore {
     /// Follows this Mac's server's machine list, so a machine its server
     /// links after the list was first read still gets a direct connection.
     @ObservationIgnored private var following: Task<Void, Never>?
+    /// Reads this Mac's harnesses again when the person comes back to the app.
+    @ObservationIgnored private var activationObserver: NSObjectProtocol?
 
     /// A machine that joins while an install runs reads as starting until it connects.
     private func setStatuses(_ new: [MachineStatus]) {

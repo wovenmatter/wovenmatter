@@ -35,7 +35,7 @@ paths, accounts, errors, models, or which action it was.
 | Event | Sent by | When |
 | --- | --- | --- |
 | `app_opened` | Mac | The app opened. |
-| `app_active` | Mac or Linux | A deliberate request from a person's UI succeeded: creating a session, sending or answering in one, setting a goal, creating, editing, renaming, moving, trashing or restoring a note, page, sheet or app, dispatching a page task, adding a folder or schedule, saving dictation, or messaging, posting to or creating bots. Reading, browsing, settings and agents' own work never count. `qualifying_activity: true`. |
+| `app_active` | Mac or Linux | A deliberate request from a person's UI succeeded: creating a session, sending or answering in one, setting a goal, creating, editing, renaming, moving, trashing or restoring a note, page, sheet or app, dispatching a page task, adding a folder, saving a scheduled task, timer or wake-up, saving dictation, or messaging, posting to or creating bots. Reading, browsing, settings and agents' own work never count. `qualifying_activity: true`. |
 | `update_check_clicked` | Mac | Update was clicked in Settings › Updates. |
 | `update_download_started`, `_completed`, `_failed` | Mac | Sparkle's download steps, with `target_version`. |
 | `update_install_started` | Mac | The person chose to install, with `target_version`. The app waits up to three seconds for it to go before Sparkle quits it. |

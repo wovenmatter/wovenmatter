@@ -2,8 +2,13 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
+import { botFile } from "../src/woven-tools.ts";
 import type { BotSummary, ForumPost, MirrorBot, MirrorForum, ServerMessage } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
@@ -86,7 +91,7 @@ describe("the library copy", () => {
     expect(new Set(items.map((item) => item.key)).size).toBe(4);
     const last = library.bots.get(bot.id)?.at(-1);
     expect(last).toMatchObject({
-      bot: { id: bot.id, name: "Ada", kind: "bot", deleted: false },
+      bot: { id: bot.id, name: "Ada", deleted: false },
       conversations: [{ conversationId: 1, kind: "main" }],
     });
 
@@ -200,6 +205,11 @@ describe("a bot's turns in the library", () => {
           : { content: [{ type: "text", text: placesText }], isError: false, structuredContent: places },
     });
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+    // Ada alone hears the Forum: the first bot steps out.
+    const { bots } = await server.request<{ bots: BotSummary[] }>("bots.list", {});
+    for (const other of bots.filter((other) => other.id !== bot.id)) {
+      await server.request("forum.setBotActive", { botId: other.id, active: false });
+    }
     await server.until(() => server.calls("tools.list").some((call) => call.botId === bot.id));
     return bot;
   };
@@ -221,6 +231,24 @@ describe("a bot's turns in the library", () => {
     // From the session that sent it, not the person.
     expect(items[0]?.from).toEqual({ name: "Build", sessionId: "s-1" });
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
+  });
+
+  it("names the machine the person sent from with each Woven tool call, in a chat and in the Forum, and none for an agent's message", async () => {
+    const bot = await start();
+    const answers = () => library.items(bot.id).filter((item) => item.text === "Here it is.").length;
+    await server.request("message.send", { botId: bot.id, text: "look it up", fromMachine: "mac-a" });
+    await server.until(() => answers() === 1);
+    await server.request("message.send", { botId: bot.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
+    await server.until(() => answers() === 2);
+    await server.request("forum.open", {});
+    await server.request("forum.post", { text: "A chart, please", mentions: [bot.id], fromMachine: "mac-b" });
+    await server.until(() => server.calls("tools.call").length === 4);
+    expect(server.calls("tools.call").map((call) => [call.name, call.fromMachine])).toEqual([
+      ["list_places", "mac-a"],
+      ["list_places", undefined],
+      ["list_places", "mac-b"],
+      ["render_html", "mac-b"],
+    ]);
   });
 
   it("saves a Forum turn's posts and its tool calls in the room, in time order", async () => {
@@ -286,6 +314,8 @@ describe("library items", () => {
     const failed = entry(4, [assistant([], { stopReason: "error", errorMessage: "overloaded" })]);
     const stopped = entry(5, [assistant([{ type: "text", text: "Partial" }], { stopReason: "aborted", usage: { ...usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })]);
 
+    expect(displayEntry(user)?.createdAt).toBe(1000);
+    expect(displayEntry(call)?.createdAt).toBe(2000);
     expect(mirrorItems([user, call]).heldAt).toBe(2);
     expect(mirrorItems([user, call]).items.map((built) => built.item.key)).toEqual(["1"]);
 
@@ -337,6 +367,45 @@ describe("library items", () => {
     ]);
     expect(mirrorItems([call, result]).items.map((built) => built.item.kind)).toEqual(["assistant", "visualReply"]);
     expect(mirrorItems([call, result]).items[1]?.item.visualReply).toEqual(visualReply);
-    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", visualReplies: [visualReply] });
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
+  });
+
+  it("saves a file send_file handed back as the bot's message with it, after the call, in the copy and in the chat", () => {
+    const attachment = { name: "sales.pdf", mimeType: "application/pdf", digest: "c".repeat(64), size: 2048 };
+    const call = entry(2, [
+      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/workspace/sales.pdf" } }]),
+    ]);
+    const result = entry(3, [
+      { role: "toolResult", toolCallId: "f1", toolName: "woven_send_file", content: [{ type: "text", text: "Sent." }], details: { wovenAttachment: attachment, wovenCaption: "Q3" }, isError: false, timestamp: 2500 },
+    ]);
+    const items = mirrorItems([call, result]).items.map((built) => built.item);
+    expect(items.map((item) => [item.kind, item.text, item.attachments])).toEqual([
+      ["tool", undefined, undefined],
+      ["assistant", "Q3", [attachment]],
+    ]);
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "Q3", createdAt: 2500, attachments: [attachment] });
+    // A failed call hands nothing back.
+    const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
+    expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["tool"]);
+  });
+});
+
+describe("a bot's send_file", () => {
+  it("reads only a file in the bot's files, of at most 25 MB, through its environment", async () => {
+    const dir = await tempDir();
+    try {
+      const env = new NodeExecutionEnv({ cwd: dir.path });
+      const path = join(dir.path, "out.csv");
+      await writeFile(path, "a,b\n");
+      expect(await botFile(env, path, BACKGROUND_CONTEXT)).toEqual({ path, data: Buffer.from("a,b\n").toString("base64") });
+      await expect(botFile(env, dir.path, BACKGROUND_CONTEXT)).rejects.toThrow(/is a folder/);
+      await expect(botFile(env, join(dir.path, "gone"), BACKGROUND_CONTEXT)).rejects.toThrow(/no file/);
+      await expect(botFile(undefined, path, BACKGROUND_CONTEXT)).rejects.toThrow(/no files/);
+      const large = join(dir.path, "large.bin");
+      await writeFile(large, Buffer.alloc(25 * 1024 * 1024 + 1));
+      await expect(botFile(env, large, BACKGROUND_CONTEXT)).rejects.toThrow(/at most 25 MB/);
+    } finally {
+      await dir.cleanup();
+    }
   });
 });

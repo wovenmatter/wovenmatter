@@ -224,7 +224,7 @@ struct NewArtifactButton: View {
                 LucideIcon(glyph: .fileText, size: 13)
                     .foregroundStyle(WovenPalette.foreground)
                     .frame(width: 15, height: 15)
-                Text("New Artifact")
+                Text("New artifact")
                     .lineLimit(1)
                 Spacer()
             }
@@ -240,7 +240,6 @@ struct NewArtifactButton: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityLabel("Create artifact")
     }
 }
 
@@ -257,6 +256,8 @@ struct RailRow: View {
     var selected = false
     var isRunningConversation = false
     var conversationID: String? = nil
+    /// A reply the person has not seen: the dot chat rows show.
+    var isUnread = false
     var iconColor: Color? = nil
     var pinMenuTitle: String? = nil
     var onTogglePin: (() -> Void)? = nil
@@ -306,6 +307,7 @@ struct RailRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID) }
+                if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
                         .foregroundStyle(WovenPalette.foreground)
@@ -511,12 +513,7 @@ struct ConversationRow: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     WorkspaceSessionIndicators(sessionID: conversation.id)
-                    if conversation.unread {
-                        Circle()
-                            .fill(WovenPalette.foreground)
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel("Unread")
-                    }
+                    if conversation.unread { UnreadDot() }
                     Text(presentation.time)
                         .font(.system(size: 11))
                         .foregroundStyle(WovenPalette.foreground)
@@ -625,6 +622,16 @@ struct ConversationRow: View {
     }
 }
 
+/// The dot a row shows for a reply the person has not seen.
+struct UnreadDot: View {
+    var body: some View {
+        Circle()
+            .fill(WovenPalette.foreground)
+            .frame(width: 6, height: 6)
+            .accessibilityLabel("Unread")
+    }
+}
+
 /// Hover pop-out for a workspace chat row.
 struct ConversationHoverCard: View {
     let presentation: ConversationRowPresentation
@@ -654,7 +661,7 @@ struct ConversationHoverCard: View {
                 }
                 hoverRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
                 if presentation.conversation.isScheduledTask {
-                    Text("Scheduled Task")
+                    Text("Scheduled task")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.mutedForeground)
                 }

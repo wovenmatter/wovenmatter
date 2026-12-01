@@ -153,13 +153,14 @@ enum BotWovenToolsText {
 
     /// Computer Use runs in the Woven Matter app on the machine bots run on: this Mac's
     /// permissions apply only when they run here, and a Linux machine has no app to run it.
+    /// Browser Use reaches the person's window from any host.
     static func computerUse(_ bots: BotsStore) -> String? {
         guard let host = bots.hostMachine, !host.isThisMachine else { return nil }
         switch host.platform {
         case .mac:
             return "Allows bots to see and control the desktop and apps of \(host.name), while Woven Matter is open there."
         case .linux:
-            return "Needs bots on a Mac. Computer Use and Browser Use run in the Woven Matter app, which \(host.name) does not have."
+            return "Needs bots on a Mac. Computer Use runs in the Woven Matter app, which \(host.name) does not have."
         }
     }
 

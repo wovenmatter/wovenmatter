@@ -23,20 +23,20 @@ Woven Matter account and no hosted service in between.
   ongoing work: watching a project, running a dev server, or talking a task
   through with other bots in the Forum. Your bots run together on one machine you choose (this
   Mac, another Mac, or a Linux machine), each in its own isolated Linux
-  container. Admin Bot creates and organizes the rest, and bots can work in
+  container. Any bot can create and organize the rest, and bots can work in
   teams with a manager that hands out the work.
 - **Connect all of your machines.** Run Woven Matter on as many Macs and Linux
   machines on your tailnet as you want. Each one can run agents, your bots,
   or both. They all work at the same time, and you manage all of them from
   the Mac app. A session on another machine opens just like a local one.
 - **Keep one library everywhere.** Every machine keeps a full copy of your
-  conversations, notes, calendar, and files, and syncs it with the others.
+  conversations, notes, scheduled tasks, and files, and syncs it with the others.
   **Library** collects the files, links, and photos exchanged in your
   conversations.
 - **Drive it all with Woven MCP.** Every agent on every machine gets Woven MCP.
   With it, agents start, message, and check on sessions on any of your
-  machines, and work with your notes, calendar, history, library, timers,
-  databases, and browser.
+  machines, and work with your notes, history, library, scheduled tasks,
+  timers, databases, and browser.
 - **Keep your work beside the chat.** Open Notes, Pages, Sheets, Apps,
   browser tabs, and document previews next to a conversation and work on them
   with the agent. Pages are flowing documents you and your agents edit
@@ -44,8 +44,8 @@ Woven Matter account and no hosted service in between.
 - **Give agents a browser and your desktop.** Browser Use drives a built-in
   Chromium browser. Computer Use operates Mac apps after you grant access in
   Settings.
-- **Schedule work.** Create scheduled tasks, put them on the calendar, and let
-  agents set timers and follow-ups in their own conversations.
+- **Schedule work.** Create scheduled tasks and let agents set timers and
+  follow-ups in their own conversations.
 - **See what you use.** Usage shows tokens and estimated cost across harnesses
   and machines, plus each provider account's current limits.
 - **Talk instead of type.** Dictation uses Apple's on-device speech

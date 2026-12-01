@@ -401,8 +401,7 @@ private struct ForumSheet: View {
         switch kind {
         case .members:
             Section {
-                // Admin Bot last, as on the Mac.
-                ForEach(bots.bots.filter { !$0.isAdmin } + bots.bots.filter(\.isAdmin)) { bot in
+                ForEach(bots.bots) { bot in
                     Toggle(bot.name, isOn: Binding(
                         get: { bots.forum?.isActive(bot.id) == true },
                         set: { active in

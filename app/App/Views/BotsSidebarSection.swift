@@ -123,8 +123,15 @@ struct BotsSidebarSection: View {
         statusRow
         forumRow
         ForEach(layout.pinned) { row in botRow(row) }
-        ForEach(layout.groups) { group in groupSection(group) }
         ForEach(layout.ungrouped) { row in botRow(row) }
+        // Groups come last. Like the workspaces under Folders: no space between groups, and
+        // 8 points between them and the rows above, as under All workspaces.
+        if !layout.groups.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(layout.groups) { group in groupSection(group) }
+            }
+            .padding(.top, 8)
+        }
     }
 
     @ViewBuilder private var statusRow: some View {
@@ -153,6 +160,11 @@ struct BotsSidebarSection: View {
         let expanded = forumThreadsExpanded
         let paused = bots.forum?.paused == true
         let onForum = isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == nil
+        // While its threads are hidden, the Forum's row also shows theirs.
+        let running = bots.isRunning(.forum(machineID: machineID))
+            || (!expanded && bots.isAnyThreadRunning(botID: BotTarget.forumBotID))
+        let unread = bots.isUnread(.forum(machineID: machineID))
+            || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 RailRow(
@@ -160,7 +172,9 @@ struct BotsSidebarSection: View {
                     title: "Forum",
                     hoverID: "bots:forum",
                     trailing: paused ? "Paused" : nil,
-                    selected: onForum
+                    selected: onForum,
+                    isRunningConversation: running,
+                    isUnread: unread
                 ) {
                     onSelect(.forum(machineID: machineID))
                 }
@@ -193,18 +207,21 @@ struct BotsSidebarSection: View {
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
+                let target = BotTarget.forum(machineID: machineID, roomID: thread.roomId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
                     hoverID: "forum-thread:\(thread.roomId)",
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == thread.roomId,
+                    isRunningConversation: bots.isRunning(target),
+                    isUnread: bots.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await bots.setForumThreadPinned(roomID: thread.roomId, pinned: !thread.isPinned) }
                     }
                 ) {
-                    onSelect(.forum(machineID: machineID, roomID: thread.roomId))
+                    onSelect(target)
                 }
             }
         }
@@ -260,7 +277,7 @@ struct BotsSidebarSection: View {
         .confirmationDialog("Remove the \(item.group.name) group?", isPresented: Binding(
             get: { deletingGroup?.id == item.group.id }, set: { if !$0 { deletingGroup = nil } }
         ), titleVisibility: .visible) {
-            Button("Remove Group", role: .destructive) {
+            Button("Remove group", role: .destructive) {
                 deletingGroup = nil
                 Task { await bots.deleteGroup(id: item.group.id) }
             }
@@ -278,7 +295,6 @@ struct BotsSidebarSection: View {
                         .padding(.vertical, 4)
                 }
             }
-            .padding(.leading, 8)
         }
     }
 
@@ -297,16 +313,22 @@ struct BotsSidebarSection: View {
         let bot = row.bot
         let expanded = expandedThreads.contains(bot.id)
         let onMain = isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == nil
+        let main = BotTarget(machineID: machineID, botID: bot.id)
+        // While its threads are hidden, the bot's row also shows theirs.
+        let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
+        let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
         return AnyView(VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 RailRow(
-                    icon: bot.isAdmin ? .settings : bot.manager ? .circleUser : .bot,
+                    icon: bot.manager ? .circleUser : .bot,
                     title: bot.name,
                     hoverID: "bot:" + bot.id,
                     trailing: statusLabel(bot),
-                    selected: onMain
+                    selected: onMain,
+                    isRunningConversation: running,
+                    isUnread: unread
                 ) {
-                    onSelect(BotTarget(machineID: machineID, botID: bot.id))
+                    onSelect(main)
                 }
                 .contextMenu { botMenu(bot) }
                 Button { toggleThreads(bot.id) } label: {
@@ -340,7 +362,7 @@ struct BotsSidebarSection: View {
             .confirmationDialog("Delete \(bot.name)?", isPresented: Binding(
                 get: { deletingBot?.id == bot.id }, set: { if !$0 { deletingBot = nil } }
             ), titleVisibility: .visible) {
-                Button("Delete Bot", role: .destructive) {
+                Button("Delete bot", role: .destructive) {
                     deletingBot = nil
                     Task { await bots.delete(botID: bot.id) }
                 }
@@ -363,18 +385,21 @@ struct BotsSidebarSection: View {
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
+                let target = BotTarget(machineID: machineID, botID: bot.id, conversationID: thread.conversationId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
                     hoverID: "bot-thread:\(bot.id):\(thread.conversationId)",
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == thread.conversationId,
+                    isRunningConversation: bots.isRunning(target),
+                    isUnread: bots.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
                 ) {
-                    onSelect(BotTarget(machineID: machineID, botID: bot.id, conversationID: thread.conversationId))
+                    onSelect(target)
                 }
             }
         }
@@ -383,30 +408,55 @@ struct BotsSidebarSection: View {
     }
 
     @ViewBuilder private func botMenu(_ bot: PiBotSummary) -> some View {
-        if !bot.isAdmin {
-            Button("Rename") {
-                renamedBotName = bot.name
-                renamingBotID = bot.id
-            }
-            Menu("Move to group") {
-                ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                    Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
-                        .disabled(bot.groupId == group.id)
+        Button("Rename") {
+            renamedBotName = bot.name
+            renamingBotID = bot.id
+        }
+        Button("Move up") { Task { await bots.moveBot(id: bot.id, by: -1) } }
+            .disabled(layout.order(moving: bot.id, by: -1) == nil)
+        Button("Move down") { Task { await bots.moveBot(id: bot.id, by: 1) } }
+            .disabled(layout.order(moving: bot.id, by: 1) == nil)
+        Divider()
+        teamMenu(bot)
+        // A team member is in its manager's group and moves only with it.
+        if bot.managerId == nil { moveToGroupMenu(bot) }
+        Divider()
+        Button("Delete…", role: .destructive) { deletingBot = bot }
+    }
+
+    /// Teams are one level deep: a manager or the orchestrator joins no team, so they have no
+    /// Move to team; only a bot that is not on a team can have one.
+    @ViewBuilder private func teamMenu(_ bot: PiBotSummary) -> some View {
+        let leads = bot.teamLeads(in: bots.bots)
+        if !leads.isEmpty {
+            Menu("Move to team") {
+                ForEach(leads) { lead in
+                    Button(lead.name) { Task { await bots.moveToTeam(botID: bot.id, managerID: lead.id) } }
+                        .disabled(bot.managerId == lead.id)
                 }
-                if !bots.groups.isEmpty { Divider() }
-                Button("New group…") {
-                    newGroupName = ""
-                    creatingGroupForBotID = bot.id
-                }
-                if bot.groupId != nil {
+                if bot.managerId != nil {
                     Divider()
-                    Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
+                    Button("Remove from team") { Task { await bots.moveToTeam(botID: bot.id, managerID: nil) } }
                 }
             }
-            Divider()
-            Button("Delete…", role: .destructive) { deletingBot = bot }
-        } else {
-            Button("Bot settings…", action: onOpenSettings)
+        }
+    }
+
+    @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {
+        Menu("Move to group") {
+            ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
+                    .disabled(bot.groupId == group.id)
+            }
+            if !bots.groups.isEmpty { Divider() }
+            Button("New group…") {
+                newGroupName = ""
+                creatingGroupForBotID = bot.id
+            }
+            if bot.groupId != nil {
+                Divider()
+                Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
+            }
         }
     }
 

@@ -26,7 +26,7 @@ the bridge refuses to start without that policy.
 ## Agents
 
 The Woven MCP's `browser` and `computer` tools are defined once in the server
-(`server/Sources/WovenServerKit/Tools/Catalog.swift`). Because macOS ties these
+(`server/Sources/WovenServerKit/Tools/MachineCatalog.swift`). Because macOS ties these
 permissions to the app, the server hands each call to the newest connected UI
 on its own Mac and waits up to 90 seconds for the answer; with no UI connected
 the call fails at once. A Linux machine has no UI, so these tools fail there.

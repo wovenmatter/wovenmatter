@@ -94,7 +94,7 @@ test -z "$engines" || { printf 'Claude engine packages in the app:\n%s\n' "$engi
 # The bots runtime (Resources/bots): its sources and production dependencies only. It
 # loads the default agent's SDK copy above (prepare-bots.sh), so it carries no copy of its own.
 bots="${resources}/bots"
-for file in package.json package-lock.json src/cli.ts helper/supervisor.mjs helper/agent.mjs image/Dockerfile; do
+for file in package.json package-lock.json src/cli.ts helper/supervisor.mjs helper/agent.mjs helper/github-cli.mjs image/Dockerfile; do
   test -f "$bots/$file"
 done
 test ! -e "$bots/test"

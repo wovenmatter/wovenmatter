@@ -81,7 +81,7 @@ export type ForumTestOptions = {
 };
 
 /**
- * A manager with Admin Bot and the Forum over one database, on scripted models. `reopen()` closes
+ * A manager and the Forum over one database, on scripted models. `reopen()` closes
  * and opens both again, as a restart does.
  */
 export async function openForumTest(dir: string, options: ForumTestOptions = {}) {
@@ -102,7 +102,7 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
         [
           fauxToolCall("forum_post", {
             text: move.post,
-            ...(move.threadId !== undefined ? { threadId: move.threadId } : {}),
+            ...(move.threadId !== undefined ? { threadID: move.threadId } : {}),
           }),
         ],
         { stopReason: "toolUse" },
@@ -122,10 +122,12 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
   const db = await openSharedDatabase(join(dir, "db.sqlite"));
   const posts: ForumPost[] = [];
   const thinking: { roomId: number; botIds: string[] }[] = [];
+  const running: number[][] = [];
   let changes = 0;
   const events: ForumEvents = {
     post: (post) => posts.push(post),
     thinking: (roomId, botIds) => thinking.push({ roomId, botIds }),
+    running: (roomIds) => running.push(roomIds),
     changed: () => {
       changes += 1;
     },
@@ -156,14 +158,13 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
     const room = forum;
     manager = await BotManager.open({
       db,
-      ensureAdmin: true,
       harnessOptions: (bot) =>
         createBotHarnessOptions({
           bot,
           models,
           profile: () =>
             options.main
-              ? { id: "default", name: "Default", main: options.main(), reasoning: "high", pool: [] }
+              ? { id: "default", name: "Default", main: options.main(), reasoning: "high", memoryReasoning: "medium", pool: [] }
               : profileOf(FAUX_MODEL),
           platform,
         }),
@@ -231,6 +232,7 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
     turns,
     posts,
     thinking,
+    running,
     platform,
     models,
     get changes() {

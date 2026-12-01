@@ -3,6 +3,7 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { SqliteDatabase, SqliteExecutor } from "@earendil-works/pi-durable/storage/sqlite";
 import type { LimitEntry } from "../limits.ts";
 import type { ModelCallUsage } from "../usage.ts";
+import { FORUM_BOTS_TABLE, FORUM_BOTS_TABLE_SQL } from "./forum.ts";
 
 import type { SidebarGroup } from "../protocol.ts";
 
@@ -14,14 +15,18 @@ export const DELIVERIES_TABLE = "bot_deliveries";
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const BOTS_TABLE = "bot_bots";
+/** Where each bot sits in the user's list: the sidebar and Settings → Bots show this order. */
+export const ORDER_TABLE = "bot_order";
 export const THREADS_TABLE = "bot_threads";
 /**
  * Threads the user deleted. Pi Durable cannot delete a conversation, so its entries stay; this
  * keeps startup reconciliation from adopting the ownerless fork as a thread again.
  */
 export const DELETED_THREADS_TABLE = "bot_deleted_threads";
-/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which Admin Bot reads. */
+/** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every bot reads. */
 export const NOTES_TABLE = "bot_notes";
+/** The `bot_notes` record naming the bot made at first start, which onboarding greets with. */
+export const FIRST_BOT_NOTE = "firstBot";
 /** Marked main-model usage limits (`ModelAvailability`), so they outlive a restart. */
 export const LIMITS_TABLE = "bot_limits";
 /** Each bot's extracted memory (one fact per line) and its extraction checkpoint. */
@@ -49,24 +54,23 @@ export type BotRecord = {
   /** Table prefix of this bot's Pi Durable session, `bot_<id without dashes>_`. */
   readonly prefix: string;
   readonly createdAt: string;
-  /** `admin`: the one built-in account/config bot (never deleted, renamed or on a team). */
-  readonly kind: BotKind;
-  /** Manages a team (one level: a manager has no manager). */
+  /**
+   * Manages a team: at least one live bot is on its team. Never stored; a bot stops managing once
+   * its last member leaves. One level: a manager has no manager.
+   */
   readonly manager: boolean;
   /** The bot's team manager, if it is on a team. */
   readonly managerId?: string;
   /**
    * The optional orchestrator: at most one, above every team (never on one, but it may manage its
-   * own). Never Admin Bot.
+   * own).
    */
   readonly orchestrator: boolean;
-  /** Sidebar placement, independent of teams and authority. */
+  /** Sidebar placement. Team members are in their manager's group. */
   readonly groupId?: string;
   /** The model profile the bot runs (`[profiles.<id>]`); unset: the default profile. */
   readonly profile?: string;
 };
-
-export type BotKind = "admin" | "bot";
 
 /** A soft-deleted bot, as listed in Settings → Bots → Deleted bots. */
 export type DeletedBotRecord = BotRecord & { readonly deletedAt: string };
@@ -91,15 +95,26 @@ type BotRow = {
   name: string;
   schema_prefix: string;
   created_at: string;
-  kind: string;
   is_manager: number;
   manager_id: string | null;
   is_orchestrator: number;
   profile: string | null;
   group_id: string | null;
 };
-const BOT_COLUMNS =
-  "id, name, schema_prefix, created_at, kind, is_manager, manager_id, is_orchestrator, profile, group_id";
+/** A team member is always in its manager's group; anyone else in its own. */
+const MEMBER_GROUP = `CASE WHEN b.manager_id IS NULL THEN b.group_id
+  ELSE (SELECT l.group_id FROM ${BOTS_TABLE} l WHERE l.id = b.manager_id) END`;
+/**
+ * The columns of `BOTS_TABLE` as `b`, with whether the bot manages a team worked out from its
+ * members, and its group from its manager's.
+ */
+const BOT_COLUMNS = `b.id, b.name, b.schema_prefix, b.created_at, b.manager_id, b.is_orchestrator, b.profile,
+  EXISTS (SELECT 1 FROM ${BOTS_TABLE} m WHERE m.manager_id = b.id AND m.deleted_at IS NULL) AS is_manager,
+  ${MEMBER_GROUP} AS group_id`;
+/** Bots that were never placed (none since the order was kept) come first, oldest first. */
+const BOT_ORDER = `LEFT JOIN ${ORDER_TABLE} o ON o.bot_id = b.id`;
+const BY_ORDER = "o.position IS NOT NULL, o.position, b.created_at, b.id";
+const NEXT_POSITION = `(SELECT COALESCE(MAX(position), -1) + 1 FROM ${ORDER_TABLE})`;
 type ThreadRow = {
   bot_id: string;
   conversation_id: number;
@@ -126,7 +141,6 @@ function toBot(row: BotRow): BotRecord {
     name: row.name,
     prefix: row.schema_prefix,
     createdAt: row.created_at,
-    kind: row.kind === "admin" ? "admin" : "bot",
     manager: row.is_manager === 1,
     ...(row.manager_id ? { managerId: row.manager_id } : {}),
     orchestrator: row.is_orchestrator === 1,
@@ -178,6 +192,47 @@ async function writeMemory(
   );
 }
 
+/** A new bot goes last in the list. */
+/** Every bot in `ids`, in that order. */
+async function writeOrder(db: SqliteExecutor, ids: readonly string[]): Promise<void> {
+  for (const [position, id] of ids.entries()) {
+    await db.run(
+      `INSERT INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ?)
+        ON CONFLICT(bot_id) DO UPDATE SET position = excluded.position`,
+      id,
+      position,
+    );
+  }
+}
+
+/**
+ * Take the bots whose `column` is `value` off their team. Each keeps the group it is shown in,
+ * its manager's, which until now it only took from the manager.
+ */
+async function leaveTeam(db: SqliteExecutor, column: "id" | "manager_id", value: string): Promise<void> {
+  await db.run(
+    `UPDATE ${BOTS_TABLE} AS b SET group_id = (SELECT l.group_id FROM ${BOTS_TABLE} l WHERE l.id = b.manager_id),
+      manager_id = NULL WHERE b.${column} = ? AND b.manager_id IS NOT NULL`,
+    value,
+  );
+}
+
+async function insertBot(db: SqliteExecutor, record: BotRecord): Promise<void> {
+  await db.run(
+    `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?)`,
+    record.id,
+    record.name,
+    record.prefix,
+    record.createdAt,
+    record.managerId ?? null,
+    record.profile ?? null,
+  );
+  await db.run(
+    `INSERT OR REPLACE INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ${NEXT_POSITION})`,
+    record.id,
+  );
+}
+
 /** The bots registry plus thread metadata, in the shared database. */
 export class BotRegistry {
   readonly #db: SqliteDatabase;
@@ -203,12 +258,14 @@ export class BotRegistry {
         schema_prefix TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
         deleted_at TEXT,
-        kind TEXT NOT NULL DEFAULT 'bot',
-        is_manager INTEGER NOT NULL DEFAULT 0,
         manager_id TEXT,
         profile TEXT,
         group_id TEXT REFERENCES ${GROUPS_TABLE}(id) ON DELETE SET NULL,
         is_orchestrator INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS ${ORDER_TABLE} (
+        bot_id TEXT PRIMARY KEY REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS ${THREADS_TABLE} (
         bot_id TEXT NOT NULL REFERENCES ${BOTS_TABLE}(id) ON DELETE CASCADE,
@@ -256,10 +313,39 @@ export class BotRegistry {
         cost REAL NOT NULL,
         response_id TEXT
       ) STRICT;
-      -- At most one Admin Bot, and at most one orchestrator.
-      CREATE UNIQUE INDEX IF NOT EXISTS bot_bots_one_admin ON ${BOTS_TABLE}(kind) WHERE kind = 'admin';
+      -- At most one orchestrator.
       CREATE UNIQUE INDEX IF NOT EXISTS bot_bots_one_orchestrator ON ${BOTS_TABLE}(is_orchestrator) WHERE is_orchestrator = 1;
     `);
+    await this.#convertAdminBot();
+  }
+
+  /**
+   * Earlier releases kept a fixed Admin Bot, told apart by a `kind` column. It becomes an ordinary
+   * bot with its name and history: it is noted as the first bot, it stays out of the Forum unless
+   * the user had switched it in, and the column and its index go, in one transaction.
+   */
+  async #convertAdminBot(): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      const column = await tx.get<{ name: string }>(
+        `SELECT name FROM pragma_table_info('${BOTS_TABLE}') WHERE name = 'kind'`,
+      );
+      if (!column) return;
+      const admin = await tx.get<{ id: string }>(`SELECT id FROM ${BOTS_TABLE} WHERE kind = 'admin'`);
+      if (admin) {
+        await tx.exec(FORUM_BOTS_TABLE_SQL);
+        await tx.run(
+          `INSERT OR IGNORE INTO ${FORUM_BOTS_TABLE} (bot_id, active) VALUES (?, 0)`,
+          admin.id,
+        );
+        await tx.run(
+          `INSERT OR IGNORE INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+          FIRST_BOT_NOTE,
+          admin.id,
+          new Date().toISOString(),
+        );
+      }
+      await tx.exec(`DROP INDEX IF EXISTS bot_bots_one_admin; ALTER TABLE ${BOTS_TABLE} DROP COLUMN kind;`);
+    });
   }
 
   /**
@@ -403,16 +489,45 @@ export class BotRegistry {
     return this.listGroups();
   }
 
+  /** Move a bot, and with it its team, to a group (no rule checks: see `BotManager`). */
   async setGroup(botId: string, groupId: string | null): Promise<void> {
     await this.#db.run(`UPDATE ${BOTS_TABLE} SET group_id = ? WHERE id = ?`, groupId, botId);
   }
 
-  /** The Admin Bot, live or not; undefined before it is created. */
-  async admin(): Promise<BotRecord | undefined> {
-    const row = await this.#db.get<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} WHERE kind = 'admin'`,
-    );
-    return row ? toBot(row) : undefined;
+  /**
+   * Put every live bot in the order of `ids`, which must name each of them exactly once. Deleted
+   * bots keep their place until restored.
+   */
+  async reorder(ids: readonly string[]): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      const rows = await tx.all<{ id: string }>(
+        `SELECT id FROM ${BOTS_TABLE} WHERE deleted_at IS NULL`,
+      );
+      const live = new Set(rows.map((row) => row.id));
+      const given = new Set(ids);
+      if (given.size !== ids.length || given.size !== live.size || ids.some((id) => !live.has(id))) {
+        throw new Error("botIds must contain every bot exactly once");
+      }
+      await writeOrder(tx, ids);
+    });
+  }
+
+  /** The first bot's id (live or not), or undefined before it is created. */
+  async firstBot(): Promise<string | undefined> {
+    return (await this.note(FIRST_BOT_NOTE))?.text;
+  }
+
+  /** Add the first bot and note it as the first, in one transaction. */
+  async insertFirstBot(record: BotRecord): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      await insertBot(tx, record);
+      await tx.run(
+        `INSERT INTO ${NOTES_TABLE} (name, text, updated_at) VALUES (?, ?, ?)`,
+        FIRST_BOT_NOTE,
+        record.id,
+        record.createdAt,
+      );
+    });
   }
 
   /** Rename a live bot (no rule checks: see `BotManager`). */
@@ -424,14 +539,51 @@ export class BotRegistry {
     );
   }
 
-  /** Set or clear a bot's manager flag and team (no rule checks: see `BotManager`). */
-  async setTeam(id: string, team: { manager: boolean; managerId?: string }): Promise<void> {
-    await this.#db.run(
-      `UPDATE ${BOTS_TABLE} SET is_manager = ?, manager_id = ? WHERE id = ?`,
-      team.manager ? 1 : 0,
-      team.managerId ?? null,
-      id,
-    );
+  /**
+   * Put a bot on `managerId`'s team, which puts it in that manager's group, or off any team with
+   * `undefined`: it stays in the group it was in. No rule checks: see `BotManager`.
+   */
+  async setTeam(id: string, managerId: string | undefined): Promise<void> {
+    if (managerId === undefined) {
+      await leaveTeam(this.#db, "id", id);
+      return;
+    }
+    await this.#db.run(`UPDATE ${BOTS_TABLE} SET manager_id = ? WHERE id = ?`, managerId, id);
+  }
+
+  /**
+   * Hand `oldId`'s team to `newId` in one transaction: the new manager leaves any team it was on,
+   * takes the old manager's group and place in the list, and takes over every member. The old
+   * manager joins the new team unless `keepOld` is false (the orchestrator is never on a team).
+   */
+  async replaceManager(oldId: string, newId: string, keepOld: boolean): Promise<void> {
+    await this.#db.transaction(async (tx) => {
+      // Read before the new manager leaves its team: the old manager's own group.
+      await tx.run(
+        `UPDATE ${BOTS_TABLE} SET manager_id = NULL, group_id = (SELECT group_id FROM ${BOTS_TABLE} WHERE id = ?) WHERE id = ?`,
+        oldId,
+        newId,
+      );
+      await tx.run(
+        `UPDATE ${BOTS_TABLE} SET manager_id = ? WHERE manager_id = ? AND id != ?`,
+        newId,
+        oldId,
+        newId,
+      );
+      if (keepOld) {
+        await tx.run(`UPDATE ${BOTS_TABLE} SET manager_id = ? WHERE id = ?`, newId, oldId);
+      }
+      // The team keeps its place: the two swap places in the list as it is shown.
+      const ids = (
+        await tx.all<{ id: string }>(
+          `SELECT b.id FROM ${BOTS_TABLE} b ${BOT_ORDER} WHERE b.deleted_at IS NULL ORDER BY ${BY_ORDER}`,
+        )
+      ).map((row) => row.id);
+      const a = ids.indexOf(oldId);
+      const z = ids.indexOf(newId);
+      if (a >= 0 && z >= 0) [ids[a], ids[z]] = [newId, oldId];
+      await writeOrder(tx, ids);
+    });
   }
 
   /**
@@ -451,14 +603,26 @@ export class BotRegistry {
     }
   }
 
-  /** Move every member of `managerId`'s team to `to` (undefined: off any team). */
-  async moveMembers(managerId: string, to: string | undefined, except?: string): Promise<void> {
-    await this.#db.run(
-      `UPDATE ${BOTS_TABLE} SET manager_id = ? WHERE manager_id = ? AND id != ?`,
-      to ?? null,
-      managerId,
-      except ?? "",
-    );
+  /**
+   * Soft delete: stamp `deleted_at` and, in the same transaction, break up its team (members stay
+   * in its group), take it off any team (it comes back on none) and clear the orchestrator slot if
+   * it held it. The bot's prefixed Pi Durable tables, its thread rows and all its data stay in the
+   * database, so `restore()` can bring it back. Only the user's explicit `purge()` removes them.
+   * Returns false for an unknown or already deleted bot.
+   */
+  async deleteBot(id: string, at = new Date().toISOString()): Promise<boolean> {
+    return this.#db.transaction(async (tx) => {
+      const row = await tx.get<{ id: string }>(
+        `UPDATE ${BOTS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
+        at,
+        id,
+      );
+      if (!row) return false;
+      await leaveTeam(tx, "manager_id", id);
+      await leaveTeam(tx, "id", id);
+      await tx.run(`UPDATE ${BOTS_TABLE} SET is_orchestrator = 0 WHERE id = ?`, id);
+      return true;
+    });
   }
 
   /** Assign a profile (undefined: the default). */
@@ -568,7 +732,7 @@ export class BotRegistry {
   /** Live bots only; soft-deleted bots are hidden. */
   async list(): Promise<BotRecord[]> {
     const rows = await this.#db.all<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} WHERE deleted_at IS NULL ORDER BY created_at, id`,
+      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b ${BOT_ORDER} WHERE b.deleted_at IS NULL ORDER BY ${BY_ORDER}`,
     );
     return rows.map(toBot);
   }
@@ -576,7 +740,7 @@ export class BotRegistry {
   /** A live bot; undefined for an unknown or soft-deleted one. */
   async get(id: string): Promise<BotRecord | undefined> {
     const row = await this.#db.get<BotRow>(
-      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NULL`,
+      `SELECT ${BOT_COLUMNS} FROM ${BOTS_TABLE} b WHERE b.id = ? AND b.deleted_at IS NULL`,
       id,
     );
     return row ? toBot(row) : undefined;
@@ -592,38 +756,13 @@ export class BotRegistry {
   }
 
   async insert(record: BotRecord): Promise<void> {
-    await this.#db.run(
-      `INSERT INTO ${BOTS_TABLE} (id, name, schema_prefix, created_at, kind, is_manager, manager_id, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      record.id,
-      record.name,
-      record.prefix,
-      record.createdAt,
-      record.kind,
-      record.manager ? 1 : 0,
-      record.managerId ?? null,
-      record.profile ?? null,
-    );
-  }
-
-  /**
-   * Soft delete: stamp `deleted_at` and nothing else. The bot's prefixed Pi Durable tables, its
-   * thread rows and all its data stay in the database, so `restore()` can bring it back. Only
-   * the user's explicit `purge()` removes them.
-   * Returns false for an unknown or already deleted bot.
-   */
-  async markDeleted(id: string, at = new Date().toISOString()): Promise<boolean> {
-    const row = await this.#db.get<{ id: string }>(
-      `UPDATE ${BOTS_TABLE} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL RETURNING id`,
-      at,
-      id,
-    );
-    return row !== undefined;
+    await insertBot(this.#db, record);
   }
 
   /** Soft-deleted bots, most recently deleted first. */
   async listDeleted(): Promise<DeletedBotRecord[]> {
     const rows = await this.#db.all<BotRow & { deleted_at: string }>(
-      `SELECT ${BOT_COLUMNS}, deleted_at FROM ${BOTS_TABLE} WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id`,
+      `SELECT ${BOT_COLUMNS}, b.deleted_at FROM ${BOTS_TABLE} b WHERE b.deleted_at IS NOT NULL ORDER BY b.deleted_at DESC, b.id`,
     );
     return rows.map((row) => ({ ...toBot(row), deletedAt: row.deleted_at }));
   }
@@ -633,11 +772,19 @@ export class BotRegistry {
    * Returns false for an unknown or live bot. Bot names are not unique, so nothing can collide.
    */
   async restore(id: string): Promise<boolean> {
-    const row = await this.#db.get<{ id: string }>(
-      `UPDATE ${BOTS_TABLE} SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING id`,
-      id,
-    );
-    return row !== undefined;
+    return this.#db.transaction(async (tx) => {
+      const row = await tx.get<{ id: string }>(
+        `UPDATE ${BOTS_TABLE} SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING id`,
+        id,
+      );
+      if (!row) return false;
+      // It comes back last in the list, as a new bot would.
+      await tx.run(
+        `INSERT OR REPLACE INTO ${ORDER_TABLE} (bot_id, position) VALUES (?, ${NEXT_POSITION})`,
+        id,
+      );
+      return true;
+    });
   }
 
   /**
@@ -645,15 +792,15 @@ export class BotRegistry {
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
    * documents, schema version), its thread rows and its registry row (profile assignment, team
    * and orchestrator flags). Team links other rows hold to it are cleared. Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown, live or Admin bot.
+   * tables, or undefined (nothing touched) for an unknown or live bot.
    */
   async purge(id: string): Promise<string[] | undefined> {
     return this.#db.transaction(async (tx) => {
-      const row = await tx.get<{ schema_prefix: string; kind: string }>(
-        `SELECT schema_prefix, kind FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
+      const row = await tx.get<{ schema_prefix: string }>(
+        `SELECT schema_prefix FROM ${BOTS_TABLE} WHERE id = ? AND deleted_at IS NOT NULL`,
         id,
       );
-      if (!row || row.kind === "admin") return undefined;
+      if (!row) return undefined;
       // Only ever the bot's own `bot_<32 hex>_` prefix, never another bot's or a shared table.
       if (row.schema_prefix !== botPrefix(id)) {
         throw new Error(`bot ${id} has an unexpected table prefix; not purged`);
@@ -671,6 +818,7 @@ export class BotRegistry {
       await tx.run(`DELETE FROM ${THREADS_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`DELETE FROM ${DELETED_THREADS_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE bot_id = ?`, id);
+      await tx.run(`DELETE FROM ${ORDER_TABLE} WHERE bot_id = ?`, id);
       await tx.run(`UPDATE ${BOTS_TABLE} SET manager_id = NULL WHERE manager_id = ?`, id);
       await tx.run(`DELETE FROM ${BOTS_TABLE} WHERE id = ?`, id);
       return tables;

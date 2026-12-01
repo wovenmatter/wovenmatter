@@ -35,6 +35,7 @@ final class ApplicationModel {
     /// This Mac's connection and one to each other machine's server.
     private(set) var machineConnections: MachineConnections?
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var connecting = false
     /// Other machines whose server the UI was connected to when last looked at.
     @ObservationIgnored private var connectedRemotes: Set<String> = []
 
@@ -46,7 +47,7 @@ final class ApplicationModel {
     let documents = DocumentsStore()
     let databases = DatabasesStore()
     let library = LibraryItemsStore()
-    let calendar = CalendarStore()
+    let scheduledTasks = ScheduledTasksStore()
     let bots = BotsStore()
     let usage = UsageStore()
     let settings = SettingsStore()
@@ -72,7 +73,10 @@ final class ApplicationModel {
     /// Starts this Mac's server if it is not running, connects to it, and
     /// keeps the stores level with its library for as long as the app runs.
     func connect() async {
-        guard server == nil else { return }
+        // Each window calls this; only the first starts the server.
+        guard server == nil, !connecting else { return }
+        connecting = true
+        defer { connecting = false }
         do {
             try await ThisMachineServer.start()
         } catch {
@@ -119,10 +123,10 @@ final class ApplicationModel {
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
-        library.attach(server, machines: machines)
+        library.attach(server, machines: machines, settings: settings)
         documents.attach(server, machines: machines, devices: devices, databases: databases)
-        bots.attach(machineConnections, machines: machines, settings: settings)
-        calendar.attach(server, workspace: workspace, machines: machines)
+        bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
+        scheduledTasks.attach(server, workspace: workspace)
         server.start()
         #if os(macOS)
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
@@ -176,11 +180,14 @@ final class ApplicationModel {
         async let workspaceRead: Void = readsWorkspace ? workspace.refresh() : ()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
+        // After the settings, which name the bots' host.
+        if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("schedules", "sessions") { await calendar.reload() }
+        if any("schedules", "sessions") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
+        if any("sessions", "session_items", "folders", "bot_chats") { library.libraryChanged() }
     }
 
     #if os(macOS)

@@ -23,6 +23,7 @@ private func flag(_ description: String) -> JSONValue {
   .object(["type": .string("boolean"), "description": .string(description)])
 }
 
+private let scheduleKinds = ScheduleKind.allCases.map(\.rawValue)
 private let repeatUnits = Recurrence.Unit.allCases.map(\.rawValue)
 
 private let taskFields: [String: JSONValue] = [
@@ -38,7 +39,6 @@ private let taskFields: [String: JSONValue] = [
   "machineID": text("Run on this machine when no folder is given; default this one."),
   "model": text("A model of that runtime; default its default."),
   "newSessionEachRun": flag("Start a new session for every run instead of continuing one."),
-  "showOnCalendar": flag("Show it on the person's calendar (default true)."),
   "enabled": flag("Whether it runs (default true)."),
 ]
 
@@ -61,7 +61,7 @@ private func recurrence(_ arguments: Arguments) throws -> Recurrence?? {
 /// A scheduler entry as a result shows it. `machineID` is given for another
 /// machine's, and `nextFireAt` and `lastError` only for this machine's.
 private let entryShape = Shape([
-  "id": Field.string, "kind": Field.choice(["task", "event", "timer", "wakeUp"]), "title": Field.string,
+  "id": Field.string, "kind": Field.choice(scheduleKinds), "title": Field.string,
   "startsAt": Field.string, "timeZone": Field.string, "repeatUnit": Field.string, "repeatInterval": Field.integer,
   "runtime": Field.string, "sessionID": Field.string, "newSessionEachRun": Field.boolean, "disabled": Field.boolean,
   "machineID": Field.string, "nextFireAt": Field.string, "lastError": Field.string, "prompt": Field.string,
@@ -92,13 +92,13 @@ private func firesAt(_ entry: ScheduleEntry) -> JSONValue { .time(entry.state?.n
 let scheduleTools: [WovenTool] = [
   WovenTool(
     name: "list_schedules",
-    description: "The scheduler's entries on every machine: scheduled tasks, calendar events, timers and wake-ups, with id, kind, title, when, repeat, runtime and, for this machine's, when each fires next.",
-    input: schema(["kind": .object(["type": .string("string"), "enum": .array(["task", "event", "timer", "wakeUp"].map(JSONValue.string)),
+    description: "The scheduler's entries on every machine: scheduled tasks, timers and wake-ups, with id, kind, title, when, repeat, runtime and, for this machine's, when each fires next.",
+    input: schema(["kind": .object(["type": .string("string"), "enum": .array(scheduleKinds.map(JSONValue.string)),
                                     "description": .string("Only this kind.")])]),
     output: scheduleListing.schema,
     readOnly: true,
     forBots: false,
-    groups: [.calendar, .timers],
+    groups: [.scheduledTasks, .timers],
     run: { call in
       var entries = try await call.tools.library.schedules()
       if let kind = call.arguments.optionalString("kind") { entries = entries.filter { $0.kind.rawValue == kind } }
@@ -111,7 +111,7 @@ let scheduleTools: [WovenTool] = [
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
     forBots: false,
-    groups: [.calendar],
+    groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
       let arguments = call.arguments
@@ -127,7 +127,7 @@ let scheduleTools: [WovenTool] = [
         runtime: RuntimeKind(rawValue: try arguments.string("runtime")), folderID: arguments.optionalString("folderID"),
         model: arguments.optionalString("model"), startsAt: try date(arguments.string("startsAt"), "startsAt")!,
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
-        recurrence: try recurrence(arguments) ?? nil, showsOnCalendar: arguments.bool("showOnCalendar") ?? true,
+        recurrence: try recurrence(arguments) ?? nil,
         enabled: arguments.bool("enabled") ?? true)
       let entry = try await ScheduleBook.save(nil, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": firesAt(entry)])
@@ -139,7 +139,7 @@ let scheduleTools: [WovenTool] = [
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
     forBots: false,
-    groups: [.calendar],
+    groups: [.scheduledTasks],
     run: { call in
       let tools = call.tools
       let arguments = call.arguments
@@ -155,18 +155,17 @@ let scheduleTools: [WovenTool] = [
       if let runtime = arguments.optionalString("runtime") { draft.runtime = RuntimeKind(rawValue: runtime) }
       if let model = arguments.optionalString("model") { draft.model = model.isEmpty ? nil : model }
       if let each = arguments.bool("newSessionEachRun") { draft.newSessionEachRun = each }
-      if let shown = arguments.bool("showOnCalendar") { draft.showsOnCalendar = shown }
       if let enabled = arguments.bool("enabled") { draft.enabled = enabled }
       let saved = try await ScheduleBook.save(id, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(saved.id), "firesAt": firesAt(saved)])
     }),
   WovenTool(
     name: "delete_schedule",
-    description: "Delete a scheduler entry (a scheduled task, event, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
+    description: "Delete a scheduler entry (a scheduled task, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
     input: schema(["scheduleID": text("The entry.")], required: ["scheduleID"]),
     output: deletedShape.schema,
     forBots: false,
-    groups: [.calendar, .timers],
+    groups: [.scheduledTasks, .timers],
     run: { call in
       let tools = call.tools
       let id = try call.arguments.string("scheduleID")
@@ -192,8 +191,7 @@ let scheduleTools: [WovenTool] = [
       let draft = ScheduleDraft(machineID: session.machineID, kind: .timer, title: call.arguments.optionalString("title") ?? "Timer",
                                 prompt: try call.arguments.string("instruction"), sessionID: session.id,
                                 startsAt: Date().addingTimeInterval(TimeInterval(seconds)),
-                                recurrence: repeatMinutes.map { Recurrence(unit: .minute, interval: max($0, 1)) },
-                                showsOnCalendar: false)
+                                recurrence: repeatMinutes.map { Recurrence(unit: .minute, interval: max($0, 1)) })
       let entry = try await ScheduleBook.save(nil, draft, by: session.id, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": .time(entry.draft.startsAt)])
     }),
@@ -210,8 +208,7 @@ let scheduleTools: [WovenTool] = [
       let session = try await call.callingSession()
       let at = try date(call.arguments.string("at"), "at")!
       let draft = ScheduleDraft(machineID: session.machineID, kind: .wakeUp, title: "Wake-up",
-                                prompt: try call.arguments.string("message"), sessionID: session.id, startsAt: at,
-                                showsOnCalendar: false)
+                                prompt: try call.arguments.string("message"), sessionID: session.id, startsAt: at)
       let entry = try await ScheduleBook.save(nil, draft, by: session.id, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": .time(at)])
     }),

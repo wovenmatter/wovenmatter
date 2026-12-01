@@ -172,11 +172,11 @@ struct FolderMenus {
         .tint(WovenPalette.primary)
     }
 
-    /// All Workspaces (no folder), then each group's folders under its workspace's name.
+    /// All workspaces (no folder), then each group's folders under its workspace's name.
     @ViewBuilder
     private func moveTargets(current: String?, groups: [(String?, [WorkspaceFolderRecord])],
                              move: @escaping (String?) -> Void) -> some View {
-        target("All Workspaces", id: nil, current: current, move: move)
+        target("All workspaces", id: nil, current: current, move: move)
         ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
             if let title = group.0 {
                 Section(title) {

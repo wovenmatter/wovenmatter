@@ -40,8 +40,14 @@ struct BotsHostInterface: Sendable {
       guard let botID = params["botId"]?.string, let message = params["message"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
         throw RuntimeError.failed("git.agent needs a botId and a base64 message.")
       }
-      // Answered with this machine's GitHub key while the bot may use it, else refused.
-      let reply = SSHAgent.reply(to: message, key: await gitKey(for: botID))
+      let allowed = await gitAllowed(for: botID)
+      let reply: Data
+      if message == SSHAgent.tokenRequest {
+        let token = allowed ? try? await secrets.secret(Secrets.gitHubToken) : nil
+        reply = SSHAgent.tokenReply(token)
+      } else {
+        reply = SSHAgent.reply(to: message, key: allowed ? await gitKey() : nil)
+      }
       return .object(["message": .string(reply.base64EncodedString())])
     case "tools.access":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("tools.access needs a botId.") }
@@ -65,9 +71,26 @@ struct BotsHostInterface: Sendable {
         return try JSONValue(encoding: ToolResult.error("Woven tools are turned off for this bot in Settings."))
       }
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
-      let caller = ToolCaller(machineID: host, botID: botID, inForum: params["forum"]?.bool == true ? true : nil)
+      let inForum = params["forum"]?.bool == true
+      let conversation = inForum ? nil : try params["conversation"]?.decode(BotConversation.self)
+      // `fromMachine`: the machine whose app the person sent the message the bot's turn answers from.
+      let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation,
+                              fromMachine: params["fromMachine"]?.string)
+      // A file the bot hands back (`send_file`), read by the runtime from the bot's files.
+      let file = params["file"].flatMap { file in
+        file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { BotFile(path: path, data: $0) } }
+      }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
-                                                      botGroups: access.groups(for: botID)))
+                                                      botGroups: access.groups(for: botID), botFile: file))
+    case "content.file":
+      // An image attached to a message or post, for the model that is to see it. The runtime
+      // never names a path: only a digest, which the content store checks.
+      guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
+      if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
+      guard let file = try await library.contentFile(digest) else {
+        throw RuntimeError.failed("That attachment is not on this machine.")
+      }
+      return .object(["path": .string(file.path)])
     case "mirror.checkpoints":
       var bots: [String: JSONValue] = [:], seats: [String: JSONValue] = [:]
       var forum: Int64 = 0
@@ -80,12 +103,12 @@ struct BotsHostInterface: Sendable {
     case "mirror.bot":
       let push = try params.decode(MirrorBot.self)
       try await library.saveBotMirror(BotsMirrorMapping.bot(push, host: sessions))
-      fetchMissing(push.items.compactMap(\.visualReply?.digest))
+      fetchMissing(push.items.compactMap(\.visualReply?.digest) + push.items.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.forum":
       let push = try params.decode(MirrorForum.self)
       try await library.saveBotMirror(BotsMirrorMapping.forum(push, host: sessions))
-      fetchMissing(push.posts.compactMap(\.visualReply?.digest))
+      fetchMissing(push.posts.compactMap(\.visualReply?.digest) + push.posts.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.purge":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("mirror.purge needs a botId.") }
@@ -96,8 +119,8 @@ struct BotsHostInterface: Sendable {
     }
   }
 
-  /// After a transfer the visual replies of the chats and the Forum are still
-  /// on the old host: fetched now, so this host holds them before the old one
+  /// After a transfer the visual replies and attached images of the chats and
+  /// the Forum are still on the old host: fetched now, so this host holds them before the old one
   /// goes away.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
@@ -121,21 +144,27 @@ struct BotsHostInterface: Sendable {
     return .object(["credential": all[chosen] ?? .null, "searchProvider": .string(chosen)])
   }
 
-  /// Settings > GitHub for one bot: the key's public half while the bot may
-  /// use it (the bot is a place of `github.access`), and the commit identity.
+  /// Settings → GitHub for one bot, without secret values.
   private func gitSetup(_ botID: String) async throws -> JSONValue {
     let identity = (try? await library.setting(GitHub.identityKey)?.value.decode(GitHubIdentity.self)) ?? GitHubIdentity()
-    let key = await gitKey(for: botID)
+    let allowed = await gitAllowed(for: botID)
+    let key = allowed ? await gitKey() : nil
+    let token = allowed ? try? await secrets.secret(Secrets.gitHubToken) : nil
     return .object([
       "publicKey": key.map { .string($0.summary.publicKey) } ?? .null,
+      "hasToken": .bool(token != nil),
       "identity": identity.name.isEmpty && identity.email.isEmpty
         ? .null : .object(["name": .string(identity.name), "email": .string(identity.email)]),
     ])
   }
 
-  private func gitKey(for botID: String) async -> OpenSSHKey? {
+  private func gitAllowed(for botID: String) async -> Bool {
     let access = (try? await library.setting(GitHub.accessKey)?.value.decode(GitHubPlaces.self)) ?? GitHubPlaces()
-    guard access.allows(botID), let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
+    return access.allows(host) && access.allows(botID)
+  }
+
+  private func gitKey() async -> OpenSSHKey? {
+    guard let stored = try? await secrets.secret(Secrets.gitHubKey) else { return nil }
     return try? OpenSSHKey(text: String(decoding: stored, as: UTF8.self))
   }
 }
@@ -146,7 +175,6 @@ struct MirrorBot: Decodable, Sendable {
   struct Bot: Decodable, Sendable {
     var id: String
     var name: String
-    var kind: String
     var manager: Bool
     var managerId: String?
     var orchestrator: Bool
@@ -181,6 +209,8 @@ struct MirrorBot: Decodable, Sendable {
     var visualReply: VisualReply?
     /// A message an agent session sent (`message_bot`).
     var from: From?
+    /// The images the person attached to their message, or the file the bot handed back (`send_file`).
+    var attachments: [Attachment]?
 
     struct From: Decodable, Sendable {
       var name: String
@@ -210,6 +240,8 @@ struct MirrorForum: Decodable, Sendable {
     var botId: String?
     var name: String
     var text: String
+    /// The images the person attached to the post, or the file a bot handed back from its seat.
+    var attachments: [Attachment]?
     /// A visual reply the bot published in the room with `render_html`.
     var visualReply: VisualReply?
     var createdAt: Double
@@ -294,7 +326,7 @@ enum BotsMirrorMapping {
                             createdAt: Date(timeIntervalSince1970: item.createdAt / 1000))
     }
     return BotMirror(
-      bot: BotMirror.Bot(id: bot.id, name: bot.name, isAdmin: bot.kind == "admin", manager: bot.manager,
+      bot: BotMirror.Bot(id: bot.id, name: bot.name, manager: bot.manager,
                          managerID: bot.managerId, orchestrator: bot.orchestrator, trashed: bot.deleted,
                          createdAt: date(bot.createdAt)),
       chats: chats, items: items, checkpoint: "bot:" + bot.id, upTo: push.upTo)
@@ -325,7 +357,8 @@ enum BotsMirrorMapping {
       return BotMirror.Item(
         id: "\(session):\(post.id)", sessionID: session,
         content: post.visualReply.map(ItemContent.visualReply)
-          ?? (bot ? .assistantMessage(text: post.text) : .userMessage(text: post.text)),
+          ?? (bot ? .assistantMessage(text: post.text, attachments: post.attachments ?? [])
+                 : .userMessage(text: post.text, attachments: post.attachments ?? [])),
         author: bot ? ItemAuthor(botID: post.botId, name: post.name) : nil,
         createdAt: Date(timeIntervalSince1970: post.createdAt / 1000))
     }
@@ -345,8 +378,8 @@ enum BotsMirrorMapping {
   private static func content(_ item: MirrorBot.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
     switch item.kind {
-    case "user": return .userMessage(text: item.text ?? "")
-    case "assistant": return .assistantMessage(text: item.text ?? "")
+    case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [])
+    case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
     // Saved as sessions save the model's reasoning, and calls capped as theirs are.
     case "thinking":
       return .toolCall(ToolCall(name: "thinking", input: "", output: item.text ?? "", title: "Thinking", kind: .thinking))

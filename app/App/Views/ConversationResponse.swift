@@ -67,14 +67,21 @@ struct ConversationResponse: View {
     #if os(macOS)
     /// The files the reply refers to, as chips after Copy once it settles.
     var fileRow: ConversationFileRow?
+    /// The files the agent handed back with the reply (`send_file`): images
+    /// under the text, other files as chips after Copy once it settles.
+    var handedFiles: [Attachment] = []
     #endif
+    /// When the reply was sent, shown beside Copy on a Mac.
+    var createdAt: Date?
     /// Drawn right after the text's last line, centred on it (a disclosure chevron).
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
     var trailingAccessoryWidth: CGFloat = 10
     @Environment(\.conversationLinkHandler) private var linkHandler
+    #if os(iOS)
     @State private var copied = false
     @Environment(\.conversationCopyLead) private var copyLead
+    #endif
     @State private var pendingExternalURL: URL?
     #if os(macOS)
     /// The last file a link in the text asked to open.
@@ -94,9 +101,12 @@ struct ConversationResponse: View {
         #if os(macOS)
         let files = !showsCopyButton || isStreaming || showsRunningDots ? []
             : fileRow.map { _ in ConversationFileRow.files(in: content) } ?? []
+        let handed = !showsCopyButton || isStreaming || showsRunningDots ? [] : ConversationHandedFiles.documents(handedFiles)
+        let pictures = ConversationHandedFiles.pictures(handedFiles)
         #else
         // A phone lists no files under a reply.
-        let files: [LibraryAsset] = []
+        let files: [ReplyFile] = []
+        let handed: [Attachment] = []
         #endif
         VStack(alignment: .leading, spacing: 0) {
             responseText(shown, files: files)
@@ -113,7 +123,16 @@ struct ConversationResponse: View {
                 }
             }
 
-            if showsCopyButton {
+            #if os(macOS)
+            if !pictures.isEmpty {
+                // Pictures the agent handed back, an entry gap under the text.
+                ConversationAttachmentImages(images: pictures, alignment: .leading)
+                    .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
+                    .padding(.top, content.isEmpty ? 0 : ConversationMetrics.entryGap)
+            }
+            #endif
+
+            if showsCopyButton, Self.showsActions(at: createdAt) {
                 // One row, the same height while the reply streams and once it
                 // settles, so nothing moves when the turn ends.
                 // Files the reply refers to follow Copy in the same row, which
@@ -123,13 +142,14 @@ struct ConversationResponse: View {
                     #if os(macOS)
                     if showsRunningDots {
                         ConversationRunningDots()
-                    } else if !isStreaming, let fileRow, !files.isEmpty {
+                    } else if !isStreaming, let createdAt, !files.isEmpty || !handed.isEmpty {
                         FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
-                            copyButton.frame(height: ConversationMetrics.actionRowHeight)
-                            fileRow.chips(files, opening: fileOpenRequest)
+                            ConversationMessageActions(text: content, createdAt: createdAt)
+                            if let fileRow { fileRow.chips(files, opening: fileOpenRequest) }
+                            ConversationHandedFiles.chips(handedFiles)
                         }
-                    } else if !isStreaming {
-                        copyButton
+                    } else if !isStreaming, let createdAt {
+                        ConversationMessageActions(text: content, createdAt: createdAt)
                     }
                     #else
                     if showsRunningDots {
@@ -142,15 +162,12 @@ struct ConversationResponse: View {
                 // One height in every state: the dots, Copy alone, and Copy with
                 // the files' first line (the chips are as tall as the row).
                 .frame(minHeight: ConversationMetrics.actionRowHeight)
-                // Copy's hover box reaches past the row; it stays a label gap
-                // clear of the text (more with files).
-                .padding(.top, files.isEmpty
-                    ? ConversationMetrics.labelGap + (ConversationMetrics.iconButtonBox - ConversationMetrics.actionRowHeight) / 2
+                .padding(.top, files.isEmpty && handed.isEmpty
+                    ? ConversationMetrics.labelGap
                     : ConversationMetrics.entryGap)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: content) { copied = false }
         .alert("Open external link?", isPresented: Binding(
             get: { pendingExternalURL != nil },
             set: { if !$0 { pendingExternalURL = nil } }
@@ -170,11 +187,11 @@ struct ConversationResponse: View {
     }
 
     /// The text itself; on a Mac a link in it to a file listed under the reply opens that file's chip.
-    private func responseText(_ shown: String, files: [LibraryAsset]) -> some View {
+    private func responseText(_ shown: String, files: [ReplyFile]) -> some View {
         #if os(macOS)
         ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
                                  onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
-                                 openableFiles: Set(files.compactMap { LibraryFileReference.path($0.source) }),
+                                 openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
                                  onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
             // Page links only work where a handler routes them (bot chats).
             if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
@@ -185,6 +202,16 @@ struct ConversationResponse: View {
             // Page links only work where a handler routes them (bot chats).
             if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
         }
+        #endif
+    }
+
+    /// A Mac shows the reply's actions with its time, so only once it has one;
+    /// a phone shows Copy alone.
+    private static func showsActions(at createdAt: Date?) -> Bool {
+        #if os(macOS)
+        createdAt != nil
+        #else
+        true
         #endif
     }
 
@@ -203,6 +230,7 @@ struct ConversationResponse: View {
         return CGRect(x: 0, y: top, width: width, height: height)
     }
 
+    #if os(iOS)
     private var copyButton: some View {
         Button {
             // The whole answer: anything shown above the text (a visual reply) first.
@@ -211,13 +239,8 @@ struct ConversationResponse: View {
                 let lead = await copyLead?()
                 // A Copy pressed later on another answer that has already written wins.
                 guard ConversationVisualReplyText.claim(press) else { return }
-                #if os(macOS)
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(lead.map { $0 + "\n\n" + content } ?? content, forType: .string)
-                #else
                 UIPasteboard.general.string = lead.map { $0 + "\n\n" + content } ?? content
                 copied = true
-                #endif
             }
         } label: {
             // A step above the muted text, so the glyph's thin strokes read as a control.
@@ -236,6 +259,7 @@ struct ConversationResponse: View {
         .help("Copy complete response")
         .accessibilityLabel(copied ? "Response copied" : "Copy response")
     }
+    #endif
 }
 
 /// A response's text as placed: its width and height, and its last line
@@ -1681,7 +1705,7 @@ private enum ConversationResponseAttributedText {
                 if let link = run.link {
                     if ConversationMarkdownDocument.isLiveLink(link) {
                         attributes[.link] = link
-                    } else if let path = LibraryFileReference.path(link.absoluteString) {
+                    } else if let path = ReplyFiles.path(link.absoluteString) {
                         // A link to a local file is a link only while the reply
                         // has a chip for that file (see `openableFiles`).
                         attributes[.responseFileLink] = path

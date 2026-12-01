@@ -6,7 +6,7 @@ on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
 Before the first message, the composer's folder selector lists **All
-Workspaces** and the folders of the agent's machine. **All Workspaces** gives
+workspaces** and the folders of the agent's machine. **All workspaces** gives
 the chat its own empty working directory. The first message fixes the folder
 and working directory; start a new chat for another one. See
 [Folders and storage](workspaces.md).
@@ -39,12 +39,19 @@ the reply stays.
 
 Every agent reaches Woven Matter through the Woven MCP. With it, agents can
 read notes, pages, sheets and apps and edit all but sheets, query and write databases, search the
-Library, start or message other sessions on any of your machines, talk to
-your bots, schedule tasks and timers, and use the browser in the Woven Matter
-window. The computer tool lets an agent see and use other apps on your Mac once
-Accessibility and Screen Recording are allowed in **Settings → Permissions &
-Access**. Browser and computer tools, and an agent's preview of a visual reply
-before it shows it, need the app open.
+Library, start or message other sessions on any of your machines and choose
+or change the model, reasoning level and permission mode they run with, talk to
+your bots, schedule tasks and timers, and use your browser in the Woven Matter
+window. Agents on any of your machines, and your bots, use the window on the
+Mac you sent your message from, or, for work nobody sent from a Mac or when
+the app is closed there, the Mac you used most recently with Woven Matter
+open. For pages you have open there, agents use your browser first, with your
+connection and sign-ins, rather than their own browser or a web fetch. The computer
+tool lets an agent see and use other apps on its own Mac once Accessibility
+and Screen Recording are allowed in **Settings → Permissions & Access**. The
+browser needs the app open on one of your Macs; the computer tool, and an
+agent's preview of a visual reply before it shows it, need it open on the
+agent's own Mac.
 
 ## Visual replies
 
@@ -56,6 +63,19 @@ expand it. A visual reply runs on its own, with no access to Woven Matter, your
 files or the chat; a link in it asks before it opens in your browser. It lives only in
 the chat: it is not a Page and is not in the Library. For something to keep and
 change later, ask for an app instead.
+
+## Files from your agents
+
+When an agent makes a file for you, such as a PDF, a spreadsheet, a document
+or a screenshot, it hands it to you in the chat. Images show under its reply;
+other files show as chips beside **Copy**. Click a chip to preview the file,
+use the arrow to save it, or the menu to open it in its own app or reveal it
+in Finder; right-click an image for the same. The file is stored with the chat
+and syncs with it, so it opens on any of your Macs, even when the machine the
+agent ran on is off, and it is in the **Library** under **Sent to me**. Every
+agent can do this, on a Mac or a Linux machine, and so can your bots, from
+their files. A file can be at most 25 MB. An agent that only writes a path in
+its reply has not handed you the file; ask it to send the file instead.
 
 ## Attachments
 

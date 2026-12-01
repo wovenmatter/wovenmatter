@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
+import { hostImages } from "./attachments.ts";
 import type { BotManager, ModelStatus } from "./bots.ts";
 import { NotFoundError } from "./bots.ts";
 import type { Forum } from "./forum.ts";
@@ -11,6 +12,7 @@ import { entryId as toEntryId } from "./ids.ts";
 import { editFacts, type MemoryEdit } from "./memory.ts";
 import { describeProfile, type ProfileStore } from "./profiles.ts";
 import {
+  type BotRun,
   type BotSummary,
   type ConversationSnapshot,
   type ForumPost,
@@ -52,6 +54,8 @@ export type BotServerOptions = {
   readonly forum?: Forum;
   /** What bots call the user ("" for none); without it the `user.*` requests fail. */
   readonly user?: { name(): Promise<string>; setName(name: string): Promise<string> };
+  /** Bots' chats with a turn running; without it `runs.list` fails. */
+  readonly runs?: { list(): BotRun[] };
 };
 
 export type BotServer = {
@@ -84,7 +88,6 @@ const botSummary = (
     id: record.id,
     name: record.name,
     createdAt: record.createdAt,
-    kind: record.kind,
     manager: record.manager,
     ...(record.managerId ? { managerId: record.managerId } : {}),
     orchestrator: record.orchestrator,
@@ -258,6 +261,12 @@ class Connection {
     return settings;
   }
 
+  #runs(): NonNullable<BotServerOptions["runs"]> {
+    const runs = this.#server.runs;
+    if (!runs) throw new Error("running chats are not available on this server");
+    return runs;
+  }
+
   #user(): NonNullable<BotServerOptions["user"]> {
     const user = this.#server.user;
     if (!user) throw new Error("the user's name is not available on this server");
@@ -300,6 +309,8 @@ class Connection {
         return { groups: await manager.reorderGroups(request.groupIds) };
       case "bots.setGroup":
         return { bot: bot(await manager.setGroup(request.botId, request.groupId)) };
+      case "bots.reorder":
+        return { bots: (await manager.reorder(request.botIds)).map(bot) };
 
       case "bots.list":
         return { bots: (await manager.list()).map(bot) };
@@ -313,8 +324,6 @@ class Connection {
           ),
         };
       case "bots.delete": {
-        if ((await manager.record(request.botId)).kind === "admin")
-          throw new Error("the Admin Bot cannot be deleted");
         for (const connection of this.#server.connections) {
           await connection.unsubscribeBot(request.botId);
         }
@@ -335,8 +344,6 @@ class Connection {
         return { purged: true, ...(await manager.purge(request.botId)) };
       case "bots.rename":
         return { bot: bot(await manager.rename(request.botId, request.name)) };
-      case "bots.setManager":
-        return { bot: bot(await manager.setManager(request.botId, request.manager)) };
       case "bots.setTeam":
         return { bot: bot(await manager.setTeam(request.botId, request.managerId ?? undefined)) };
       case "bots.replaceManager":
@@ -346,14 +353,11 @@ class Connection {
         return { bot: orchestrator ? bot(orchestrator) : null };
       }
       case "onboarding.status": {
-        const admin = await manager.admin();
-        if (!admin) throw new Error("this server has no Admin Bot");
         const settings = this.#settings();
         const signedIn = await settings.signedIn();
-        const profile = profiles().resolve(manager.assignedProfile(admin.id));
+        const profile = profiles().resolve(undefined);
         const mainModelAvailable = profile.main ? await settings.modelAvailable(profile.main) : false;
         const status: OnboardingStatus = {
-          adminId: admin.id,
           profileId: profile.id,
           mainModel: profile.main ?? "",
           mainModelAvailable,
@@ -363,17 +367,19 @@ class Connection {
         return status;
       }
       case "onboarding.setMainModel": {
-        const admin = await manager.admin();
-        if (!admin) throw new Error("this server has no Admin Bot");
         this.#settings().checkModel(request.model);
         const store = profiles();
-        const profile = store.resolve(manager.assignedProfile(admin.id));
-        const saved = await store.save({ ...profile, main: request.model });
-        // Saving waits for the model to reach Admin Bot, so its greeting runs on it. Best-effort:
-        // the model is saved either way, and the user can still write first.
-        await (await manager.get(admin.id))
-          .greet()
-          .catch((error: unknown) => this.#server.log(`Admin Bot greeting: ${String(error)}`));
+        // The default profile, for every new bot.
+        const saved = await store.setDefaultMain(request.model);
+        // Saving waits for the model to reach every bot on the default profile, so the first bot's
+        // greeting runs on it (or on the profile the user moved it to). Best-effort: the model is
+        // saved either way, and the user can still write first.
+        await manager
+          .firstBot()
+          .then(async (first) => {
+            if (first) await (await manager.get(first.id)).greet();
+          })
+          .catch((error: unknown) => this.#server.log(`first bot greeting: ${String(error)}`));
         return { profile: describeProfile(saved, store.defaultId) };
       }
       case "profiles.list":
@@ -389,6 +395,7 @@ class Connection {
             ...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
             ...(profile.fallbacks ? { fallbacks: profile.fallbacks } : {}),
             ...(profile.memoryModel ? { memoryModel: profile.memoryModel } : {}),
+            ...(profile.memoryReasoning ? { memoryReasoning: profile.memoryReasoning } : {}),
             pool: profile.pool,
             ...(profile.guidance !== undefined ? { guidance: profile.guidance } : {}),
           },
@@ -523,18 +530,28 @@ class Connection {
       case "message.send": {
         const target = await manager.get(request.botId);
         this.#server.onActivity?.(request.botId);
-        if (request.newThread && request.conversationId !== undefined) {
-          throw new Error("invalid request: newThread cannot name a conversation");
+        if (request.routing && request.conversationId === undefined) {
+          throw new Error("invalid request: routing needs a conversationId");
+        }
+        const attachments = request.attachments ?? [];
+        if (!request.text.trim() && !attachments.length) {
+          throw new Error("invalid request: a message needs text or an image");
         }
         const submit = async () => {
-          const started = request.newThread ? await target.startThread() : undefined;
-          if (started) this.#server.threadsChanged(request.botId);
+          const images = attachments.length
+            ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
+            : undefined;
           const { conversation, submission } = await target.send(
             request.text,
-            started?.conversationId ?? request.conversationId,
+            request.conversationId,
             0,
             request.context,
-            request.from ? { from: request.from } : {},
+            {
+              routing: request.routing,
+              from: request.from,
+              ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
+              ...(images ? { images } : {}),
+            },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };
@@ -599,9 +616,11 @@ class Connection {
           post: await forum.postAsUser({
             ...(request.roomId !== undefined ? { roomId: request.roomId } : {}),
             text: request.text,
+            ...(request.attachments?.length ? { attachments: request.attachments } : {}),
             ...(request.mentions ? { mentions: request.mentions } : {}),
             ...(request.everyone ? { everyone: true } : {}),
             ...(request.context ? { context: request.context } : {}),
+            ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
           }),
         });
         return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();
@@ -639,6 +658,8 @@ class Connection {
       }
       case "forum.schedules.delete":
         return { schedules: await this.#forum().deleteSchedule(request.scheduleId) };
+      case "runs.list":
+        return { runs: this.#runs().list(), forumRoomIds: this.#server.forum?.running() ?? [] };
       case "user.get":
         return { name: await this.#user().name() };
       case "user.setName":
@@ -811,6 +832,7 @@ class Server {
   readonly #deliveries = new Map<string, Promise<unknown>>();
   readonly forum: Forum | undefined;
   readonly user: BotServerOptions["user"];
+  readonly runs: BotServerOptions["runs"];
   readonly log: (message: string) => void;
 
   constructor(options: BotServerOptions) {
@@ -822,6 +844,7 @@ class Server {
     this.environment = options.environment ?? "none";
     this.forum = options.forum;
     this.user = options.user;
+    this.runs = options.runs;
     this.log = options.log ?? (() => {});
   }
 

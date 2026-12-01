@@ -25,7 +25,7 @@ extension BotReplyIssue {
 
 extension PiBotSummary {
     init(_ bot: BotsWire.BotSummary) {
-        self.init(id: bot.id, name: bot.name, isAdmin: bot.kind == "admin", manager: bot.manager, managerId: bot.managerId,
+        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerId,
                   orchestrator: bot.orchestrator, groupId: bot.groupId, profileId: bot.profileId,
                   profileName: bot.profileName, defaultProfile: bot.defaultProfile,
                   modelStatus: bot.modelStatus.map(ModelStatus.init))
@@ -33,7 +33,7 @@ extension PiBotSummary {
 
     /// A bot as the library holds it: no group, profile or model status.
     init(saved bot: SavedBot) {
-        self.init(id: bot.id, name: bot.name, isAdmin: bot.isAdmin, manager: bot.manager, managerId: bot.managerID,
+        self.init(id: bot.id, name: bot.name, manager: bot.manager, managerId: bot.managerID,
                   orchestrator: bot.orchestrator, groupId: nil, profileId: nil, profileName: nil, defaultProfile: false,
                   modelStatus: nil)
     }
@@ -80,24 +80,32 @@ extension PiBotGroup {
 extension PiBotDisplayEntry {
     init(_ entry: BotsWire.DisplayEntry) {
         self.init(id: entry.id, conversationId: entry.conversationId, isUser: entry.role == "user", text: entry.text,
+                  createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
                   error: entry.error, issue: BotReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
-                  })
+                  },
+                  attachments: entry.attachments ?? [])
     }
 
     /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
     static func saved(_ items: [SessionItem], conversationID: Int) -> [PiBotDisplayEntry] {
         var entries: [PiBotDisplayEntry] = []
         func entry(_ item: SessionItem, isUser: Bool, text: String, error: String? = nil, stopped: Bool = false) -> PiBotDisplayEntry {
-            PiBotDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text, error: error,
-                              issue: nil, isStopped: stopped)
+            PiBotDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text,
+                              createdAt: item.createdAt, error: error, issue: nil, isStopped: stopped)
         }
         for item in items.sorted(by: { $0.sequence < $1.sequence }) {
             switch item.content {
-            case .userMessage(let text, _): entries.append(entry(item, isUser: true, text: text))
-            case .assistantMessage(let text): entries.append(entry(item, isUser: false, text: text))
+            case .userMessage(let text, let attachments):
+                var shown = entry(item, isUser: true, text: text)
+                shown.attachments = attachments
+                entries.append(shown)
+            case .assistantMessage(let text, let attachments):
+                var shown = entry(item, isUser: false, text: text)
+                shown.attachments = attachments
+                entries.append(shown)
             case .toolCall: break
             case .visualReply(let reply):
                 var shown = entry(item, isUser: false, text: "")
@@ -106,9 +114,7 @@ extension PiBotDisplayEntry {
                 entries.append(shown)
             case .notice(let notice) where notice.kind == .interrupted:
                 if let last = entries.last, !last.isUser {
-                    entries[entries.count - 1] = PiBotDisplayEntry(id: last.id, conversationId: last.conversationId, isUser: false,
-                                                                   text: last.text, error: last.error, issue: last.issue,
-                                                                   isStopped: true)
+                    entries[entries.count - 1].isStopped = true
                 } else {
                     entries.append(entry(item, isUser: false, text: "", stopped: true))
                 }
@@ -180,19 +186,20 @@ extension PiBotForumPost {
                   },
                   visualReply: post.visualReply.map {
                       ConversationHTMLRenderReference(id: "forum:\(post.id)", title: $0.title, height: $0.height, width: $0.width, digest: $0.digest)
-                  })
+                  },
+                  attachments: post.attachments ?? [])
     }
 
     /// A room's saved posts: the person's, and each bot's or agent session's under the name it posted with.
     static func saved(_ items: [SessionItem], roomID: Int) -> [PiBotForumPost] {
         items.sorted { $0.sequence < $1.sequence }.compactMap { item in
             switch item.content {
-            case .userMessage(let text, _):
+            case .userMessage(let text, let attachments):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: item.author == nil, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [])
-            case .assistantMessage(let text):
+                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
+            case .assistantMessage(let text, let attachments):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [])
+                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
             case .visualReply(let reply):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: "",
                                isScheduled: false, thread: nil, unanswered: [],
@@ -218,7 +225,7 @@ extension PiBotForumThread {
 
 extension PiBotForumState {
     init(_ state: BotsWire.ForumState) {
-        self.init(paused: state.paused, bots: state.bots.map { Member(botId: $0.botId, active: $0.active) },
+        self.init(mainRoomId: state.mainRoomId, paused: state.paused, bots: state.bots.map { Member(botId: $0.botId, active: $0.active) },
                   threads: state.threads.map(PiBotForumThread.init))
     }
 }
@@ -321,7 +328,7 @@ extension PiBotProfile {
         list.profiles.map { profile in
             PiBotProfile(id: profile.id, name: profile.name, main: profile.main, reasoning: profile.reasoning,
                          fallbacks: profile.fallbacks ?? [],
-                         memoryModel: profile.memoryModel, guidance: profile.guidance,
+                         memoryModel: profile.memoryModel, memoryReasoning: profile.memoryReasoning, guidance: profile.guidance,
                          pool: profile.pool.map { PoolModel(model: $0.model, useFor: $0.useFor) },
                          isDefault: profile.default == true || profile.id == list.defaultId)
         }
@@ -336,6 +343,7 @@ extension PiBotProfileDraft {
             "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
             "main": .string(main),
             "reasoning": .string(reasoning),
+            "memoryReasoning": .string(memoryReasoning),
             "pool": .array(pool.filter { !$0.model.isEmpty }.map { entry in
                 var item: [String: JSONValue] = ["model": .string(entry.model)]
                 let useFor = entry.useFor.trimmingCharacters(in: .whitespacesAndNewlines)

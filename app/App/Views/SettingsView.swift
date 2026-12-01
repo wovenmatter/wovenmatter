@@ -361,9 +361,12 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "GitHub",
-                    detail: "Your SSH key and commit identity for agents and bots everywhere.",
-                    status: model.settings.github.map { $0.key == nil ? "No key" : "Key added" },
-                    statusTone: model.settings.github?.key == nil ? .neutral : .good,
+                    detail: "Your SSH key, access token, and commit identity for agents and bots.",
+                    status: model.settings.github.map { github in
+                        if github.hasToken { github.key == nil ? "Token added" : "Key and token added" }
+                        else { github.key == nil ? "No credentials" : "Key added" }
+                    },
+                    statusTone: model.settings.github.map { $0.key != nil || $0.hasToken } == true ? .good : .neutral,
                     icon: { LucideIcon(glyph: .gitBranch, size: 15) },
                     action: { route = .github }
                 )

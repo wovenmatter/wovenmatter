@@ -33,8 +33,6 @@ public enum BotsWire {
     public var id: String
     public var name: String
     public var createdAt: String
-    /// "admin" or "bot".
-    public var kind: String
     public var manager: Bool
     public var managerId: String?
     public var groupId: String?
@@ -49,7 +47,6 @@ public enum BotsWire {
     public var id: String
     public var name: String
     public var createdAt: String
-    public var kind: String
     public var manager: Bool
     public var managerId: String?
     public var groupId: String?
@@ -132,6 +129,21 @@ public enum BotsWire {
     public var facts: [String]
   }
 
+  /// One bot's chats with a turn running: its main channel and its own threads by
+  /// conversation id, ascending.
+  public struct Run: Codable, Sendable, Hashable {
+    public var botId: String
+    public var main: Bool
+    public var threads: [Int]
+  }
+
+  /// `runs.list`: only the bots with something running, and the Forum rooms (the
+  /// Forum's and its threads') where a bot has a turn running, ascending.
+  public struct RunsList: Codable, Sendable, Hashable {
+    public var runs: [Run]
+    public var forumRoomIds: [Int]
+  }
+
   // MARK: Profiles and models
 
   public struct PoolModelSummary: Codable, Sendable, Hashable {
@@ -146,6 +158,7 @@ public enum BotsWire {
     public var reasoning: String
     public var fallbacks: [String]?
     public var memoryModel: String?
+    public var memoryReasoning: String
     public var guidance: String?
     public var pool: [PoolModelSummary]
     public var `default`: Bool?
@@ -157,7 +170,6 @@ public enum BotsWire {
   }
 
   public struct OnboardingStatus: Codable, Sendable, Hashable {
-    public var adminId: String
     public var profileId: String
     public var mainModel: String
     public var mainModelAvailable: Bool
@@ -274,12 +286,17 @@ public enum BotsWire {
     /// "user" or "assistant".
     public var role: String
     public var text: String
+    /// The saved message timestamp, in epoch milliseconds.
+    public var createdAt: Int64
     public var error: String?
     /// "signIn" or "limit".
     public var issue: String?
     public var stopped: Bool?
     /// Visual replies the bot published here with `render_html`.
     public var visualReplies: [VisualReply]?
+    /// Images the person attached to their message, or the files the bot handed back
+    /// with `send_file`, in the host's content store.
+    public var attachments: [Attachment]?
   }
 
   public struct ConversationSnapshot: Codable, Sendable, Hashable {
@@ -363,6 +380,9 @@ public enum BotsWire {
     public var botId: String?
     public var name: String
     public var text: String
+    /// Images the person attached to the post, or the file a bot handed back with
+    /// `send_file`, in the host's content store.
+    public var attachments: [Attachment]?
     /// A visual reply the bot published here with `render_html`; the post has no text then.
     public var visualReply: VisualReply?
     public var mentions: [String]?
@@ -458,8 +478,12 @@ public enum BotsWire {
     case environmentChanged(botId: String, state: String)
     /// `phase`: "stopping", "updating", "updated", "rolledBack", "skipped" or "done".
     case runtimeUpdate(botId: String?, phase: String, error: String?)
+    /// The bot's chats with a turn running changed; empty when none is.
+    case runsChanged(botId: String, main: Bool, threads: [Int])
+    /// The Forum rooms where a bot has a turn running changed; empty when none is.
+    case runsForumChanged(roomIds: [Int])
 
-    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error }
+    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error, main, threads, roomIds }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -485,6 +509,12 @@ public enum BotsWire {
         self = .runtimeUpdate(botId: try container.decodeIfPresent(String.self, forKey: .botId),
                               phase: try container.decode(String.self, forKey: .phase),
                               error: try container.decodeIfPresent(String.self, forKey: .error))
+      case "runs.changed":
+        self = .runsChanged(botId: try container.decode(String.self, forKey: .botId),
+                            main: try container.decode(Bool.self, forKey: .main),
+                            threads: try container.decode([Int].self, forKey: .threads))
+      case "runs.forumChanged":
+        self = .runsForumChanged(roomIds: try container.decode([Int].self, forKey: .roomIds))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown bots message \(other)")
       }
@@ -524,6 +554,14 @@ public enum BotsWire {
         try container.encodeIfPresent(botId, forKey: .botId)
         try container.encode(phase, forKey: .phase)
         try container.encodeIfPresent(error, forKey: .error)
+      case .runsChanged(let botId, let main, let threads):
+        try container.encode("runs.changed", forKey: .type)
+        try container.encode(botId, forKey: .botId)
+        try container.encode(main, forKey: .main)
+        try container.encode(threads, forKey: .threads)
+      case .runsForumChanged(let roomIds):
+        try container.encode("runs.forumChanged", forKey: .type)
+        try container.encode(roomIds, forKey: .roomIds)
       }
     }
   }

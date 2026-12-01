@@ -230,6 +230,17 @@ extension Array where Element == SessionItem {
   }
 }
 
+/// A bot's main chat (no thread title) or one of its threads. The id is scoped to the bot.
+public struct BotConversation: Codable, Sendable, Hashable {
+  public var id: Int
+  public var threadTitle: String?
+
+  public init(id: Int, threadTitle: String? = nil) {
+    self.id = id
+    self.threadTitle = threadTitle
+  }
+}
+
 /// The speaker of an item in a chat with several: a bot by its identifier,
 /// or another session that sent it through the Woven MCP, with the name it
 /// had when it spoke. A message the server sent for a goal, a timer, a
@@ -240,15 +251,20 @@ public struct ItemAuthor: Codable, Sendable, Hashable {
   public var sessionID: String?
   public var source: ItemSource?
 
-  public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil) {
+  public var botConversation: BotConversation?
+
+  public init(botID: String?, name: String, sessionID: String? = nil, source: ItemSource? = nil,
+              botConversation: BotConversation? = nil) {
     self.botID = botID
     self.name = name
     self.sessionID = sessionID
     self.source = source
+    self.botConversation = botConversation
   }
 }
 
-/// A file attached to a user message, stored in the content store by digest.
+/// A file on a message: one the person attached, or one an agent handed
+/// back (`send_file`). Its bytes are in the content store by digest.
 public struct Attachment: Codable, Sendable, Hashable {
   public var name: String
   public var mimeType: String
@@ -587,7 +603,8 @@ public struct VisualReply: Codable, Sendable, Hashable {
 /// What a session item holds. Encoded with a `type` field.
 public enum ItemContent: Codable, Sendable, Hashable {
   case userMessage(text: String, attachments: [Attachment] = [])
-  case assistantMessage(text: String)
+  /// An agent's words, and the files it handed back with `send_file`.
+  case assistantMessage(text: String, attachments: [Attachment] = [])
   case toolCall(ToolCall)
   case notice(Notice)
   case visualReply(VisualReply)
@@ -600,7 +617,9 @@ public enum ItemContent: Codable, Sendable, Hashable {
     case "userMessage":
       self = .userMessage(text: try container.decode(String.self, forKey: .text),
                           attachments: try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? [])
-    case "assistantMessage": self = .assistantMessage(text: try container.decode(String.self, forKey: .text))
+    case "assistantMessage":
+      self = .assistantMessage(text: try container.decode(String.self, forKey: .text),
+                               attachments: try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? [])
     case "toolCall": self = .toolCall(try container.decode(ToolCall.self, forKey: .call))
     case "notice": self = .notice(try container.decode(Notice.self, forKey: .notice))
     case "visualReply": self = .visualReply(try container.decode(VisualReply.self, forKey: .visualReply))
@@ -616,9 +635,10 @@ public enum ItemContent: Codable, Sendable, Hashable {
       try container.encode("userMessage", forKey: .type)
       try container.encode(text, forKey: .text)
       if !attachments.isEmpty { try container.encode(attachments, forKey: .attachments) }
-    case .assistantMessage(let text):
+    case .assistantMessage(let text, let attachments):
       try container.encode("assistantMessage", forKey: .type)
       try container.encode(text, forKey: .text)
+      if !attachments.isEmpty { try container.encode(attachments, forKey: .attachments) }
     case .toolCall(let call):
       try container.encode("toolCall", forKey: .type)
       try container.encode(call, forKey: .call)
