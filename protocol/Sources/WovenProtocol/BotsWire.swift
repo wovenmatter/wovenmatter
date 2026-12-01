@@ -137,9 +137,11 @@ public enum BotsWire {
     public var threads: [Int]
   }
 
-  /// `runs.list`: only the bots with something running.
+  /// `runs.list`: only the bots with something running, and the Forum rooms (the
+  /// Forum's and its threads') where a bot has a turn running, ascending.
   public struct RunsList: Codable, Sendable, Hashable {
     public var runs: [Run]
+    public var forumRoomIds: [Int]
   }
 
   // MARK: Profiles and models
@@ -476,8 +478,10 @@ public enum BotsWire {
     case runtimeUpdate(botId: String?, phase: String, error: String?)
     /// The bot's chats with a turn running changed; empty when none is.
     case runsChanged(botId: String, main: Bool, threads: [Int])
+    /// The Forum rooms where a bot has a turn running changed; empty when none is.
+    case runsForumChanged(roomIds: [Int])
 
-    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error, main, threads }
+    private enum Key: String, CodingKey { case type, botId, conversationId, event, post, roomId, botIds, state, phase, error, main, threads, roomIds }
 
     public init(from decoder: any Decoder) throws {
       let container = try decoder.container(keyedBy: Key.self)
@@ -507,6 +511,8 @@ public enum BotsWire {
         self = .runsChanged(botId: try container.decode(String.self, forKey: .botId),
                             main: try container.decode(Bool.self, forKey: .main),
                             threads: try container.decode([Int].self, forKey: .threads))
+      case "runs.forumChanged":
+        self = .runsForumChanged(roomIds: try container.decode([Int].self, forKey: .roomIds))
       case let other:
         throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unknown bots message \(other)")
       }
@@ -551,6 +557,9 @@ public enum BotsWire {
         try container.encode(botId, forKey: .botId)
         try container.encode(main, forKey: .main)
         try container.encode(threads, forKey: .threads)
+      case .runsForumChanged(let roomIds):
+        try container.encode("runs.forumChanged", forKey: .type)
+        try container.encode(roomIds, forKey: .roomIds)
       }
     }
   }

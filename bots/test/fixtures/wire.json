@@ -578,6 +578,13 @@
       9
     ]
   },
+  "message.runs.forumChanged": {
+    "type": "runs.forumChanged",
+    "roomIds": [
+      1,
+      7
+    ]
+  },
   "reply.groups.list": {
     "groups": [
       {
@@ -1658,6 +1665,9 @@
           4
         ]
       }
+    ],
+    "forumRoomIds": [
+      7
     ]
   },
   "reply.user.get": {

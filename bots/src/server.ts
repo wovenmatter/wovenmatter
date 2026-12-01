@@ -653,7 +653,7 @@ class Connection {
       case "forum.schedules.delete":
         return { schedules: await this.#forum().deleteSchedule(request.scheduleId) };
       case "runs.list":
-        return { runs: this.#runs().list() };
+        return { runs: this.#runs().list(), forumRoomIds: this.#server.forum?.running() ?? [] };
       case "user.get":
         return { name: await this.#user().name() };
       case "user.setName":

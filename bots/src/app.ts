@@ -252,6 +252,7 @@ export async function startRuntime(
           mirror?.scheduleForum();
         },
         thinking: (roomId, botIds) => server?.forumThinking(roomId, botIds),
+        running: (roomIds) => server?.broadcast({ type: "runs.forumChanged", roomIds }),
         changed: () => {
           server?.broadcast({ type: "forum.changed" });
           mirror?.scheduleForum();

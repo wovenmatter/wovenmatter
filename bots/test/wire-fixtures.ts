@@ -288,6 +288,7 @@ const pushes = {
   "message.bots.environment.changed": { type: "bots.environment.changed", botId: ADA, state: "stopped" },
   "message.runtime.update": { type: "runtime.update", botId: ADA, phase: "rolledBack", error: "health check failed" },
   "message.runs.changed": { type: "runs.changed", botId: ADA, main: true, threads: [4, 9] },
+  "message.runs.forumChanged": { type: "runs.forumChanged", roomIds: [1, 7] },
 } satisfies Record<string, ServerMessage>;
 
 const replies = {
@@ -354,7 +355,7 @@ const replies = {
   "forum.schedules.list": { schedules: [schedule] },
   "forum.schedules.save": { schedules: [schedule] },
   "forum.schedules.delete": { schedules: [] },
-  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }] },
+  "runs.list": { runs: [{ botId: ADA, main: false, threads: [4] }], forumRoomIds: [7] },
   "user.get": { name: "Sam" },
   "user.setName": { name: "Sam" },
 } satisfies Replies;

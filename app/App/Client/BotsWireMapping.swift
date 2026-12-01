@@ -226,7 +226,7 @@ extension PiBotForumThread {
 
 extension PiBotForumState {
     init(_ state: BotsWire.ForumState) {
-        self.init(paused: state.paused, bots: state.bots.map { Member(botId: $0.botId, active: $0.active) },
+        self.init(mainRoomId: state.mainRoomId, paused: state.paused, bots: state.bots.map { Member(botId: $0.botId, active: $0.active) },
                   threads: state.threads.map(PiBotForumThread.init))
     }
 }

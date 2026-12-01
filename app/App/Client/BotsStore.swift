@@ -305,6 +305,12 @@ final class BotsStore {
     private(set) var savedChats: [SavedBotChat] = []
     /// Each bot's chats with a turn running, while the runtime is live.
     private var runs: [String: BotRun] = [:]
+    /// The Forum rooms (the Forum's and its threads') where a bot has a turn running,
+    /// while the runtime is live.
+    private var forumRuns: Set<Int> = []
+    /// Per `runs.list` being read: the bots (and the Forum, as `BotTarget.forumBotID`)
+    /// whose pushes arrived meanwhile, which are newer than that list.
+    @ObservationIgnored private var runsPushedWhileListing: [UUID: Set<String>] = [:]
 
     private struct BotRun: Equatable {
         var main: Bool
@@ -329,6 +335,7 @@ final class BotsStore {
         wasLive = live
         // A runtime that stopped or cannot be reached runs nothing that shows.
         if !live, !runs.isEmpty { runs = [:] }
+        if !live, !forumRuns.isEmpty { forumRuns = [] }
         if changed {
             for chat in chats.values { chat.reopen() }
             for room in rooms.values { room.reopen() }
@@ -359,11 +366,15 @@ final class BotsStore {
         case .userChanged: Task { await loadUserName() }
         case .environmentChanged: environmentRevision += 1
         case .runsChanged(let botID, let main, let threads):
+            for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(botID) }
             if main || !threads.isEmpty {
                 runs[botID] = BotRun(main: main, threads: Set(threads))
             } else {
                 runs[botID] = nil
             }
+        case .runsForumChanged(let roomIDs):
+            for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(BotTarget.forumBotID) }
+            forumRuns = Set(roomIDs)
         case .runtimeUpdate(let botID, let phase, let error):
             // The run's last word stays on screen; a later run replaces it.
             progress = BotsUpdateProgress(botID: botID, phase: phase, error: error)
@@ -417,13 +428,22 @@ final class BotsStore {
         }
     }
 
-    /// Which chats have a turn running, read whenever the runtime is reached anew;
-    /// `runs.changed` keeps it level after that.
+    /// Which chats and Forum rooms have a turn running, read whenever the runtime is
+    /// reached anew; `runs.changed` and `runs.forumChanged` keep it level after that. A
+    /// push that arrives while the list is read is newer than it and stays.
     private func loadRuns() async {
+        let listing = UUID()
+        runsPushedWhileListing[listing] = []
+        defer { runsPushedWhileListing[listing] = nil }
         await load { [self] in
             let list = try await call("runs.list", as: BotsWire.RunsList.self)
             guard isConnected else { return }
-            runs = Dictionary(list.runs.map { ($0.botId, BotRun(main: $0.main, threads: Set($0.threads))) }, uniquingKeysWith: { $1 })
+            let pushed = runsPushedWhileListing[listing] ?? []
+            var listed = Dictionary(list.runs.map { ($0.botId, BotRun(main: $0.main, threads: Set($0.threads))) },
+                                    uniquingKeysWith: { $1 })
+            for botID in pushed where botID != BotTarget.forumBotID { listed[botID] = runs[botID] }
+            runs = listed
+            if !pushed.contains(BotTarget.forumBotID) { forumRuns = Set(list.forumRoomIds) }
         }
     }
 
@@ -447,7 +467,7 @@ final class BotsStore {
             threadsByBot = Dictionary(uniqueKeysWithValues: bots.map { bot in
                 (bot.id, savedChats.filter { $0.kind == .thread && $0.botID == bot.id }.map(PiBotThread.init(saved:)))
             })
-            forum = PiBotForumState(paused: false, bots: [],
+            forum = PiBotForumState(mainRoomId: savedChats.first { $0.kind == .forum }?.conversationID, paused: false, bots: [],
                                     threads: savedChats.filter { $0.kind == .forumThread }.map(PiBotForumThread.init(saved:)))
             onboarding = nil
             hasLoadedBots = true
@@ -472,15 +492,26 @@ final class BotsStore {
 
     // MARK: Activity
 
-    /// A bot's main channel or own thread is running a turn. The Forum shows none.
+    /// A bot's main channel or own thread, the Forum or a Forum thread is running a turn.
+    /// In the Forum and its threads that is any bot's turn there.
     func isRunning(_ target: BotTarget) -> Bool {
-        guard !target.isForum, isConnected, let run = runs[target.botID] else { return false }
+        guard isConnected else { return false }
+        if target.isForum {
+            guard let room = target.conversationID ?? forum?.mainRoomId else { return false }
+            return forumRuns.contains(room)
+        }
+        guard let run = runs[target.botID] else { return false }
         return target.conversationID.map { run.threads.contains($0) } ?? run.main
     }
 
-    /// One of the bot's own threads is running a turn.
+    /// One of the bot's own threads, or of the Forum's, is running a turn.
     func isAnyThreadRunning(botID: String) -> Bool {
-        isConnected && runs[botID]?.threads.isEmpty == false
+        guard isConnected else { return false }
+        if botID == BotTarget.forumBotID {
+            guard let main = forum?.mainRoomId else { return false }
+            return forumRuns.contains { $0 != main }
+        }
+        return runs[botID]?.threads.isEmpty == false
     }
 
     /// A bot's main channel or own thread, the Forum or a Forum thread has a reply the

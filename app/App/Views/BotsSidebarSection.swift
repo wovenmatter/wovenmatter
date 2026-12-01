@@ -161,6 +161,8 @@ struct BotsSidebarSection: View {
         let paused = bots.forum?.paused == true
         let onForum = isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == nil
         // While its threads are hidden, the Forum's row also shows theirs.
+        let running = bots.isRunning(.forum(machineID: machineID))
+            || (!expanded && bots.isAnyThreadRunning(botID: BotTarget.forumBotID))
         let unread = bots.isUnread(.forum(machineID: machineID))
             || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
         return VStack(alignment: .leading, spacing: 1) {
@@ -171,6 +173,7 @@ struct BotsSidebarSection: View {
                     hoverID: "bots:forum",
                     trailing: paused ? "Paused" : nil,
                     selected: onForum,
+                    isRunningConversation: running,
                     isUnread: unread
                 ) {
                     onSelect(.forum(machineID: machineID))
@@ -211,6 +214,7 @@ struct BotsSidebarSection: View {
                     hoverID: "forum-thread:\(thread.roomId)",
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == thread.roomId,
+                    isRunningConversation: bots.isRunning(target),
                     isUnread: bots.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {

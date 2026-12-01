@@ -66,6 +66,8 @@ export type ForumEvents = {
   readonly post?: (post: ForumPost) => void;
   /** The bots with a turn running in a room changed. */
   readonly thinking?: (roomId: number, botIds: string[]) => void;
+  /** The rooms where some bot has a turn running changed (`running()`). */
+  readonly running?: (roomIds: number[]) => void;
   /** What `state()` returns changed. */
   readonly changed?: () => void;
 };
@@ -219,6 +221,8 @@ export class Forum {
   #ticking = false;
   #started = false;
   #closed = false;
+  /** `running()` as the `running` event last said it. */
+  #lastRunning = "";
 
   constructor(options: ForumOptions) {
     this.store = options.store;
@@ -554,8 +558,22 @@ export class Forum {
     return bots.sort();
   }
 
+  /** The rooms where some bot has a turn running, ascending: the Forum's and its threads'. */
+  running(): number[] {
+    const rooms = new Set<number>();
+    for (const [key, seat] of this.#seats) {
+      if (seat.waiting > 0) rooms.add(this.#parse(key)[0]);
+    }
+    return [...rooms].sort((a, b) => a - b);
+  }
+
+  /** Every change to a seat's turns comes through here: the room's bots, then the rooms. */
   #emitThinking(roomId: number): void {
     this.#events.thinking?.(roomId, this.thinking(roomId));
+    const running = this.running();
+    if (running.join(",") === this.#lastRunning) return;
+    this.#lastRunning = running.join(",");
+    this.#events.running?.(running);
   }
 
   async #emitPost(record: ForumPostRecord | undefined): Promise<void> {

@@ -334,7 +334,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("forum.schedules.delete"),
     scheduleId: z.string().min(1).max(64),
   }),
-  // Every bot's chats with a turn running now; `runs.changed` pushes follow.
+  // Every bot's chats and Forum room with a turn running now; `runs.changed` and
+  // `runs.forumChanged` pushes follow.
   z.strictObject({ id: requestId, type: z.literal("runs.list") }),
   // What bots call the user ("" clears it).
   z.strictObject({ id: requestId, type: z.literal("user.get") }),
@@ -559,6 +560,11 @@ export type ServerMessage =
     }
   /** A bot's chats with a turn running changed; `main: false, threads: []` when none is. */
   | ({ type: "runs.changed" } & BotRun)
+  /**
+   * The Forum rooms where some bot has a turn running changed: the Forum's and its threads', by
+   * room id, ascending. Sent to every client, unlike `forum.thinking`.
+   */
+  | { type: "runs.forumChanged"; roomIds: number[] }
   | HostRequest;
 
 export type EnvironmentState = "missing" | "running" | "stopped" | "unavailable";
@@ -731,8 +737,8 @@ export type Replies = {
   "forum.schedules.list": { schedules: ForumScheduleSummary[] };
   "forum.schedules.save": { schedules: ForumScheduleSummary[] };
   "forum.schedules.delete": { schedules: ForumScheduleSummary[] };
-  /** Only the bots with something running. */
-  "runs.list": { runs: BotRun[] };
+  /** Only the bots with something running, and the Forum rooms where a bot has a turn running. */
+  "runs.list": { runs: BotRun[]; forumRoomIds: number[] };
   "user.get": { name: string };
   "user.setName": { name: string };
 };

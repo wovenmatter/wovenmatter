@@ -139,7 +139,8 @@ when an intentional design change is accepted.
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
-  theirs too. The Forum and its threads show the unread dot the same way, never the sweep. Only team members are indented, one step in
+  theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
+  that room. Only team members are indented, one step in
   under their manager; a group's bots are not. The section lists New bot, the Forum, the bots outside groups, then the groups,
   which sit together like the workspaces under Folders, 8 points below the bot rows
   above them, as under All workspaces. A
