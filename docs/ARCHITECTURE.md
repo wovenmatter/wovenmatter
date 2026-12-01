@@ -502,10 +502,24 @@ Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
 tool that concerns another machine (a database it owns, a session it runs) is
 forwarded to that machine's server. Browser and computer-use tools are carried
-out by the UI on that Mac, because macOS ties those permissions to the app
+out by the UI on a Mac, because macOS ties those permissions to the app
 window; the server asks a connected UI to do them. So is `preview_html`, which
 renders HTML as the chat would show it as a visual reply, in a web view no
 window holds, and returns a screenshot; it saves nothing.
+
+- `browser` is the person's browser, in the Woven Matter window they see, for
+  every caller on every machine alike. The caller's server checks the caller
+  may use it, then asks every machine it is linked to whether the app is open
+  there and how many seconds ago that Mac last had keyboard, mouse or trackpad
+  input, as that Mac counts it. Of the Macs with the app open, its own
+  included, the one used most recently takes the call: a tie goes to the
+  caller's own machine, then to the lowest machine identifier, and a Mac that
+  cannot say ranks last. A machine that does not answer within three seconds
+  is passed over. The call is forwarded there like any tool for another
+  machine and carried out by that Mac's UI; with the app open on none, it
+  fails and says so. Tab identifiers belong to that window, so after the
+  person moves to another Mac an agent lists the tabs again.
+- `computer` and `preview_html` are carried out on the caller's own machine.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,
   that speaks MCP over standard input and output and passes it to the server's

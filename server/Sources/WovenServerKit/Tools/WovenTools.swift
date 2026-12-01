@@ -67,7 +67,7 @@ struct ToolFailure: Error, CustomStringConvertible {
 
 /// The Woven MCP on this server: the one catalog, carried out here, with the
 /// calls that concern another machine forwarded to that machine's server and
-/// the browser and computer-use calls handed to this Mac's UI.
+/// the browser, computer-use and preview calls handed to a Mac's UI.
 final class WovenTools: Sendable {
   let library: Library
   let sessions: SessionManager
@@ -200,6 +200,30 @@ final class WovenTools: Sendable {
     }
   }
 
+  /// The machine whose Woven Matter app carries out a browser call: of this
+  /// machine and every linked one with the app open, the one the person used
+  /// most recently, by each Mac's own count of the seconds since its last
+  /// keyboard, mouse or trackpad input. A tie goes to this machine, then to
+  /// the lowest machine identifier; a Mac that cannot say how long ranks
+  /// last. Nil when the app is open on none that answered within a few
+  /// seconds.
+  func browserWindowMachine() async -> String? {
+    var open: [(idle: Double, mine: Int, machineID: String)] = []
+    let local = ui.browserWindow
+    if local.open { open.append((local.idleSeconds ?? .infinity, 0, machineID)) }
+    let linked = await peers.linked()
+    await withTaskGroup(of: (idle: Double, mine: Int, machineID: String)?.self) { group in
+      for (peerID, client) in linked {
+        group.addTask {
+          guard let reply = try? await client.call(BrowserWindowStatus(), timeout: .seconds(3)), reply.open else { return nil }
+          return (reply.idleSeconds ?? .infinity, 1, peerID)
+        }
+      }
+      for await candidate in group { if let candidate { open.append(candidate) } }
+    }
+    return open.min { ($0.idle, $0.mine, $0.machineID) < ($1.idle, $1.mine, $1.machineID) }?.machineID
+  }
+
   /// How the server's own handlers see a tool's request: a local caller.
   var localCaller: Caller {
     Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"), appVersion: ""))
@@ -216,6 +240,10 @@ func registerTools(_ router: inout Router, tools: WovenTools) {
       throw ProtocolError(.refused, "Only the UI on this Mac carries out its browser and computer tools.")
     }
     return (Done(), tools.ui.subscribe().throwing)
+  }
+  router.on(BrowserWindowStatus.self) { _, caller in
+    guard caller.hello.role == .server else { throw ProtocolError(.refused, "Only another machine's server asks this.") }
+    return tools.ui.browserWindow
   }
   router.on(UpdateApp.self) { _, _ in
     guard MachinePlatform.current == .mac else {

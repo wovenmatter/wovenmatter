@@ -141,6 +141,28 @@ public struct CallTool: Request {
   }
 }
 
+/// Asked of another machine's server before a browser call is handed to one:
+/// whether the Woven Matter app is open on its Mac to carry the call out, and
+/// how long ago the person last used that Mac.
+public struct BrowserWindowStatus: Request {
+  public static let method = "tools.ui.browserWindow"
+
+  public struct Reply: Codable, Sendable, Hashable {
+    /// The app is open there and takes browser calls.
+    public var open: Bool
+    /// Seconds since that Mac last had keyboard, mouse or trackpad input,
+    /// counted on that Mac; nil when it cannot say.
+    public var idleSeconds: Double?
+
+    public init(open: Bool, idleSeconds: Double?) {
+      self.open = open
+      self.idleSeconds = idleSeconds
+    }
+  }
+
+  public init() {}
+}
+
 /// For the UI on the server's own Mac: delivers each browser, computer-use or
 /// visual-reply preview call the server wants carried out. The UI answers each with `AnswerUITool`.
 public struct SubscribeUITools: Subscription {

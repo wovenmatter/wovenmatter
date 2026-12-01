@@ -1160,7 +1160,7 @@ private let botTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Carried out by the UI on this Mac
+// MARK: Carried out by the UI on a Mac
 
 private let browserActions = ["tabs", "open", "focus", "close", "navigate", "snapshot", "screenshot", "click", "fill", "type",
                               "press", "scroll", "hover", "select", "check", "drag", "evaluate", "upload", "dialog", "download",
@@ -1177,7 +1177,9 @@ private let uiTools: [WovenTool] = [
   WovenTool(
     name: "browser",
     description: """
-      Use the browser in the Woven Matter window on this Mac, which the person sees: open pages, read them, act on them.
+      Use the person's browser in their Woven Matter window, which they see: open pages, read them, act on them.
+      It is the window on whichever Mac with Woven Matter open the person used most recently, wherever you run; \
+      when they move to another Mac, list `tabs` again. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -1199,8 +1201,17 @@ private let uiTools: [WovenTool] = [
     images: true,
     groups: [.browser],
     run: { call in
-      automationResult(await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID),
-                       action: call.arguments.optionalString("action") ?? "")
+      // The caller's server chose the window; a forwarded call is carried out here.
+      if !call.forwarded {
+        guard let window = await call.tools.browserWindowMachine() else {
+          throw ToolFailure("The browser needs the Woven Matter app open on one of the person's Macs, and it is not open on any that can be reached. Ask the person to open it, or do without.")
+        }
+        if let result = try await call.forward(to: window) { return result }
+      }
+      return automationResult(
+        await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                     absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
+        action: call.arguments.optionalString("action") ?? "")
     }),
   WovenTool(
     name: "computer",

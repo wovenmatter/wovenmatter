@@ -108,6 +108,51 @@ func aUIToolFailsCleanlyWithNoUIConnected() async throws {
   #expect(call.output?.contains("needs the Woven Matter app open") == true)
 }
 
+/// A session on a machine without the app open uses the browser of the Mac
+/// that has it, and gets that window's answer; with the app open on both, a
+/// call stays on the caller's own machine when the two Macs are used alike.
+@Test(.timeLimit(.minutes(1)))
+func aBrowserCallReachesTheWindowOpenOnAnotherMachine() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestServer.start(name: "Server", tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(name: "Laptop", tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+
+  let onA = try await a.connect(), windowB = try await b.connect()
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Shopping"))
+  /// A window that answers each browser call with its own name as the tab's title.
+  func answering(_ client: Client, as title: String) async throws -> Task<UIToolCall?, any Error> {
+    let calls = try await client.subscribe(SubscribeUITools())
+    return Task {
+      for try await call in calls.events {
+        _ = try await client.call(AnswerUITool(id: call.id, result: .text(#"[{"tabId":"t1","title":"\#(title)"}]"#)))
+        return call
+      }
+      return nil
+    }
+  }
+
+  let onB = try await answering(windowB, as: "Laptop")
+  let call = try await callTool(onA, from: session.id, "browser", #"{"action":"tabs"}"#)
+  #expect(!call.failed, "\(call.output ?? "")")
+  #expect(call.output?.contains("Laptop") == true)
+  let carried = try #require(try await onB.value)
+  #expect(carried.tool == "browser")
+  #expect(carried.sessionID == session.id)
+
+  // Both open: the same Mac's idle time for both, so the caller's own window wins.
+  let windowA = try await a.connect()
+  let onAWindow = try await answering(windowA, as: "Server")
+  _ = try await answering(windowB, as: "Laptop")
+  let own = try await callTool(onA, from: session.id, "browser", #"{"action":"tabs"}"#)
+  #expect(own.output?.contains("Server") == true, "\(own.output ?? "")")
+  #expect(try await onAWindow.value?.tool == "browser")
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   let machine = try await TestServer.start(name: "Studio")
