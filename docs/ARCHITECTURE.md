@@ -450,9 +450,12 @@ machine keeps its own name everywhere else. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 A new folder is created by the machine that will own it.
 
-The Inbox lists every chat, bot chat and Forum room with a reply the person
-has not seen, from every workspace, and Artifacts every artifact. Both are
-drawn from what the UI already reads; neither has a request of its own.
+The Inbox lists every chat, bot chat and Forum room the person has not
+settled, from every workspace, and Artifacts every artifact. Both are drawn
+from what the UI already reads; neither has a request of its own. Settling is
+a session's `settled_at`, synced like `read_at`: the newest item when it was
+settled. The session reads as settled until a newer item is shown, so new
+activity brings it back to the Inbox.
 
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,

@@ -477,6 +477,8 @@ struct ConversationRow: View {
     @Binding var detailCardState: ConversationDetailCardState
     let folders: [WorkspaceFolderRecord]
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
+    /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
+    var inboxAction: InboxRowAction? = nil
     let action: () -> Void
 
     var body: some View {
@@ -512,15 +514,20 @@ struct ConversationRow: View {
                 unread: conversation.unread,
                 selected: selected,
                 hovered: hovered,
-                activity: activityPresentation
+                activity: activityPresentation,
+                showsSettle: hovered && inboxAction != nil
             )
         }
         .buttonStyle(RailButtonStyle())
+        .overlay(alignment: .topTrailing) {
+            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
+        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
         .scrollAwareHover($hovered, token: "conversation:\(conversation.id)")
         .onChange(of: hovered) { _, isHovered in
             hoverCardTask?.cancel()
@@ -544,6 +551,7 @@ struct ConversationRow: View {
             conversation: conversation,
             folders: folders,
             isRunning: isRunning,
+            inboxAction: inboxAction,
             onAction: onConversationAction
         ))
         .onDisappear {
@@ -610,6 +618,8 @@ struct ConversationRowLabel: View {
     let selected: Bool
     let hovered: Bool
     let activity: ConversationActivityPresentation
+    /// The time gives its place to the settle button laid over the row.
+    var showsSettle = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -625,6 +635,7 @@ struct ConversationRowLabel: View {
                     .font(.system(size: 11))
                     .foregroundStyle(WovenPalette.foreground)
                     .monospacedDigit()
+                    .opacity(showsSettle ? 0 : 1)
             }
             HStack(spacing: 5) {
                 Group {
@@ -663,6 +674,10 @@ struct BotChatRow: View {
     @State private var hovered = false
     let chat: BotChatSummary
     let selected: Bool
+    /// Settle or Un-settle, from a button that replaces the time on hover.
+    var inboxAction: InboxRowAction? = nil
+    /// Pins or unpins it.
+    var onTogglePin: (() -> Void)? = nil
     let action: () -> Void
 
     var body: some View {
@@ -682,16 +697,64 @@ struct BotChatRow: View {
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
-                activity: .inactive
+                activity: .inactive,
+                showsSettle: hovered && inboxAction != nil
             )
         }
         .buttonStyle(RailButtonStyle())
+        .overlay(alignment: .topTrailing) {
+            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+        }
+        .contextMenu {
+            if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
+            if let onTogglePin { Button(chat.isPinned ? "Unpin" : "Pin", action: onTogglePin) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")
+        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
         .scrollAwareHover($hovered, token: "bot-chat:\(chat.sessionID)")
+    }
+}
+
+/// What an Inbox row's hover button does: Settle, which takes it out of the list
+/// until something new comes, or Un-settle, which brings it back.
+struct InboxRowAction {
+    let title: String
+    let glyph: LucideGlyph
+    let action: () -> Void
+
+    static func settle(_ action: @escaping () -> Void) -> Self { Self(title: "Settle", glyph: .check, action: action) }
+    static func unsettle(_ action: @escaping () -> Void) -> Self { Self(title: "Un-settle", glyph: .rotate, action: action) }
+}
+
+/// An Inbox row's hover button, an icon and its word in the place of the row's time.
+struct InboxRowActionButton: View {
+    @Environment(\.wovenTheme) private var theme
+    @State private var hovered = false
+    let rowAction: InboxRowAction
+
+    var body: some View {
+        Button(action: rowAction.action) {
+            HStack(spacing: 4) {
+                LucideIcon(glyph: rowAction.glyph, size: 12)
+                Text(rowAction.title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(WovenPalette.foreground)
+            .padding(.horizontal, 6)
+            .frame(height: 22)
+            .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(rowAction.title)
+        .padding(.top, 6)
+        .padding(.trailing, 6)
     }
 }
 

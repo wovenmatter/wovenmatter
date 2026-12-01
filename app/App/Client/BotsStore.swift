@@ -491,7 +491,8 @@ final class BotsStore {
             return BotChatSummary(
                 sessionID: record.id, target: target, kind: chat.kind, title: title,
                 botName: botName, preview: record.lastMessagePreview,
-                lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread)
+                lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
+                isPinned: record.isPinned, isSettled: record.isSettled)
         }
         .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
     }

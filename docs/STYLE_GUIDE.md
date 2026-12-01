@@ -376,13 +376,20 @@ when an intentional design change is accepted.
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
 - **Inbox and Artifacts:** two rows under New artifact and above Calendar, which open
-  in the workspace rail as a folder does, with no folder selected. The Inbox lists every
-  chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) with a reply
-  not seen yet, from every workspace, newest first, with the rows chats use; a row opened
-  from it stays until the page closes. All, Chats and Bots switch the list; one filter
-  menu offers Workspace and Folder for chats, Bot (the Forum among them), Group and Team for bots, Group and
-  Team hidden when there are none. Its row shows the unread count only when there is one.
-  Artifacts lists every artifact, Pinned artifacts first, filtered by type, workspace and
+  in the workspace rail as a folder does, with no folder selected. The Inbox is a list of
+  threads to settle: every chat and bot chat (a bot's main channel or own thread, the Forum
+  or a Forum thread) from every workspace that is not settled, newest first, with the rows
+  chats use. Under its header are only New chat and the search field. On hover a row's time
+  gives way to **Settle** (a check and the word), which is also in its context menu; settling
+  marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
+  default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
+  new in a settled thread brings it back. Settling the open thread opens the next one.
+  **Pinned** sits above the list only while something pinned is in it, and settling a pinned
+  thread unpins it. One filter button in the header's corner, as a folder has, opens a
+  popover of check rows: chats and bots, chats or bots; Workspace and Folder for chats;
+  Bot (the Forum among them), Group and Team for bots, Group and Team hidden when there
+  are none. Its row shows the unread count only when there is one. Artifacts lists every
+  artifact, Pinned artifacts first, with the same filter button for type, workspace and
   folder; an artifact outside every folder shows only while no workspace or folder is
   chosen. Its row shows no count.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button

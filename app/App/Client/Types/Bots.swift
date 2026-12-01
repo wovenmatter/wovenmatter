@@ -118,6 +118,9 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let preview: String?
     let lastActivityAt: Date
     let unread: Bool
+    let isPinned: Bool
+    /// Settled in the Inbox, and nothing newer has come since.
+    let isSettled: Bool
 
     var id: String { sessionID }
 }

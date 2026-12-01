@@ -34,13 +34,15 @@ struct SidebarArtifactsPage: View {
                 onCollapse: onCollapse,
                 onBack: onBack,
                 onMove: onMove
-            )
+            ) {
+                filterMenu(inSearchRow: false)
+            }
             if showsQuickActions {
                 WorkspaceRailQuickActions(actions: actions)
             }
             HStack(spacing: 8) {
                 WovenSearchField(text: $query, prompt: "Search artifacts")
-                filterMenu
+                if onBack != nil { filterMenu(inSearchRow: true) }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -114,30 +116,39 @@ struct SidebarArtifactsPage: View {
         machine.isThisMachine ? machine.name : model.settings.sidebarName(of: machine)
     }
 
-    private var filterMenu: some View {
-        RailFilterMenu(isFiltering: kind != nil || machineID != nil || folderID != nil,
-                       help: "Filter by type, workspace or folder") {
-            Picker("Type", selection: $kind) {
-                Text("All artifacts").tag(NoteArtifactKind?.none)
-                ForEach(NoteArtifactKind.allCases, id: \.self) { kind in
-                    Text(kind.displayName + "s").tag(NoteArtifactKind?.some(kind))
+    private var isFiltering: Bool { kind != nil || machineID != nil || folderID != nil }
+
+    /// In the header's corner as a folder has it, or beside the search field when
+    /// the header has a back button.
+    private func filterMenu(inSearchRow: Bool) -> some View {
+        RailFilterButton(isFiltering: isFiltering, inSearchRow: inSearchRow,
+                         help: "Filter by type, workspace or folder") {
+            RailFilterSection(title: "Type")
+            RailFilterChoice(title: "All artifacts", chosen: kind == nil) { kind = nil }
+            ForEach(NoteArtifactKind.allCases, id: \.self) { value in
+                RailFilterChoice(title: value.displayName + "s", chosen: kind == value) { kind = value }
+            }
+            RailFilterSection(title: "Workspace")
+            RailFilterChoice(title: "All workspaces", chosen: machineID == nil) { machineID = nil }
+            ForEach(machines) { machine in
+                RailFilterChoice(title: workspaceName(machine), chosen: machineID == machine.id) { machineID = machine.id }
+            }
+            let shownFolders = folders.filter { machineID == nil || $0.machineID == machineID }
+            if !shownFolders.isEmpty {
+                RailFilterSection(title: "Folder")
+                RailFilterChoice(title: "All folders", chosen: folderID == nil) { folderID = nil }
+                ForEach(shownFolders) { folder in
+                    RailFilterChoice(title: folder.name, chosen: folderID == folder.id) { folderID = folder.id }
                 }
             }
-            .pickerStyle(.inline)
-            Picker("Workspace", selection: $machineID) {
-                Text("All workspaces").tag(String?.none)
-                ForEach(machines) { machine in
-                    Text(workspaceName(machine)).tag(String?.some(machine.id))
+            if isFiltering {
+                Divider().padding(.vertical, 4)
+                RailFilterChoice(title: "Clear filters", chosen: false) {
+                    kind = nil
+                    machineID = nil
+                    folderID = nil
                 }
             }
-            .pickerStyle(.inline)
-            Picker("Folder", selection: $folderID) {
-                Text("All folders").tag(String?.none)
-                ForEach(folders.filter { machineID == nil || $0.machineID == machineID }) { folder in
-                    Text(folder.name).tag(String?.some(folder.id))
-                }
-            }
-            .pickerStyle(.inline)
         }
         .onChange(of: machineID) { _, machine in
             // A folder of another workspace would hide everything.

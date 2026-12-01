@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the Inbox lists: chats and bot chats together, or one of them.
+/// Which threads the Inbox's filter shows: chats and bot chats together, or one of them.
 enum InboxKind: String, CaseIterable, Sendable {
     case all
     case chats
@@ -19,16 +19,39 @@ private enum InboxItem: Identifiable {
         }
     }
 
+    var sessionID: String {
+        switch self {
+        case .chat(let chat): chat.id
+        case .bot(let chat): chat.sessionID
+        }
+    }
+
     var date: Date {
         switch self {
         case .chat(let chat): chat.lastMessageAt ?? .distantPast
         case .bot(let chat): chat.lastActivityAt
         }
     }
+
+    var isPinned: Bool {
+        switch self {
+        case .chat(let chat): chat.isPinned
+        case .bot(let chat): chat.isPinned
+        }
+    }
+
+    var isSettled: Bool {
+        switch self {
+        case .chat(let chat): chat.isSettled
+        case .bot(let chat): chat.isSettled
+        }
+    }
 }
 
-/// Every reply the person has not seen, from chats and bots on every workspace,
-/// newest first. It opens in the workspace rail as a folder does.
+/// Every chat, bot chat and Forum room the person has not settled, from every
+/// workspace, newest first. Settling one moves it to the Settled shelf at the
+/// bottom until something new comes. Pinned threads stay at the top. It opens in
+/// the workspace rail as a folder does.
 struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
@@ -53,51 +76,69 @@ struct SidebarInboxPage: View {
     @State private var botID: String?
     @State private var groupID: String?
     @State private var teamID: String?
-    /// Rows opened from here, kept in the list until the page closes.
-    @State private var opened: Set<String> = []
+    @State private var pinnedOpen = true
+    @State private var threadsOpen = true
+    @AppStorage("wovenmatter.layout.inbox-settled-open") private var settledOpen = false
+    /// Settled rows shown before Show more.
+    @State private var settledLimit = 10
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var conversationDetailCardState = ConversationDetailCardState()
 
     var body: some View {
-        let unreadCount = conversations.filter(\.unread).count + bots.chatSummaries.filter(\.unread).count
+        let items = self.items
+        let pinned = items.filter(\.isPinned)
+        let threads = items.filter { !$0.isPinned && !$0.isSettled }
+        let settled = items.filter { !$0.isPinned && $0.isSettled }
         VStack(spacing: 0) {
             WorkspaceRailHeader(
                 side: side,
                 title: "Inbox",
-                subtitle: "\(unreadCount) unread",
+                subtitle: threads.count == 1 ? "1 thread" : "\(threads.count) threads",
                 onCollapse: onCollapse,
                 onBack: onBack,
                 onMove: onMove
-            )
-            if showsQuickActions {
-                WorkspaceRailQuickActions(actions: actions)
+            ) {
+                filterMenu(inSearchRow: false)
             }
-            VStack(spacing: 8) {
-                WovenSegmentedSelector(options: InboxKind.allCases, selection: $kind) { value in
-                    switch value {
-                    case .all: "All"
-                    case .chats: "Chats"
-                    case .bots: "Bots"
-                    }
-                }
-                HStack(spacing: 8) {
-                    WovenSearchField(text: $query, prompt: "Search inbox")
-                    if kind != .all { filterMenu }
-                }
+            if showsQuickActions {
+                RailRow(
+                    icon: .squarePen,
+                    title: "New chat",
+                    hoverID: "inbox-action:new-chat",
+                    action: actions.onCreateConversation
+                )
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+            }
+            HStack(spacing: 8) {
+                WovenSearchField(text: $query, prompt: "Search inbox")
+                if onBack != nil { filterMenu(inSearchRow: true) }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let items = self.items
-                    if items.isEmpty {
-                        EmptyListRow(text: "No unread replies")
-                    } else {
-                        ForEach(items) { item in row(item) }
+                    if !pinned.isEmpty {
+                        ListSectionHeader(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
+                        if pinnedOpen {
+                            ForEach(pinned) { item in row(item, order: pinned + threads) }
+                        }
+                        ListSectionHeader(title: "Threads", expanded: threadsOpen) { threadsOpen.toggle() }
+                    }
+                    if pinned.isEmpty || threadsOpen {
+                        if threads.isEmpty {
+                            EmptyListRow(text: emptyText)
+                        } else {
+                            ForEach(threads) { item in row(item, order: pinned + threads) }
+                        }
+                    }
+                    if !settled.isEmpty {
+                        settledShelf(settled)
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
+                .animation(.easeOut(duration: 0.18), value: items.map(\.id))
             }
             .scrollIndicators(.never)
             .environment(\.scrollHoverCoordinator, scrollHoverCoordinator)
@@ -108,35 +149,114 @@ struct SidebarInboxPage: View {
         .onChange(of: filterChoices) { _, choices in dropRemovedFilters(choices) }
     }
 
+    private var emptyText: String {
+        if !query.isEmpty { return "No threads match" }
+        return isFiltering ? "Nothing to settle here" : "All settled"
+    }
+
+    /// Settled threads, newest first, collapsed until opened. The open thread shows
+    /// while it is collapsed.
+    @ViewBuilder
+    private func settledShelf(_ settled: [InboxItem]) -> some View {
+        ListSectionHeader(title: "Settled · \(settled.count)", expanded: settledOpen) {
+            settledOpen.toggle()
+            settledLimit = 10
+        }
+        if settledOpen {
+            ForEach(settled.prefix(settledLimit)) { item in row(item, order: []).opacity(0.7) }
+            if settled.count > settledLimit {
+                let more = min(25, settled.count - settledLimit)
+                Button {
+                    settledLimit += 25
+                } label: {
+                    HStack(spacing: 6) {
+                        LucideIcon(glyph: .chevronDown, size: 12)
+                        Text("Show \(more) more")
+                        Spacer()
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            ForEach(settled.filter(isSelected)) { item in row(item, order: []).opacity(0.7) }
+        }
+    }
+
     // MARK: Rows
 
+    /// Threads that pass the search and filter, newest first: unsettled, pinned and settled.
     private var items: [InboxItem] {
         var items: [InboxItem] = []
-        if kind != .bots {
-            let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if showsChats {
             items += conversations.filter { chat in
-                (chat.unread || opened.contains(chat.id))
-                    && (kind == .all || ((machineID == nil || chat.machineID == machineID)
-                        && (folderID == nil || chat.folderID == folderID)))
+                !chat.isArchived
+                    && (machineID == nil || chat.machineID == machineID)
+                    && (folderID == nil || chat.folderID == folderID)
                     && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { foldersByID[$0]?.name })
             }.map(InboxItem.chat)
         }
-        if kind != .chats {
+        if showsBots {
             items += bots.chatSummaries.filter { chat in
-                (chat.unread || opened.contains(chat.sessionID))
-                    && (kind == .all || botFilter(chat.target.botID))
+                botFilter(chat.target.botID)
                     && matches(chat.title, chat.preview, chat.botName)
             }.map(InboxItem.bot)
         }
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
+    /// A workspace or folder choice narrows the list to chats, and a bot, group or
+    /// team choice to bots.
+    private var showsChats: Bool { kind != .bots && !botFiltered }
+    private var showsBots: Bool { kind != .chats && !chatFiltered }
+    private var chatFiltered: Bool { machineID != nil || folderID != nil }
+    private var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
+
     private func matches(_ fields: String?...) -> Bool {
         query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
     }
 
+    private func isSelected(_ item: InboxItem) -> Bool {
+        switch item {
+        case .chat(let chat): selectedConversationID == chat.id
+        case .bot(let chat):
+            selectedBotTarget?.botID == chat.target.botID && selectedBotTarget?.conversationID == chat.target.conversationID
+        }
+    }
+
+    /// Settling takes a pinned thread out of Pinned too. Settling the open thread
+    /// opens the next one in the list, going round to the top.
+    private func settle(_ item: InboxItem, order: [InboxItem]) {
+        if isSelected(item), let index = order.firstIndex(where: { $0.id == item.id }) {
+            let rest = order[(index + 1)...] + order[..<index]
+            if let next = rest.first { open(next) }
+        }
+        if item.isPinned {
+            Task { try? await model.workspace.mutateConversation(id: item.sessionID, mutation: .setPinned(false)) }
+        }
+        model.workspace.setSettled(id: item.sessionID, settled: true)
+    }
+
+    private func inboxAction(_ item: InboxItem, order: [InboxItem]) -> InboxRowAction {
+        item.isSettled && !item.isPinned
+            ? .unsettle { model.workspace.setSettled(id: item.sessionID, settled: false) }
+            : .settle { settle(item, order: order) }
+    }
+
+    private func open(_ item: InboxItem) {
+        switch item {
+        case .chat(let chat): actions.onSelectConversation(chat.id)
+        case .bot(let chat): actions.onSelectBot(chat.target)
+        }
+    }
+
     @ViewBuilder
-    private func row(_ item: InboxItem) -> some View {
+    private func row(_ item: InboxItem, order: [InboxItem]) -> some View {
         switch item {
         case .chat(let chat):
             let agent = agents.first { $0.id == chat.agentID }
@@ -148,24 +268,28 @@ struct SidebarInboxPage: View {
                     foldersByID: Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                     timeContext: ListTimeContext.current
                 ),
-                selected: selectedConversationID == chat.id,
+                selected: isSelected(item),
                 isRunning: runningConversationIDs.contains(chat.id),
                 detailCardState: $conversationDetailCardState,
                 folders: folders,
-                onConversationAction: actions.onConversationAction
+                onConversationAction: actions.onConversationAction,
+                inboxAction: inboxAction(item, order: order)
             ) {
-                opened.insert(chat.id)
                 actions.onSelectConversation(chat.id)
             }
+            .transition(.opacity)
         case .bot(let chat):
             BotChatRow(
                 chat: chat,
-                selected: selectedBotTarget?.botID == chat.target.botID
-                    && selectedBotTarget?.conversationID == chat.target.conversationID
+                selected: isSelected(item),
+                inboxAction: inboxAction(item, order: order),
+                onTogglePin: {
+                    Task { try? await model.workspace.mutateConversation(id: chat.sessionID, mutation: .setPinned(!chat.isPinned)) }
+                }
             ) {
-                opened.insert(chat.sessionID)
                 actions.onSelectBot(chat.target)
             }
+            .transition(.opacity)
         }
     }
 
@@ -175,13 +299,7 @@ struct SidebarInboxPage: View {
         machine.isThisMachine ? machine.name : model.settings.sidebarName(of: machine)
     }
 
-    private var isFiltering: Bool {
-        switch kind {
-        case .all: false
-        case .chats: machineID != nil || folderID != nil
-        case .bots: botID != nil || groupID != nil || teamID != nil
-        }
-    }
+    private var isFiltering: Bool { kind != .all || chatFiltered || botFiltered }
 
     /// The bot passes the Bot, Group and Team choices.
     private func botFilter(_ id: String) -> Bool {
@@ -219,55 +337,91 @@ struct SidebarInboxPage: View {
         return bots.bots.filter { managers.contains($0.id) }
     }
 
-    private var filterMenu: some View {
-        RailFilterMenu(isFiltering: isFiltering, help: kind == .chats ? "Filter by workspace or folder" : "Filter by bot, group or team") {
-            if kind == .chats {
-                Picker("Workspace", selection: $machineID) {
-                    Text("All workspaces").tag(String?.none)
-                    ForEach(machines) { machine in
-                        Text(workspaceName(machine)).tag(String?.some(machine.id))
-                    }
-                }
-                .pickerStyle(.inline)
-                Picker("Folder", selection: $folderID) {
-                    Text("All folders").tag(String?.none)
-                    ForEach(folders.filter { machineID == nil || $0.machineID == machineID }) { folder in
-                        Text(folder.name).tag(String?.some(folder.id))
-                    }
-                }
-                .pickerStyle(.inline)
-            } else {
-                Picker("Bot", selection: $botID) {
-                    Text("All bots").tag(String?.none)
-                    Text("Forum").tag(String?.some(BotTarget.forumBotID))
-                    ForEach(bots.bots) { bot in
-                        Text(bot.name).tag(String?.some(bot.id))
-                    }
-                }
-                .pickerStyle(.inline)
-                if !bots.groups.isEmpty {
-                    Picker("Group", selection: $groupID) {
-                        Text("All groups").tag(String?.none)
-                        ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                            Text(group.name).tag(String?.some(group.id))
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-                if !teams.isEmpty {
-                    Picker("Team", selection: $teamID) {
-                        Text("All teams").tag(String?.none)
-                        ForEach(teams) { manager in
-                            Text(manager.name).tag(String?.some(manager.id))
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
+    private func clearFilters() {
+        kind = .all
+        machineID = nil
+        folderID = nil
+        botID = nil
+        groupID = nil
+        teamID = nil
+    }
+
+    /// One filter button in the header's corner, as a folder has, opening the
+    /// choices: what to show, then workspace and folder for chats, bot, group and
+    /// team for bots.
+    private func filterMenu(inSearchRow: Bool) -> some View {
+        RailFilterButton(isFiltering: isFiltering, inSearchRow: inSearchRow,
+                         help: "Filter by chats or bots, workspace, folder, bot, group or team") {
+            filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
             // A folder of another workspace would hide everything.
             if let machine, let folderID, folders.first(where: { $0.id == folderID })?.machineID != machine { self.folderID = nil }
         }
+    }
+
+    @ViewBuilder
+    private var filterChoicesList: some View {
+        RailFilterSection(title: "Show")
+        RailFilterChoice(title: "Chats and bots", chosen: kind == .all) { kind = .all }
+        RailFilterChoice(title: "Chats", chosen: kind == .chats) { kind = .chats }
+        RailFilterChoice(title: "Bots", chosen: kind == .bots) { kind = .bots }
+        if kind != .bots {
+            RailFilterSection(title: "Workspace")
+            RailFilterChoice(title: "All workspaces", chosen: machineID == nil) { machineID = nil }
+            ForEach(machines) { machine in
+                RailFilterChoice(title: workspaceName(machine), chosen: machineID == machine.id) { chooseChats { machineID = machine.id } }
+            }
+            let shownFolders = folders.filter { machineID == nil || $0.machineID == machineID }
+            if !shownFolders.isEmpty {
+                RailFilterSection(title: "Folder")
+                RailFilterChoice(title: "All folders", chosen: folderID == nil) { folderID = nil }
+                ForEach(shownFolders) { folder in
+                    RailFilterChoice(title: folder.name, chosen: folderID == folder.id) { chooseChats { folderID = folder.id } }
+                }
+            }
+        }
+        if kind != .chats {
+            RailFilterSection(title: "Bot")
+            RailFilterChoice(title: "All bots", chosen: botID == nil) { botID = nil }
+            RailFilterChoice(title: "Forum", chosen: botID == BotTarget.forumBotID) { chooseBots { botID = BotTarget.forumBotID } }
+            ForEach(bots.bots) { bot in
+                RailFilterChoice(title: bot.name, chosen: botID == bot.id) { chooseBots { botID = bot.id } }
+            }
+            if !bots.groups.isEmpty {
+                RailFilterSection(title: "Group")
+                RailFilterChoice(title: "All groups", chosen: groupID == nil) { groupID = nil }
+                ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
+                    RailFilterChoice(title: group.name, chosen: groupID == group.id) { chooseBots { groupID = group.id } }
+                }
+            }
+            if !teams.isEmpty {
+                RailFilterSection(title: "Team")
+                RailFilterChoice(title: "All teams", chosen: teamID == nil) { teamID = nil }
+                ForEach(teams) { manager in
+                    RailFilterChoice(title: manager.name, chosen: teamID == manager.id) { chooseBots { teamID = manager.id } }
+                }
+            }
+        }
+        if isFiltering {
+            Divider().padding(.vertical, 4)
+            RailFilterChoice(title: "Clear filters", chosen: false, action: clearFilters)
+        }
+    }
+
+
+    /// A workspace or folder choice clears the bot choices, which would hide every chat.
+    private func chooseChats(_ choose: () -> Void) {
+        choose()
+        botID = nil
+        groupID = nil
+        teamID = nil
+    }
+
+    /// A bot, group or team choice clears the chat choices, which would hide every bot.
+    private func chooseBots(_ choose: () -> Void) {
+        choose()
+        machineID = nil
+        folderID = nil
     }
 }

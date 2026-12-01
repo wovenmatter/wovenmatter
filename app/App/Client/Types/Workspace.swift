@@ -50,6 +50,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var folderID: String?
     var isPinned: Bool
     var isArchived: Bool
+    /// The person settled it in the Inbox, and nothing newer has come since.
+    var isSettled: Bool = false
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
