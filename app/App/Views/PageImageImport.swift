@@ -30,8 +30,10 @@ import WovenProtocol
         return sources
     }
 
-    static func libraryImages(_ model: ApplicationModel) -> [SavedArtifactLibraryItem] {
-        model.library.savedArtifacts.items.filter { PageImage.mediaTypes.contains($0.mediaType) || $0.mediaType == "image/heic" }
+    static func libraryImages(_ model: ApplicationModel) -> [WorkspaceLibraryItem] {
+        model.library.images.filter { item in
+            item.attachment.map { PageImage.mediaTypes.contains($0.mimeType) || $0.mimeType == "image/heic" } ?? false
+        }
     }
 
     static var photosLibraryExists: Bool {
@@ -53,8 +55,8 @@ import WovenProtocol
         return try image(from: Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent)
     }
 
-    static func image(from library: SavedArtifactLibraryItem, model: ApplicationModel) async throws -> PageImage? {
-        guard let url = await model.library.savedArtifacts.prepare(library) else { return nil }
+    static func image(from library: WorkspaceLibraryItem, model: ApplicationModel) async throws -> PageImage? {
+        guard let url = await model.library.file(for: library) else { return nil }
         return try image(from: Data(contentsOf: url), name: library.title)
     }
 
@@ -175,7 +177,7 @@ struct PageImagePickers: ViewModifier {
                                         Image(systemName: "photo")
                                         Text(item.title.isEmpty ? "Untitled image" : item.title)
                                         Spacer()
-                                        Text(item.machineName).foregroundStyle(.secondary)
+                                        Text(item.placeName).foregroundStyle(.secondary)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
                                 }.buttonStyle(WovenQuietButtonStyle())
                             }
@@ -183,6 +185,6 @@ struct PageImagePickers: ViewModifier {
                     }
                 }.padding(24).frame(width: 480, height: 420)
             }
-            .task { await model.library.savedArtifacts.refresh() }
+            .task { await model.library.loadImages() }
     }
 }

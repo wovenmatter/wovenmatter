@@ -1024,8 +1024,8 @@ private let machineShape = Shape([
 private let placesShape = Shape(["machines": Field.list(machineShape), "runtimes": Field.strings])
 
 private let libraryListing = Listing(name: "items", item: Shape([
-  "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string, "sessionID": Field.string,
-  "sessionTitle": Field.string, "sentAt": Field.string,
+  "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string,
+  "sentByPerson": Field.boolean, "sessionID": Field.string, "sessionTitle": Field.string, "sentAt": Field.string,
 ]))
 
 private let placeTools: [WovenTool] = [
@@ -1067,19 +1067,19 @@ private let placeTools: [WovenTool] = [
     }),
   WovenTool(
     name: "search_library",
-    description: "Search the library of links and files sent in every chat: title, address or file name, the chat it was in, when.",
-    input: schema(["query": text("Words to look for."), "kind": choice(["file", "link", "photo"], "Only this kind.")]),
+    description: "Search the Library: the links, images and files the person and their agents sent each other in every chat, bot chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
+    input: schema(["query": text("Words to look for."),
+                   "kind": choice(LibraryItemKind.allCases.map(\.rawValue), "Only this kind.")]),
     output: libraryListing.shape.schema,
     readOnly: true,
     groups: [.library],
     run: { call in
-      var items = try await call.tools.library.libraryItems()
-      if let kind = call.arguments.optionalString("kind") { items = items.filter { $0.kind.rawValue == kind } }
-      if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
-        items = items.filter { "\($0.title) \($0.source) \($0.sessionTitle)".lowercased().contains(query) }
-      }
-      return libraryListing.result(items.prefix(100).map {
-        libraryListing.item(["kind": .string($0.kind.rawValue), "title": .text($0.title), "source": .text($0.source),
+      let kinds = call.arguments.optionalString("kind").flatMap(LibraryItemKind.init(rawValue:)).map { [$0] }
+      let page = try await call.tools.library.libraryItems(
+        ListLibraryItems(kinds: kinds, search: call.arguments.optionalString("query") ?? "", limit: 100))
+      return libraryListing.result(page.items.map {
+        libraryListing.item(["kind": .string($0.kind.rawValue), "title": .text($0.title),
+                             "source": .text($0.url ?? $0.attachment?.name ?? $0.title), "sentByPerson": .bool($0.fromPerson),
                              "sessionID": .string($0.sessionID), "sessionTitle": .text($0.sessionTitle), "sentAt": .time($0.sentAt)])
       })
     }),

@@ -1,20 +1,20 @@
-import CryptoKit
 import Foundation
 import WovenProtocol
 
 extension LibraryItemKind {
   var title: String {
     switch self {
-    case .file: "Files"
     case .link: "Links"
-    case .photo: "Photos"
+    case .image: "Images"
+    case .file: "Files"
     }
   }
 }
 
+/// Who sent a Library item: the person, or an agent or bot to them.
 enum LibrarySender: String, Codable, CaseIterable, Sendable {
-  case me, agent
-  var title: String { self == .me ? "Sent by me" : "Sent by agents" }
+  case me, agents
+  var title: String { self == .me ? "Sent by me" : "Sent to me" }
 }
 
 enum LibraryDateRange: String, CaseIterable, Identifiable, Sendable {
@@ -42,72 +42,59 @@ enum LibraryDateRange: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-/// A Library filter and search. `nil` means all; an empty set matches nothing.
+/// The Library's filters and search. An empty set is no filter: everything.
 struct LibraryQuery: Equatable, Sendable {
-  var machines: Set<String>?
-  var harnesses: Set<String>?
-  var agents: Set<String>?
   var sender: LibrarySender?
-  var kind: LibraryItemKind?
-  var since: Date?
-  var until: Date?
+  var places: Set<LibraryPlace> = []
+  var runtimes: Set<RuntimeKind> = []
+  var kinds: Set<LibraryItemKind> = []
+  var dateRange: LibraryDateRange = .all
   var search = ""
   var oldestFirst = false
-  init() {}
-}
 
-/// Where a Library item's content is.
-enum LibraryStorage: String, Codable, Sendable {
-  case link, pending, attachment, retained, unavailable, unsupported
-}
-
-/// A file, link or photo exchanged in a chat, as the Library lists it.
-struct WorkspaceLibraryItem: Equatable, Identifiable, Sendable {
-  /// The same item, from the message it was sent in and its source, on every machine.
-  static func identifier(messageID: String, source: String) -> String {
-    SHA256.hash(data: Data((messageID + "\u{0}" + source).utf8)).map { String(format: "%02x", $0) }.joined()
+  /// Whether anything narrows the list.
+  var isFiltered: Bool {
+    sender != nil || !places.isEmpty || !runtimes.isEmpty || !kinds.isEmpty || dateRange != .all
+      || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
-
-  let id: String
-  let conversationID: String
-  let messageID: String
-  let conversationTitle: String
-  /// The machine whose session sent or received it.
-  let machineID: String
-  let machineName: String
-  let harness: String
-  let agentID: String
-  let agentName: String
-  let sender: LibrarySender
-  let kind: LibraryItemKind
-  let title: String
-  let source: String
-  let sentAt: Date
-  let hasContent: Bool
-  let storage: LibraryStorage
-  let error: String?
-  var canOpen: Bool { (storage == .link && isWebLink) || hasContent }
-  var isWebLink: Bool { ["http", "https"].contains(URL(string: source)?.scheme?.lowercased() ?? "") }
 }
 
-/// One agent on one machine that has Library items, for the filters.
-struct LibraryFacet: Equatable, Identifiable, Sendable {
-  let machineID: String
-  let machineName: String
-  let harness: String
-  let agentID: String
-  let agentName: String
-  var id: String { machineID + ":" + agentID }
+/// The runtimes the Agent type filter offers, in the order it lists them,
+/// with bots as one.
+enum LibraryAgentType {
+  static let all: [RuntimeKind] = [.bots] + AgentRuntimeKind.presentationOrder.map(\.runtime)
+
+  static func name(_ runtime: RuntimeKind) -> String {
+    runtime == .bots ? "Bots" : AgentRuntimeKind(runtime: runtime)?.displayName ?? runtime.rawValue
+  }
 }
 
-/// A file an agent saved from a machine, as Saved Artifacts lists it.
-struct SavedArtifactLibraryItem: Equatable, Identifiable, Sendable {
-  let id: String
-  let title: String
-  let mediaType: String
-  let byteCount: Int64
-  let machineID: String
-  let machineName: String
+/// A link, image or file exchanged in a chat, as the Library lists it.
+struct WorkspaceLibraryItem: Equatable, Identifiable, Sendable {
+  let item: WovenProtocol.LibraryItem
+  /// Where its chat is: "Bots", or the workspace and its folder.
+  let placeName: String
+
+  var id: String { item.id }
+  var conversationID: String { item.sessionID }
+  var messageID: String { item.sessionItemID }
+  var conversationTitle: String { item.sessionTitle }
+  var kind: LibraryItemKind { item.kind }
+  var title: String { item.title }
+  var sentAt: Date { item.sentAt }
+  var sender: LibrarySender { item.fromPerson ? .me : .agents }
+  var agentName: String { LibraryAgentType.name(item.runtime) }
+  var attachment: Attachment? { item.attachment }
+  /// A link's address, to open in the browser.
+  var webURL: URL? { item.url.flatMap(URL.init(string:)) }
+  /// One line under the title: a link's site, or a file's size.
+  var detail: String {
+    if let attachment = item.attachment {
+      return ByteCountFormatter.string(fromByteCount: attachment.size, countStyle: .file)
+    }
+    guard let url = webURL, let host = url.host() else { return item.url ?? "" }
+    return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+  }
 }
 
 /// A Library request that failed, with a message for the person.

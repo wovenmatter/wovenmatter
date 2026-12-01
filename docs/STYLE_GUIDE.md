@@ -408,8 +408,7 @@ when an intentional design change is accepted.
   edge with the header controls using the same 12-point side inset.
 - **Artifacts:** call everything people create in the library an **artifact**:
   Notes, Pages, Sheets and Apps. Never call them assets in the interface. Label the
-  creation picker **New Artifact** and the Library's general saved-output
-  collection **Saved Artifacts**. New Artifact lists Note, Page, Sheet, App, each
+  creation picker **New Artifact**. Artifacts are not in the Library. New Artifact lists Note, Page, Sheet, App, each
   with a one-line description that says what it is. Apps are interactive apps your
   agent builds, usually on live data; data connections are optional. The Artifacts
   sidebar filters these types. Preserve the existing HTML sandbox. Describe an App
@@ -418,6 +417,18 @@ when an intentional design change is accepted.
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
   and points to the open chat, which builds it like any other edit; it has no
   message box of its own.
+- **Library:** one stream of the links, images and files exchanged with agents,
+  with no collection switch. Under the title and **Search Library**, one row of
+  filter menus in one style: Sender, Location (Bots, then each workspace and its
+  folders, with No folder), Agent type, Kind (Links, Images, Files) and Time
+  span (Today, Last 7 days, Last 30 days, Last 90 days, All time); the order menu
+  sits at the title's right. Each menu's label is plain 12-point medium text
+  saying what it shows ("All kinds", "Images", "2 locations"), in the primary
+  color while it narrows the list, and each choice in effect has a native
+  checkmark. Choose to add a choice; a menu with nothing chosen shows
+  everything. Inside menus toggles use the native style, never the app's
+  switches. A row offers Open for a link, Preview and Download for an image or
+  file, and Show in conversation.
 - **Pages:** make the flowing document the primary experience. Reuse the native
   Notes editor for contiguous text, lists, formatting and tables. Use one outer
   scroll surface; text grows to fit rather than becoming a scroll box per

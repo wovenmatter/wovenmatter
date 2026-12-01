@@ -77,15 +77,19 @@ public struct Table: Sendable {
   /// clears its other columns with a new stamp, so it can be set again.
   let naturalKey: [String]?
   let indexes: [[String]]
+  /// For a local table worked out from other tables, fills it when it is
+  /// created, as SQLite fills an index.
+  let build: (@Sendable (Connection) throws -> Void)?
 
   init(_ name: String, _ rule: SyncRule, _ columns: [Column], parents: [Parent] = [], naturalKey: [String]? = nil,
-       indexes: [[String]] = []) {
+       indexes: [[String]] = [], build: (@Sendable (Connection) throws -> Void)? = nil) {
     self.name = name
     self.rule = rule
     self.columns = columns
     self.parents = parents
     self.naturalKey = naturalKey
     self.indexes = indexes
+    self.build = build
   }
 
   public var synced: Bool { rule != .local }
@@ -428,6 +432,25 @@ public enum Schema {
       .key("key"),
       .text("value", ""),
     ]),
+    // The Library's index of the links, images and files in messages, worked
+    // out from `session_items` by the writer as it writes them (`LibraryIndex`).
+    // `id` is `session_item_id:index`.
+    Table(LibraryIndex.table, .local, [
+      .key("id"),
+      .text("session_id", ""),
+      .text("session_item_id", ""),
+      .integer("sequence", 0),
+      // The person sent it; otherwise an agent or bot sent it to them.
+      .integer("from_person", 0),
+      // "link", "image" or "file".
+      .text("kind", ""),
+      .text("title", ""),
+      // A link's address.
+      .text("url"),
+      // An image's or file's `Attachment` as JSON.
+      .text("attachment"),
+      .integer("sent_at", 0),
+    ], indexes: [["session_item_id"], ["session_id"], ["sent_at"]], build: LibraryIndex.build),
     // The content store's index: files this machine holds, by digest.
     Table("files", .local, [
       .key("digest"),
@@ -458,6 +481,7 @@ public enum Schema {
         .compactMap { $0.text("name") })
       if existing.isEmpty {
         try connection.execute(table.createSQL)
+        try table.build?(connection)
       } else {
         for column in table.allColumns where !existing.contains(column.name) {
           try connection.execute("ALTER TABLE \(table.name) ADD COLUMN \(column.definition)")

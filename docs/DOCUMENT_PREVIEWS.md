@@ -2,7 +2,7 @@
 
 Files open as read-only tabs in the asset pane, beside notes and browser tabs.
 This covers attachments on sent messages, files agents link in their replies,
-Library files and photos, and saved artifacts.
+and the Library's images and files.
 
 The preview is macOS Quick Look, so anything the Mac's installed preview
 providers can render shows inline, and Quick Look gives its own summary for the
@@ -22,11 +22,10 @@ the reply. Click its name to preview it, drag it to Finder or another app to
 copy it, or use **Save**; its menu also has **Save As…**, **Open in [app]** and
 **Reveal in Finder**. Nothing is fetched until one of those actions.
 
-The app resolves the file through its Library entry for that message, never
-from the path in the text alone, and opens it only when the session ran on this
-Mac and the file still exists at that path. Otherwise the action shows an error
-and can be retried.
+These are paths in the reply's text, not Library items. The app opens one only
+when the session ran on this Mac and the file still exists at that path.
+Otherwise the action shows an error and can be retried.
 
-Attachments the person sent are kept in the content store by digest, so this
-Mac's server fetches them from another machine when needed and they open on any
-Mac.
+Attachments are kept in the content store by digest, so this Mac's server
+fetches them from another machine when needed and they open, and download, on
+any Mac. The Library's images and files are these attachments.

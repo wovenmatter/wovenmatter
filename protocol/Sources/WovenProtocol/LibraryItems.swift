@@ -1,229 +1,164 @@
 import Foundation
 
-// The library page: files, photos and links exchanged in chats. A file sent
-// with a message is in the content store by digest; links are found in the
-// message text.
+// The Library page: the links, images and files the person and their agents
+// exchanged in chats, bot chats and the Forum. Each machine's library keeps
+// an index of them, written with each message it saves or receives.
 
-/// What the library page filters by.
+/// What the Library sorts items into. An image is any attachment of an
+/// `image/` type; a file is any other attachment; a link is a web address
+/// in a message's text.
 public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
-  case file, link, photo
+  case link, image, file
 }
 
-/// An agent on a machine: a runtime there.
-public struct LibraryAgent: Codable, Sendable, Hashable {
-  public var machineID: String
-  public var runtime: RuntimeKind
+/// Where a chat is, as the Library's Location filter names it.
+public struct LibraryPlace: Codable, Sendable, Hashable {
+  /// The machine whose workspace holds the chat. Nil: the bots' chats and the
+  /// Forum, wherever the bots run.
+  public var machineID: String?
+  /// Within the machine, only this folder's chats; empty for chats in no
+  /// folder. Nil: every chat on the machine.
+  public var folderID: String?
 
-  public init(machineID: String, runtime: RuntimeKind) {
+  public init(machineID: String?, folderID: String? = nil) {
     self.machineID = machineID
-    self.runtime = runtime
+    self.folderID = folderID
+  }
+
+  /// The bots' chats and the Forum.
+  public static let bots = LibraryPlace(machineID: nil)
+}
+
+/// The bot chat or Forum room an item was sent in, for going to it.
+public struct LibraryBotChat: Codable, Sendable, Hashable {
+  /// Nil for a Forum room.
+  public var botID: String?
+  /// The bots runtime's conversation, or the Forum room.
+  public var conversationID: Int
+  public var kind: SavedBotChat.Kind
+  /// The bots runtime's entry, or the Forum post, the item was in.
+  public var entry: Int?
+
+  public init(botID: String?, conversationID: Int, kind: SavedBotChat.Kind, entry: Int?) {
+    self.botID = botID
+    self.conversationID = conversationID
+    self.kind = kind
+    self.entry = entry
   }
 }
 
-/// A file, photo or link sent in a chat.
+/// A link, image or file sent in a chat.
 public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   /// The same on every machine: the session item and the item's place in it.
   public var id: String
   public var sessionID: String
-  /// The session item it was sent in.
+  /// The session item it was sent in, and that item's place in its session.
   public var sessionItemID: String
+  public var sequence: Int
   public var sessionTitle: String
-  public var agent: LibraryAgent
-  /// Sent by the person rather than the agent.
+  /// The machine that owns the session.
+  public var machineID: String
+  public var runtime: RuntimeKind
+  public var folderID: String?
+  /// Set when the session is a bot chat or a Forum room.
+  public var bot: LibraryBotChat?
+  /// Sent by the person; otherwise sent to them by an agent or a bot.
   public var fromPerson: Bool
   public var kind: LibraryItemKind
+  /// A link's text, or an attachment's file name.
   public var title: String
-  /// A link's address, or an attachment's file name.
-  public var source: String
-  public var sentAt: Date
-  /// The file, when it was sent as an attachment; its content is in the content store.
+  /// A link's address.
+  public var url: String?
+  /// An image or file; its content is in the content store by digest.
   public var attachment: Attachment?
+  public var sentAt: Date
 
-  public init(id: String, sessionID: String, sessionItemID: String, sessionTitle: String, agent: LibraryAgent,
-              fromPerson: Bool, kind: LibraryItemKind, title: String, source: String, sentAt: Date, attachment: Attachment?) {
+  public init(id: String, sessionID: String, sessionItemID: String, sequence: Int, sessionTitle: String,
+              machineID: String, runtime: RuntimeKind, folderID: String?, bot: LibraryBotChat?, fromPerson: Bool,
+              kind: LibraryItemKind, title: String, url: String?, attachment: Attachment?, sentAt: Date) {
     self.id = id
     self.sessionID = sessionID
     self.sessionItemID = sessionItemID
+    self.sequence = sequence
     self.sessionTitle = sessionTitle
-    self.agent = agent
+    self.machineID = machineID
+    self.runtime = runtime
+    self.folderID = folderID
+    self.bot = bot
     self.fromPerson = fromPerson
     self.kind = kind
     self.title = title
-    self.source = source
-    self.sentAt = sentAt
+    self.url = url
     self.attachment = attachment
+    self.sentAt = sentAt
+  }
+}
+
+/// A folder that holds chats with items, for naming it in the filters.
+public struct LibraryFolder: Codable, Sendable, Hashable {
+  public var id: String
+  public var machineID: String
+  public var name: String
+
+  public init(id: String, machineID: String, name: String) {
+    self.id = id
+    self.machineID = machineID
+    self.name = name
   }
 }
 
 public struct LibraryItemsPage: Codable, Sendable, Hashable {
   public var items: [LibraryItem]
-  /// Every agent with items, whatever the filters, for choosing filters.
-  public var agents: [LibraryAgent]
   /// More items match beyond this page.
   public var more: Bool
+  /// Every place with items, whatever the filters: the bots, and each
+  /// machine's folders (empty for chats in no folder).
+  public var places: [LibraryPlace]
+  /// The names of the folders in `places`.
+  public var folders: [LibraryFolder]
+  /// Every runtime with items, whatever the filters.
+  public var runtimes: [RuntimeKind]
 
-  public init(items: [LibraryItem], agents: [LibraryAgent], more: Bool) {
+  public init(items: [LibraryItem], more: Bool, places: [LibraryPlace], folders: [LibraryFolder],
+              runtimes: [RuntimeKind]) {
     self.items = items
-    self.agents = agents
     self.more = more
+    self.places = places
+    self.folders = folders
+    self.runtimes = runtimes
   }
 }
 
-/// Library items matching the filters, newest first unless `oldestFirst`.
-/// A nil filter matches everything.
+/// Library items matching every filter given, newest first unless
+/// `oldestFirst`. A nil filter matches everything; an empty list nothing.
 public struct ListLibraryItems: Request {
   public static let method = "library.items"
   public typealias Reply = LibraryItemsPage
-  public var machineIDs: [String]?
-  public var runtimes: [RuntimeKind]?
-  public var agents: [LibraryAgent]?
+  /// True: sent by the person. False: sent to them.
   public var fromPerson: Bool?
-  public var kind: LibraryItemKind?
+  /// Items from chats in any of these places.
+  public var places: [LibraryPlace]?
+  public var runtimes: [RuntimeKind]?
+  public var kinds: [LibraryItemKind]?
+  /// Sent at or after this.
   public var since: Date?
-  public var until: Date?
+  /// Words in the title, address, file name or chat title.
   public var search: String
   public var oldestFirst: Bool
   public var offset: Int
   public var limit: Int
 
-  public init(machineIDs: [String]? = nil, runtimes: [RuntimeKind]? = nil, agents: [LibraryAgent]? = nil,
-              fromPerson: Bool? = nil, kind: LibraryItemKind? = nil, since: Date? = nil, until: Date? = nil,
-              search: String = "", oldestFirst: Bool = false, offset: Int = 0, limit: Int = 100) {
-    self.machineIDs = machineIDs
-    self.runtimes = runtimes
-    self.agents = agents
+  public init(fromPerson: Bool? = nil, places: [LibraryPlace]? = nil, runtimes: [RuntimeKind]? = nil,
+              kinds: [LibraryItemKind]? = nil, since: Date? = nil, search: String = "", oldestFirst: Bool = false,
+              offset: Int = 0, limit: Int = 100) {
     self.fromPerson = fromPerson
-    self.kind = kind
+    self.places = places
+    self.runtimes = runtimes
+    self.kinds = kinds
     self.since = since
-    self.until = until
     self.search = search
     self.oldestFirst = oldestFirst
     self.offset = offset
     self.limit = limit
-  }
-}
-
-/// A link or file found in a message.
-public struct LibraryAsset: Equatable, Sendable {
-  public let source: String
-  public let title: String
-  public let kind: LibraryItemKind
-  public let mimeType: String?
-  public let data: Data?
-  public init(source: String, title: String, kind: LibraryItemKind, mimeType: String? = nil, data: Data? = nil) {
-    self.source = source
-    let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    self.title = label.isEmpty ? "Attachment" : label
-    self.kind = kind
-    self.mimeType = mimeType
-    self.data = data
-  }
-}
-
-/// Decode a shared file URI once, preserving its original URL in the catalog.
-public enum LibraryFileReference {
-  public static func path(_ source: String) -> String? {
-    guard !source.contains("\0"), let url = URL(string: source),
-      [nil, "file", "sandbox"].contains(url.scheme?.lowercased()),
-      url.host == nil || url.host == "" || url.host == "localhost"
-    else { return nil }
-    let path = url.path
-    guard !path.isEmpty, !path.contains("\0") else { return nil }
-    return path
-  }
-}
-
-public enum LibraryLinkDiscovery {
-  public static let maximumItemsPerMessage = 200
-  private static let photos: Set<String> = [
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "svg",
-  ]
-  private static let files: Set<String> = [
-    "pdf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "zip", "txt", "md", "rtf", "json", "mp3", "mp4", "mov",
-    "wav",
-  ]
-
-  public static func kind(source: String, mimeType: String? = nil) -> LibraryItemKind {
-    let ext = URL(string: source)?.pathExtension.lowercased() ?? (source as NSString).pathExtension.lowercased()
-    if mimeType?.hasPrefix("image/") == true || photos.contains(ext) { return .photo }
-    if isFileReference(source) || files.contains(ext) { return .file }
-    return .link
-  }
-  public static func isFileReference(_ source: String) -> Bool {
-    [nil, "file", "sandbox"].contains(URL(string: source)?.scheme?.lowercased())
-  }
-  public static func links(in content: String) -> [LibraryAsset] {
-    // Code examples are not handbacks. Bound parsing without rescanning the transcript.
-    let text = String(content.prefix(1_000_000)).replacingOccurrences(
-      of: #"(?s)```.*?```|~~~.*?~~~"#, with: "", options: .regularExpression)
-    let full = NSRange(text.startIndex..<text.endIndex, in: text)
-    var results: [LibraryAsset] = []
-    var seen = Set<String>()
-    var markdownRanges: [NSRange] = []
-    func append(_ raw: String, title: String?) {
-      let source = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-      guard !source.isEmpty, source.utf8.count <= 8192, !source.contains("\n"),
-        results.count < maximumItemsPerMessage, seen.insert(source).inserted
-      else { return }
-      let scheme = URL(string: source)?.scheme?.lowercased()
-      guard scheme == nil || ["http", "https", "file", "sandbox"].contains(scheme!) else { return }
-      if scheme == nil, !source.contains("/"), (source as NSString).pathExtension.isEmpty { return }
-      let fallback = URL(string: source)?.lastPathComponent.removingPercentEncoding
-      let label = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-      results.append(
-        .init(
-          source: source,
-          title: String(
-            (label?.isEmpty == false ? label! : (fallback?.isEmpty == false ? fallback! : source)).prefix(512)),
-          kind: kind(source: source)))
-    }
-    func matches(_ pattern: String, visit: (NSTextCheckingResult) -> Void) {
-      guard results.count < maximumItemsPerMessage,
-        let regex = try? NSRegularExpression(pattern: pattern)
-      else { return }
-      // Linux Foundation declares this enumeration callback as escaping.
-      withoutActuallyEscaping(visit) { visit in
-        regex.enumerateMatches(in: text, range: full) { match, _, stop in
-          if let match { visit(match) }
-          if results.count == maximumItemsPerMessage { stop.pointee = true }
-        }
-      }
-    }
-    matches(#"!?\[([^\[\]\n]*)\]\((<[^>\n]+>|(?:[^\s()]|\([^()]*\))+)(?:\s+\"[^\"]*\")?\)"#) { match in
-      guard let label = Range(match.range(at: 1), in: text), let source = Range(match.range(at: 2), in: text) else {
-        return
-      }
-      append(String(text[source]), title: String(text[label]))
-      markdownRanges.append(match.range)
-    }
-    // Reference-style citations, including footnotes, retain their destination URLs.
-    matches(#"(?im)^[ \t]*\[[^\[\]\r\n]+\]:[ \t]*(\S+)"#) { match in
-      if let range = Range(match.range(at: 1), in: text) { append(String(text[range]), title: nil) }
-    }
-    // Both match streams are ordered. Advance through Markdown spans once instead
-    // of rescanning every span for each URL in a large/repetitive message.
-    var markdownIndex = 0
-    matches(#"(?i)\b(?:https?://|file:///|sandbox:/)[^\s<>\[\]"']+"#) { match in
-      while markdownIndex < markdownRanges.count, NSMaxRange(markdownRanges[markdownIndex]) <= match.range.location {
-        markdownIndex += 1
-      }
-      guard markdownIndex == markdownRanges.count
-        || NSIntersectionRange(markdownRanges[markdownIndex], match.range).length == 0,
-        let range = Range(match.range, in: text)
-      else { return }
-      var source = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!?"))
-      var extraClosing = source.reduce(0) { count, character in
-        count + (character == ")" ? 1 : character == "(" ? -1 : 0)
-      }
-      while source.last == ")", extraClosing > 0 {
-        source.removeLast()
-        extraClosing -= 1
-      }
-      append(source, title: nil)
-    }
-    matches(#"(?m)(?:^|\s)MEDIA:\s*([^\s]+)"#) { match in
-      if let range = Range(match.range(at: 1), in: text) { append(String(text[range]), title: nil) }
-    }
-    return results
   }
 }

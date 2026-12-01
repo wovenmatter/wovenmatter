@@ -324,6 +324,8 @@ private struct BotConversationPane: View {
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var dismissedStatus: String?
+    /// The message the Library asked to show, marked for a moment.
+    @State private var highlightedID: Int?
 
     private var key: BotConversationKey { controller.key }
     private var threads: [PiBotThread] { bots.threads(for: bot.id) }
@@ -478,8 +480,34 @@ private struct BotConversationPane: View {
                 following = true
                 jumpToEnd(proxy)
             }
+            .task(id: BotPendingJump(target: bots.pendingMessage, loading: controller.loading)) {
+                await showPendingMessage(proxy)
+            }
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
+    }
+
+    /// Scrolls to the message the Library chose, once this conversation has
+    /// loaded, paging in earlier saved messages until it is there.
+    private func showPendingMessage(_ proxy: ScrollViewProxy) async {
+        guard let target = bots.pendingMessage, target.botID == key.botID, !controller.loading,
+              target.conversationID == controller.viewedID, let id = controller.shownID(of: target) else { return }
+        var pages = 0
+        while !entries.contains(where: { $0.id == id }), controller.hasEarlierSaved, pages < 50, !Task.isCancelled {
+            await controller.loadEarlierSaved()
+            pages += 1
+        }
+        guard !Task.isCancelled else { return }
+        bots.pendingMessage = nil
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        following = false
+        shownMessages = max(shownMessages, entries.count - index)
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(100))
+        proxy.scrollTo(id, anchor: .top)
+        highlightedID = id
+        try? await Task.sleep(for: .seconds(2))
+        if highlightedID == id { highlightedID = nil }
     }
 
     private func jumpToEnd(_ proxy: ScrollViewProxy) {
@@ -538,6 +566,8 @@ private struct BotConversationPane: View {
                         onStartThread: { startThread(from: entry) },
                         onOpenThread: onOpenThread
                     )
+                    .background(entry.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
+                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .id(entry.id)
                 }
                 ForEach(state.pending) { item in
@@ -1003,4 +1033,10 @@ struct BotsUnavailableView: View {
         if bots.state == .off { return "Turn them on in Settings → Bots." }
         return bots.message
     }
+}
+
+/// What a pane waits on to show a message the Library chose.
+struct BotPendingJump: Equatable {
+    let target: BotMessageTarget?
+    let loading: Bool
 }

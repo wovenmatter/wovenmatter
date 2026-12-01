@@ -63,17 +63,19 @@ func aFileAnAgentHandsBackIsSavedOnceOnItsMessageAndFetchedOnAnotherMachine() as
   // file, in any form; a web link still is a link.
   _ = try await onA.call(SendTurn(sessionID: session.id, text: """
     Saved to /tmp/report.pdf and [the chart](file:///tmp/chart.png), sandbox:/mnt/data/out.csv,
-    MEDIA: /tmp/clip.mp4. Source: https://example.com/q3.pdf
+    MEDIA: /tmp/clip.mp4. Source: https://reports.acme.dev/q3.pdf
     """))
   var library: [LibraryItem] = []
   // The person's message and the stand-in's echo of it.
   for _ in 0..<200 where library.count < 3 {
-    library = try await a.server.library.libraryItems().filter { $0.sessionID == session.id }
+    library = try await a.server.library.libraryItems(ListLibraryItems(oldestFirst: true)).items
+      .filter { $0.sessionID == session.id }
     try await Task.sleep(for: .milliseconds(25))
   }
   #expect(library.map(\.attachment) == [attachment, nil, nil])
   #expect(library.first?.fromPerson == false && library.first?.kind == .file)
-  #expect(library.map(\.source) == ["Q3 report.pdf", "https://example.com/q3.pdf", "https://example.com/q3.pdf"])
+  #expect(library.map { $0.url ?? $0.attachment?.name } == ["Q3 report.pdf", "https://reports.acme.dev/q3.pdf",
+                                                         "https://reports.acme.dev/q3.pdf"])
 
   // B has the message by sync, and its UI fetches the file through B.
   var copied: [SessionItem] = []

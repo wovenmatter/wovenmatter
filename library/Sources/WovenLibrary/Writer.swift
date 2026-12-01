@@ -101,6 +101,7 @@ final class Writer {
     if current == nil {
       columns["id"] = .text(id)
       try insert(table.name, columns, replacing: false)
+      try derive(table.name, id: id, values: columns)
     } else {
       let names = Array(columns.keys)
       try db.run("UPDATE \(table.name) SET \(names.map { "\($0) = ?" }.joined(separator: ", ")) WHERE id = ?",
@@ -252,6 +253,15 @@ final class Writer {
     for column in table.columns { columns[column.name] = incoming.values[column.name] ?? column.fallback ?? .null }
     if let seen { columns[Seen.column] = seen.value }
     try insert(table.name, columns, replacing: true)
+    try derive(table.name, id: incoming.id, values: incoming.deleted ? nil : columns)
+  }
+
+  /// Keeps what is worked out from a row in step with it, in the same
+  /// transaction: the Library's index of session items. `values` are the
+  /// row's columns as written, nil when it is gone.
+  private func derive(_ table: String, id: String, values: [String: SQLValue]?) throws {
+    guard table == "session_items" else { return }
+    try LibraryIndex.update(db, sessionItemID: id, values: values)
   }
 
   private func insert(_ table: String, _ columns: [String: SQLValue], replacing: Bool) throws {
@@ -283,6 +293,7 @@ final class Writer {
           guard let childID = row.text("id") else { continue }
           if child.rule == .appendOnly {
             try db.run("DELETE FROM \(child.name) WHERE id = ?", [.text(childID)])
+            try derive(child.name, id: childID, values: nil)
           } else if let key = child.naturalKey {
             var columns = Self.cleared(child, keeping: key)
             columns["stamp"] = .text(clock.tick(over: row.text("stamp")))

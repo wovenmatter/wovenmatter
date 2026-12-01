@@ -1256,7 +1256,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Search the library of links and files sent in every chat: title, address or file name, the chat it was in, when.",
+    "description" : "Search the Library: the links, images and files the person and their agents sent each other in every chat, bot chat and the Forum, newest first. Each has its title, its address or file name, who sent it, the chat it was in and when.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1264,9 +1264,9 @@
         "kind" : {
           "description" : "Only this kind.",
           "enum" : [
-            "file",
             "link",
-            "photo"
+            "image",
+            "file"
           ],
           "type" : "string"
         },
@@ -1288,14 +1288,17 @@
             "properties" : {
               "kind" : {
                 "enum" : [
-                  "file",
                   "link",
-                  "photo"
+                  "image",
+                  "file"
                 ],
                 "type" : "string"
               },
               "sentAt" : {
                 "type" : "string"
+              },
+              "sentByPerson" : {
+                "type" : "boolean"
               },
               "sessionID" : {
                 "type" : "string"

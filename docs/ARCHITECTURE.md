@@ -206,7 +206,8 @@ fetched by digest when needed.
   No separate copy appears.
 - **Never syncs**: sync cursors, this machine's identifier, live state, native
   session handles' process state, provider sign-ins, how far the harness
-  histories have been read, the responses read from them.
+  histories have been read, the responses read from them, and the Library's
+  index (below), which each library works out from the transcript it holds.
 
 Rows that belong to a machine (sessions, folders, databases, schedules) carry
 that machine's identifier in a column. Ownership is never held in a side table.
@@ -457,6 +458,30 @@ app opening and the updater's steps. The library's anonymous identifier and
 the on/off choice are ordinary synced settings. Throttle times and the last
 release run stay in a local table. Only a release server sends. See
 [Analytics](analytics/README.md).
+
+## The Library
+
+The Library page is one stream of the links, images and files the person and
+their agents sent each other, in every chat, bot chat and the Forum. Notes,
+pages, sheets, apps and visual replies are not in it.
+
+- Each library keeps an index of them, `library_items`, one row per item. The
+  writer keeps it in step with `session_items` in the same transaction as every
+  item it saves for its own sessions, accepts from another machine, or removes
+  with its session. So every machine indexes every chat it holds, the owner's
+  and everyone else's, through the one sync the transcript already uses; the
+  index itself never syncs. A library without the index, as after an update
+  that adds it, fills it from its transcript when the table is created, as
+  SQLite fills an index.
+- Items come from the person's own messages and the agents' and bots' replies,
+  never from a message one agent sent another, a schedule's or goal's prompt,
+  tool calls or notices. An image or file is an attachment, in the content
+  store by digest, on either side's message. A link is an `http` or `https`
+  address written in the message: a Markdown link or image, a reference
+  definition, an autolink or a bare URL, outside code, on neither the machine
+  itself nor a name reserved for examples. A path in text is never an item.
+- `library.items` reads the index with any of the filters combined (sender,
+  place, runtime, kind, time, words) and a page at a time.
 
 ## Folders and the sidebar
 
