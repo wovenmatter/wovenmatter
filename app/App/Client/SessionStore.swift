@@ -313,8 +313,10 @@ final class SessionStore {
             }
         }
         error = nil
+        // This Mac, so the turn's browser calls use its window.
         _ = try await owner.call(SendTurn(sessionID: sessionID, text: input.text, attachments: attachments,
-                                            context: input.visibleWorkspace?.promptContext))
+                                            context: input.visibleWorkspace?.promptContext,
+                                            fromMachine: server?.remote?.machine.id))
     }
 
     func stop() async {

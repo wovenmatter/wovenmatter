@@ -546,7 +546,12 @@ class Connection {
             request.conversationId,
             0,
             request.context,
-            { routing: request.routing, from: request.from, ...(images ? { images } : {}) },
+            {
+              routing: request.routing,
+              from: request.from,
+              ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
+              ...(images ? { images } : {}),
+            },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };
@@ -615,6 +620,7 @@ class Connection {
             ...(request.mentions ? { mentions: request.mentions } : {}),
             ...(request.everyone ? { everyone: true } : {}),
             ...(request.context ? { context: request.context } : {}),
+            ...(request.fromMachine ? { fromMachine: request.fromMachine } : {}),
           }),
         });
         return request.deliveryId ? this.#server.delivery(request.deliveryId, submit) : submit();

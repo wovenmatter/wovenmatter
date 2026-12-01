@@ -379,6 +379,9 @@ actor SessionManager {
 
   /// The host of a session this machine owns. A session another machine
   /// owns is refused with `notOwner`: its live view is on that machine.
+  /// The session's host when one is open; never opens one.
+  func openHost(for sessionID: String) -> SessionHost? { hosts[sessionID] }
+
   func host(for sessionID: String) async throws -> SessionHost {
     if let host = hosts[sessionID] { return host }
     guard let session = try await library.session(sessionID) else {
@@ -475,6 +478,11 @@ actor SessionHost {
   private var stops = 0
   /// Who stopped the running turn, when another session or a bot did.
   private var stoppedBy: String?
+  /// The machine whose app the person sent the message the session's turn
+  /// answers from, so the turn's browser calls use that Mac's window. A
+  /// message from anyone else that starts a turn clears it; a goal's next
+  /// turn keeps it. Live state: it is not saved.
+  private(set) var sendingMachine: String?
   /// The turn running continues a goal, and whether it has said or done anything.
   private var goalTurn = false
   private var turnActed = false
@@ -582,8 +590,9 @@ actor SessionHost {
   /// it is refused as busy instead.
   /// `goal` is the goal a turn toward it is for: it is not sent once that
   /// goal is no longer the session's.
+  /// `fromMachine` is the machine whose app the person sent it from.
   func send(_ text: String, attachments: [Attachment], author: ItemAuthor? = nil, delivered override: String? = nil,
-            steers: Bool = true, goal: String? = nil) async throws {
+            steers: Bool = true, goal: String? = nil, fromMachine: String? = nil) async throws {
     // Sends go one at a time, through their saves, while a steer frees the
     // lane for the runtime's reply.
     await enterSending()
@@ -634,7 +643,7 @@ actor SessionHost {
     } ?? text
     let turn = Turn(text: delivered, attachments: files)
     if run == .running {
-      if try await steer(turn, saving: text, attachments: attachments, author: author) { return }
+      if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) { return }
       // The runtime's turn ended as the message came. Once that end is
       // through, the message starts the next turn.
       for _ in 0..<200 where run == .running {
@@ -648,6 +657,9 @@ actor SessionHost {
     if author == nil {
       interrupted = false
       idleGoalTurns = 0
+      sendingMachine = fromMachine
+    } else if !continuesGoal {
+      sendingMachine = nil
     }
     goalTurn = continuesGoal
     runtimeTurn = false
@@ -675,7 +687,8 @@ actor SessionHost {
   /// The lane is free while the runtime answers: the turn may meanwhile
   /// need it for a Woven tool (`publish`, `goalMet`), Stop needs it, and its
   /// output so far comes through and is saved first.
-  private func steer(_ turn: Turn, saving text: String, attachments: [Attachment], author: ItemAuthor?) async throws -> Bool {
+  private func steer(_ turn: Turn, saving text: String, attachments: [Attachment], author: ItemAuthor?,
+                     fromMachine: String?) async throws -> Bool {
     guard let live else { return false }
     let stopsBefore = stops
     leave()
@@ -697,6 +710,7 @@ actor SessionHost {
       interrupted = false
       idleGoalTurns = 0
       goalTurn = false
+      sendingMachine = fromMachine
     }
     await saving { try await self.finishAssistant() }
     try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)

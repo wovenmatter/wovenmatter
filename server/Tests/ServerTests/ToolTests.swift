@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import WovenLibrary
 import WovenProtocol
@@ -30,9 +31,11 @@ private struct TestServer {
 }
 
 /// Has the session call one Woven tool and returns the tool call it saved.
-private func callTool(_ client: Client, from sessionID: String, _ name: String, _ arguments: String) async throws -> ToolCall {
+/// `fromMachine` is the machine whose app the person sends the turn from.
+private func callTool(_ client: Client, from sessionID: String, _ name: String, _ arguments: String,
+                      fromMachine: String? = nil) async throws -> ToolCall {
   let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-  _ = try await client.call(SendTurn(sessionID: sessionID, text: "woven \(name) \(arguments)"))
+  _ = try await client.call(SendTurn(sessionID: sessionID, text: "woven \(name) \(arguments)", fromMachine: fromMachine))
   for try await event in subscription.events {
     if case .itemFinished(let item) = event, case .toolCall(let call) = item.content {
       try await client.unsubscribe(subscription.id)
@@ -108,49 +111,91 @@ func aUIToolFailsCleanlyWithNoUIConnected() async throws {
   #expect(call.output?.contains("needs the Woven Matter app open") == true)
 }
 
-/// A session on a machine without the app open uses the browser of the Mac
-/// that has it, and gets that window's answer; with the app open on both, a
-/// call stays on the caller's own machine when the two Macs are used alike.
-@Test(.timeLimit(.minutes(1)))
-func aBrowserCallReachesTheWindowOpenOnAnotherMachine() async throws {
+/// Two linked servers on the tailnet, with a session on the second.
+private func twoLinkedMachines() async throws -> (a: TestServer, b: TestServer) {
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
-  let a = try await TestServer.start(name: "Server", tailnet: tailnetA, listen: true)
-  let b = try await TestServer.start(name: "Laptop", tailnet: tailnetB, listen: true)
-  defer { a.server.stopLater(); b.server.stopLater() }
+  let a = try await TestServer.start(name: "Laptop", tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(name: "Server", tailnet: tailnetB, listen: true)
   tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
   tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
   await a.server.discoverMachines()
   await b.server.discoverMachines()
+  return (a, b)
+}
 
-  let onA = try await a.connect(), windowB = try await b.connect()
-  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Shopping"))
-  /// A window that answers each browser call with its own name as the tab's title.
-  func answering(_ client: Client, as title: String) async throws -> Task<UIToolCall?, any Error> {
-    let calls = try await client.subscribe(SubscribeUITools())
-    return Task {
-      for try await call in calls.events {
+/// A window that answers each browser call with its own name as the tab's
+/// title, and the calls it was asked, newest last.
+private final class StandInWindow: Sendable {
+  private final class Calls: Sendable { let list = Mutex<[UIToolCall]>([]) }
+  private let asked = Calls()
+  private let task: Task<Void, any Error>
+  var calls: [UIToolCall] { asked.list.withLock { $0 } }
+
+  init(_ client: Client, as title: String) async throws {
+    let subscription = try await client.subscribe(SubscribeUITools())
+    let asked = asked
+    task = Task {
+      for try await call in subscription.events {
+        asked.list.withLock { $0.append(call) }
         _ = try await client.call(AnswerUITool(id: call.id, result: .text(#"[{"tabId":"t1","title":"\#(title)"}]"#)))
-        return call
       }
-      return nil
     }
   }
 
-  let onB = try await answering(windowB, as: "Laptop")
-  let call = try await callTool(onA, from: session.id, "browser", #"{"action":"tabs"}"#)
+  deinit { task.cancel() }
+}
+
+/// A session on a machine without the app open uses the browser of the Mac
+/// that has it, and gets that window's answer.
+@Test(.timeLimit(.minutes(1)))
+func aBrowserCallReachesTheWindowOpenOnAnotherMachine() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let windowA = try await StandInWindow(try await a.connect(), as: "Laptop")
+  let onB = try await b.connect()
+  let session = try await onB.call(CreateSession(runtime: StandInRuntime.kind, title: "Shopping"))
+
+  let call = try await callTool(onB, from: session.id, "browser", #"{"action":"tabs"}"#)
   #expect(!call.failed, "\(call.output ?? "")")
   #expect(call.output?.contains("Laptop") == true)
-  let carried = try #require(try await onB.value)
-  #expect(carried.tool == "browser")
-  #expect(carried.sessionID == session.id)
+  #expect(windowA.calls.map(\.sessionID) == [session.id])
+}
 
-  // Both open: the same Mac's idle time for both, so the caller's own window wins.
-  let windowA = try await a.connect()
-  let onAWindow = try await answering(windowA, as: "Server")
-  _ = try await answering(windowB, as: "Laptop")
-  let own = try await callTool(onA, from: session.id, "browser", #"{"action":"tabs"}"#)
-  #expect(own.output?.contains("Server") == true, "\(own.output ?? "")")
-  #expect(try await onAWindow.value?.tool == "browser")
+/// With the app open on both Macs, a turn's browser calls go to the Mac the
+/// person sent its message from, even when the other one would win by use
+/// (here the caller's own, on a tie). A turn nobody sent from a Mac takes
+/// the Mac used most recently; one sent from a Mac whose app has closed
+/// takes it too, and says so.
+@Test(.timeLimit(.minutes(1)))
+func aBrowserCallUsesTheWindowOfTheMacThePersonSentFrom() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let appA = try await a.connect()
+  let windowA = try await StandInWindow(appA, as: "Laptop")
+  let windowB = try await StandInWindow(try await b.connect(), as: "Server")
+  let onB = try await b.connect()
+  let session = try await onB.call(CreateSession(runtime: StandInRuntime.kind, title: "Shopping"))
+  let laptop = a.server.library.machineID
+
+  let sent = try await callTool(onB, from: session.id, "browser", #"{"action":"tabs"}"#, fromMachine: laptop)
+  #expect(sent.output?.contains("Laptop") == true, "\(sent.output ?? "")")
+  #expect(sent.output?.contains("note") == false)
+  #expect(windowA.calls.count == 1)
+
+  let unsent = try await callTool(onB, from: session.id, "browser", #"{"action":"tabs"}"#)
+  #expect(unsent.output?.contains("Server") == true, "\(unsent.output ?? "")")
+  #expect(windowB.calls.count == 1)
+
+  // Asked as another machine's server asks, until the Laptop says its app is closed.
+  await appA.close()
+  let peer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: a.server.port!)))
+  _ = try await peer.open(Hello(role: .server, machine: Machine(id: "peer", name: "Peer"), appVersion: appVersion))
+  for _ in 0..<400 where try await peer.call(BrowserWindowStatus()).open {
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  let closed = try await callTool(onB, from: session.id, "browser", #"{"action":"tabs"}"#, fromMachine: laptop)
+  #expect(closed.output?.contains("Server") == true, "\(closed.output ?? "")")
+  #expect(closed.output?.contains("Woven Matter is not open on Laptop") == true, "\(closed.output ?? "")")
 }
 
 @Test(.timeLimit(.minutes(1)))

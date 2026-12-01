@@ -32,6 +32,8 @@ export type WovenForumSeats = {
   seated(conversationId: number): Promise<boolean>;
   /** The originating chat of a call outside the Forum. */
   chat(conversationId: number): Promise<BotConversation | undefined>;
+  /** The machine whose app the person sent the message the conversation's turn answers from. */
+  sendingMachine(conversationId: number, forum: boolean): Promise<string | undefined>;
   /** Throws why a visual reply cannot be posted from this seat now (paused, not in the Forum). */
   check(conversationId: number): Promise<void>;
   /** A visual reply published from a seat becomes a post in that seat's room. */
@@ -162,12 +164,14 @@ function extension(
             const conversation = forum ? undefined : await seats.chat(conversationId);
             // The bot's files are in its container: the file goes with the call.
             const file = sends ? await botFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
+            const fromMachine = await seats.sendingMachine(conversationId, forum);
             const result = await host.call("tools.call", {
               botId,
               name: tool.name,
               arguments: args ?? {},
               ...(forum ? { forum } : { conversation }),
               ...(file ? { file } : {}),
+              ...(fromMachine ? { fromMachine } : {}),
             });
             const visualReply = result.isError ? undefined : result._meta?.wovenVisualReply;
             if (forum && visualReply) await seats.publish(conversationId, visualReply);

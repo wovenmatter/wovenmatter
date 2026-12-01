@@ -43,7 +43,10 @@ Library, start or message other sessions on any of your machines and choose
 or change the model, reasoning level and permission mode they run with, talk to
 your bots, schedule tasks and timers, and use your browser in the Woven Matter
 window. Agents on any of your machines, and your bots, use the window on the
-Mac you used most recently among those with Woven Matter open. The computer
+Mac you sent your message from, or, for work nobody sent from a Mac or when
+the app is closed there, the Mac you used most recently with Woven Matter
+open. For pages you have open there, agents use your browser first, with your
+connection and sign-ins, rather than their own browser or a web fetch. The computer
 tool lets an agent see and use other apps on its own Mac once Accessibility
 and Screen Recording are allowed in **Settings → Permissions & Access**. The
 browser needs the app open on one of your Macs; the computer tool, and an

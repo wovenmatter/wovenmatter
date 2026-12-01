@@ -199,6 +199,7 @@ final class BotChatStore {
                                            "text": .string(text)]
         if !images.isEmpty { fields["attachments"] = try? JSONValue(encoding: images) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
+        if let machine = bots.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
             _ = try await bots.call("message.send", fields)
             return true
@@ -398,6 +399,7 @@ final class ForumRoomStore {
         if everyone { fields["everyone"] = .bool(true) }
         else if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
         if let context, !context.isEmpty { fields["context"] = .string(context) }
+        if let machine = bots.thisMachineID { fields["fromMachine"] = .string(machine) }
         do {
             let result = try await bots.call("forum.post", fields, as: BotsWire.ForumPostResult.self)
             // The push usually got here first; either way the post is shown once.

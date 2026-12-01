@@ -50,6 +50,8 @@ const MAX_UNSEEN = 50;
 /** Forum posts before a thread's starting post that a thread seat starts with. */
 const THREAD_CONTEXT_POSTS = 20;
 const MAX_POST_CHARS = 100_000;
+/** How many of the person's recent posts keep the machine they were posted from. */
+const MAX_POST_MACHINES = 200;
 const READ_POST_CHARS = 2000;
 const PREVIEW_CHARS = 80;
 /** A repeating post still fires this long after its minute, for a check that ran late. */
@@ -212,6 +214,10 @@ export class Forum {
   readonly #log: (message: string) => void;
   readonly #now: () => number;
   readonly #seats = new Map<string, SeatState>();
+  /** The machine each recent post of the person was posted from, by post id; the newest kept. */
+  readonly #postMachines = new Map<number, string>();
+  /** Per seat (`botId:conversationId`), the machine of the person's post its latest input carried. */
+  readonly #seatMachines = new Map<string, string>();
   /** Each room's title being made, awaited at close. */
   readonly #titling = new Map<number, Promise<void>>();
   /** Bots whose seats are held while their environment updates, with the rooms that were stopped. */
@@ -582,6 +588,15 @@ export class Forum {
     if (post) this.#events.post?.(post);
   }
 
+  /**
+   * The machine whose app the person posted the newest post a seat's latest input carried from, so
+   * the turn that answers uses that Mac's Woven browser window. An input of bots' posts alone
+   * clears it. Kept in memory only.
+   */
+  sendingMachine(botId: string, conversationId: number): string | undefined {
+    return this.#seatMachines.get(`${botId}:${conversationId}`);
+  }
+
   // MARK: Posting
 
   /** The user's post (or one the runtime posts for them on a schedule). */
@@ -595,6 +610,8 @@ export class Forum {
     readonly context?: string;
     /** Images the person attached, in the host server's content store. */
     readonly attachments?: readonly MessageAttachment[];
+    /** The machine whose app the person posted from (`sendingMachine`). */
+    readonly fromMachine?: string;
   }): Promise<ForumPost> {
     if (!input.text.trim() && !input.attachments?.length) throw new ForumError("a post needs some text or an image");
     if (input.text.length > MAX_POST_CHARS) throw new ForumError("that post is too long");
@@ -623,6 +640,13 @@ export class Forum {
       },
       { join },
     );
+    if (input.fromMachine) {
+      this.#postMachines.set(record.id, input.fromMachine);
+      for (const id of this.#postMachines.keys()) {
+        if (this.#postMachines.size <= MAX_POST_MACHINES) break;
+        this.#postMachines.delete(id);
+      }
+    }
     await this.#published(record, room);
     return (await this.#wire([record]))[0] as ForumPost;
   }
@@ -1204,6 +1228,11 @@ export class Forum {
             missed: options.missed === true,
             ...(options.note ? { note: options.note } : {}),
           });
+      // The turn's Woven browser calls use the window the person's newest post here came from.
+      const person = unseen.findLast((post) => post.author === "user");
+      const machine = person && this.#postMachines.get(person.id);
+      if (machine) this.#seatMachines.set(`${botId}:${conversation.id}`, machine);
+      else this.#seatMachines.delete(`${botId}:${conversation.id}`);
       const submission = await conversation.submit(
         {
           type: "input",

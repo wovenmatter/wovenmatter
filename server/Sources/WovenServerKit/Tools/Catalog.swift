@@ -1177,9 +1177,11 @@ private let uiTools: [WovenTool] = [
   WovenTool(
     name: "browser",
     description: """
-      Use the person's browser in their Woven Matter window, which they see: open pages, read them, act on them.
-      It is the window on whichever Mac with Woven Matter open the person used most recently, wherever you run; \
-      when they move to another Mac, list `tabs` again. \
+      Use the person's own browser, in the Woven Matter window they see: open pages, read them, act on them.
+      It has their connection, their sign-ins and the pages they have open, and many sites block other browsers, \
+      so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
+      browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
+      used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -1202,16 +1204,14 @@ private let uiTools: [WovenTool] = [
     groups: [.browser],
     run: { call in
       // The caller's server chose the window; a forwarded call is carried out here.
-      if !call.forwarded {
-        guard let window = await call.tools.browserWindowMachine() else {
-          throw ToolFailure("The browser needs the Woven Matter app open on one of the person's Macs, and it is not open on any that can be reached. Ask the person to open it, or do without.")
-        }
-        if let result = try await call.forward(to: window) { return result }
+      if call.forwarded { return await browserHere(call) }
+      guard let window = await call.tools.browserWindow(for: call.caller) else {
+        throw ToolFailure("The browser needs the Woven Matter app open on one of the person's Macs, and it is not open on any that can be reached. Ask the person to open it, or do without.")
       }
-      return automationResult(
-        await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
-                                     absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
-        action: call.arguments.optionalString("action") ?? "")
+      var result = try await call.forward(to: window.machineID)
+      if result == nil { result = await browserHere(call) }
+      guard let result else { throw ToolFailure("The browser did not answer.") }
+      return window.note.map { adding(note: $0, to: result) } ?? result
     }),
   WovenTool(
     name: "computer",
@@ -1282,12 +1282,31 @@ private let uiTools: [WovenTool] = [
     }),
 ]
 
+/// A browser call carried out by the UI on this Mac.
+private func browserHere(_ call: ToolRequest) async -> ToolResult {
+  automationResult(
+    await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                 absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
+    action: call.arguments.optionalString("action") ?? "")
+}
+
+/// A browser result with `note` saying which window it used, on a success
+/// and a failure alike.
+private func adding(note: String, to result: ToolResult) -> ToolResult {
+  guard !result.isError else { return .error(result.textContent + "\n\n" + note) }
+  let images = result.content.filter { if case .image = $0 { true } else { false } }
+  var fields = result.structuredContent?.objectValue ?? [:]
+  fields["note"] = .string(note)
+  return .structured(.object(fields), images: images, meta: result.meta)
+}
+
 /// What `browser` returns beside its images: the JSON object an action
 /// answers with (`{url, title}`, `{tabId}`), its list under the action's
 /// name (`tabs`, `downloads`), an evaluated `value`, or its `text` (a
-/// snapshot's tree).
+/// snapshot's tree); `note` when it used another window than the one the
+/// person sent their message from.
 private let browserShape = Shape([
-  "text": Field.string, "tabs": Field.list(Field.object), "downloads": Field.list(Field.object), "items": Field.list(.object([:])),
+  "note": Field.string, "text": Field.string, "tabs": Field.list(Field.object), "downloads": Field.list(Field.object), "items": Field.list(.object([:])),
   "value": .object([:]), "tabId": Field.string, "url": Field.string, "title": Field.string,
 ])
 

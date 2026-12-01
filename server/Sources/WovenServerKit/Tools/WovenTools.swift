@@ -200,20 +200,39 @@ final class WovenTools: Sendable {
     }
   }
 
-  /// The machine whose Woven Matter app carries out a browser call: of this
-  /// machine and every linked one with the app open, the one the person used
-  /// most recently, by each Mac's own count of the seconds since its last
-  /// keyboard, mouse or trackpad input. A tie goes to this machine, then to
-  /// the lowest machine identifier; a Mac that cannot say how long ranks
-  /// last. Nil when the app is open on none that answered within a few
-  /// seconds.
-  func browserWindowMachine() async -> String? {
+  /// The machine whose app the person sent the session's latest message
+  /// from, while its host is open.
+  func sendingMachine(of sessionID: String) async -> String? {
+    await sessions.openHost(for: sessionID)?.sendingMachine
+  }
+
+  /// The machine whose Woven Matter app carries out a caller's browser call.
+  /// It is the Mac the person sent the message the caller's turn answers
+  /// from (`fromMachine`), while the app is open there. Otherwise, of this
+  /// machine and every linked one with the app open, it is the one the
+  /// person used most recently, by each Mac's own count of the seconds since
+  /// its last keyboard, mouse or trackpad input; a tie goes to this machine,
+  /// then to the lowest machine identifier, and a Mac that cannot say ranks
+  /// last. `note` says why it is not the Mac the person sent from. Nil when
+  /// the app is open on none that answered within a few seconds.
+  func browserWindow(for caller: ToolCaller) async -> (machineID: String, note: String?)? {
+    var senderAnswered = false
+    if let from = caller.fromMachine {
+      if from == machineID {
+        senderAnswered = true
+        if ui.hasUI { return (from, nil) }
+      } else if let client = await peers.client(for: from),
+                let reply = try? await client.call(BrowserWindowStatus(), timeout: .seconds(3)) {
+        senderAnswered = true
+        if reply.open { return (from, nil) }
+      }
+    }
     var open: [(idle: Double, mine: Int, machineID: String)] = []
     let local = ui.browserWindow
     if local.open { open.append((local.idleSeconds ?? .infinity, 0, machineID)) }
     let linked = await peers.linked()
     await withTaskGroup(of: (idle: Double, mine: Int, machineID: String)?.self) { group in
-      for (peerID, client) in linked {
+      for (peerID, client) in linked where peerID != caller.fromMachine {
         group.addTask {
           guard let reply = try? await client.call(BrowserWindowStatus(), timeout: .seconds(3)), reply.open else { return nil }
           return (reply.idleSeconds ?? .infinity, 1, peerID)
@@ -221,7 +240,17 @@ final class WovenTools: Sendable {
       }
       for await candidate in group { if let candidate { open.append(candidate) } }
     }
-    return open.min { ($0.idle, $0.mine, $0.machineID) < ($1.idle, $1.mine, $1.machineID) }?.machineID
+    guard let chosen = open.min(by: { ($0.idle, $0.mine, $0.machineID) < ($1.idle, $1.mine, $1.machineID) })?.machineID else {
+      return nil
+    }
+    guard let from = caller.fromMachine else { return (chosen, nil) }
+    let sender = await machineName(from), used = await machineName(chosen)
+    let why = senderAnswered ? "Woven Matter is not open on \(sender)" : "\(sender) cannot be reached"
+    return (chosen, "The person sent their message from \(sender), but \(why), so this used the window on \(used).")
+  }
+
+  private func machineName(_ id: String) async -> String {
+    (try? await library.machine(id))?.name ?? "another machine"
   }
 
   /// How the server's own handlers see a tool's request: a local caller.

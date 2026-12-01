@@ -240,12 +240,12 @@ private final class MCPConnection: @unchecked Sendable {
   private func caller(_ grant: ToolGrant, _ params: JSONValue) async -> ToolCaller? {
     switch grant {
     case .session(let id):
-      return ToolCaller(machineID: tools.machineID, sessionID: id)
+      return ToolCaller(machineID: tools.machineID, sessionID: id, fromMachine: await tools.sendingMachine(of: id))
     case .runtime(let kind):
       // OpenCode names its native session in each call.
       guard let native = params["_meta"]?["ai.opencode/sessionID"]?.string,
             let id = try? await tools.library.session(runtime: kind, nativeHandle: native) else { return nil }
-      return ToolCaller(machineID: tools.machineID, sessionID: id)
+      return ToolCaller(machineID: tools.machineID, sessionID: id, fromMachine: await tools.sendingMachine(of: id))
     case .outside:
       return ToolCaller(machineID: tools.machineID)
     }

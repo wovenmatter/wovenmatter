@@ -233,6 +233,24 @@ describe("a bot's turns in the library", () => {
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
   });
 
+  it("names the machine the person sent from with each Woven tool call, in a chat and in the Forum, and none for an agent's message", async () => {
+    const bot = await start();
+    const answers = () => library.items(bot.id).filter((item) => item.text === "Here it is.").length;
+    await server.request("message.send", { botId: bot.id, text: "look it up", fromMachine: "mac-a" });
+    await server.until(() => answers() === 1);
+    await server.request("message.send", { botId: bot.id, text: "look it up", from: { name: "Build", sessionId: "s-1" } });
+    await server.until(() => answers() === 2);
+    await server.request("forum.open", {});
+    await server.request("forum.post", { text: "A chart, please", mentions: [bot.id], fromMachine: "mac-b" });
+    await server.until(() => server.calls("tools.call").length === 4);
+    expect(server.calls("tools.call").map((call) => [call.name, call.fromMachine])).toEqual([
+      ["list_places", "mac-a"],
+      ["list_places", undefined],
+      ["list_places", "mac-b"],
+      ["render_html", "mac-b"],
+    ]);
+  });
+
   it("saves a Forum turn's posts and its tool calls in the room, in time order", async () => {
     const bot = await start();
     await server.request("forum.open", {});

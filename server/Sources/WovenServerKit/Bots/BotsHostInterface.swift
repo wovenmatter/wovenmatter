@@ -73,7 +73,9 @@ struct BotsHostInterface: Sendable {
       // `forum`: the bot is answering in the Forum, not in one of its own chats.
       let inForum = params["forum"]?.bool == true
       let conversation = inForum ? nil : try params["conversation"]?.decode(BotConversation.self)
-      let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation)
+      // `fromMachine`: the machine whose app the person sent the message the bot's turn answers from.
+      let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation,
+                              fromMachine: params["fromMachine"]?.string)
       // A file the bot hands back (`send_file`), read by the runtime from the bot's files.
       let file = params["file"].flatMap { file in
         file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { BotFile(path: path, data: $0) } }

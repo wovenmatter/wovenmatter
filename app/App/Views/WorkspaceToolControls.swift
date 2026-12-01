@@ -35,7 +35,7 @@ struct WovenToolGroupToggles: View {
         ForEach(WorkspaceToolGroup.allCases) { group in
             Toggle(group.title, isOn: Binding(get: { enabled.contains(group) }, set: { set(group, $0) }))
             if group == .browser {
-                SettingsNote("Controls the browser inside Woven Matter, on the Mac you used most recently with it open.").padding(.leading, 12)
+                SettingsNote("Controls the browser inside Woven Matter, on the Mac you sent your message from.").padding(.leading, 12)
             }
             if group == .computer {
                 if let computerUse { SettingsNote(computerUse).padding(.leading, 12) }

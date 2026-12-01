@@ -22,6 +22,8 @@ final class BotsStore {
     /// This Mac's server, for what the library holds.
     @ObservationIgnored private(set) weak var library: ServerConnection?
     @ObservationIgnored private weak var connections: MachineConnections?
+    /// This Mac, named with what the person sends so the replies' browser calls use its window.
+    var thisMachineID: String? { library?.remote?.machine.id }
     /// The host's server, connected to directly; this Mac's until a host is known.
     var server: ServerConnection? { connections?.connection(for: hostMachineID) ?? library }
     @ObservationIgnored private weak var machines: MachinesStore?

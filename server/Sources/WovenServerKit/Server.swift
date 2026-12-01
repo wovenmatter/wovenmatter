@@ -431,7 +431,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
     }
     try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments,
-                                                         delivered: context.map { "\($0)\n\n\(request.text)" })
+                                                         delivered: context.map { "\($0)\n\n\(request.text)" },
+                                                         fromMachine: request.fromMachine)
     return Done()
   }
   router.on(ConfigureSession.self) { request, _ in
