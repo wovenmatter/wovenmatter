@@ -101,7 +101,10 @@ extension PiBotDisplayEntry {
                 var shown = entry(item, isUser: true, text: text)
                 shown.attachments = attachments
                 entries.append(shown)
-            case .assistantMessage(let text): entries.append(entry(item, isUser: false, text: text))
+            case .assistantMessage(let text, let attachments):
+                var shown = entry(item, isUser: false, text: text)
+                shown.attachments = attachments
+                entries.append(shown)
             case .toolCall: break
             case .visualReply(let reply):
                 var shown = entry(item, isUser: false, text: "")
@@ -195,9 +198,9 @@ extension PiBotForumPost {
             case .userMessage(let text, let attachments):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: item.author == nil, name: item.author?.name ?? "", text: text,
                                isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
-            case .assistantMessage(let text):
+            case .assistantMessage(let text, let attachments):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [])
+                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
             case .visualReply(let reply):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: "",
                                isScheduled: false, thread: nil, unanswered: [],

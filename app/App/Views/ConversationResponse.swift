@@ -49,6 +49,9 @@ struct ConversationResponse: View {
     var style: Style = .reply
     /// The files the reply refers to, as chips after Copy once it settles.
     var fileRow: ConversationFileRow?
+    /// The files the agent handed back with the reply (`send_file`): images
+    /// under the text, other files as chips after Copy once it settles.
+    var handedFiles: [Attachment] = []
     /// Drawn right after the text's last line, centred on it (a disclosure chevron).
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
@@ -72,6 +75,8 @@ struct ConversationResponse: View {
         // link in the text to one of them opens it as its chip does.
         let files = !showsCopyButton || isStreaming || showsRunningDots ? []
             : fileRow.map { _ in ConversationFileRow.files(in: content) } ?? []
+        let handed = !showsCopyButton || isStreaming || showsRunningDots ? [] : ConversationHandedFiles.documents(handedFiles)
+        let pictures = ConversationHandedFiles.pictures(handedFiles)
         VStack(alignment: .leading, spacing: 0) {
             ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
                                      onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
@@ -93,6 +98,13 @@ struct ConversationResponse: View {
                 }
             }
 
+            if !pictures.isEmpty {
+                // Pictures the agent handed back, an entry gap under the text.
+                ConversationAttachmentImages(images: pictures, alignment: .leading)
+                    .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
+                    .padding(.top, content.isEmpty ? 0 : ConversationMetrics.entryGap)
+            }
+
             if showsCopyButton {
                 // One row, the same height while the reply streams and once it
                 // settles, so nothing moves when the turn ends.
@@ -102,10 +114,11 @@ struct ConversationResponse: View {
                 ZStack(alignment: .leading) {
                     if showsRunningDots {
                         ConversationRunningDots()
-                    } else if !isStreaming, let fileRow, !files.isEmpty {
+                    } else if !isStreaming, !files.isEmpty || !handed.isEmpty {
                         FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
                             copyButton.frame(height: ConversationMetrics.actionRowHeight)
-                            fileRow.chips(files, opening: fileOpenRequest)
+                            if let fileRow { fileRow.chips(files, opening: fileOpenRequest) }
+                            ConversationHandedFiles.chips(handedFiles)
                         }
                     } else if !isStreaming {
                         copyButton
@@ -116,7 +129,7 @@ struct ConversationResponse: View {
                 .frame(minHeight: ConversationMetrics.actionRowHeight)
                 // Copy's hover box reaches past the row; it stays a label gap
                 // clear of the text (more with files).
-                .padding(.top, files.isEmpty
+                .padding(.top, files.isEmpty && handed.isEmpty
                     ? ConversationMetrics.labelGap + (PanelControlButton.size - ConversationMetrics.actionRowHeight) / 2
                     : ConversationMetrics.entryGap)
             }

@@ -31,7 +31,9 @@ newer edit becomes current and the other is kept in its version history.
 
 ## Library
 
-**Library** collects the files, links and photos exchanged in your chats. Filter
+**Library** collects the files, links and photos exchanged in your chats: the
+files you attach, the files agents and bots hand back to you, and the web links
+in messages. A path written in a message is not a file. Filter
 by machine, agent, sender, type and date, search, and sort **Newest first** or
 **Oldest first**. Choose **Open** to open an item or **Show in conversation** to
 jump to its message.

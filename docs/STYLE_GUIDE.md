@@ -555,12 +555,16 @@ when an intentional design change is accepted.
   heading, is a caption above it, 14-point semibold, a label gap above
   it, one line cut at its end. Its controls float in its top corner and show
   on hover, while zoomed, or with focus. Copy takes the whole answer: the
-  visual reply's text, then the reply's. Under the reply, Copy and the files it
-  refers to share one wrapping row, as tall as a file chip in every state;
+  visual reply's text, then the reply's. Images the agent handed back
+  (`send_file`) show as pictures an entry gap under the reply, at its leading
+  edge, as the person's show in their bubble. Under the reply, Copy, the files
+  it refers to and the other files it handed back share one wrapping row, as
+  tall as a file chip in every state;
   Copy's hover box is the size of the panel buttons' and starts a label gap
   below the text (the row an entry gap below it when it holds files); a link in the text to one
   of those files opens it as its chip does, and one to a file without a chip
-  stays plain text. In reply text,
+  stays plain text. In bot chats and the Forum, which have no action row, the
+  pictures and chips of handed-back files follow the bot's words. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row

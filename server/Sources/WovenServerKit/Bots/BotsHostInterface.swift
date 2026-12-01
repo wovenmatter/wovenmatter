@@ -74,8 +74,12 @@ struct BotsHostInterface: Sendable {
       let inForum = params["forum"]?.bool == true
       let conversation = inForum ? nil : try params["conversation"]?.decode(BotConversation.self)
       let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation)
+      // A file the bot hands back (`send_file`), read by the runtime from the bot's files.
+      let file = params["file"].flatMap { file in
+        file["path"]?.string.flatMap { path in file["data"]?.string.flatMap { Data(base64Encoded: $0) }.map { BotFile(path: path, data: $0) } }
+      }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
-                                                      botGroups: access.groups(for: botID)))
+                                                      botGroups: access.groups(for: botID), botFile: file))
     case "content.file":
       // An image attached to a message or post, for the model that is to see it. The runtime
       // never names a path: only a digest, which the content store checks.
@@ -217,7 +221,7 @@ struct MirrorBot: Decodable, Sendable {
     var visualReply: VisualReply?
     /// A message an agent session sent (`message_bot`).
     var from: From?
-    /// The images the person attached to their message.
+    /// The images the person attached to their message, or the file the bot handed back (`send_file`).
     var attachments: [Attachment]?
 
     struct From: Decodable, Sendable {
@@ -248,7 +252,7 @@ struct MirrorForum: Decodable, Sendable {
     var botId: String?
     var name: String
     var text: String
-    /// The images the person attached to the post.
+    /// The images the person attached to the post, or the file a bot handed back from its seat.
     var attachments: [Attachment]?
     /// A visual reply the bot published in the room with `render_html`.
     var visualReply: VisualReply?
@@ -365,7 +369,8 @@ enum BotsMirrorMapping {
       return BotMirror.Item(
         id: "\(session):\(post.id)", sessionID: session,
         content: post.visualReply.map(ItemContent.visualReply)
-          ?? (bot ? .assistantMessage(text: post.text) : .userMessage(text: post.text, attachments: post.attachments ?? [])),
+          ?? (bot ? .assistantMessage(text: post.text, attachments: post.attachments ?? [])
+                 : .userMessage(text: post.text, attachments: post.attachments ?? [])),
         author: bot ? ItemAuthor(botID: post.botId, name: post.name) : nil,
         createdAt: Date(timeIntervalSince1970: post.createdAt / 1000))
     }
@@ -386,7 +391,7 @@ enum BotsMirrorMapping {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
     switch item.kind {
     case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [])
-    case "assistant": return .assistantMessage(text: item.text ?? "")
+    case "assistant": return .assistantMessage(text: item.text ?? "", attachments: item.attachments ?? [])
     // Saved as sessions save the model's reasoning, and calls capped as theirs are.
     case "thinking":
       return .toolCall(ToolCall(name: "thinking", input: "", output: item.text ?? "", title: "Thinking", kind: .thinking))

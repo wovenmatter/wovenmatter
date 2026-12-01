@@ -1,5 +1,8 @@
+import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool, section, type Extension } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { Type } from "typebox";
+import { type FileAttachment, MAX_FILE_BYTES } from "./attachments.ts";
 import type { HostChannel } from "./host/channel.ts";
 import type { BotConversation, VisualReply } from "./protocol.ts";
 
@@ -33,7 +36,37 @@ export type WovenForumSeats = {
   check(conversationId: number): Promise<void>;
   /** A visual reply published from a seat becomes a post in that seat's room. */
   publish(conversationId: number, visualReply: VisualReply): Promise<void>;
+  /** A file handed back from a seat (`send_file`) becomes a post in that seat's room. */
+  publishFile(conversationId: number, attachment: FileAttachment, caption: string): Promise<void>;
 };
+
+/**
+ * The file a bot's `send_file` names, read from the bot's files through its environment, as its own
+ * read tool reads them: only a regular file the bot can read, of at most the server's limit. The
+ * server makes the attachment from these bytes and checks them again.
+ */
+export async function botFile(
+  env: ExecutionEnv | undefined,
+  path: unknown,
+  context: Context,
+): Promise<{ path: string; data: string }> {
+  if (typeof path !== "string" || !path.trim()) throw new Error("Give `path`.");
+  if (!env) throw new Error("You have no files to send from here.");
+  const info = await env.fileInfo(path, context);
+  if (!info.ok) throw new Error(`There is no file at ${path} you can read.`);
+  if (info.value.kind === "directory") {
+    throw new Error(`${path} is a folder. Send one file at a time; put a folder in a zip archive first.`);
+  }
+  if (info.value.size > MAX_FILE_BYTES) {
+    throw new Error(
+      `${path} is ${(info.value.size / 2 ** 20).toFixed(1)} MB; a file you send can be at most 25 MB. Make it smaller (compress it, or split it), or tell the person where it is.`,
+    );
+  }
+  const bytes = await env.readBinaryFile(path, context);
+  if (!bytes.ok) throw new Error(`${path} could not be read: ${bytes.error.message}`);
+  if (bytes.value.length > MAX_FILE_BYTES) throw new Error(`${path} is larger than 25 MB.`);
+  return { path, data: Buffer.from(bytes.value).toString("base64") };
+}
 
 /** How long a failed ask waits before it is tried again, while the server stays connected. */
 const RETRY_MS = [1_000, 5_000, 15_000];
@@ -97,7 +130,9 @@ export function wovenTools(
 /**
  * A call says when it comes from the bot's Forum seat (`forum`), and its result's `_meta` becomes the
  * result's details: a visual reply `render_html` published (`wovenVisualReply`), which the chat and the
- * library copy show in its place. One published from a seat is posted to the seat's room. A success's
+ * library copy show in its place, and a file `send_file` handed back (`wovenAttachment`, with
+ * `wovenCaption`), which they show as the bot's message with it. One published from a seat is
+ * posted to the seat's room. A success's
  * value (`structuredContent`) comes as its first text block too, which is what the bot reads: bots
  * have no code mode to hand the value to.
  */
@@ -117,21 +152,27 @@ function extension(
         description: tool.description,
         parameters: Type.Unsafe<Record<string, unknown>>(tool.inputSchema),
         ...(tool.annotations?.readOnlyHint ? { replay: "safe" as const } : {}),
-        execute: async (args, api) => {
+        execute: async (args, api, ctx) => {
           try {
             const conversationId = Number(api.conversationId);
             const forum = await seats.seated(conversationId);
-            // Refused before the server stores anything, so no visual reply is left unposted.
-            if (forum && tool.name === "render_html") await seats.check(conversationId);
+            const sends = tool.name === "send_file";
+            // Refused before the server stores anything, so no visual reply or file is left unposted.
+            if (forum && (tool.name === "render_html" || sends)) await seats.check(conversationId);
             const conversation = forum ? undefined : await seats.chat(conversationId);
+            // The bot's files are in its container: the file goes with the call.
+            const file = sends ? await botFile(api.env, (args as { path?: unknown } | undefined)?.path, ctx) : undefined;
             const result = await host.call("tools.call", {
               botId,
               name: tool.name,
               arguments: args ?? {},
               ...(forum ? { forum } : { conversation }),
+              ...(file ? { file } : {}),
             });
             const visualReply = result.isError ? undefined : result._meta?.wovenVisualReply;
             if (forum && visualReply) await seats.publish(conversationId, visualReply);
+            const attachment = result.isError ? undefined : result._meta?.wovenAttachment;
+            if (forum && attachment) await seats.publishFile(conversationId, attachment, result._meta?.wovenCaption ?? "");
             return {
               output: result.content.map((block) =>
                 block.type === "image"

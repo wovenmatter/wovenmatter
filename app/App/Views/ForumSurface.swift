@@ -596,7 +596,11 @@ private struct ForumPostRow: View {
                 } else if let visualReply = post.visualReply {
                     ConversationHTMLRenderView(reference: visualReply)
                 } else {
-                    ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    if !post.text.isEmpty {
+                        ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    }
+                    // A file the bot handed back with `send_file`, posted from its seat.
+                    if !post.attachments.isEmpty { ConversationHandedFiles(files: post.attachments) }
                 }
                 ForEach(post.unanswered) { note in
                     InlineError(text: "\(note.name) didn't answer: \(note.reason)")
@@ -702,6 +706,7 @@ private struct ForumThreadOrigin: View {
                     ConversationHTMLRenderView(reference: visualReply)
                 } else {
                     ConversationResponse(content: post.text, isStreaming: false, showsCopyButton: false)
+                    if !post.attachments.isEmpty { ConversationHandedFiles(files: post.attachments) }
                 }
             }
         }

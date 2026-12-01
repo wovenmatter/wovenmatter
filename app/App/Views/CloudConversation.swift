@@ -1091,11 +1091,13 @@ struct MessageRow: View, Equatable {
         let reply = display.reply
         // Text the work transcript leaves to the response below it.
         let hasResponseText = display.hasResponseText
+        // The files the agent handed back show with the reply, even one with no words.
+        let handedFiles = message.attachments.compactMap(\.attachment)
         let showsReply = ConversationMessageLayout.showsAssistantBody(
             content: message.content,
             displayedBody: reply,
             failedRunError: run?.status == .failed ? run?.error : nil
-        )
+        ) || !handedFiles.isEmpty
         // This answer's visual replies, in the order they show, as Copy reads them.
         let visualKeys: [String] = activities.compactMap(\.activity.htmlRender)
             .map { ConversationVisualReplyText.key(scope: copyScope, item: $0.id) }
@@ -1123,7 +1125,8 @@ struct MessageRow: View, Equatable {
                         showsRunningDots: run?.status == .running && hasResponseText,
                         fileRow: ConversationFileRow(messageID: message.libraryItemID) { [actions, libraryItemID = message.libraryItemID] source in
                             try await actions.resolveFile(libraryItemID, source)
-                        }
+                        },
+                        handedFiles: handedFiles
                     )
                     // Copy takes the whole answer: the visual replies' text above the reply's.
                     .environment(\.conversationCopyLead, Self.copyLead(visualKeys))

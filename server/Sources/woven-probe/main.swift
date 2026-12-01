@@ -110,8 +110,8 @@ func describe(_ content: ItemContent) -> String {
   switch content {
   case .userMessage(let text, let attachments):
     return "you: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")
-  case .assistantMessage(let text):
-    return "assistant: \(text)"
+  case .assistantMessage(let text, let attachments):
+    return "assistant: \(text)" + (attachments.isEmpty ? "" : " [" + attachments.map { "\($0.name) \($0.digest.prefix(12))" }.joined(separator: ", ") + "]")
   case .toolCall(let call):
     var line = "tool \(call.kind?.rawValue ?? call.name): \(call.title ?? call.name)"
     if let plan = call.plan { line += " " + plan.map { "[\($0.status.rawValue)] \($0.text)" }.joined(separator: "; ") }

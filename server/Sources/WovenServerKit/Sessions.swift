@@ -726,6 +726,18 @@ actor SessionHost {
     try await finish(.visualReply(reply), id: UUID().uuidString.lowercased())
   }
 
+  /// Saves a file the agent handed the person (`send_file`) as its message,
+  /// with the caption as its text, where it came: after the text so far, which
+  /// is finished as its own item, and before what the turn says next. Its
+  /// content is already in the content store.
+  func hand(_ attachment: Attachment, caption: String) async throws {
+    await enter()
+    defer { leave() }
+    turnActed = true
+    await saving { try await self.finishAssistant() }
+    try await finish(.assistantMessage(text: caption, attachments: [attachment]), id: UUID().uuidString.lowercased())
+  }
+
   /// When a turn ends and the session still has a goal, the next turn asks
   /// the runtime to continue toward it. Not after an interruption or a failed
   /// turn, nor while a question waits or after the person dismissed one; the
@@ -936,7 +948,7 @@ actor SessionHost {
         inProgress.append(item)
         broadcast(.itemStarted(item))
       }
-      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text) = inProgress[index].content {
+      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text, _) = inProgress[index].content {
         inProgress[index].content = .assistantMessage(text: text + delta)
       }
       broadcast(.text(itemID: id, delta: delta))

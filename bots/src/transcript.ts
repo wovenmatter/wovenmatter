@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { attachmentsOf, type MessageAttachment } from "./attachments.ts";
+import { attachmentsOf, type FileAttachment, filesOf, type MessageAttachment } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -21,8 +21,8 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the bot published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
-  /** Images the person attached to their message. */
-  readonly attachments?: readonly MessageAttachment[];
+  /** Images the person attached to their message, or the files the bot handed back with `send_file`. */
+  readonly attachments?: readonly FileAttachment[];
 };
 
 /** The visual reply a successful `render_html` call published, from its result's details. */
@@ -30,6 +30,17 @@ export function publishedVisualReply(message: ToolResultMessage | undefined): Vi
   if (!message || message.isError) return undefined;
   const reply = (message.details as { wovenVisualReply?: VisualReply } | undefined)?.wovenVisualReply;
   return reply && typeof reply.digest === "string" ? reply : undefined;
+}
+
+/** The file a successful `send_file` call handed back, with its caption, from its result's details. */
+export function handedFile(
+  message: ToolResultMessage | undefined,
+): { readonly attachment: FileAttachment; readonly caption: string } | undefined {
+  if (!message || message.isError) return undefined;
+  const details = message.details as { wovenAttachment?: unknown; wovenCaption?: unknown } | undefined;
+  const [attachment] = filesOf([details?.wovenAttachment]);
+  if (!attachment) return undefined;
+  return { attachment, caption: typeof details?.wovenCaption === "string" ? details.wovenCaption : "" };
 }
 
 /** The chat text of a user or assistant message (notes for the model removed). */
@@ -77,6 +88,12 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
     const reply = message.role === "toolResult" ? publishedVisualReply(message as ToolResultMessage) : undefined;
     return reply ? [reply] : [];
   });
+  const handed = (entry.model ?? []).flatMap((message) => {
+    const file = message.role === "toolResult" ? handedFile(message as ToolResultMessage) : undefined;
+    return file ? [file] : [];
+  });
+  const files = handed.map((file) => file.attachment);
+  const captions = handed.map((file) => file.caption).filter(Boolean).join("\n\n");
   const shown = visualReplies.length ? { visualReplies } : {};
   for (const message of entry.model ?? []) {
     if (message.role !== "user" && message.role !== "assistant") continue;
@@ -86,14 +103,15 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       stopReason === "error"
         ? ((message as AssistantMessage).errorMessage ?? "model error")
         : undefined;
-    const attachments = message.role === "user" ? inputAttachments(entry) : [];
+    const attachments: readonly FileAttachment[] = message.role === "user" ? inputAttachments(entry) : files;
     if (!text && !error && !attachments.length) continue;
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     return {
       id: entry.id,
       conversationId: entry.conversationId,
       role: message.role,
-      text,
+      // A caption stands in for words the reply does not have.
+      text: text || (message.role === "assistant" ? captions : ""),
       ...(error ? { error } : {}),
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
@@ -101,8 +119,16 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...shown,
     };
   }
-  return visualReplies.length
-    ? { id: entry.id, conversationId: entry.conversationId, role: "assistant", text: "", visualReplies }
+  // The files the bot handed back show with their captions when the entry says nothing else.
+  return visualReplies.length || files.length
+    ? {
+        id: entry.id,
+        conversationId: entry.conversationId,
+        role: "assistant",
+        text: captions,
+        ...shown,
+        ...(files.length ? { attachments: files } : {}),
+      }
     : undefined;
 }
 

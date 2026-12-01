@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type MessageAttachment, messageAttachments } from "./attachments.ts";
+import { type FileAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
@@ -432,8 +432,8 @@ export type ForumPost = {
   /** The author's name when it posted ("" for a user without one). */
   name: string;
   text: string;
-  /** Images the person attached to the post. */
-  attachments?: MessageAttachment[];
+  /** Images the person attached to the post, or the file a bot handed back with `send_file`. */
+  attachments?: FileAttachment[];
   /** A visual reply the bot published with `render_html` in this room; the post has no text then. */
   visualReply?: VisualReply;
   /** Bots the user asked for a reply. */
@@ -773,8 +773,11 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: an agent session that sent it (`message_bot`), not the person. */
   from?: { name: string; sessionId: string };
-  /** user: images the person attached, in the server's content store. */
-  attachments?: MessageAttachment[];
+  /**
+   * user: images the person attached; assistant: the file the bot handed back with `send_file`. In
+   * the server's content store.
+   */
+  attachments?: FileAttachment[];
 };
 
 /** One bot's conversations and the finished items above the server's checkpoint. */
@@ -807,8 +810,8 @@ export type MirrorForum = {
     botId?: string;
     name: string;
     text: string;
-    /** Images the person attached, in the server's content store. */
-    attachments?: MessageAttachment[];
+    /** Images the person attached, or the file a bot handed back; in the server's content store. */
+    attachments?: FileAttachment[];
     /** A visual reply the bot published here, saved as a reference to the server's content. */
     visualReply?: VisualReply;
     /** Epoch ms. */
@@ -875,6 +878,8 @@ export type HostMethods = {
       arguments: Record<string, unknown>;
       forum?: true;
       conversation?: BotConversation;
+      /** `send_file`: the file at `path` in the bot's files, as the runtime read it (base64). */
+      file?: { path: string; data: string };
     };
     data: {
       /** A success's value as JSON text first, then any images; a failure's text. */
@@ -882,8 +887,11 @@ export type HostMethods = {
       isError: boolean;
       /** A success's value, which the tool's `outputSchema` describes; none on a failure. */
       structuredContent?: Record<string, unknown>;
-      /** What the bot is not shown: the visual reply `render_html` published. */
-      _meta?: { wovenVisualReply?: VisualReply };
+      /**
+       * What the bot is not shown: the visual reply `render_html` published, and the file `send_file`
+       * handed back with its caption.
+       */
+      _meta?: { wovenVisualReply?: VisualReply; wovenAttachment?: FileAttachment; wovenCaption?: string };
     };
   };
   /**

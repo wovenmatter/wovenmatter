@@ -283,6 +283,8 @@ export async function startRuntime(
                 void (await room.visualReplyRoom(bot.id, conversationId)),
               publish: async (conversationId, visualReply) =>
                 void (await room.postVisualReply(bot.id, conversationId, visualReply)),
+              publishFile: async (conversationId, attachment, caption) =>
+                void (await room.postFile(bot.id, conversationId, attachment, caption)),
             }),
           models,
           profile: () => profiles.resolve(self.assignedProfile(bot.id)),

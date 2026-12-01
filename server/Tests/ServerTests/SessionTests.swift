@@ -55,7 +55,7 @@ private struct View {
     switch event {
     case .itemStarted(let item): inProgress.append(item)
     case .text(let id, let delta):
-      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text) = inProgress[index].content {
+      if let index = inProgress.firstIndex(where: { $0.id == id }), case .assistantMessage(let text, _) = inProgress[index].content {
         inProgress[index].content = .assistantMessage(text: text + delta)
       }
     case .toolActivity(let id, let call):
@@ -76,7 +76,7 @@ private struct View {
 }
 
 private func assistantTexts(_ items: [SessionItem]) -> [String] {
-  items.compactMap { if case .assistantMessage(let text) = $0.content { text } else { nil } }
+  items.compactMap { if case .assistantMessage(let text, _) = $0.content { text } else { nil } }
 }
 
 /// Waits until `condition` holds; the test's time limit ends a wait that never does.

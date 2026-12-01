@@ -8,7 +8,7 @@ import {
   LiveDoc,
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
-import type { ImageLoader, MessageAttachment } from "./attachments.ts";
+import { attachmentsOf, type FileAttachment, type ImageLoader, type MessageAttachment } from "./attachments.ts";
 import { type Bot, type BotManager, NO_MODEL_MESSAGE, NotFoundError } from "./bots.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { errorIssue } from "./issues.ts";
@@ -122,6 +122,9 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
+/** A file on a post that a model can be shown as an image (`MessageAttachment`). */
+const isImage = (attachment: FileAttachment) => attachmentsOf([attachment]).length > 0;
+
 /**
  * What a post says in words: its text, or for a visual reply its title (bots never see its HTML),
  * and the names of the images attached to it, which a seat is shown after its input's words.
@@ -129,7 +132,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const postText = (post: ForumPostRecord) =>
   post.visualReply
     ? `[a visual reply${post.visualReply.title ? `: ${post.visualReply.title}` : ""}]`
-    : [post.text, ...(post.attachments ?? []).map((attachment) => `[image: ${attachment.name}]`)]
+    : [post.text, ...(post.attachments ?? []).map((attachment) => `[${isImage(attachment) ? "image" : "file"}: ${attachment.name}]`)]
         .filter(Boolean)
         .join(" ");
 
@@ -685,6 +688,34 @@ export class Forum {
    * its own in that seat's room, in order with what it posts. It answers no mention: the reply the
    * bot owes is still its words.
    */
+  /**
+   * A file the bot handed back with `send_file` from its seat (`conversationId`): a post of its own
+   * in that seat's room, with the caption as its text, in order with what it posts. Like a visual
+   * reply it answers no mention.
+   */
+  async postFile(
+    botId: string,
+    conversationId: number,
+    attachment: FileAttachment,
+    caption: string,
+  ): Promise<ForumPostRecord> {
+    const { record, room } = await this.visualReplyRoom(botId, conversationId);
+    const post = await this.store.addPost({
+      roomId: room.id,
+      author: "bot",
+      botId,
+      name: record.name,
+      text: caption,
+      mentions: [],
+      scheduled: false,
+      auto: false,
+      origin: conversationId,
+      attachments: [attachment],
+    });
+    await this.#published(post, room);
+    return post;
+  }
+
   async postVisualReply(
     botId: string,
     conversationId: number,
@@ -1203,7 +1234,8 @@ export class Forum {
     // The images of the posts shown, in the order their names appear.
     const attachments: MessageAttachment[] = [];
     const line = (post: ForumPostRecord) => {
-      attachments.push(...(post.attachments ?? []));
+      // Only images are shown to the model; other files are named in the words.
+      attachments.push(...attachmentsOf(post.attachments ?? []));
       return `#${post.id} ${this.#author(post, botId, User)}: ${postText(post)}`;
     };
     // Its own unseen posts are the ones it made elsewhere: its seat does not know of them.

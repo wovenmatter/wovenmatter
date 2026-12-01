@@ -336,7 +336,7 @@ final class WorkspaceStore {
             let role: String, text: String, attachments: [Attachment]
             switch item.content {
             case .userMessage(let body, let files): (role, text, attachments) = ("User", body, files)
-            case .assistantMessage(let body): (role, text, attachments) = ("Assistant", body, [])
+            case .assistantMessage(let body, let files): (role, text, attachments) = ("Assistant", body, files)
             default: continue
             }
             var section = "## \(role) · \(dates.string(from: item.createdAt))\n\n\(text)"
