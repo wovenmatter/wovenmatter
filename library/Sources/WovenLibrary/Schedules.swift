@@ -15,7 +15,7 @@ extension Library {
           st.error AS st_error, st.schedule_id AS st_id
         FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
         WHERE s.deleted = 0 ORDER BY s.starts_at, s.id
-        """).map { try Self.schedule($0, owner: machineID) }
+        """).compactMap { try Self.schedule($0, owner: machineID) }
     }
   }
 
@@ -113,9 +113,10 @@ extension Library {
           st.error AS st_error, st.schedule_id AS st_id, st.stamp AS st_stamp, st.fired_at AS st_fired
         FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
         WHERE s.deleted = 0 AND s.machine_id = ?
-        """, [.text(machineID)]).map {
-        OwnSchedule(entry: try Self.schedule($0, owner: machineID), stamp: $0.text("stamp") ?? "", stateStamp: $0.text("st_stamp"),
-                    firedAt: $0.integer("st_fired").map { Date(timeIntervalSince1970: Double($0) / 1000) })
+        """, [.text(machineID)]).compactMap { row in
+        guard let entry = try Self.schedule(row, owner: machineID) else { return nil }
+        return OwnSchedule(entry: entry, stamp: row.text("stamp") ?? "", stateStamp: row.text("st_stamp"),
+                           firedAt: row.integer("st_fired").map { Date(timeIntervalSince1970: Double($0) / 1000) })
       }
     }
   }
@@ -172,10 +173,9 @@ extension Library {
       "new_session": .integer(draft.newSessionEachRun ? 1 : 0), "folder_id": text(draft.folderID),
       "runtime": text(draft.runtime?.rawValue), "directory": text(draft.directory), "model": text(draft.model),
       "thinking": text(draft.thinking), "permission": text(draft.permission),
-      "starts_at": .integer(millis(draft.startsAt)), "ends_at": draft.endsAt.map { .integer(millis($0)) } ?? .null,
-      "all_day": .integer(draft.allDay ? 1 : 0), "time_zone": .text(draft.timeZone),
+      "starts_at": .integer(millis(draft.startsAt)), "time_zone": .text(draft.timeZone),
       "recurrence": try draft.recurrence.map { try json($0) } ?? .null, "excluded": try json(draft.excluded),
-      "on_calendar": .integer(draft.showsOnCalendar ? 1 : 0), "enabled": .integer(draft.enabled ? 1 : 0),
+      "enabled": .integer(draft.enabled ? 1 : 0),
     ]
   }
 
@@ -183,20 +183,20 @@ extension Library {
     .text(String(decoding: try Wire.encoder.encode(value), as: UTF8.self))
   }
 
-  private static func schedule(_ row: Row, owner: String) throws -> ScheduleEntry {
+  private static func schedule(_ row: Row, owner: String) throws -> ScheduleEntry? {
+    guard let name = row.text("kind"), let kind = ScheduleKind(rawValue: name) else { return nil }
     func date(_ name: String) -> Date? { row.integer(name).map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     let machineID = row.text("machine_id") ?? ""
     let draft = ScheduleDraft(
-      machineID: machineID, kind: ScheduleKind(rawValue: row.text("kind") ?? "") ?? .event, title: row.text("title") ?? "",
+      machineID: machineID, kind: kind, title: row.text("title") ?? "",
       details: row.text("details") ?? "", prompt: row.text("prompt") ?? "", sessionID: row.text("session_id"),
       newSessionEachRun: row.bool("new_session"), runtime: row.text("runtime").map(RuntimeKind.init(rawValue:)),
       folderID: row.text("folder_id"), directory: row.text("directory"), model: row.text("model"),
       thinking: row.text("thinking"), permission: row.text("permission"), startsAt: date("starts_at") ?? .distantPast,
-      endsAt: date("ends_at"), allDay: row.bool("all_day"),
       timeZone: (row.text("time_zone") ?? "").isEmpty ? TimeZone.current.identifier : row.text("time_zone")!,
       recurrence: try row.text("recurrence").map { try Wire.decoder.decode(Recurrence.self, from: Data($0.utf8)) },
       excluded: (try? Wire.decoder.decode([Int].self, from: Data((row.text("excluded") ?? "[]").utf8))) ?? [],
-      showsOnCalendar: row.bool("on_calendar"), enabled: row.bool("enabled"))
+      enabled: row.bool("enabled"))
     let state: ScheduleState? = machineID == owner && row.text("st_id") != nil
       ? ScheduleState(nextFireAt: date("st_next"), lastFiredAt: date("st_last"), lastSessionID: row.text("st_session"),
                       lastError: row.text("st_error"))

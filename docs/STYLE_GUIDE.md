@@ -57,7 +57,7 @@ when an intentional design change is accepted.
   their harness names. On the mobile home page and in the New Chat menu Quick
   Chat comes first and the workspaces follow it, each once under its own name.
   A message sent to a Mac or Linux session shows at once with quiet caption
-  progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders, New Chat and Calendar list only
+  progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders and New Chat list only
   Mac and Linux workspaces that are reachable now; Settings → Workspaces keeps
   every saved workspace with its connection state. Each workspace's page, the
   local one included, shows its status, then **Appears as**: its name under
@@ -321,12 +321,6 @@ when an intentional design change is accepted.
   height, with matching button frames and minimal space between hover fills and
   dividers. Use the shared asset-toolbar metrics, including for tab-close and
   sidebar reveal buttons. Keep a single ellipsis menu without a second chevron.
-- **Calendar:** keep the four-item legend below the selected-day list. Use the
-  saved category colors for event markers and recurrence labels. Default to
-  British Racing Green events, royal blue scheduled tasks, purple recurring
-  events, and Cognac recurring scheduled tasks. The picker offers Cognac, British
-  Racing Green, lighter green, royal blue, purple, red, pink, orange, yellow, and
-  black. Choices persist and may be reused across categories.
 - **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in Green and Cognac, cream in Dark) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in Dark. Shared controls use the sidebar foreground environment only inside the rails.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,

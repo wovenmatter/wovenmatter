@@ -50,14 +50,6 @@
       "upstream": "calendar-clock.svg",
       "sha256": "afdff9a931191541abed5a6217e7f5eb49b90d9b9bb265aceeb7a352b4d87488"
     },
-    "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-days-s15.imageset/lucide-calendar-days-s15.svg": {
-      "upstream": "calendar-days.svg",
-      "sha256": "842f572518751e236818e0408bec7df77b478dfa5f3767bb5350376698c93f30"
-    },
-    "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-days-s175.imageset/lucide-calendar-days-s175.svg": {
-      "upstream": "calendar-days.svg",
-      "sha256": "a50670521b289d74fdb7f5df302f052989645c64db9d75f39ab6f6185f8bf6ef"
-    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-check-s15.imageset/lucide-check-s15.svg": {
       "upstream": "check.svg",
       "sha256": "d8fdbf21bb3c711c13d450f0055f297f0e1b2c45c190bb6b05eb10dafec118c6"

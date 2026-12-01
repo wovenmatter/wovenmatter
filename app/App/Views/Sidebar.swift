@@ -291,20 +291,12 @@ struct SidebarNavigationPage: View {
             }
             NewArtifactButton(action: actions.onCreateNote)
             RailRow(
-                icon: .calendarDays,
-                title: "Calendar",
-                hoverID: "destination:calendar",
-                selected: destination == .calendar
-            ) {
-                actions.onUtility(.calendar)
-            }
-            RailRow(
                 icon: .calendarClock,
                 title: "Scheduled tasks",
-                hoverID: "destination:cron-jobs",
-                selected: destination == .cronJobs
+                hoverID: "destination:scheduled-tasks",
+                selected: destination == .scheduledTasks
             ) {
-                actions.onUtility(.cronJobs)
+                actions.onUtility(.scheduledTasks)
             }
             RailRow(
                 icon: .libraryBig,

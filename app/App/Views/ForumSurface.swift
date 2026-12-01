@@ -934,25 +934,25 @@ private struct ForumSchedulesButton: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CalendarField("Schedule a post") {
+            FormField("Schedule a post") {
                 TextField("What to post", text: $draft.text, axis: .vertical)
                     .lineLimit(1...4)
-                    .modifier(CalendarInputStyle())
+                    .modifier(FormInputStyle())
                     .accessibilityLabel("What to post")
             }
             HStack(alignment: .top, spacing: 12) {
-                CalendarField("Repeat") {
-                    CalendarMenuPicker(title: "Repeat", selection: $draft.repeat, options: PiBotForumSchedule.Repeat.allCases) { $0.title }
+                FormField("Repeat") {
+                    FormMenuPicker(title: "Repeat", selection: $draft.repeat, options: PiBotForumSchedule.Repeat.allCases) { $0.title }
                 }
                 if draft.repeat == .weekly {
-                    CalendarField("Day") {
-                        CalendarMenuPicker(title: "Day", selection: $draft.weekday, options: Array(0..<7)) {
+                    FormField("Day") {
+                        FormMenuPicker(title: "Day", selection: $draft.weekday, options: Array(0..<7)) {
                             PiBotForumSchedule.weekdayName($0) ?? ""
                         }
                     }
                 }
             }
-            CalendarField(draft.repeat == .once ? "When" : "Time") {
+            FormField(draft.repeat == .once ? "When" : "Time") {
                 if draft.repeat == .once {
                     DatePicker("When", selection: $draft.date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
                         .labelsHidden().datePickerStyle(.compact)

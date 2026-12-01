@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct CalendarField<Content: View>: View {
+struct FormField<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
@@ -20,7 +20,7 @@ struct CalendarField<Content: View>: View {
     }
 }
 
-struct CalendarInputStyle: ViewModifier {
+struct FormInputStyle: ViewModifier {
     @Environment(\.wovenTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
@@ -40,7 +40,7 @@ struct CalendarInputStyle: ViewModifier {
     }
 }
 
-struct CalendarMenuPicker<Option: Hashable>: View {
+struct FormMenuPicker<Option: Hashable>: View {
     let title: String
     @Binding var selection: Option
     let options: [Option]
@@ -71,20 +71,5 @@ struct CalendarMenuPicker<Option: Hashable>: View {
         .buttonStyle(WovenQuietButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(label(selection))
-    }
-}
-
-struct CalendarDetailStyle: LabeledContentStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            configuration.label
-                .font(.system(size: 12.5))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .frame(width: 110, alignment: .leading)
-            configuration.content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
     }
 }

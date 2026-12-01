@@ -31,7 +31,7 @@ extension Library {
       for entry in next.prefix(limit) {
         if !page.isEmpty && bytes >= byteBudget { break }
         guard let table = Schema.byName[entry.text("name") ?? ""], let id = entry.text("id"),
-              let row = try db.query("SELECT * FROM \(table.name) WHERE id = ?", [.text(id)]).first else { continue }
+              let row = try db.query("SELECT \(table.syncSelection) FROM \(table.name) WHERE id = ?", [.text(id)]).first else { continue }
         let synced = SyncRow(row, table: table.name)
         page.append(synced)
         cursor = entry.integer("changed") ?? cursor
@@ -79,7 +79,7 @@ extension Library {
   public func row(_ table: String, id: String) async throws -> SyncRow? {
     guard let declared = Schema.byName[table], declared.synced else { throw LibraryError(.invalid, "\(table) is not synced.") }
     return try await read { db in
-      try db.query("SELECT * FROM \(table) WHERE id = ?", [.text(id)]).first.map { SyncRow($0, table: declared.name) }
+      try db.query("SELECT \(declared.syncSelection) FROM \(declared.name) WHERE id = ?", [.text(id)]).first.map { SyncRow($0, table: declared.name) }
     }
   }
 
@@ -90,10 +90,15 @@ extension Library {
       throw LibraryError(.invalid, "\(table).\(column) is not a synced column.")
     }
     return try await read { db in
-      try db.query("SELECT * FROM \(table) WHERE \(column) = ? AND deleted = 0 ORDER BY id", [value])
+      try db.query("SELECT \(declared.syncSelection) FROM \(declared.name) WHERE \(column) = ? AND deleted = 0 ORDER BY id", [value])
         .map { SyncRow($0, table: declared.name) }
     }
   }
+}
+
+private extension Table {
+  /// Only the declared columns are part of the sync shape.
+  var syncSelection: String { allColumns.map(\.name).joined(separator: ", ") }
 }
 
 extension SyncRow {
