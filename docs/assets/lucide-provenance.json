@@ -134,6 +134,10 @@
       "upstream": "key-round.svg",
       "sha256": "1ac4d44a64d48ac68ae98b5dd7cf5a05ffd4a04e64a81a0d426f29e9fe27265f"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-layers-s15.imageset/lucide-layers-s15.svg": {
+      "upstream": "layers.svg",
+      "sha256": "77494c3097bef6b80e219dce454eb09529fe72219608d0a3500f5b0b52bb2da3"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-library-big-s15.imageset/lucide-library-big-s15.svg": {
       "upstream": "library-big.svg",
       "sha256": "c646d572ed8acbfe18c30f7e148d522d67a55d1ad3362525534d014a02eade63"

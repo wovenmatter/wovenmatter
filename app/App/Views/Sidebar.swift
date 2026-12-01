@@ -34,6 +34,8 @@ struct SidebarActions {
     let onShowNavigation: () -> Void
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
+    /// Opens the Artifacts page in the workspace rail.
+    let onSelectRailScope: (WorkspaceRailScope) -> Void
     let onSelectConversation: (String) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
@@ -70,6 +72,7 @@ struct SidebarRail: View {
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
+    let railScope: WorkspaceRailScope
     let selectedFolderID: String?
     let selectedConversationID: String?
     let selectedNoteID: String?
@@ -103,6 +106,7 @@ struct SidebarRail: View {
             conversations: conversations,
             notes: notes,
             runningConversationIDs: runningConversationIDs,
+            railScope: railScope,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             bots: bots,
@@ -115,7 +119,29 @@ struct SidebarRail: View {
         )
     }
 
+    @ViewBuilder
     private var workspacePage: some View {
+        switch railScope {
+        case .folder:
+            folderPage
+        case .artifacts:
+            SidebarArtifactsPage(
+                model: model,
+                side: side,
+                notes: notes,
+                machines: machines,
+                folders: folders,
+                selectedNoteID: selectedNoteID,
+                onCollapse: { actions.onCollapse(side) },
+                onBack: style == .split ? nil : actions.onShowNavigation,
+                onMove: style == .single ? actions.onMoveSingleRail : nil,
+                showsQuickActions: !adaptiveExpanded,
+                actions: actions
+            )
+        }
+    }
+
+    private var folderPage: some View {
         SidebarWorkspacePage(
             side: side,
             conversations: scopedConversations,
@@ -160,6 +186,7 @@ struct SidebarNavigationPage: View {
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
+    let railScope: WorkspaceRailScope
     let selectedFolderID: String?
     let selectedConversationID: String?
     let bots: BotsStore
@@ -291,6 +318,14 @@ struct SidebarNavigationPage: View {
             }
             NewArtifactButton(action: actions.onCreateNote)
             RailRow(
+                icon: .layers,
+                title: "Artifacts",
+                hoverID: "scope:artifacts",
+                selected: railScope == .artifacts
+            ) {
+                actions.onSelectRailScope(.artifacts)
+            }
+            RailRow(
                 icon: .calendarDays,
                 title: "Calendar",
                 hoverID: "destination:calendar",
@@ -342,6 +377,7 @@ struct SidebarNavigationPage: View {
         }
         .padding(.bottom, 10)
     }
+
 
     /// All workspaces, each workspace and Trash, under one heading that collapses like Bots.
     private var foldersSection: some View {
@@ -527,7 +563,7 @@ struct SidebarNavigationPage: View {
         HStack(spacing: 0) {
             RailRow(
                 icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
-                selected: selectedFolderID == nil
+                selected: railScope == .folder && selectedFolderID == nil
             ) { actions.onSelectFolder(nil) }
             newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
         }
@@ -557,7 +593,7 @@ struct SidebarNavigationPage: View {
                 hoverID: "folder:\(folder.id)",
                 trailing: "\(counts.total)",
                 showsPin: folder.isPinned,
-                selected: selectedFolderID == folder.id,
+                selected: railScope == .folder && selectedFolderID == folder.id,
                 pinMenuTitle: folder.isPinned ? "Unpin" : "Pin",
                 onTogglePin: { actions.onSetFolderPinned(folder.id, !folder.isPinned) },
                 moveUpTitle: "Move up",
@@ -1404,7 +1440,7 @@ struct SidebarWorkspacePage: View {
         VStack(spacing: 0) {
             railHeader
             if showsQuickActions {
-                quickActions
+                WorkspaceRailQuickActions(actions: actions)
             }
             VStack(spacing: 8) {
                 modePicker
@@ -1544,11 +1580,132 @@ struct SidebarWorkspacePage: View {
         )
     }
 
+    private var railHeader: some View {
+        WorkspaceRailHeader(
+            side: side,
+            title: selectedFolderName ?? "All workspaces",
+            subtitle: "\(conversations.count) chats · \(notes.count) artifacts",
+            onCollapse: onCollapse,
+            onBack: onBack,
+            onMove: onMove
+        ) {
+            filterMenu(inSearchRow: false)
+        }
+    }
+
+    private func filterMenu(inSearchRow: Bool) -> some View {
+        Button {
+            showsReadFilterMenu.toggle()
+        } label: {
+            LucideIcon(glyph: .listFilter, size: 14)
+                .foregroundStyle(
+                    WovenPalette.foreground
+                )
+                .frame(width: 36, height: 36)
+                .background(
+                    filterHovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { filterHovered = $0 }
+        .popover(isPresented: $showsReadFilterMenu, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                readFilterButton(.read, title: "Read")
+                readFilterButton(.unread, title: "Unread")
+            }
+            .padding(6)
+            .frame(width: 132)
+        }
+        .accessibilityLabel("Filter")
+        .help("Filter")
+    }
+
+    private func readFilterButton(_ value: ReadFilter, title: String) -> some View {
+        Button {
+            readFilter = value
+            showsReadFilterMenu = false
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .frame(width: 12)
+                    .opacity(readFilter == value ? 1 : 0)
+                Text(title)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var modePicker: some View {
+        WovenSegmentedSelector(
+            options: WorkspaceListMode.allCases,
+            selection: modeBinding
+        ) { value in
+            value == .chats ? "Chats" : "Artifacts"
+        }
+    }
+
+    private var searchField: some View {
+        WovenSearchField(
+            text: $query,
+            prompt: mode == .chats ? "Search chats" : "Search artifacts"
+        )
+    }
+
+    private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
+        ConversationRow(
+            presentation: presentation,
+            selected: selectedConversationID == presentation.id,
+            isRunning: runningConversationIDs.contains(presentation.id),
+            detailCardState: $conversationDetailCardState,
+            folders: folders,
+            onConversationAction: actions.onConversationAction
+        ) {
+            actions.onSelectConversation(presentation.id)
+        }
+    }
+
+    private func noteRow(_ presentation: NoteRowPresentation) -> some View {
+        NoteRow(
+            presentation: presentation,
+            selected: selectedNoteID == presentation.id,
+            folders: folders,
+            onNoteAction: actions.onNoteAction
+        ) {
+            actions.onSelectNote(presentation.id)
+        }
+    }
+}
+
+/// Which page the workspace rail shows: a folder's contents (or All workspaces), or
+/// every artifact. Each opens from the navigation rail as a folder does.
+enum WorkspaceRailScope: Equatable, Sendable {
+    case folder
+    case artifacts
+}
+
+/// The workspace rail's header: back or hide, the title and its count line, then
+/// move and hide. It mirrors when the sidebar sits on the right.
+struct WorkspaceRailHeader<Accessory: View>: View {
+    let side: SidebarSide
+    let title: String
+    let subtitle: String
+    let onCollapse: () -> Void
+    let onBack: (() -> Void)?
+    let onMove: (() -> Void)?
+    /// Shown before the move button while there is no back button.
+    @ViewBuilder let accessory: () -> Accessory
+
     private var mirrorsHeader: Bool {
         side == .right && onBack != nil
     }
 
-    private var railHeader: some View {
+    var body: some View {
         HStack(spacing: 8) {
             if mirrorsHeader {
                 collapseButton
@@ -1558,10 +1715,10 @@ struct SidebarWorkspacePage: View {
                 headerNavigationButton
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(selectedFolderName ?? "All workspaces")
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text("\(conversations.count) chats · \(notes.count) artifacts")
+                Text(subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(WovenPalette.foreground)
             }
@@ -1570,7 +1727,7 @@ struct SidebarWorkspacePage: View {
             } else {
                 Spacer()
                 if onBack == nil {
-                    filterMenu(inSearchRow: false)
+                    accessory()
                 }
                 moveButton
                 if onBack != nil {
@@ -1628,56 +1785,23 @@ struct SidebarWorkspacePage: View {
         .buttonStyle(WovenIconButtonStyle())
         .help("Hide sidebar")
     }
+}
 
-    private func filterMenu(inSearchRow: Bool) -> some View {
-        Button {
-            showsReadFilterMenu.toggle()
-        } label: {
-            LucideIcon(glyph: .listFilter, size: 14)
-                .foregroundStyle(
-                    WovenPalette.foreground
-                )
-                .frame(width: 36, height: 36)
-                .background(
-                    filterHovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+extension WorkspaceRailHeader where Accessory == EmptyView {
+    init(side: SidebarSide, title: String, subtitle: String, onCollapse: @escaping () -> Void,
+         onBack: (() -> Void)?, onMove: (() -> Void)?) {
+        self.init(side: side, title: title, subtitle: subtitle, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            EmptyView()
         }
-        .buttonStyle(.plain)
-        .onHover { filterHovered = $0 }
-        .popover(isPresented: $showsReadFilterMenu, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                readFilterButton(.read, title: "Read")
-                readFilterButton(.unread, title: "Unread")
-            }
-            .padding(6)
-            .frame(width: 132)
-        }
-        .accessibilityLabel("Filter")
-        .help("Filter")
     }
+}
 
-    private func readFilterButton(_ value: ReadFilter, title: String) -> some View {
-        Button {
-            readFilter = value
-            showsReadFilterMenu = false
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark")
-                    .frame(width: 12)
-                    .opacity(readFilter == value ? 1 : 0)
-                Text(title)
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
+/// New chat and New artifact, at the top of the workspace rail when the navigation
+/// rail is not beside it.
+struct WorkspaceRailQuickActions: View {
+    let actions: SidebarActions
 
-    private var quickActions: some View {
+    var body: some View {
         VStack(spacing: 1) {
             RailRow(
                 icon: .squarePen,
@@ -1693,45 +1817,87 @@ struct SidebarWorkspacePage: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 10)
     }
+}
 
-    private var modePicker: some View {
-        WovenSegmentedSelector(
-            options: WorkspaceListMode.allCases,
-            selection: modeBinding
-        ) { value in
-            value == .chats ? "Chats" : "Artifacts"
+/// The filter button of the Artifacts page, as a folder has: it opens
+/// a popover of choices, each a row with a check while it is chosen.
+struct RailFilterButton<Content: View>: View {
+    @Environment(\.wovenTheme) private var theme
+    let isFiltering: Bool
+    /// Beside the search field, where the header has no room for it.
+    let inSearchRow: Bool
+    let help: String
+    @ViewBuilder let content: () -> Content
+    @State private var hovered = false
+    @State private var presented = false
+
+    var body: some View {
+        Button {
+            presented.toggle()
+        } label: {
+            LucideIcon(glyph: .listFilter, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(width: 36, height: 36)
+                .background(
+                    hovered || isFiltering ? theme.palette.themeSoft
+                        : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-    }
-
-    private var searchField: some View {
-        WovenSearchField(
-            text: $query,
-            prompt: mode == .chats ? "Search chats" : "Search artifacts"
-        )
-    }
-
-    private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
-        ConversationRow(
-            presentation: presentation,
-            selected: selectedConversationID == presentation.id,
-            isRunning: runningConversationIDs.contains(presentation.id),
-            detailCardState: $conversationDetailCardState,
-            folders: folders,
-            onConversationAction: actions.onConversationAction
-        ) {
-            actions.onSelectConversation(presentation.id)
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .popover(isPresented: $presented, arrowEdge: .top) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) { content() }
+                    .padding(6)
+            }
+            .frame(width: 200)
+            .frame(maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
+        .help(help)
     }
+}
 
-    private func noteRow(_ presentation: NoteRowPresentation) -> some View {
-        NoteRow(
-            presentation: presentation,
-            selected: selectedNoteID == presentation.id,
-            folders: folders,
-            onNoteAction: actions.onNoteAction
-        ) {
-            actions.onSelectNote(presentation.id)
+/// A heading in a filter popover.
+struct RailFilterSection: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(WovenPalette.mutedForeground)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A choice in a filter popover, with a check while it is chosen.
+struct RailFilterChoice: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .frame(width: 12)
+                    .opacity(chosen ? 1 : 0)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 

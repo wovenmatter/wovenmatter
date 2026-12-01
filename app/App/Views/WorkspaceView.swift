@@ -74,6 +74,8 @@ struct WorkspaceView: View {
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
+    /// What the workspace rail shows: the selected folder or every artifact.
+    @State private var railScope = WorkspaceRailScope.folder
     @State private var sidebarNavigation = SidebarNavigationState()
     @State private var destination = WindowDestination.workspace
     /// The one rail revealed while the window is too narrow for the requested rails.
@@ -489,6 +491,7 @@ struct WorkspaceView: View {
             conversations: overview?.conversations ?? [],
             notes: overview?.notes ?? [],
             runningConversationIDs: model.workspace.runningConversationIDs,
+            railScope: railScope,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             selectedNoteID: selectedNoteID,
@@ -502,6 +505,7 @@ struct WorkspaceView: View {
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
                 onSelectFolder: selectFolder,
+                onSelectRailScope: selectRailScope,
                 onSelectConversation: selectConversation,
                 onSelectNote: selectNote,
                 onCreateAgent: {
@@ -802,6 +806,18 @@ struct WorkspaceView: View {
 
     private func selectFolder(_ id: String?) {
         selectedFolderID = id
+        railScope = .folder
+        showWorkspaceRail()
+    }
+
+    /// Artifacts opens as a folder does, with no folder selected.
+    private func selectRailScope(_ scope: WorkspaceRailScope) {
+        selectedFolderID = nil
+        railScope = scope
+        showWorkspaceRail()
+    }
+
+    private func showWorkspaceRail() {
         sidebarNavigation.selectFolder()
         destination = .workspace
         // Only one rail fits a compact window; show the folder's contents.

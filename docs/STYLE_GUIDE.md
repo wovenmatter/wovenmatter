@@ -375,6 +375,11 @@ when an intentional design change is accepted.
   indented under it. Recents remains global. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
+- **Artifacts:** a row under New artifact and above Calendar, which opens in the
+  workspace rail as a folder does, with no folder selected. It lists every artifact,
+  Pinned artifacts first. One filter button in the header's corner, as a folder has,
+  opens a popover of check rows for type, workspace and folder; an artifact outside
+  every folder shows only while no workspace or folder is chosen. Its row shows no count.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow
   toward the navigation rail. Keep titles and list content in normal reading order.

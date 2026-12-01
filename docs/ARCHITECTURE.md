@@ -450,6 +450,9 @@ machine keeps its own name everywhere else. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 A new folder is created by the machine that will own it.
 
+Artifacts lists every artifact from every workspace. It is drawn from what the
+UI already reads and has no request of its own.
+
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,
 was stopped, or was cut short because its server stopped. Nothing in between
