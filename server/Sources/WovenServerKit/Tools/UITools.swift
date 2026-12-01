@@ -1,9 +1,12 @@
 import Foundation
 import Synchronization
 import WovenProtocol
+#if os(macOS)
+import IOKit
+#endif
 
 /// Hands browser, computer-use and visual-reply preview calls to the UI on this Mac
-/// and waits for its answer. macOS ties those permissions to the app, and only
+/// and waits for its answer; a browser call may have come from another machine. macOS ties those permissions to the app, and only
 /// the app has the chat's web view, so the server never carries them out
 /// itself. The newest connected UI takes each call.
 final class UIToolBroker: Sendable {
@@ -29,6 +32,27 @@ final class UIToolBroker: Sendable {
 
   /// Whether a UI on this Mac is connected to take calls.
   var hasUI: Bool { state.withLock { !$0.subscribers.isEmpty } }
+
+  /// What this server says when asked whether its Mac can take browser calls.
+  var browserWindow: BrowserWindowStatus.Reply {
+    BrowserWindowStatus.Reply(open: hasUI, idleSeconds: Self.idleSeconds())
+  }
+
+  /// Seconds since this Mac last had keyboard, mouse or trackpad input, as
+  /// the HID system counts it for the whole Mac; nil on Linux or when it
+  /// cannot say.
+  static func idleSeconds() -> Double? {
+    #if os(macOS)
+    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+    guard service != 0 else { return nil }
+    defer { IOObjectRelease(service) }
+    guard let value = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
+      .takeRetainedValue() as? NSNumber else { return nil }
+    return Double(value.uint64Value) / 1_000_000_000
+    #else
+    return nil
+    #endif
+  }
 
   /// Has the app on this Mac update itself with no window or click: opens it
   /// when no UI is connected, then asks it. Returns once the download has

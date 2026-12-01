@@ -286,6 +286,10 @@ export async function startRuntime(
               seated: async (conversationId) =>
                 Boolean(await forumStore.seatOfConversation(bot.id, conversationId)),
               chat: async (conversationId) => (await self.get(bot.id)).chat(conversationId),
+              sendingMachine: async (conversationId, inForum) =>
+                inForum
+                  ? room.sendingMachine(bot.id, conversationId)
+                  : (await self.get(bot.id)).sendingMachine(conversationId),
               check: async (conversationId) =>
                 void (await room.visualReplyRoom(bot.id, conversationId)),
               publish: async (conversationId, visualReply) =>

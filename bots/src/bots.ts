@@ -88,6 +88,8 @@ export class Bot {
   readonly #hasModel: () => boolean;
   /** Set before greet's first await: two setMainModel calls can't both greet. */
   #greeting = false;
+  /** Per conversation, the machine the person sent its latest message from (`sendingMachine`). */
+  readonly #sendingMachines = new Map<number, string>();
   /**
    * The conversations this bot hears the Forum through (set by the app). They are its own, like
    * the main channel and threads, but never listed with them: no client opens one.
@@ -228,6 +230,8 @@ export class Bot {
       readonly fromBot?: { readonly botId: string; readonly conversationId?: number };
       /** An agent session sent it: saved in the library as from that session. */
       readonly from?: { readonly name: string; readonly sessionId: string };
+      /** The machine whose app the person sent it from (`sendingMachine`). */
+      readonly fromMachine?: string;
       /** Images the person attached: what the model sees, and the references the entry keeps. */
       readonly images?: {
         readonly attachments: readonly MessageAttachment[];
@@ -244,6 +248,9 @@ export class Bot {
       .filter(Boolean)
       .join("\n\n");
     const images = options.images?.content ?? [];
+    // Before the turn can call a tool.
+    if (options.fromMachine) this.#sendingMachines.set(conversation.id, options.fromMachine);
+    else this.#sendingMachines.delete(conversation.id);
     const submission = await conversation.submit(
       {
         type: "input",
@@ -271,6 +278,15 @@ export class Bot {
     const main = await this.main();
     if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
     return { conversation, submission };
+  }
+
+  /**
+   * The machine whose app the person sent a conversation's latest message from, so the turn that
+   * answers it uses that Mac's Woven browser window. Any other message (from a bot, a session or a
+   * schedule) clears it. Kept in memory only.
+   */
+  sendingMachine(conversationId: number): string | undefined {
+    return this.#sendingMachines.get(conversationId);
   }
 
   /**

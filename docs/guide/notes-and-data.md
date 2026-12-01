@@ -49,6 +49,9 @@ Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 The browser opens in the pane beside the chat; the tab-strip plus opens another
 tab. Its menu offers **Find in Page…** and **Clear Browser Data…**. Agents use
 this same browser through the browser tool, so you can watch what they do.
+Agents on your other machines and your bots use it too: they get the window on
+the Mac you sent your message from, or else the Mac you used most recently
+with Woven Matter open.
 
 ## Databases
 

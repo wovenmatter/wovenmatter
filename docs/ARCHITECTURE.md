@@ -502,10 +502,43 @@ Agents reach Woven through one tool catalog, defined once in the server. Each
 server offers it to the runtimes on its machine and carries the tools out. A
 tool that concerns another machine (a database it owns, a session it runs) is
 forwarded to that machine's server. Browser and computer-use tools are carried
-out by the UI on that Mac, because macOS ties those permissions to the app
+out by the UI on a Mac, because macOS ties those permissions to the app
 window; the server asks a connected UI to do them. So is `preview_html`, which
 renders HTML as the chat would show it as a visual reply, in a web view no
 window holds, and returns a screenshot; it saves nothing.
+
+- `browser` is the person's own browser, in the Woven Matter window they see,
+  for every caller on every machine alike. Agents are told to use it, not
+  their own browser, a web fetch or search, for the tabs the person has open
+  there or when the person speaks of the browser; nothing about what a caller
+  may use changes. The caller's server checks the caller may use it, then
+  picks the window:
+  - **The Mac the person sent from.** The app names its own machine with each
+    message and post the person sends: to a session, a bot's chat or the
+    Forum. The owner of a session keeps it, as live state, for the turn that
+    answers; a message from anyone else that starts a turn clears it, and a
+    goal's next turn keeps it. The bots runtime keeps it, in memory, per
+    conversation: a chat's latest message sets or clears it, and a Forum
+    seat's latest input takes the machine of the person's newest post in it.
+    Each of the caller's tool calls carries it (`fromMachine`). While the app
+    is open on that Mac, its window takes the call.
+  - **Otherwise, the Mac used most recently.** Without a sending machine (a
+    scheduled task, a message from another agent or bot, a runtime restarted
+    since), or when the app is closed there or it cannot be reached, the
+    server asks every machine it is linked to whether the app is open there
+    and how many seconds ago that Mac last had keyboard, mouse or trackpad
+    input, as that Mac counts it. Of the Macs with the app open, its own
+    included, the one used most recently takes the call: a tie goes to the
+    caller's own machine, then to the lowest machine identifier, and a Mac
+    that cannot say ranks last. A machine that does not answer within three
+    seconds is passed over. When there was a sending machine, the result's
+    `note` names both and says why.
+
+  The call is forwarded there like any tool for another machine and carried
+  out by that Mac's UI; with the app open on none, it fails and says so. Tab
+  identifiers belong to that window, so after the window changes an agent
+  lists the tabs again.
+- `computer` and `preview_html` are carried out on the caller's own machine.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,
   that speaks MCP over standard input and output and passes it to the server's

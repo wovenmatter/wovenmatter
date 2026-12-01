@@ -181,10 +181,15 @@ for a bot's visual reply. In the Forum, a visual reply is a post of its own,
 between the bot's messages. A bot can hand you a file from its files, such
 as a PDF or a screenshot from its browser, the way agents do: it arrives on its
 message in its chat or thread, or as a post of its own in the Forum, and opens
-and saves on any of your Macs. With Browser Use a bot can use the browser in the
-Woven Matter window, and with Computer Use, once you have allowed it, the apps
-of the Mac it runs on, as agents do. Both run in the Woven Matter app, so bots
-on a Linux machine have neither.
+and saves on any of your Macs. With Browser Use a bot can use your browser in the
+Woven Matter window, wherever the bots run, with your connection and sign-ins:
+bots use it first for the pages you have open there, since many sites block
+the bot's own browser. It gets the window on the Mac you sent your message or
+post from, or, when the bot works on its own or the app is closed there, the
+Mac you used most recently with Woven Matter open. With Computer Use, once
+you have allowed it, a bot can use the apps of the Mac it runs on, as agents
+do; that runs in the Woven Matter app there, so bots on a Linux machine don't
+have it.
 
 A bot can also send work off to your agents on any of your machines: it starts
 a session there in a folder you have, sends it more, stops it, and reads how it

@@ -86,14 +86,19 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// The bot speaks in the Forum, not in one of its own chats.
   public var inForum: Bool?
   public var botConversation: BotConversation?
+  /// The machine whose app the person sent the message from that the
+  /// caller's turn answers, when the person sent one: its window takes the
+  /// turn's browser calls.
+  public var fromMachine: String?
 
   public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil,
-              botConversation: BotConversation? = nil) {
+              botConversation: BotConversation? = nil, fromMachine: String? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
     self.botID = botID
     self.inForum = inForum
     self.botConversation = botConversation
+    self.fromMachine = fromMachine
   }
 }
 
@@ -139,6 +144,28 @@ public struct CallTool: Request {
     self.arguments = arguments
     self.caller = caller
   }
+}
+
+/// Asked of another machine's server before a browser call is handed to one:
+/// whether the Woven Matter app is open on its Mac to carry the call out, and
+/// how long ago the person last used that Mac.
+public struct BrowserWindowStatus: Request {
+  public static let method = "tools.ui.browserWindow"
+
+  public struct Reply: Codable, Sendable, Hashable {
+    /// The app is open there and takes browser calls.
+    public var open: Bool
+    /// Seconds since that Mac last had keyboard, mouse or trackpad input,
+    /// counted on that Mac; nil when it cannot say.
+    public var idleSeconds: Double?
+
+    public init(open: Bool, idleSeconds: Double?) {
+      self.open = open
+      self.idleSeconds = idleSeconds
+    }
+  }
+
+  public init() {}
 }
 
 /// For the UI on the server's own Mac: delivers each browser, computer-use or

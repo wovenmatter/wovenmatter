@@ -7,6 +7,8 @@ import type { DisplayEntry } from "./transcript.ts";
 
 const botId = z.string().uuid();
 const conversationId = z.number().int().nonnegative();
+/** A Woven machine's identifier. */
+const machineId = z.string().min(1).max(200);
 
 /** A bot's main chat or one of its threads. A Forum seat is neither. */
 export type BotConversation = { readonly id: number; readonly threadTitle?: string };
@@ -190,6 +192,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     /** Images the person attached, in the host server's content store. */
     attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
+    /** The machine whose app the person sent it from: the reply's Woven browser calls use its window. */
+    fromMachine: machineId.optional(),
     /** Set by the server: an agent session sent this (`message_bot`), saved as from it. */
     from: z
       .strictObject({ name: z.string().trim().min(1).max(200), sessionId: z.string().min(1).max(200) })
@@ -287,6 +291,8 @@ export const requestSchema = z.discriminatedUnion("type", [
     everyone: z.boolean().optional(),
     /** The person's open notes when they posted, for the bots in the room, as a chat message's. */
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
+    /** The machine whose app the person posted from: the replies' Woven browser calls use its window. */
+    fromMachine: machineId.optional(),
     deliveryId: z.string().min(1).max(128).optional(),
   }),
   z.strictObject({ id: requestId, type: z.literal("forum.thread.create"), postId }),
@@ -898,6 +904,8 @@ export type HostMethods = {
       conversation?: BotConversation;
       /** `send_file`: the file at `path` in the bot's files, as the runtime read it (base64). */
       file?: { path: string; data: string };
+      /** The machine whose app the person sent the message this turn answers from. */
+      fromMachine?: string;
     };
     data: {
       /** A success's value as JSON text first, then any images; a failure's text. */
