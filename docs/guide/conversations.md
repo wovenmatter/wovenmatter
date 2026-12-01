@@ -72,7 +72,7 @@ other files show as chips beside **Copy**. Click a chip to preview the file,
 use the arrow to save it, or the menu to open it in its own app or reveal it
 in Finder; right-click an image for the same. The file is stored with the chat
 and syncs with it, so it opens on any of your Macs, even when the machine the
-agent ran on is off, and it is in the **Library** as sent by the agent. Every
+agent ran on is off, and it is in the **Library** under **Sent to me**. Every
 agent can do this, on a Mac or a Linux machine, and so can your bots, from
 their files. A file can be at most 25 MB. An agent that only writes a path in
 its reply has not handed you the file; ask it to send the file instead.

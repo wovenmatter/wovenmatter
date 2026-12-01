@@ -31,17 +31,33 @@ newer edit becomes current and the other is kept in its version history.
 
 ## Library
 
-**Library** collects the files, links and photos exchanged in your chats: the
-files you attach, the files agents and bots hand back to you, and the web links
-in messages. A path written in a message is not a file. Filter
-by machine, agent, sender, type and date, search, and sort **Newest first** or
-**Oldest first**. Choose **Open** to open an item or **Show in conversation** to
-jump to its message.
+**Library** is one stream of everything you and your agents sent each other: the
+links in messages, the images and the files, from every machine's chats, your
+bots' chats and the Forum. Notes, pages, sheets and apps are not in it; they are
+under **Artifacts** in the sidebar.
+
+- A link is a web address written in a message, including the sources an agent
+  cites. Addresses in code, paths and addresses on the machine itself
+  (`localhost`) are left out.
+- An image or file is one attached to a message.
+
+Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
+Sent to me), **Workspace** (This Mac or a remote workspace, or one or more of
+the folders listed under each), **Agent type** (Bots for your bots'
+chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
+**Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
+The stream shows 25 items at a time; move between pages with the arrows under
+it.
+
+Click a link to open it in your browser. Click an image or file to preview it,
+or choose **Download** to save a copy; one from another machine is fetched for
+you. **Show in conversation** opens the chat, bot chat or Forum room it came
+from at its message.
 
 ## Preview documents
 
 Click a file to open a read-only preview beside the chat. This works for files
-you send, files an agent hands back, and Library files. The preview uses macOS
+you send, files an agent hands back, and the Library's images and files. The preview uses macOS
 Quick Look. Use **Reveal in Finder** or open the file in its own app to edit it.
 
 ## Browse beside your work

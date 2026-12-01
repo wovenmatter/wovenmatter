@@ -1,35 +1,49 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WovenProtocol
 
-/// The files a reply refers to, as chips in its action row after Copy.
-/// Resolve only retained message identities, never read paths directly from agent text.
+/// The files a reply refers to, as chips in its action row after Copy. A
+/// chip opens its file only from a session on this Mac, where the path is.
 @MainActor
 struct ConversationFileRow {
     let messageID: String
     let resolveFile: (String) async throws -> URL
 
-    static func files(in content: String) -> [LibraryAsset] {
-        // Found once for each text: the reply asks on every pass. Keyed by
-        // the exact bytes, which a library entry's identity is made from.
+    static func files(in content: String) -> [ReplyFile] {
+        // Found once for each text: the reply asks on every pass.
         let key = WorkTimelineExactText(content)
         if let kept = found.value(key) { return kept }
-        let files = LibraryLinkDiscovery.links(in: content).filter { LibraryFileReference.path($0.source) != nil }
+        let files = ReplyFiles.files(in: content)
         found.insert(key, files, cost: content.utf8.count)
         return files
     }
 
-    private static var found = WorkTimelineGenerations<WorkTimelineExactText, [LibraryAsset]>(
+    /// The file a reply's link names, when its session ran on this Mac and the file is there.
+    static func localFile(_ source: String, isOnThisMac: Bool) throws -> URL {
+        guard isOnThisMac, let path = ReplyFiles.path(source), path.hasPrefix("/"),
+              FileManager.default.fileExists(atPath: path) else {
+            throw LibraryFailure(message: "This file is not on this Mac.")
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// The same file of the same message, for its preview tab.
+    static func identity(messageID: String, source: String) -> String {
+        SHA256.hash(data: Data((messageID + "\u{0}" + source).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static var found = WorkTimelineGenerations<WorkTimelineExactText, [ReplyFile]>(
         limit: 512, costLimit: 4 * 1_024 * 1_024)
 
     /// One chip per file, each with its own actions. A link in the reply's
     /// text to a file opens the first chip for that file's path.
-    func chips(_ files: [LibraryAsset], opening request: ConversationFileOpenRequest? = nil) -> some View {
-        let target = request.flatMap { request in files.first { LibraryFileReference.path($0.source) == request.path }?.source }
+    func chips(_ files: [ReplyFile], opening request: ConversationFileOpenRequest? = nil) -> some View {
+        let target = request.flatMap { request in files.first { ReplyFiles.path($0.source) == request.path }?.source }
         return ForEach(files, id: \.source) { file in
-            ConversationFileAttachment(file: file, identity: WorkspaceLibraryItem.identifier(
-                messageID: messageID, source: file.source), resolve: { try await resolveFile(file.source) },
+            ConversationFileAttachment(file: file, identity: Self.identity(messageID: messageID, source: file.source),
+                resolve: { try await resolveFile(file.source) },
                 openRequest: file.source == target ? request : nil)
         }
     }
@@ -47,7 +61,7 @@ struct ConversationFileAttachment: View {
     private static let maximumNameWidth: CGFloat = 240
     @Environment(\.openDocumentPreview) private var openPreview
     @Environment(\.wovenTheme) private var theme
-    let file: LibraryAsset
+    let file: ReplyFile
     let identity: String
     let resolve: () async throws -> URL
     var openRequest: ConversationFileOpenRequest?
@@ -60,7 +74,7 @@ struct ConversationFileAttachment: View {
             HStack(spacing: ConversationMetrics.hair) {
                 Button { preview() } label: {
                     Label(url?.lastPathComponent ?? file.title,
-                          systemImage: file.kind == .photo ? "photo" : "doc.richtext")
+                          systemImage: file.isImage ? "photo" : "doc.richtext")
                         .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(WovenPalette.foreground)
                         .frame(maxWidth: Self.maximumNameWidth, alignment: .leading)
@@ -110,7 +124,7 @@ struct ConversationFileAttachment: View {
     // Launch Services can identify the associated app from the filename without
     // downloading or reading the attachment. This URL is never opened.
     private var applicationLookupURL: URL {
-        url ?? URL(fileURLWithPath: LibraryFileReference.path(file.source) ?? file.title)
+        url ?? URL(fileURLWithPath: ReplyFiles.path(file.source) ?? file.title)
     }
 
     private func perform(_ action: @escaping @MainActor (URL) async -> Void) {

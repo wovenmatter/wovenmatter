@@ -55,6 +55,10 @@ final class BotChatStore {
     }
 
     /// In a thread, only what was said in the thread. Inherited history stays with its parent.
+    /// The id a message shows under here: the runtime's entry while it is
+    /// followed, the saved item's place while the library's copy is read.
+    func shownID(of target: BotMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
+
     var visibleEntries: [PiBotDisplayEntry] {
         isThread ? state.entries.filter { $0.conversationId == viewedID } : state.entries
     }
@@ -275,6 +279,10 @@ final class ForumRoomStore {
     }
 
     var isThread: Bool { key.conversationID != nil }
+
+    /// The id a post shows under here: the runtime's post while it is
+    /// followed, the saved item's place while the library's copy is read.
+    func shownID(of target: BotMessageTarget) -> Int? { isLive ? target.entry : target.sequence }
 
     /// Ready to take a post: subscribed, loaded, and showing the room asked for.
     var isReady: Bool {

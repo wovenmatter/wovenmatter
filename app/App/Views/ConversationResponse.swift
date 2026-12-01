@@ -80,7 +80,7 @@ struct ConversationResponse: View {
         VStack(alignment: .leading, spacing: 0) {
             ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
                                      onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
-                                     openableFiles: Set(files.compactMap { LibraryFileReference.path($0.source) }),
+                                     openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
                                      onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
                 // Page links only work where a handler routes them (bot chats).
                 if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
@@ -1093,7 +1093,7 @@ private enum ConversationResponseAttributedText {
                 if let link = run.link {
                     if ConversationMarkdownDocument.isLiveLink(link) {
                         attributes[.link] = link
-                    } else if let path = LibraryFileReference.path(link.absoluteString) {
+                    } else if let path = ReplyFiles.path(link.absoluteString) {
                         // A link to a local file is a link only while the reply
                         // has a chip for that file (see `openableFiles`).
                         attributes[.responseFileLink] = path

@@ -110,6 +110,8 @@ private struct ForumPane: View {
     @State private var endObscured = false
     @State private var isUserScrolling = false
     @State private var shownPosts = ForumPane.postPage
+    /// The post the Library asked to show, marked for a moment.
+    @State private var highlightedID: Int?
     @State private var bottomStackHeight: CGFloat = 0
     @State private var composerCollapseOverride: Bool?
     @State private var pausing = false
@@ -302,8 +304,34 @@ private struct ForumPane: View {
                 following = true
                 jumpToEnd(proxy)
             }
+            .task(id: BotPendingJump(target: bots.pendingMessage, loading: controller.loading)) {
+                await showPendingPost(proxy)
+            }
         }
         .simultaneousGesture(TapGesture().onEnded { onActivate() })
+    }
+
+    /// Scrolls to the post the Library chose, once this room has loaded,
+    /// paging in earlier posts until it is there.
+    private func showPendingPost(_ proxy: ScrollViewProxy) async {
+        guard let target = bots.pendingMessage, target.botID == BotTarget.forumBotID, !controller.loading,
+              target.conversationID == controller.roomID, let id = controller.shownID(of: target) else { return }
+        var pages = 0
+        while !posts.contains(where: { $0.id == id }), controller.state.hasEarlier, pages < 50, !Task.isCancelled {
+            await controller.loadEarlier()
+            pages += 1
+        }
+        guard !Task.isCancelled else { return }
+        bots.pendingMessage = nil
+        guard let index = posts.firstIndex(where: { $0.id == id }) else { return }
+        following = false
+        shownPosts = max(shownPosts, posts.count - index)
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(100))
+        proxy.scrollTo(id, anchor: .top)
+        highlightedID = id
+        try? await Task.sleep(for: .seconds(2))
+        if highlightedID == id { highlightedID = nil }
     }
 
     private func jumpToEnd(_ proxy: ScrollViewProxy) {
@@ -357,6 +385,8 @@ private struct ForumPane: View {
                         canStartThread: controller.isReady,
                         onOpenThread: { openThread(from: post) }
                     )
+                    .background(post.id == highlightedID ? theme.palette.themeWhisper : Color.clear,
+                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .id(post.id)
                 }
                 ForEach(controller.pending) { item in

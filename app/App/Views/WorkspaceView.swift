@@ -160,12 +160,10 @@ struct WorkspaceView: View {
         .debugRequest("trash") { showsWorkspaceTrash = true }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
-        // `source:CHAT` opens the oldest loaded Library item of CHAT, as the Library does.
+        // `source:CHAT` shows the oldest loaded Library item of CHAT in its chat, as the Library does.
         .debugCommand("source:") { conversationID in
             guard let item = model.library.items.last(where: { $0.conversationID == conversationID }) else { return }
-            model.navigation.libraryMessageTarget = item
-            destination = .workspace
-            selectConversation(item.conversationID)
+            showInConversation(item)
         }
         .debugCommand("new:", startDebugChat)
         // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots.
@@ -637,15 +635,8 @@ struct WorkspaceView: View {
                         }
                     )
                 case .library:
-                    LibrarySurface(library: model.library, machines: model.machines.machines) { item in
-                        if overview?.conversations.contains(where: { $0.id == item.conversationID }) == true {
-                            model.navigation.libraryMessageTarget = item
-                            destination = .workspace
-                            selectConversation(item.conversationID)
-                        } else {
-                            archivedLibrarySource = item
-                        }
-                    }
+                    LibrarySurface(library: model.library, thisMachineID: model.machines.thisMachine?.id,
+                                   onShowInConversation: showInConversation)
                 case .databases:
                     DatabasesView(model: model)
                 case .usage:
@@ -765,6 +756,30 @@ struct WorkspaceView: View {
         _ = chatPanels.replaceActiveConversation(
             with: conversationsForSelectedAgent.first?.id
         )
+    }
+
+    /// Opens the chat, bot chat or Forum room a Library item was sent in, at
+    /// its message; a chat no longer in the sidebar shows the message alone.
+    private func showInConversation(_ item: WorkspaceLibraryItem) {
+        if let chat = item.item.bot {
+            let host = model.bots.hostMachineID ?? item.item.machineID
+            let target: BotTarget
+            switch chat.kind {
+            case .main: target = BotTarget(machineID: host, botID: chat.botID ?? "")
+            case .thread: target = BotTarget(machineID: host, botID: chat.botID ?? "", conversationID: chat.conversationID)
+            case .forum: target = .forum(machineID: host)
+            case .forumThread: target = .forum(machineID: host, roomID: chat.conversationID)
+            }
+            model.bots.pendingMessage = BotMessageTarget(botID: target.botID, conversationID: chat.conversationID,
+                                                         entry: chat.entry, sequence: item.item.sequence)
+            selectBot(target)
+        } else if overview?.conversations.contains(where: { $0.id == item.conversationID }) == true {
+            model.navigation.libraryMessageTarget = item
+            destination = .workspace
+            selectConversation(item.conversationID)
+        } else {
+            archivedLibrarySource = item
+        }
     }
 
     private func selectBot(_ target: BotTarget) {

@@ -19,6 +19,10 @@ struct BotsCallError: LocalizedError, Equatable {
 final class BotsStore {
     init() {}
 
+    /// A message chosen in the Library to show in its bot chat or Forum room;
+    /// the pane showing that chat scrolls to it and clears it.
+    var pendingMessage: BotMessageTarget?
+
     /// This Mac's server, for what the library holds.
     @ObservationIgnored private(set) weak var library: ServerConnection?
     @ObservationIgnored private weak var connections: MachineConnections?
@@ -833,4 +837,15 @@ final class BotsStore {
         rooms[roomID] = room
         return room
     }
+}
+
+/// A bot chat's or Forum room's message, by both of its ids: the runtime's
+/// entry or post (while the runtime is followed) and its place in the saved
+/// session (while the library's copy is read).
+struct BotMessageTarget: Equatable {
+    /// `BotTarget.forumBotID` for the Forum.
+    let botID: String
+    let conversationID: Int
+    let entry: Int?
+    let sequence: Int
 }

@@ -385,12 +385,11 @@ struct CloudConversation: View {
         let actions = rowActions
         guard !actions.isRetired else { return actions }
         actions.openAttachment = { attachment in openAttachment(attachment) }
-        // Only the library, never this view: a file dragged out finishes resolving
-        // after its panel has closed (`retire` keeps it).
-        let library = model.library
-        actions.resolveFile = { libraryItemID, source in
-            try await library.fileURL(id: WorkspaceLibraryItem.identifier(messageID: libraryItemID, source: source))
-        }
+        // Nothing of this view: a file dragged out finishes resolving after its
+        // panel has closed (`retire` keeps it). A reply's file is a path on the
+        // machine its session ran on, so it opens only from a session on this Mac.
+        let isOnThisMac = conversation.map { $0.machineID == model.machines.thisMachine?.id } ?? false
+        actions.resolveFile = { _, source in try ConversationFileRow.localFile(source, isOnThisMac: isOnThisMac) }
         actions.newSession = { onNewSession?() }
         actions.transcriptInteraction = {
             transcriptOwnsScroll = true

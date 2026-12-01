@@ -99,7 +99,7 @@ final class ApplicationModel {
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
-        library.attach(server, machines: machines)
+        library.attach(server, machines: machines, settings: settings)
         documents.attach(server, machines: machines, databases: databases)
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
@@ -158,6 +158,7 @@ final class ApplicationModel {
         if any("schedules", "sessions") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
+        if any("sessions", "session_items", "folders", "bot_chats") { library.libraryChanged() }
     }
 
     /// A server left running by another release of the app is restarted once,
