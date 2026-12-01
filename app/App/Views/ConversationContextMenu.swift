@@ -23,15 +23,17 @@ struct RowMenuIdentity: Hashable {
     let folderID: String?
     let actionsRestricted: Bool
     let folders: [Folder]
+    let settles: String?
 
     init(id: String, title: String, isPinned: Bool, folderID: String?, actionsRestricted: Bool,
-         folders: [WorkspaceFolderRecord]) {
+         folders: [WorkspaceFolderRecord], settles: String? = nil) {
         self.id = id
         self.title = title
         self.isPinned = isPinned
         self.folderID = folderID
         self.actionsRestricted = actionsRestricted
         self.folders = folders.map { Folder(id: $0.id, name: $0.name) }
+        self.settles = settles
     }
 }
 
@@ -39,11 +41,17 @@ struct ConversationContextMenu: ViewModifier {
     let conversation: WorkspaceConversationRecord
     let folders: [WorkspaceFolderRecord]
     let isRunning: Bool
+    /// Settle or Un-settle, where the list offers it (the Inbox).
+    var inboxAction: InboxRowAction? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
 
     func body(content: Content) -> some View {
         content
             .contextMenu {
+                if let inboxAction {
+                    Button(inboxAction.title, action: inboxAction.action)
+                    Divider()
+                }
                 Button(conversation.isPinned ? "Unpin" : "Pin") {
                     onAction(conversation, .setPinned(!conversation.isPinned))
                 }
@@ -58,7 +66,8 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders
+                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders,
+                settles: inboxAction?.title
             ))
     }
 }

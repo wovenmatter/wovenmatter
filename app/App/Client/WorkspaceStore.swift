@@ -148,6 +148,12 @@ final class WorkspaceStore {
         return workspaceOverview?.conversations.first { $0.id == id }
     }
 
+    /// A bot chat or Forum room by its session id.
+    func botChat(id: String?) -> WorkspaceConversationRecord? {
+        guard let id else { return nil }
+        return workspaceOverview?.botChats.first { $0.id == id }
+    }
+
     /// Sessions with a turn running.
     var runningConversationIDs: Set<String> {
         Set(workspaceOverview?.conversations.filter { $0.activity == .working }.map(\.id) ?? [])
@@ -167,19 +173,21 @@ final class WorkspaceStore {
             async let listedSessions = server.call(ListSessions())
             async let listedNotes = try? server.call(ListArtifacts())
             let folders = try await listedFolders
-            // Bot chats and Forum rooms show only in the bots' own surfaces.
-            let sessions = try await listedSessions.filter { $0.runtime != .bots }
+            let listed = try await listedSessions
+            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
+            let sessions = listed.filter { $0.runtime != .bots }
+            let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
             guard number > shownRefresh else { return }
             shownRefresh = number
-            let listed = Set(sessions.map(\.id))
+            let listedIDs = Set(sessions.map(\.id))
             // Kept until listed, or for a minute while its machine syncs with
             // this one: one trashed or deleted on its machine before it reached
             // this Mac is never listed. One whose machine can't sync right now
             // stays, served by its owner.
             let kept = Date().addingTimeInterval(-60)
             unlistedSessions.removeAll { unlisted in
-                listed.contains(unlisted.session.id)
+                listedIDs.contains(unlisted.session.id)
                     || (unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
             }
             let overview = WorkspaceOverview(
@@ -189,7 +197,8 @@ final class WorkspaceStore {
                                           managedRoot: folder.managed, referencePaths: folder.references)
                 },
                 conversations: (unlistedSessions.map(\.session) + sessions).map(record),
-                notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [])
+                notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
+                botChats: botChats.map(record))
             if overview != workspaceOverview { workspaceOverview = overview }
         } catch {
             guard number > shownRefresh else { return }
@@ -220,7 +229,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
+            isPinned: session.pinned, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission)
     }
 
@@ -273,12 +282,41 @@ final class WorkspaceStore {
         await refresh()
     }
 
+    /// Settles a chat or bot chat, which leaves the Inbox until something newer
+    /// comes, and marks it read; or brings it back. It moves at once.
+    func setSettled(id: String, settled: Bool) {
+        guard let server = try? server(for: nil) else { return }
+        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.conversations[index].isSettled = settled
+            if settled { workspaceOverview?.conversations[index].unread = false }
+        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.botChats[index].isSettled = settled
+            if settled { workspaceOverview?.botChats[index].unread = false }
+        } else {
+            return
+        }
+        Task {
+            do {
+                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+            } catch {
+                await refresh()
+            }
+        }
+    }
+
     /// Records that the person has seen everything in the session so far,
-    /// when it shows as unread.
+    /// when it shows as unread: a chat, or a bot chat.
     func markConversationRead(id: String) {
-        guard let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }),
-              workspaceOverview?.conversations[index].unread == true, let server = try? server(for: nil) else { return }
-        workspaceOverview?.conversations[index].unread = false
+        guard let server = try? server(for: nil) else { return }
+        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }),
+           workspaceOverview?.conversations[index].unread == true {
+            workspaceOverview?.conversations[index].unread = false
+        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }),
+                  workspaceOverview?.botChats[index].unread == true {
+            workspaceOverview?.botChats[index].unread = false
+        } else {
+            return
+        }
         Task {
             do {
                 _ = try await server.call(UpdateSession(sessionID: id, read: true))

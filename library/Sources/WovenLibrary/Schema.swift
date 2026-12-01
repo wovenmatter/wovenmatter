@@ -158,6 +158,9 @@ public enum Schema {
       .integer("pinned", 0),
       // The newest item the person has seen, by its `created_at`.
       .integer("read_at", 0),
+      // The newest item when the person settled it, by its `created_at`; a
+      // newer item brings it back. 0 when it is not settled.
+      .integer("settled_at", 0),
       .text("goal"),
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),

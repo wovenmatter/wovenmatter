@@ -101,7 +101,7 @@ final class ApplicationModel {
         databases.attach(server, machines: machines)
         library.attach(server, machines: machines)
         documents.attach(server, machines: machines, databases: databases)
-        bots.attach(machineConnections, machines: machines, settings: settings)
+        bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         calendar.attach(server, workspace: workspace, machines: machines)
         server.start()
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
@@ -151,6 +151,8 @@ final class ApplicationModel {
         async let workspaceRead: Void = readsWorkspace ? workspace.refresh() : ()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, workspaceRead, settingsRead)
+        // After the settings, which name the bots' host.
+        if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
         if any("schedules", "sessions") { await calendar.reload() }
