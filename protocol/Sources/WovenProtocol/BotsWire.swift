@@ -286,6 +286,8 @@ public enum BotsWire {
     /// "user" or "assistant".
     public var role: String
     public var text: String
+    /// The saved message timestamp, in epoch milliseconds.
+    public var createdAt: Int64
     public var error: String?
     /// "signIn" or "limit".
     public var issue: String?

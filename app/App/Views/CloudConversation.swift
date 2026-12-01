@@ -1064,18 +1064,21 @@ struct MessageRow: View, Equatable {
             }
             .fixedSize(horizontal: false, vertical: true)
         } else if message.role == .user {
+            let text = message.senderKind == .goal ? "Continuing toward the goal." : message.content
             ConversationMessageRowLayout {
                 VStack(alignment: .trailing, spacing: ConversationMetrics.labelGap) {
                     WorkspaceIncomingAgentHeader(message: message)
                     ConversationUserMessage(
-                        content: message.senderKind == .goal ? "Continuing toward the goal." : message.content,
+                        content: text,
                         attachments: message.attachments,
                         references: message.references,
                         onOpenAttachment: { actions.openAttachment($0) }
                     )
+                    ConversationMessageActions(text: text, createdAt: message.createdAt)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .conversationMessageHover()
         } else {
             assistantTurn(AssistantTurnDisplays.display(
                 sessionID: message.conversationID, messageID: message.id, content: message.content,
@@ -1125,16 +1128,16 @@ struct MessageRow: View, Equatable {
                         fileRow: ConversationFileRow(messageID: message.libraryItemID) { [actions, libraryItemID = message.libraryItemID] source in
                             try await actions.resolveFile(libraryItemID, source)
                         },
-                        handedFiles: handedFiles
+                        handedFiles: handedFiles,
+                        createdAt: message.createdAt
                     )
                     // Copy takes the whole answer: the visual replies' text above the reply's.
                     .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                 } else if !hasResponseText, let run, run.status != .running, !visualKeys.isEmpty {
                     // An answer that is only a visual reply can be copied too:
                     // the page's readable text, from the same action row.
-                    ConversationVisualReplyCopyButton(keys: visualKeys)
-                        .frame(minHeight: ConversationMetrics.actionRowHeight)
-                        // Its hover box reaches past the row; the gap keeps it clear of the page.
+                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                        .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                         .padding(.top, ConversationMetrics.entryGap)
                 }
             }
@@ -1142,6 +1145,7 @@ struct MessageRow: View, Equatable {
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
+        .conversationMessageHover()
     }
 }
 
@@ -1334,43 +1338,6 @@ private struct TranscriptEnd: Equatable {
 private struct TranscriptIdentity: Hashable {
     let conversationID: String?
     let hasLoaded: Bool
-}
-
-/// Copy for an answer that is only a visual reply: the page's readable text,
-/// with the reply's own quiet Copy look.
-private struct ConversationVisualReplyCopyButton: View {
-    let keys: [String]
-    @State private var copied = false
-
-    var body: some View {
-        Button(action: copy) {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(WovenPalette.foreground.opacity(0.72))
-                // The hover box of the other icon buttons (the panel buttons).
-                .frame(width: PanelControlButton.size, height: PanelControlButton.size)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        // It takes the action row's height in the layout, its hover box
-        // reaching past it, and its glyph lines up with the text edge.
-        .padding(.vertical, -(PanelControlButton.size - ConversationMetrics.actionRowHeight) / 2)
-        .padding(.leading, -(PanelControlButton.size - 13) / 2)
-        .help("Copy complete response")
-        .accessibilityLabel(copied ? "Response copied" : "Copy response")
-        // `copy-visual` presses it (debug builds only).
-        .debugRequest("copy-visual", copy)
-    }
-
-    private func copy() {
-        let press = ConversationVisualReplyText.press()
-        Task { @MainActor in
-            guard let text = await ConversationVisualReplyText.text(of: keys),
-                  ConversationVisualReplyText.claim(press) else { return }
-            NSPasteboard.general.clearContents()
-            copied = NSPasteboard.general.setString(text, forType: .string)
-        }
-    }
 }
 
 /// When the reader last scrolled by wheel or key, and where: a transcript move

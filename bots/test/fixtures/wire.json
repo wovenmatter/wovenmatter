@@ -67,6 +67,7 @@
     "conversationId": 4,
     "role": "assistant",
     "text": "Partial answer",
+    "createdAt": 1795080601000,
     "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
     "issue": "limit",
     "stopped": true,
@@ -88,20 +89,23 @@
       "id": 12,
       "conversationId": 1,
       "role": "user",
-      "text": "Why does the build fail?"
+      "text": "Why does the build fail?",
+      "createdAt": 1795080600000
     },
     "entries": [
       {
         "id": 12,
         "conversationId": 1,
         "role": "user",
-        "text": "Why does the build fail?"
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
       },
       {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,
@@ -473,6 +477,7 @@
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,
@@ -1100,20 +1105,23 @@
       "id": 12,
       "conversationId": 1,
       "role": "user",
-      "text": "Why does the build fail?"
+      "text": "Why does the build fail?",
+      "createdAt": 1795080600000
     },
     "entries": [
       {
         "id": 12,
         "conversationId": 1,
         "role": "user",
-        "text": "Why does the build fail?"
+        "text": "Why does the build fail?",
+        "createdAt": 1795080600000
       },
       {
         "id": 13,
         "conversationId": 4,
         "role": "assistant",
         "text": "Partial answer",
+        "createdAt": 1795080601000,
         "error": "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
         "issue": "limit",
         "stopped": true,

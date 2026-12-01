@@ -338,6 +338,7 @@ private struct BotConversationPane: View {
     let onOpenLink: (URL) -> Void
 
     @Environment(\.wovenTheme) private var theme
+    @State private var copyScope = UUID()
     @State private var attached: BotChatStore?
     @State private var following = true
     /// The newest content is out of view or behind the composer stack.
@@ -383,7 +384,7 @@ private struct BotConversationPane: View {
                     .padding(.bottom, 8)
             }
             ZStack(alignment: .bottom) {
-                transcript
+                transcript.environment(\.conversationCopyScope, copyScope)
                 bottomStack
             }
         }
@@ -772,10 +773,7 @@ private struct BotMessageRow: View {
     let canStartThread: Bool
     let onStartThread: () -> Void
     let onOpenThread: (Int) -> Void
-    private enum Action: Hashable { case copy, startThread }
-    @State private var hovering = false
-    @State private var copied = false
-    @FocusState private var focusedAction: Action?
+    @Environment(\.conversationCopyScope) private var copyScope
 
     private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
@@ -819,46 +817,21 @@ private struct BotMessageRow: View {
                 if !replies.isEmpty {
                     BotThreadReplies(replies: replies, onOpen: onOpenThread)
                 }
-                if !visualReplyOnly { actions }
+                ConversationMessageActions(
+                    text: visualReplyOnly ? nil : entry.text,
+                    createdAt: entry.createdAt,
+                    startThread: canStartThread && !visualReplyOnly ? onStartThread : nil
+                )
+                .environment(\.conversationCopyLead, MessageRow.copyLead(visualReplyOnly ? visualKeys : []))
             }
             .frame(maxWidth: entry.isUser ? nil : .infinity, alignment: entry.isUser ? .trailing : .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .conversationMessageHover()
     }
 
-    private var actions: some View {
-        HStack(spacing: 4) {
-            Button {
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(entry.text, forType: .string)
-            } label: {
-                LucideIcon(glyph: copied ? .check : .copy, size: 13)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .focused($focusedAction, equals: .copy)
-            .help("Copy message")
-            .accessibilityLabel(copied ? "Message copied" : "Copy message")
-            if canStartThread {
-                Button(action: onStartThread) {
-                    HStack(spacing: 5) {
-                        LucideIcon(glyph: .gitBranch, size: 12)
-                        Text("Start thread").font(.system(size: 11.5, weight: .medium))
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .focused($focusedAction, equals: .startThread)
-            }
-        }
-        // Nearly invisible rather than hidden, so VoiceOver and the keyboard still reach them.
-        .opacity(hovering || focusedAction != nil ? 1 : 0.001)
-        .onChange(of: hovering) { _, isHovering in if !isHovering { copied = false } }
+    private var visualKeys: [String] {
+        entry.visualReplies.map { ConversationVisualReplyText.key(scope: copyScope, item: $0.id) }
     }
 }
 

@@ -94,12 +94,13 @@ const thread = {
   createdAt: AT,
 } satisfies ThreadSummary;
 
-const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?" } satisfies DisplayEntry;
+const userEntry = { id: 12, conversationId: 1, role: "user", text: "Why does the build fail?", createdAt: MS } satisfies DisplayEntry;
 const failedEntry = {
   id: 13,
   conversationId: 4,
   role: "assistant",
   text: "Partial answer",
+  createdAt: MS + 1_000,
   error: "openai-codex/gpt-6-sol hit its 5-hour usage limit.",
   issue: "limit",
   stopped: true,

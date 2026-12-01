@@ -576,14 +576,16 @@ when an intentional design change is accepted.
   on hover, while zoomed, or with focus. Copy takes the whole answer: the
   visual reply's text, then the reply's. Images the agent handed back
   (`send_file`) show as pictures an entry gap under the reply, at its leading
-  edge, as the person's show in their bubble. Under the reply, Copy, the files
-  it refers to and the other files it handed back share one wrapping row, as
-  tall as a file chip in every state;
-  Copy's hover box is the size of the panel buttons' and starts a label gap
-  below the text (the row an entry gap below it when it holds files); a link in the text to one
-  of those files opens it as its chip does, and one to a file without a chip
-  stays plain text. In bot chats and the Forum, which have no action row, the
-  pictures and chips of handed-back files follow the bot's words. In reply text,
+  edge, as the person's show in their bubble. Under a message in an agent
+  chat or bot chat, Copy and the saved timestamp appear on hover or when an
+  action has keyboard focus. Bot chats also show Start Thread between them
+  when the message can start a thread. Both chats use the same icon button
+  and reserve the action row's height even when it is hidden. In agent chats,
+  the reply's file chips stay visible beside the actions in the wrapping row,
+  an entry gap below the reply. A link in the text to one of those files opens
+  it as its chip does, and one to a file without a chip stays plain text.
+  In bot chats and the Forum, the pictures and chips of handed-back files
+  follow the bot's words. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row

@@ -52,13 +52,12 @@ struct ConversationResponse: View {
     /// The files the agent handed back with the reply (`send_file`): images
     /// under the text, other files as chips after Copy once it settles.
     var handedFiles: [Attachment] = []
+    var createdAt: Date?
     /// Drawn right after the text's last line, centred on it (a disclosure chevron).
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
     var trailingAccessoryWidth: CGFloat = 10
     @Environment(\.conversationLinkHandler) private var linkHandler
-    @State private var copied = false
-    @Environment(\.conversationCopyLead) private var copyLead
     @State private var pendingExternalURL: URL?
     /// The last file a link in the text asked to open.
     @State private var fileOpenRequest: ConversationFileOpenRequest?
@@ -105,7 +104,7 @@ struct ConversationResponse: View {
                     .padding(.top, content.isEmpty ? 0 : ConversationMetrics.entryGap)
             }
 
-            if showsCopyButton {
+            if showsCopyButton, let createdAt {
                 // One row, the same height while the reply streams and once it
                 // settles, so nothing moves when the turn ends.
                 // Files the reply refers to follow Copy in the same row, which
@@ -116,26 +115,23 @@ struct ConversationResponse: View {
                         ConversationRunningDots()
                     } else if !isStreaming, !files.isEmpty || !handed.isEmpty {
                         FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
-                            copyButton.frame(height: ConversationMetrics.actionRowHeight)
+                            ConversationMessageActions(text: content, createdAt: createdAt)
                             if let fileRow { fileRow.chips(files, opening: fileOpenRequest) }
                             ConversationHandedFiles.chips(handedFiles)
                         }
                     } else if !isStreaming {
-                        copyButton
+                        ConversationMessageActions(text: content, createdAt: createdAt)
                     }
                 }
                 // One height in every state: the dots, Copy alone, and Copy with
                 // the files' first line (the chips are as tall as the row).
                 .frame(minHeight: ConversationMetrics.actionRowHeight)
-                // Copy's hover box reaches past the row; it stays a label gap
-                // clear of the text (more with files).
                 .padding(.top, files.isEmpty && handed.isEmpty
-                    ? ConversationMetrics.labelGap + (PanelControlButton.size - ConversationMetrics.actionRowHeight) / 2
+                    ? ConversationMetrics.labelGap
                     : ConversationMetrics.entryGap)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: content) { copied = false }
         .alert("Open external link?", isPresented: Binding(
             get: { pendingExternalURL != nil },
             set: { if !$0 { pendingExternalURL = nil } }
@@ -165,34 +161,6 @@ struct ConversationResponse: View {
         return CGRect(x: 0, y: top, width: width, height: height)
     }
 
-    private var copyButton: some View {
-        Button {
-            // The whole answer: anything shown above the text (a visual reply) first.
-            let press = ConversationVisualReplyText.press()
-            Task { @MainActor in
-                let lead = await copyLead?()
-                // A Copy pressed later on another answer that has already written wins.
-                guard ConversationVisualReplyText.claim(press) else { return }
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(lead.map { $0 + "\n\n" + content } ?? content, forType: .string)
-            }
-        } label: {
-            // A step above the muted text, so the glyph's thin strokes read as a control.
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(WovenPalette.foreground.opacity(0.72))
-                // The hover box of the other icon buttons (the panel buttons).
-                .frame(width: PanelControlButton.size, height: PanelControlButton.size)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        // It takes the action row's height in the layout, its hover box
-        // reaching past it, and its glyph lines up with the text edge.
-        .padding(.vertical, -(PanelControlButton.size - ConversationMetrics.actionRowHeight) / 2)
-        .padding(.leading, -(PanelControlButton.size - 13) / 2)
-        .help("Copy complete response")
-        .accessibilityLabel(copied ? "Response copied" : "Copy response")
-    }
 }
 
 /// A response's text as placed: its width and height, and its last line
