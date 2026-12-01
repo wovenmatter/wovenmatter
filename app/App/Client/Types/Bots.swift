@@ -1,5 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
+import WovenProtocol
 
 // What the bots views show, as the bots' host's server reports it.
 
@@ -206,6 +207,8 @@ struct PiBotDisplayEntry: Equatable, Identifiable, Sendable {
     let isStopped: Bool
     /// Visual replies the bot published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
+    /// Images the person attached to their message.
+    var attachments: [Attachment] = []
 
     var needsSignIn: Bool { issue == .signIn }
     var hitLimit: Bool { issue == .limit }
@@ -226,7 +229,8 @@ struct PiBotConversationState: Equatable, Sendable {
     var pending: [Pending] = []
 }
 
-/// A text file on its way into a message. Bots take attachments as message text.
+/// A text file on its way into a message. Bots take text files as message text,
+/// and images as images (`BotDraftStore.Draft.images`).
 struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
     static let maxFileBytes = 80_000
     static let maxMessageCharacters = 100_000
@@ -239,7 +243,7 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
         var errorDescription: String? {
             switch self {
             case .tooLarge: "Attach text files smaller than 80 KB."
-            case .notText: "Attachments currently support text, code, and CSV files. Images and binary documents are not supported yet."
+            case .notText: "Attach images, or text, code and CSV files. Other documents are not supported yet."
             case .binary: "This file contains binary data. Choose a text file."
             }
         }
@@ -264,6 +268,27 @@ struct PiBotAttachmentDraft: Equatable, Identifiable, Sendable {
         if data.contains(0) { throw Problem.binary }
         guard let text = String(data: data, encoding: .utf8) else { throw Problem.binary }
         return PiBotAttachmentDraft(name: url.lastPathComponent, text: text, url: url)
+    }
+
+    /// What the file chooser offers: images and the text files bots read.
+    static let choosableTypes: [UTType] = [.image, .text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
+
+    /// Files dropped, pasted or chosen in a bot's or the Forum's composer:
+    /// images go into the host's content store, to reach the model as images;
+    /// text files become message text.
+    @MainActor
+    static func stage(_ urls: [URL], server: ServerConnection?) async throws
+        -> (text: [PiBotAttachmentDraft], images: [AgentFileAttachmentDraft]) {
+        var text: [PiBotAttachmentDraft] = []
+        var images: [AgentFileAttachmentDraft] = []
+        for url in urls {
+            if MessageAttachmentStaging.isImage(url) {
+                images.append(try await MessageAttachmentStaging.stage(url, server: server))
+            } else {
+                text.append(try read(url))
+            }
+        }
+        return (text, images)
     }
 
     /// The message text for a draft and its attachments.

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type MessageAttachment, messageAttachments } from "./attachments.ts";
 import { REASONING } from "./config.ts";
 import { MAX_EDITED_FACT_CHARS } from "./memory.ts";
 import { MAX_CONTEXT_LENGTH } from "./message-context.ts";
@@ -184,7 +185,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     conversationId: conversationId.optional(),
     /** An explicit thread must exist; a reply falls back to the main channel. */
     routing: messageRouting.optional(),
-    text: z.string().min(1).max(100_000),
+    /** May be empty when the message is images alone. */
+    text: z.string().max(100_000),
+    /** Images the person attached, in the host server's content store. */
+    attachments: messageAttachments.optional(),
     context: z.string().max(MAX_CONTEXT_LENGTH).optional(),
     /** Set by the server: an agent session sent this (`message_bot`), saved as from it. */
     from: z
@@ -273,7 +277,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("forum.post"),
     /** The Forum itself when omitted, otherwise a thread. */
     roomId: roomId.optional(),
-    text: z.string().min(1).max(100_000),
+    /** May be empty when the post is images alone. */
+    text: z.string().max(100_000),
+    /** Images the person attached, in the host server's content store. */
+    attachments: messageAttachments.optional(),
     /** Bots the user asks for a reply. */
     mentions: z.array(botId).max(1000).optional(),
     /** Ask every bot in the room. */
@@ -425,6 +432,8 @@ export type ForumPost = {
   /** The author's name when it posted ("" for a user without one). */
   name: string;
   text: string;
+  /** Images the person attached to the post. */
+  attachments?: MessageAttachment[];
   /** A visual reply the bot published with `render_html` in this room; the post has no text then. */
   visualReply?: VisualReply;
   /** Bots the user asked for a reply. */
@@ -764,6 +773,8 @@ export type MirrorItem = {
   visualReply?: VisualReply;
   /** user: an agent session that sent it (`message_bot`), not the person. */
   from?: { name: string; sessionId: string };
+  /** user: images the person attached, in the server's content store. */
+  attachments?: MessageAttachment[];
 };
 
 /** One bot's conversations and the finished items above the server's checkpoint. */
@@ -796,6 +807,8 @@ export type MirrorForum = {
     botId?: string;
     name: string;
     text: string;
+    /** Images the person attached, in the server's content store. */
+    attachments?: MessageAttachment[];
     /** A visual reply the bot published here, saved as a reference to the server's content. */
     visualReply?: VisualReply;
     /** Epoch ms. */
@@ -873,6 +886,11 @@ export type HostMethods = {
       _meta?: { wovenVisualReply?: VisualReply };
     };
   };
+  /**
+   * The file the server keeps content in, by its digest (an image attached to a message or post),
+   * fetched from another machine first when this one lacks it.
+   */
+  "content.file": { params: { digest: string }; data: { path: string } };
   "mirror.checkpoints": { params: Empty; data: MirrorCheckpoints };
   "mirror.bot": { params: MirrorBot; data: Empty };
   "mirror.forum": { params: MirrorForum; data: Empty };

@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
@@ -8,6 +8,7 @@ import {
   LiveDoc,
   type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
+import type { ImageLoader, MessageAttachment } from "./attachments.ts";
 import { type Bot, type BotManager, NO_MODEL_MESSAGE, NotFoundError } from "./bots.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { errorIssue } from "./issues.ts";
@@ -76,6 +77,8 @@ export type ForumOptions = {
   readonly manager: () => BotManager;
   /** Titles for threads, from their first post; without it they stay untitled. */
   readonly titles?: TitleGenerator;
+  /** The images attached to posts, for the bots that hear them; without it bots get their names only. */
+  readonly images?: ImageLoader;
   readonly events?: ForumEvents;
   readonly log?: (message: string) => void;
   readonly now?: () => number;
@@ -112,15 +115,23 @@ type Outcome =
 const postWords = (post: ForumPostRecord | undefined) =>
   post ? (post.visualReply ? post.visualReply.title : post.text) : "";
 
+/** The most images one seat input shows; the names of the rest are in its words. */
+const MAX_INPUT_IMAGES = 20;
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** What a post says in words: its text, or for a visual reply its title (bots never see its HTML). */
+/**
+ * What a post says in words: its text, or for a visual reply its title (bots never see its HTML),
+ * and the names of the images attached to it, which a seat is shown after its input's words.
+ */
 const postText = (post: ForumPostRecord) =>
   post.visualReply
     ? `[a visual reply${post.visualReply.title ? `: ${post.visualReply.title}` : ""}]`
-    : post.text;
+    : [post.text, ...(post.attachments ?? []).map((attachment) => `[image: ${attachment.name}]`)]
+        .filter(Boolean)
+        .join(" ");
 
 const list = (items: readonly string[]) =>
   items.length <= 1
@@ -191,6 +202,7 @@ export class Forum {
   readonly #registry: BotRegistry;
   readonly #manager: () => BotManager;
   readonly #titles: TitleGenerator | undefined;
+  readonly #images: ImageLoader | undefined;
   readonly #events: ForumEvents;
   readonly #log: (message: string) => void;
   readonly #now: () => number;
@@ -210,6 +222,7 @@ export class Forum {
     this.#registry = options.registry;
     this.#manager = options.manager;
     this.#titles = options.titles;
+    this.#images = options.images;
     this.#events = options.events ?? {};
     this.#log = options.log ?? (() => {});
     this.#now = options.now ?? Date.now;
@@ -470,6 +483,7 @@ export class Forum {
         ...(record.botId ? { botId: record.botId } : {}),
         name: record.name,
         text: record.text,
+        ...(record.attachments?.length ? { attachments: record.attachments.map((attachment) => ({ ...attachment })) } : {}),
         ...(record.visualReply ? { visualReply: record.visualReply } : {}),
         ...(record.mentions.length ? { mentions: [...record.mentions] } : {}),
         ...(record.scheduled ? { scheduled: true as const } : {}),
@@ -558,8 +572,10 @@ export class Forum {
     readonly scheduled?: boolean;
     /** The person's open notes, for the bots that hear the post (`contextNote`). */
     readonly context?: string;
+    /** Images the person attached, in the host server's content store. */
+    readonly attachments?: readonly MessageAttachment[];
   }): Promise<ForumPost> {
-    if (!input.text.trim()) throw new ForumError("a post needs some text");
+    if (!input.text.trim() && !input.attachments?.length) throw new ForumError("a post needs some text or an image");
     if (input.text.length > MAX_POST_CHARS) throw new ForumError("that post is too long");
     const room = await this.#room(input.roomId);
     await this.#seatBots();
@@ -582,6 +598,7 @@ export class Forum {
         scheduled: input.scheduled === true,
         auto: false,
         ...(input.context ? { context: input.context } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments.map((attachment) => ({ ...attachment })) } : {}),
       },
       { join },
     );
@@ -1127,10 +1144,7 @@ export class Forum {
       const instructions = await this.#instructions(room, botId, user);
       if (agent.instructions !== instructions) await conversation.configure({ instructions }, ctx);
       const to = unseen.at(-1)?.id ?? seat.cursor;
-      const submission = await conversation.submit(
-        {
-          type: "input",
-          content: await this.#input({
+      const input = await this.#input({
             room,
             seat,
             botId,
@@ -1140,7 +1154,11 @@ export class Forum {
             reminders,
             missed: options.missed === true,
             ...(options.note ? { note: options.note } : {}),
-          }),
+          });
+      const submission = await conversation.submit(
+        {
+          type: "input",
+          content: await this.#withImages(input.text, input.attachments),
           // A working bot gets it at its next step; `steeringMode: "all"` places all that queued.
           whenBusy: "steer",
           entry: { kind: DELIVERY_KIND, data: { room: roomId, to } },
@@ -1179,11 +1197,15 @@ export class Forum {
     readonly missed: boolean;
     /** Said first: why the seat's last turn was stopped. */
     readonly note?: string;
-  }): Promise<string> {
+  }): Promise<{ readonly text: string; readonly attachments: readonly MessageAttachment[] }> {
     const { room, seat, botId, user, unseen, owed, reminders, missed } = input;
     const User = user === "the user" ? "The user" : user;
-    const line = (post: ForumPostRecord) =>
-      `#${post.id} ${this.#author(post, botId, User)}: ${postText(post)}`;
+    // The images of the posts shown, in the order their names appear.
+    const attachments: MessageAttachment[] = [];
+    const line = (post: ForumPostRecord) => {
+      attachments.push(...(post.attachments ?? []));
+      return `#${post.id} ${this.#author(post, botId, User)}: ${postText(post)}`;
+    };
     // Its own unseen posts are the ones it made elsewhere: its seat does not know of them.
     const unseenLine = (post: ForumPostRecord) =>
       post.botId === botId
@@ -1234,7 +1256,24 @@ export class Forum {
     // The person's open notes when they last posted, said first, as a chat message carries them.
     const context = unseen.findLast((post) => post.author === "user" && post.context)?.context;
     if (context) parts.unshift(contextNote(context));
-    return parts.join("\n\n");
+    return { text: parts.join("\n\n"), attachments };
+  }
+
+  /**
+   * A seat's input with the images its posts carry after its words. An image the server can no
+   * longer give leaves its name in the words, so the bot still hears the post.
+   */
+  async #withImages(
+    text: string,
+    attachments: readonly MessageAttachment[],
+  ): Promise<string | (TextContent | ImageContent)[]> {
+    if (!attachments.length || !this.#images) return text;
+    // Providers take a limited number of images in one request: a long catch-up shows the newest.
+    const images = await this.#images(attachments.slice(-MAX_INPUT_IMAGES)).catch((error: unknown) => {
+      this.#log(`forum: the images of a post could not be read: ${String(error)}`);
+      return [];
+    });
+    return images.length ? [{ type: "text", text }, ...images] : text;
   }
 
   /**

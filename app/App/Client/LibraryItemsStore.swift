@@ -304,6 +304,20 @@ enum ContentFiles {
         }
     }
 
+    /// Keeps bytes this Mac just stored (an image attached in a composer)
+    /// where `file` would fetch them to, and returns that file.
+    static func keep(_ data: Data, digest: String, name: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "Woven Content", directoryHint: .isDirectory)
+            .appending(path: safe(digest), directoryHint: .isDirectory)
+        let base = safe(name)
+        let url = folder.appending(path: base.isEmpty ? "file" : base)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     private static func safe(_ component: String) -> String {
         String(component.map { "/:\0".contains($0) ? "_" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
     }

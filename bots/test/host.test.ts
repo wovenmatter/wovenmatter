@@ -1,10 +1,21 @@
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostChannel } from "../src/host/channel.ts";
-import type { AccountsSummary, BotSummary, HostMethods, HostRequest, Replies } from "../src/protocol.ts";
-import { displayEntry } from "../src/transcript.ts";
+import type {
+  AccountsSummary,
+  BotSummary,
+  HostMethods,
+  HostRequest,
+  MirrorBot,
+  MirrorForum,
+  Replies,
+} from "../src/protocol.ts";
+import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
 import { FakeServer } from "./ws-client.ts";
@@ -112,6 +123,74 @@ describe("the host interface", () => {
       await expect(server.request("message.send", { ...request, routing: "thread" })).rejects.toThrow(/no thread/);
       await expect(server.request<Replies["message.send"]>("message.send", { ...request, routing: "reply" }))
         .resolves.toMatchObject({ conversationId: (await ada.main()).id });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("shows a bot the images attached to a chat message and a Forum post, read from the server's content", async () => {
+    // A 1×1 PNG, kept where the server would keep content.
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const digest = createHash("sha256").update(png).digest("hex");
+    const file = join(dir.path, digest);
+    await writeFile(file, png);
+    const attachment = { name: "Pasted Image.png", mimeType: "image/png", digest, size: png.length };
+    const seen: { text: string; images: string[] }[] = [];
+    const faux = fauxProvider({ tokensPerSecond: 2000 });
+    faux.setResponses(Array.from({ length: 20 }, () => (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "user" && Array.isArray(last.content)) {
+        seen.push({
+          text: last.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+          images: last.content.flatMap((block) => (block.type === "image" ? [block.data] : [])),
+        });
+      }
+      return fauxAssistantMessage([fauxText("I see it.")]);
+    }));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    app = await startTestRuntime(dir.path, { models });
+    const bots: MirrorBot[] = [];
+    const forum: MirrorForum[] = [];
+    const server = await FakeServer.open(app.socket, {
+      credentials: () => ({ credential: null }),
+      "content.file": ({ digest: asked }) => {
+        if (asked !== digest) throw new Error("That attachment is not on this machine.");
+        return { path: file };
+      },
+      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.bot": (push) => (bots.push(push), {}),
+      "mirror.forum": (push) => (forum.push(push), {}),
+    });
+    try {
+      const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+      // An image alone is a message; the model gets the image itself.
+      await server.request("message.send", { botId: bot.id, text: "", attachments: [attachment] });
+      await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+      expect(seen[0]?.images).toEqual([png.toString("base64")]);
+      const ada = await app.manager.get(bot.id);
+      const shown: DisplayEntry[] = [];
+      for await (const entry of ada.ownEntries((await ada.main()).id)) {
+        const display = displayEntry(entry);
+        if (display?.role === "user") shown.push(display);
+      }
+      expect(shown.map((entry) => entry.attachments)).toEqual([[attachment]]);
+      await vi.waitFor(() =>
+        expect(bots.flatMap((push) => push.items).find((item) => item.kind === "user")?.attachments).toEqual([attachment]),
+      { timeout: 5000 });
+
+      // A Forum post's image reaches the bots that hear it, named in the words before it.
+      await server.request("forum.post", { text: "@Ada what is this?", mentions: [bot.id], attachments: [attachment] });
+      const delivered = () => seen.find((input) => input.text.includes("what is this? [image: Pasted Image.png]"));
+      await vi.waitFor(() => expect(delivered()).toBeDefined(), { timeout: 5000 });
+      expect(delivered()?.images).toEqual([png.toString("base64")]);
+      await vi.waitFor(() =>
+        expect(forum.flatMap((push) => push.posts).find((post) => post.author === "user")?.attachments).toEqual([attachment]),
+      { timeout: 5000 });
+      await expect(server.request("message.send", { botId: bot.id, text: " " })).rejects.toThrow(/text or an image/);
     } finally {
       await server.close();
     }
