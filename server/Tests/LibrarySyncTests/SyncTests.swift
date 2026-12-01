@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import WovenLibrary
+@testable import WovenLibrary
 import WovenProtocol
 
 /// A fresh library in its own temporary folder, or the one in `folder`.
@@ -230,4 +230,44 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await b.ownSchedules().isEmpty)
   #expect(try await a.ownSchedules().map(\.entry.id) == [entry.id])
   await #expect(throws: LibraryError.self) { _ = try await b.saveSchedule(id: entry.id, draft) }
+}
+
+@Test func retiredScheduleFieldsAndKindsDoNotInterfereWithTaskReadsOrSync() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-schedules-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("a")
+  let initial = try await makeLibrary("a", folder: folder)
+  let draft = ScheduleDraft(machineID: initial.machineID, kind: .task, title: "Report", prompt: "Write it.",
+                            runtime: .codex, startsAt: Date().addingTimeInterval(60), timeZone: "UTC")
+  let task = try await initial.saveSchedule(id: nil, draft)
+  try await initial.put("schedules", id: "event", ["machine_id": .text(initial.machineID), "kind": .text("event")])
+  await initial.close()
+  do {
+    let db = try Connection(path: initial.fileURL.path, readOnly: false)
+    try db.execute("""
+      ALTER TABLE schedules ADD COLUMN on_calendar INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE schedules ADD COLUMN all_day INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE schedules ADD COLUMN ends_at INTEGER;
+      """)
+  }
+
+  let a = try await makeLibrary("a", folder: folder), b = try await makeLibrary("b", folder: root.appendingPathComponent("b"))
+  #expect(try await a.schedules().map(\.id) == [task.id])
+  #expect(try await a.ownSchedules().map(\.entry.id) == [task.id])
+  try await sync(b, from: a)
+  #expect(try await b.schedules().map(\.id) == [task.id])
+  try await sync(a, from: b)
+  #expect(try await contents(a) == contents(b))
+  let row = try #require(try await a.row("schedules", id: task.id))
+  for name in ["on_calendar", "all_day", "ends_at"] {
+    #expect(row.values[name] == nil)
+  }
+
+  var changed = draft
+  changed.title = "Edited report"
+  _ = try await a.saveSchedule(id: task.id, changed)
+  try await sync(b, from: a)
+  #expect(try await b.schedules().map(\.draft.title) == ["Edited report"])
+  await a.close()
+  await b.close()
 }

@@ -618,15 +618,10 @@ struct WorkspaceView: View {
                         onOpenBotLink: { url, panelID in openBotLink(url, from: panelID) },
                         onOpenBotSettings: openBotSettings
                     )
-                case .calendar:
-                    CalendarSurface(model: model, onOpenSession: { id in
-                        destination = .workspace
-                        selectConversation(id)
-                    })
-                case .cronJobs:
-                    CronSurface(
+                case .scheduledTasks:
+                    ScheduledTasksSurface(
                         model: model,
-                        onOpenConversation: { conversationID in
+                        onOpenSession: { conversationID in
                             destination = .workspace
                             selectConversation(conversationID)
                         }
@@ -1311,8 +1306,7 @@ struct StartingChat {
 
 enum WindowDestination: String, Equatable {
     case workspace
-    case calendar
-    case cronJobs
+    case scheduledTasks
     case library
     case databases
     case usage

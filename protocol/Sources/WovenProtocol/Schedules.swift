@@ -1,17 +1,13 @@
 import Foundation
 
-// The scheduler: scheduled tasks, calendar events, timers and wake-ups are
-// all entries of one kind. An entry belongs to the machine whose server runs
-// it, and only that server writes it; a request about another machine's
-// entry is refused with `notOwner`, naming the owner, so the caller can send
-// it there.
+// Scheduled tasks, timers and wake-ups are scheduler entries. Each belongs
+// to the machine whose server runs it. Only that server writes it. A request
+// about another machine's entry is refused with `notOwner`, naming the owner.
 
 /// What a scheduler entry does when its time comes.
-public enum ScheduleKind: String, Codable, Sendable, Hashable {
+public enum ScheduleKind: String, Codable, Sendable, Hashable, CaseIterable {
   /// Runs a prompt in a session of a chosen runtime and folder.
   case task
-  /// A calendar event. It does not fire.
-  case event
   /// Prompts the session that set it again after a delay.
   case timer
   /// Wakes the session that set it at a time, with a message.
@@ -58,23 +54,19 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
   public var thinking: String?
   public var permission: String?
   public var startsAt: Date
-  public var endsAt: Date?
-  public var allDay: Bool
   /// The time zone its times repeat in.
   public var timeZone: String
   public var recurrence: Recurrence?
   /// Occurrences of a series that were deleted or detached, by index from 0.
   public var excluded: [Int]
-  /// A task also shows on the calendar.
-  public var showsOnCalendar: Bool
   public var enabled: Bool
 
   public init(machineID: String, kind: ScheduleKind, title: String, details: String = "", prompt: String = "",
               sessionID: String? = nil, newSessionEachRun: Bool = false, runtime: RuntimeKind? = nil,
               folderID: String? = nil, directory: String? = nil, model: String? = nil, thinking: String? = nil,
-              permission: String? = nil, startsAt: Date, endsAt: Date? = nil, allDay: Bool = false,
+              permission: String? = nil, startsAt: Date,
               timeZone: String = TimeZone.current.identifier, recurrence: Recurrence? = nil, excluded: [Int] = [],
-              showsOnCalendar: Bool = true, enabled: Bool = true) {
+              enabled: Bool = true) {
     self.machineID = machineID
     self.kind = kind
     self.title = title
@@ -89,12 +81,9 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
     self.thinking = thinking
     self.permission = permission
     self.startsAt = startsAt
-    self.endsAt = endsAt
-    self.allDay = allDay
     self.timeZone = timeZone
     self.recurrence = recurrence
     self.excluded = excluded
-    self.showsOnCalendar = showsOnCalendar
     self.enabled = enabled
   }
 }

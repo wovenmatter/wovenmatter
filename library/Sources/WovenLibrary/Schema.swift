@@ -180,12 +180,12 @@ public enum Schema {
     Table("settings", .newestWins, [
       .text("value", "null"),
     ], naturalKey: []),
-    // Scheduled tasks, calendar events, timers and wake-ups; each belongs to
+    // Scheduled tasks, timers and wake-ups; each belongs to
     // the machine that runs it, and only that machine writes it. What has
     // fired is local state (`schedule_state`).
     Table("schedules", .newestWins, [
       .text("machine_id", ""),
-      // "task", "event", "timer" or "wakeUp".
+      // "task", "timer" or "wakeUp".
       .text("kind", ""),
       .text("title", ""),
       .text("details", ""),
@@ -199,14 +199,11 @@ public enum Schema {
       .text("thinking"),
       .text("permission"),
       .integer("starts_at"),
-      .integer("ends_at"),
-      .integer("all_day", 0),
       .text("time_zone", ""),
       // `Recurrence` as JSON.
       .text("recurrence"),
       // Excluded occurrence indexes, as a JSON array.
       .text("excluded", "[]"),
-      .integer("on_calendar", 1),
       .integer("enabled", 1),
       .text("created_by"),
       .text("edited_by"),

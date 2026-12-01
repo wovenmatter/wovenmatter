@@ -1773,7 +1773,7 @@
     "readOnly" : true
   },
   {
-    "description" : "The scheduler's entries on every machine: scheduled tasks, calendar events, timers and wake-ups, with id, kind, title, when, repeat, runtime and, for this machine's, when each fires next.",
+    "description" : "The scheduler's entries on every machine: scheduled tasks, timers and wake-ups, with id, kind, title, when, repeat, runtime and, for this machine's, when each fires next.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1782,7 +1782,6 @@
           "description" : "Only this kind.",
           "enum" : [
             "task",
-            "event",
             "timer",
             "wakeUp"
           ],
@@ -1809,7 +1808,6 @@
               "kind" : {
                 "enum" : [
                   "task",
-                  "event",
                   "timer",
                   "wakeUp"
                 ],
@@ -1916,10 +1914,6 @@
           "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable).",
           "type" : "string"
         },
-        "showOnCalendar" : {
-          "description" : "Show it on the person's calendar (default true).",
-          "type" : "boolean"
-        },
         "startsAt" : {
           "description" : "The first run, as ISO 8601 with a time zone offset, e.g. 2026-11-21T09:00:00-08:00.",
           "type" : "string"
@@ -2003,10 +1997,6 @@
           "description" : "The task, from `list_schedules`.",
           "type" : "string"
         },
-        "showOnCalendar" : {
-          "description" : "Show it on the person's calendar (default true).",
-          "type" : "boolean"
-        },
         "startsAt" : {
           "description" : "The first run, as ISO 8601 with a time zone offset, e.g. 2026-11-21T09:00:00-08:00.",
           "type" : "string"
@@ -2043,7 +2033,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Delete a scheduler entry (a scheduled task, event, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
+    "description" : "Delete a scheduler entry (a scheduled task, timer or wake-up) by its id from `list_schedules`.\nSessions it already ran stay.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

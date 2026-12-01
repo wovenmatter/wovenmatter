@@ -128,7 +128,7 @@ final class AgentToolsStore {
         try timer.validate()
         var draft = schedules[timer.id]?.draft ?? ScheduleDraft(
             machineID: timer.machineID, kind: .timer, title: "Timer", sessionID: timer.sessionID,
-            startsAt: timer.nextFireAt, showsOnCalendar: false)
+            startsAt: timer.nextFireAt)
         draft.prompt = timer.instruction
         draft.startsAt = timer.nextFireAt
         if timer.intervalSeconds != Self.seconds(draft.recurrence) {

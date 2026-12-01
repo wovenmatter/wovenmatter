@@ -46,7 +46,7 @@ final class ApplicationModel {
     let documents = DocumentsStore()
     let databases = DatabasesStore()
     let library = LibraryItemsStore()
-    let calendar = CalendarStore()
+    let scheduledTasks = ScheduledTasksStore()
     let bots = BotsStore()
     let usage = UsageStore()
     let settings = SettingsStore()
@@ -102,7 +102,7 @@ final class ApplicationModel {
         library.attach(server, machines: machines)
         documents.attach(server, machines: machines, databases: databases)
         bots.attach(machineConnections, machines: machines, settings: settings)
-        calendar.attach(server, workspace: workspace, machines: machines)
+        scheduledTasks.attach(server, workspace: workspace)
         server.start()
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
         DesktopUpdater.shared.report = { [weak server] event, version in
@@ -153,7 +153,7 @@ final class ApplicationModel {
         _ = await (machinesRead, workspaceRead, settingsRead)
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("schedules", "sessions") { await calendar.reload() }
+        if any("schedules", "sessions") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
     }

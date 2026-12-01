@@ -99,7 +99,7 @@ actor Scheduler {
       if item.stateStamp != item.stamp {
         let floor = now.addingTimeInterval(-Self.grace)
         let after = max(item.entry.state?.lastFiredAt ?? floor, item.firedAt ?? floor, floor)
-        next = Self.fires(item.entry) ? item.entry.draft.firstOccurrence(after: after) : nil
+        next = item.entry.draft.enabled ? item.entry.draft.firstOccurrence(after: after) : nil
         guard (try? await library.setNextFire(item.entry.id, at: next, stamp: item.stamp)) != nil else { continue }
       }
       guard let due = next else { continue }
@@ -111,10 +111,6 @@ actor Scheduler {
       }
     }
     return poked ? 0 : soonest
-  }
-
-  private static func fires(_ entry: ScheduleEntry) -> Bool {
-    entry.draft.enabled && entry.kind != .event
   }
 
   /// Returns whether it took the occurrence.
@@ -168,8 +164,6 @@ actor Scheduler {
       if !draft.newSessionEachRun { try await library.setScheduleSession(entry.id, session.id) }
       try await host.send(draft.prompt, attachments: [], author: author, delivered: draft.prompt)
       return session.id
-    case .event:
-      throw ProtocolError(.badRequest, "An event does not fire.")
     }
   }
 
@@ -209,8 +203,6 @@ enum ScheduleBook {
       throw ProtocolError(.badRequest, "A repeat interval is 1 to 10,000.")
     }
     switch draft.kind {
-    case .event:
-      guard !draft.title.isEmpty else { throw ProtocolError(.badRequest, "An event needs a title.") }
     case .task:
       guard !draft.title.isEmpty, !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "A task needs a title and a prompt.") }
       if let sessionID = draft.sessionID, let session = try await library.session(sessionID) {

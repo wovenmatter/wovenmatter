@@ -160,7 +160,7 @@ now until the one behind is updated.
 
 One file, `library.sqlite`, in the server's data folder. The schema is declared
 once, in code. At start the server compares the file with the declaration and
-adds what is missing. There is no schema counter.
+adds what is missing. Sync reads the declared columns. There is no schema counter.
 
 ### Sync
 
@@ -565,12 +565,13 @@ window holds, and returns a screenshot; it saves nothing.
 
 ## Scheduling
 
-Each server has one scheduler. Scheduled tasks, calendar events, timers and
-wake-ups are all entries in `schedules`, and each entry belongs to the machine
-that will run it. Only that machine's server writes its entries and fires
-them. A calendar event never fires. An entry that came due while its server
-was off fires once, late, when the server is back; no occurrence fires twice.
-The calendar page shows and adds tasks and events.
+Each server has one scheduler. Scheduled tasks, timers and wake-ups are
+entries in `schedules`. Each entry belongs to the machine that will run it.
+Only that machine's server writes and fires it. An entry that came due while
+its server was off fires once, late, when the server is back. No occurrence
+fires twice.
+The Scheduled tasks page lists tasks from every machine and lets the person
+create, edit and delete them.
 
 ## Bots
 
