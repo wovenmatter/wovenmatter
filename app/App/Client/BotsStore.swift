@@ -541,7 +541,11 @@ final class BotsStore {
     private var unreadIndex: UnreadIndex {
         let chats = workspace?.workspaceOverview?.botChats ?? []
         let saved = savedChats
-        if let memo = unreadMemo, memo.chats == chats, memo.saved == saved { return memo.index }
+        if let memo = unreadMemo, memo.chats == chats, memo.saved == saved {
+            // Equal but rebuilt: keep the new arrays, so the next check is a quick identity match.
+            unreadMemo = (chats, saved, memo.index)
+            return memo.index
+        }
         let unread = Set(chats.filter(\.unread).map(\.id))
         var index = UnreadIndex()
         for chat in saved where unread.contains(chat.session.id) {
