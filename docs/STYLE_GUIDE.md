@@ -423,8 +423,8 @@ when an intentional design change is accepted.
   Files) and Time span; the order menu sits at the title's right. Each menu
   starts with its All choice ("All workspaces", "All types", "All time"), then
   a separator, then the choices. Workspace lists This Mac, then the remote
-  workspaces by their sidebar names; a chosen workspace shows its folders
-  indented under it (No folder last), and no other's. Each menu's label is
+  workspaces by their sidebar names, each with its folders indented under it
+  (No folder last). Each menu's label is
   plain 12-point medium text saying what it shows ("All types", "Images",
   "Research", "2 workspaces"), in the primary color while it narrows the list,
   and each choice in effect has a native checkmark. Choose to add a choice; a

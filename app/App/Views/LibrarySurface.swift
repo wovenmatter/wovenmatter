@@ -83,18 +83,15 @@ struct LibrarySurface: View {
         }
     }
 
-    /// The workspaces, this Mac first. A chosen workspace shows its folders
-    /// under it, so the menu stays short however many folders there are.
+    /// The workspaces, this Mac first, each with its folders indented under it.
     private var workspaceFilter: some View {
         filter(workspaceLabel, active: !query.places.isEmpty, help: "Workspace") {
             choice("All workspaces", on: query.places.isEmpty) { library.query.places = [] }
             Divider()
             ForEach(machineIDs, id: \.self) { machineID in
                 Toggle(workspaceName(machineID), isOn: workspaceToggle(machineID))
-                if isChosen(machineID) {
-                    ForEach(folders(of: machineID), id: \.self) { place in
-                        Toggle("\u{2003}" + library.folderName(place), isOn: folderToggle(place))
-                    }
+                ForEach(folders(of: machineID), id: \.self) { place in
+                    Toggle("\u{2003}" + library.folderName(place), isOn: folderToggle(place))
                 }
             }
         }
@@ -224,8 +221,8 @@ struct LibrarySurface: View {
         })
     }
 
-    /// One folder of a chosen workspace. With none of its folders chosen, the
-    /// workspace shows all of them.
+    /// One folder: choosing it narrows its workspace to the folders chosen.
+    /// A workspace with none of its folders chosen shows all of them.
     private func folderToggle(_ place: LibraryPlace) -> Binding<Bool> {
         let whole = LibraryPlace(machineID: place.machineID)
         return Binding(get: { library.query.places.contains(place) }, set: { on in
