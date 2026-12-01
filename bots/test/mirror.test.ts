@@ -2,8 +2,13 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { mirrorItems } from "../src/mirror.ts";
 import { displayEntry } from "../src/transcript.ts";
+import { botFile } from "../src/woven-tools.ts";
 import type { BotSummary, ForumPost, MirrorBot, MirrorForum, ServerMessage } from "../src/protocol.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
@@ -343,5 +348,44 @@ describe("library items", () => {
     expect(mirrorItems([call, result]).items.map((built) => built.item.kind)).toEqual(["assistant", "visualReply"]);
     expect(mirrorItems([call, result]).items[1]?.item.visualReply).toEqual(visualReply);
     expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", visualReplies: [visualReply] });
+  });
+
+  it("saves a file send_file handed back as the bot's message with it, after the call, in the copy and in the chat", () => {
+    const attachment = { name: "sales.pdf", mimeType: "application/pdf", digest: "c".repeat(64), size: 2048 };
+    const call = entry(2, [
+      assistant([{ type: "toolCall", id: "f1", name: "woven_send_file", arguments: { path: "/workspace/sales.pdf" } }]),
+    ]);
+    const result = entry(3, [
+      { role: "toolResult", toolCallId: "f1", toolName: "woven_send_file", content: [{ type: "text", text: "Sent." }], details: { wovenAttachment: attachment, wovenCaption: "Q3" }, isError: false, timestamp: 2500 },
+    ]);
+    const items = mirrorItems([call, result]).items.map((built) => built.item);
+    expect(items.map((item) => [item.kind, item.text, item.attachments])).toEqual([
+      ["tool", undefined, undefined],
+      ["assistant", "Q3", [attachment]],
+    ]);
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "Q3", attachments: [attachment] });
+    // A failed call hands nothing back.
+    const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
+    expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["tool"]);
+  });
+});
+
+describe("a bot's send_file", () => {
+  it("reads only a file in the bot's files, of at most 25 MB, through its environment", async () => {
+    const dir = await tempDir();
+    try {
+      const env = new NodeExecutionEnv({ cwd: dir.path });
+      const path = join(dir.path, "out.csv");
+      await writeFile(path, "a,b\n");
+      expect(await botFile(env, path, BACKGROUND_CONTEXT)).toEqual({ path, data: Buffer.from("a,b\n").toString("base64") });
+      await expect(botFile(env, dir.path, BACKGROUND_CONTEXT)).rejects.toThrow(/is a folder/);
+      await expect(botFile(env, join(dir.path, "gone"), BACKGROUND_CONTEXT)).rejects.toThrow(/no file/);
+      await expect(botFile(undefined, path, BACKGROUND_CONTEXT)).rejects.toThrow(/no files/);
+      const large = join(dir.path, "large.bin");
+      await writeFile(large, Buffer.alloc(25 * 1024 * 1024 + 1));
+      await expect(botFile(env, large, BACKGROUND_CONTEXT)).rejects.toThrow(/at most 25 MB/);
+    } finally {
+      await dir.cleanup();
+    }
   });
 });

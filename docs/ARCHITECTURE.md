@@ -282,6 +282,19 @@ behind one adapter interface in the server and are treated alike:
   takes the height of the visual reply's content as it changes, so one sized by
   the viewport (vh, vmin, vmax) is refused. It is the chat's width, or the
   narrower width the agent asked for.
+- An agent hands the person a file it made (a PDF, a spreadsheet, a
+  screenshot) with the Woven tool `send_file`: one file, by its absolute
+  path where the agent runs, at most 25 MiB, with an optional name and
+  caption. The server reads it on the session's machine, as the same user the
+  runtime runs as, and only a regular file. It goes into the content store,
+  and the session gets the agent's message with the caption as its text and
+  the file as its one attachment: an `Attachment` (name, MIME type, digest,
+  size), the same as the person's, saved when the tool is called, after the
+  text so far. The chat shows images under the turn's reply and other files as
+  chips beside Copy, which preview, save and open by digest, fetched through
+  the reader's own server from a machine that holds the file. The Library
+  lists the attachments of both sides' messages, and never takes a path in a
+  message's text for a file, since it opens only on the machine that has it.
 - A client that subscribes gets the newest finished items, back to the start
   of the turn of the 40th newest message, notice or visual reply (a turn's
   end not counted), the item in progress if there is one, then live events.
@@ -509,8 +522,8 @@ window holds, and returns a screenshot; it saves nothing.
   `preview_html`, `browser` and `computer` put their images beside that
   object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
-  use. A tool in no group (goals, places, `render_html`, `preview_html`) is
-  always offered to sessions. Bots are offered only the tools meant for them,
+  use. A tool in no group (goals, places, `render_html`, `preview_html`,
+  `send_file`) is always offered to sessions. Bots are offered only the tools meant for them,
   and a call to any other is refused. Bots have the same groups, in the synced
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's
@@ -600,6 +613,14 @@ transfer.
   (`content.file`) whenever a model is to see it: with the message, and for a
   post, in each seat's input that shows it. The library saves them as the
   message's attachments.
+- A bot hands the person a file from its files with `send_file` too. The bots
+  runtime reads it through the bot's own environment, as the bot's tools read
+  its files, and sends its bytes with the call; the host's server makes the
+  same `Attachment` from them and returns it with the call's result. In a
+  bot's chat or thread it is the bot's message with that attachment; from a
+  Forum seat it is a post of its own in the room, stored with the post's
+  attachments. Other bots see a file's name in a post, and an image as an
+  image.
 - A bot's items are a session's kinds, saved through the same writer: messages
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and

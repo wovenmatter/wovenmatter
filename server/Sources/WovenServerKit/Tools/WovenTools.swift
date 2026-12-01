@@ -33,6 +33,8 @@ struct ToolRequest: Sendable {
   let name: String
   /// It came from another machine's server.
   let forwarded: Bool
+  /// The file a bot's `send_file` names, as the bots runtime read it from the bot's files.
+  var botFile: BotFile? = nil
 
   /// Sends this same call to `machineID`'s server when it is not this
   /// machine, and returns its result; nil means carry it out here. A call
@@ -105,7 +107,7 @@ final class WovenTools: Sendable {
   /// Carries out one call. Every failure comes back as an error result. `botGroups` are the
   /// groups a bot caller may use, as the read that let it call found them; nil reads them here.
   func call(_ name: String, arguments: JSONValue, caller: ToolCaller, forwarded: Bool = false,
-            botGroups: Set<ToolGroup>? = nil) async -> ToolResult {
+            botGroups: Set<ToolGroup>? = nil, botFile: BotFile? = nil) async -> ToolResult {
     guard let tool = byName[name] else { return .error("Woven has no tool \(name).") }
     guard tool.forBots || caller.botID == nil else { return .error("Bots cannot use \(name).") }
     // A forwarded call was allowed by the caller's own server.
@@ -119,7 +121,8 @@ final class WovenTools: Sendable {
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
-    let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded)
+    let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
+                           botFile: botFile)
     do {
       return Self.structured(try await tool.run(call))
     } catch let failure as ToolFailure {

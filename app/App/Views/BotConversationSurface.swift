@@ -724,7 +724,7 @@ private struct BotMessageRow: View {
     @State private var copied = false
     @FocusState private var focusedAction: Action?
 
-    private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.error == nil }
+    private var visualReplyOnly: Bool { entry.text.isEmpty && !entry.visualReplies.isEmpty && entry.attachments.isEmpty && entry.error == nil }
 
     var body: some View {
         ConversationMessageRowLayout(trailing: entry.isUser) {
@@ -745,6 +745,10 @@ private struct BotMessageRow: View {
                     } else {
                         ConversationResponse(content: entry.text, isStreaming: false, showsCopyButton: false)
                     }
+                }
+                // The files the bot handed back with `send_file`.
+                if !entry.isUser, !entry.attachments.isEmpty {
+                    ConversationHandedFiles(files: entry.attachments)
                 }
                 ForEach(entry.visualReplies, id: \.id) { reply in
                     ConversationHTMLRenderView(reference: reply)

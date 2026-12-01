@@ -40,6 +40,22 @@ describe("a Forum reply a mentioned bot owes", () => {
     await dir.cleanup();
   });
 
+  it("takes a file a bot handed back from its seat as a post of its own, which others hear by name", async () => {
+    await start({ brain: () => ({ say: "noted" }) });
+    await t.forum.postAsUser({ text: "Morning", mentions: [] });
+    await t.settle();
+    const main = await t.forum.store.mainRoom();
+    const seat = await t.forum.store.seat(main.id, ada.id);
+    const report = { name: "report.pdf", mimeType: "application/pdf", digest: "d".repeat(64), size: 5 * 1024 * 1024 };
+    await t.forum.postFile(ada.id, seat?.conversationId ?? 0, report, "The report");
+    await t.settle();
+    const post = t.posts.at(-1);
+    expect(post).toMatchObject({ botId: ada.id, text: "The report", attachments: [report] });
+    // Kept whole, though it is no image a model is shown.
+    expect((await t.forum.store.post(post?.id ?? 0))?.attachments).toEqual([report]);
+    expect((await t.heard(max)).at(-1)).toContain("Ada: The report [file: report.pdf]");
+  });
+
   it("is posted from its final message when it did not post itself", async () => {
     await start({
       brain: (turn) => ({ say: turn.bot === "Ada" ? "I am fixing the build." : "nothing to add" }),

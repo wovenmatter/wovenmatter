@@ -207,7 +207,7 @@ struct PiBotDisplayEntry: Equatable, Identifiable, Sendable {
     let isStopped: Bool
     /// Visual replies the bot published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
-    /// Images the person attached to their message.
+    /// Images the person attached to their message, or the files the bot handed back with `send_file`.
     var attachments: [Attachment] = []
 
     var needsSignIn: Bool { issue == .signIn }

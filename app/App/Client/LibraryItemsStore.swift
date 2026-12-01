@@ -104,7 +104,7 @@ final class LibraryItemsStore {
             throw LibraryFailure(message: "That message is no longer in its chat.")
         }
         switch item.content {
-        case .userMessage(let text, _), .assistantMessage(let text): return text
+        case .userMessage(let text, _), .assistantMessage(let text, _): return text
         default: throw LibraryFailure(message: "That message has no text.")
         }
     }

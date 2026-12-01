@@ -2,21 +2,24 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
-/// The images the person sent with a message, shown as pictures in its bubble
-/// in sessions, bot chats and the Forum alike. Each loads by digest through
+/// The images on a message, shown as pictures in sessions, bot chats and the
+/// Forum alike: those the person sent, in their bubble, and those an agent
+/// handed back (`send_file`), under its reply. Each loads by digest through
 /// this Mac's server, which fetches it from the machine that holds it, and
 /// opens in the preview when clicked.
 struct ConversationAttachmentImages: View {
     let images: [Attachment]
+    /// The person's sit at the bubble's trailing edge; an agent's at the reply's leading edge.
+    var alignment: HorizontalAlignment = .trailing
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 220), spacing: ConversationMetrics.labelGap)],
-                  alignment: .trailing, spacing: ConversationMetrics.labelGap) {
+                  alignment: alignment, spacing: ConversationMetrics.labelGap) {
             ForEach(images, id: \.digest) { image in
                 ConversationAttachmentImage(attachment: image)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
     }
 }
 
@@ -51,6 +54,12 @@ private struct ConversationAttachmentImage: View {
         .disabled(file == nil)
         .accessibilityLabel(attachment.name)
         .help(failed ? "\(attachment.name) is not available on this Mac." : attachment.name)
+        .contextMenu {
+            Button("Preview") { open() }
+            Button("Save As…") { save() }
+            Button("Open in Default App") { if let file { NSWorkspace.shared.open(file) } }
+            Button("Reveal in Finder") { if let file { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+        }
         .task(id: attachment.digest) { await load() }
     }
 
@@ -65,6 +74,20 @@ private struct ConversationAttachmentImage: View {
         } catch is CancellationError {
         } catch {
             failed = true
+        }
+    }
+
+    /// Saves a copy where the person chooses.
+    private func save() {
+        guard let file else { return }
+        let panel = NSSavePanel()
+        panel.title = "Save Image"
+        panel.nameFieldStringValue = attachment.name
+        panel.canCreateDirectories = true
+        panel.begin { result in
+            guard result == .OK, let destination = panel.url, destination != file else { return }
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.copyItem(at: file, to: destination)
         }
     }
 

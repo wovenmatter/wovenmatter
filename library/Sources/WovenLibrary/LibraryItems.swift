@@ -2,8 +2,10 @@ import Foundation
 import WovenProtocol
 
 extension Library {
-  /// Every file, photo and link sent in a chat, oldest first: each user
-  /// message's attachments, and the links in user and assistant text.
+  /// Every file, photo and link sent in a chat, oldest first: the
+  /// attachments of the person's messages and of the files agents handed
+  /// back (`send_file`), and the web links in both. A path in the text is
+  /// never a file here.
   public func libraryItems() async throws -> [LibraryItem] {
     try await read { db in
       let rows = try db.query("""
@@ -23,25 +25,21 @@ extension Library {
                       sessionTitle: row.text("title") ?? "", agent: agent, fromPerson: fromPerson, kind: kind, title: title,
                       source: source, sentAt: row.date("created_at"), attachment: attachment)
         }
-        let text: String, fromPerson: Bool
+        let text: String, fromPerson: Bool, attachments: [Attachment]
         var index = 0
         switch content {
-        case .userMessage(let message, let attachments):
-          text = message
-          fromPerson = true
-          for attachment in attachments {
-            let kind: LibraryItemKind = attachment.mimeType.hasPrefix("image/") ? .photo : .file
-            items.append(item(index, fromPerson: true, kind: kind, title: attachment.name, source: attachment.name,
-                              attachment: attachment))
-            index += 1
-          }
-        case .assistantMessage(let message):
-          text = message
-          fromPerson = false
-        default:
-          continue
+        case .userMessage(let message, let files): (text, fromPerson, attachments) = (message, true, files)
+        case .assistantMessage(let message, let files): (text, fromPerson, attachments) = (message, false, files)
+        default: continue
         }
-        for link in LibraryLinkDiscovery.links(in: text) {
+        for attachment in attachments {
+          let kind: LibraryItemKind = attachment.mimeType.hasPrefix("image/") ? .photo : .file
+          items.append(item(index, fromPerson: fromPerson, kind: kind, title: attachment.name, source: attachment.name,
+                            attachment: attachment))
+          index += 1
+        }
+        // A path in the text opens only on the machine that has it: files are attachments.
+        for link in LibraryLinkDiscovery.links(in: text) where !LibraryLinkDiscovery.isFileReference(link.source) {
           items.append(item(index, fromPerson: fromPerson, kind: link.kind, title: link.title, source: link.source,
                             attachment: nil))
           index += 1

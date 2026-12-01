@@ -130,6 +130,10 @@ enum WovenInstructions {
     This is a visual reply: it stays in this chat only and is not an artifact in the library. \
     \(preview) Never put a chart in a fenced code block. When the person wants something to keep, make an app \
     with `create_artifact`.
+    - When you make a file for the person (a PDF, a spreadsheet, a document, an image, a screenshot), hand it to \
+    them with `send_file` and its absolute path. It arrives in this chat as an attachment they can open and \
+    download on any of their machines, and it is kept in their Library. Never just write a file's path in your \
+    reply for them to open: a path works only on the machine where the file is.
     - A database belongs to one machine. Writes go to it and fail while it is offline; reads use the latest copy.
     - Sessions run on one machine. `start_session`, `send_to_session`, `configure_session` and `stop_session` \
     reach other machines' sessions too; use them only when the work needs another agent. `list_places` shows the \

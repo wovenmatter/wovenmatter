@@ -26,6 +26,30 @@ export type MessageAttachment = z.infer<typeof messageAttachment>;
 
 export const messageAttachments = z.array(messageAttachment).max(MAX_ATTACHMENTS);
 
+/** The most a file a bot hands back with `send_file` may hold: the server's limit. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+/**
+ * A file on a message or post: an image the person attached (a `MessageAttachment`), or any file a
+ * bot handed back with `send_file`. Its bytes are in the host server's content store under `digest`.
+ */
+export const fileAttachment = z.strictObject({
+  name: z.string().trim().min(1).max(255),
+  mimeType: z.string().min(1).max(255),
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().min(0).max(MAX_FILE_BYTES),
+});
+export type FileAttachment = z.infer<typeof fileAttachment>;
+
+/** The files stored with a post or handed back in a tool result; anything malformed is left out. */
+export function filesOf(value: unknown): FileAttachment[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const parsed = fileAttachment.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
 /** The images a model sees for attachments, in their order. */
 export type ImageLoader = (attachments: readonly MessageAttachment[]) => Promise<ImageContent[]>;
 

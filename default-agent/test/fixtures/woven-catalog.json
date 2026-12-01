@@ -638,6 +638,58 @@
     "readOnly" : false
   },
   {
+    "description" : "Hand the person a file: a PDF, spreadsheet, document, image, screenshot, archive or anything else you made or found for them. It arrives in this chat as an attachment on your message, which they can preview, open and download on any of their machines, and it is kept in their Library. Whenever you create a file for the person, or take a screenshot they should see, send it with this tool rather than writing its path in your reply: a path opens only on the machine where the file is, and never from a bot's files. Write the file first with your own tools, then give its absolute `path`. One file per call, at most 25 MB; put a folder in a zip archive first. `caption` is a short line shown with it; say the rest in your reply as usual.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "caption" : {
+          "description" : "A short line shown with the file, at most 2,000 characters; default none.",
+          "type" : "string"
+        },
+        "name" : {
+          "description" : "The name it is shown and saved under; default the file's own name.",
+          "type" : "string"
+        },
+        "path" : {
+          "description" : "The absolute path of the file, on the machine you run on (a bot: in your files).",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "path"
+      ],
+      "type" : "object"
+    },
+    "name" : "send_file",
+    "outputSchema" : {
+      "properties" : {
+        "mimeType" : {
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "sentIn" : {
+          "enum" : [
+            "chat",
+            "forum"
+          ],
+          "type" : "string"
+        },
+        "size" : {
+          "type" : "integer"
+        }
+      },
+      "required" : [
+        "sentIn",
+        "name"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
     "description" : "List notes, pages, sheets and apps, most recently changed first: id, kind, title, a preview.",
     "images" : false,
     "inputSchema" : {

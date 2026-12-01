@@ -7,7 +7,7 @@ import WovenProtocol
 // entries like these.
 
 func wovenToolCatalog() -> [WovenTool] {
-  sessionTools + visualReplyTools + artifactTools + databaseTools + placeTools + botTools + uiTools + scheduleTools
+  sessionTools + visualReplyTools + handedFileTools + artifactTools + databaseTools + placeTools + botTools + uiTools + scheduleTools
 }
 
 // MARK: Schema helpers
@@ -277,8 +277,9 @@ private let sessionTools: [WovenTool] = [
         case .userMessage(let text, let attachments):
           let files = attachments.isEmpty ? "" : " [attached: \(attachments.map(\.name).joined(separator: ", "))]"
           result.append("#\(item.sequence) \(who ?? "person"): \(text)\(files)")
-        case .assistantMessage(let text):
-          result.append("#\(item.sequence) \(who ?? "agent"): \(text)")
+        case .assistantMessage(let text, let attachments):
+          let files = attachments.isEmpty ? "" : " [sent: \(attachments.map(\.name).joined(separator: ", "))]"
+          result.append("#\(item.sequence) \(who ?? "agent"): \(text)\(files)")
         case .toolCall(let tool):
           guard tool.kind != .thinking else { continue }
           // Questions the agent asked, each with the person's answer.
@@ -667,6 +668,58 @@ private let visualReplyTools: [WovenTool] = [
 /// title, and from a bot the local images it could not embed.
 private let shownShape = Shape(["shownIn": Field.choice(["chat", "forum"]), "title": Field.string,
                                 "missingImages": Field.strings, "note": Field.string], required: ["shownIn"])
+
+// MARK: Files handed to the person
+
+/// Always offered, whatever groups a session may use: it reads only a file
+/// the agent can already read, and reaches only the caller's own chat.
+private let handedFileTools: [WovenTool] = [
+  WovenTool(
+    name: "send_file",
+    description: """
+      Hand the person a file: a PDF, spreadsheet, document, image, screenshot, archive or anything else you made \
+      or found for them. It arrives in this chat as an attachment on your message, which they can preview, open \
+      and download on any of their machines, and it is kept in their Library. Whenever you create a file for the \
+      person, or take a screenshot they should see, send it with this tool rather than writing its path in your \
+      reply: a path opens only on the machine where the file is, and never from a bot's files. Write the file \
+      first with your own tools, then give its absolute `path`. One file per call, at most 25 MB; put a folder \
+      in a zip archive first. `caption` is a short line shown with it; say the rest in your reply as usual.
+      """,
+    input: schema(["path": text("The absolute path of the file, on the machine you run on (a bot: in your files)."),
+                   "name": text("The name it is shown and saved under; default the file's own name."),
+                   "caption": text("A short line shown with the file, at most 2,000 characters; default none.")],
+                  required: ["path"]),
+    output: handedShape.schema,
+    run: { call in
+      guard call.caller.sessionID != nil || call.caller.botID != nil else {
+        throw ToolFailure("`send_file` hands a file to the person in a Woven Matter chat, and this caller is not in one.")
+      }
+      let caption = call.arguments.optionalString("caption")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard caption.count <= 2_000 else { throw ToolFailure("Give a `caption` of at most 2,000 characters.") }
+      let file = try HandedFiles.file(call.arguments, botFile: call.botFile, fromBot: call.caller.botID != nil)
+      let attachment = Attachment(name: file.name, mimeType: file.mimeType,
+                                  digest: try await call.tools.library.storeContent(file.data), size: Int64(file.data.count))
+      let fields: [String: JSONValue?] = ["name": .string(attachment.name), "mimeType": .string(attachment.mimeType),
+                                          "size": .count(Int(attachment.size))]
+      // A bot's chat and Forum seat are its runtime's own; the file reaches it with the call's
+      // result, and from a seat the runtime posts it to the Forum.
+      guard let sessionID = call.caller.sessionID else {
+        var sent = fields
+        sent["sentIn"] = .string(call.caller.inForum == true ? "forum" : "chat")
+        var meta: [String: JSONValue] = ["wovenAttachment": try JSONValue(encoding: attachment)]
+        if !caption.isEmpty { meta["wovenCaption"] = .string(caption) }
+        return handedShape.result(sent, meta: .object(meta))
+      }
+      try await call.tools.sessions.host(for: sessionID).hand(attachment, caption: caption)
+      var sent = fields
+      sent["sentIn"] = .string("chat")
+      return handedShape.result(sent)
+    }),
+]
+
+/// What `send_file` returns: where the file was sent, and the attachment as the person sees it.
+private let handedShape = Shape(["sentIn": Field.choice(["chat", "forum"]), "name": Field.string, "mimeType": Field.string,
+                               "size": Field.integer], required: ["sentIn", "name"])
 
 // MARK: Notes, pages, sheets and apps
 

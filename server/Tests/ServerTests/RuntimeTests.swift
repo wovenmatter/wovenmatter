@@ -81,7 +81,7 @@ private func turn(_ client: Client, _ sessionID: String, _ text: String, approve
 }
 
 private func assistantTexts(_ items: [SessionItem]) -> [String] {
-  items.compactMap { if case .assistantMessage(let text) = $0.content { text } else { nil } }
+  items.compactMap { if case .assistantMessage(let text, _) = $0.content { text } else { nil } }
 }
 
 @Test(.timeLimit(.minutes(1)))

@@ -171,7 +171,7 @@ extension Library {
       """, [.text("forum:\(machineID):%"), .text(String(postID))]).first?.text("body")
     guard let body, let content = try? Wire.decoder.decode(ItemContent.self, from: Data(body.utf8)) else { return nil }
     switch content {
-    case .userMessage(let text, _), .assistantMessage(let text): return threadTitle(fromPost: text)
+    case .userMessage(let text, _), .assistantMessage(let text, _): return threadTitle(fromPost: text)
     default: return nil
     }
   }

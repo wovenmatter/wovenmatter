@@ -598,7 +598,7 @@ final class SessionStore {
             inProgress.append(item)
         case .text(let itemID, let delta):
             if let index = inProgress.firstIndex(where: { $0.id == itemID }),
-               case .assistantMessage(let text) = inProgress[index].content {
+               case .assistantMessage(let text, _) = inProgress[index].content {
                 inProgress[index].content = .assistantMessage(text: text + delta)
             }
         case .toolActivity(let itemID, var call):
@@ -643,7 +643,7 @@ final class SessionStore {
         switch event {
         case .text(let itemID, let delta):
             guard let index = inProgress.firstIndex(where: { $0.id == itemID }),
-                  case .assistantMessage(let earlier) = inProgress[index].content,
+                  case .assistantMessage(let earlier, _) = inProgress[index].content,
                   let reply = liveReplies[itemID],
                   let shown = messages.lastIndex(where: { $0.id == reply.messageID }) else { return false }
             let text = earlier + delta
@@ -781,6 +781,12 @@ final class SessionStore {
     /// The one reply of a run.
     private static func replyID(_ runID: String) -> String { "reply-" + runID }
 
+    /// A file on a message as the transcript shows it, fetched by digest when opened.
+    private static func attachment(_ file: Attachment) -> SessionMessageAttachment {
+        SessionMessageAttachment(id: file.digest, kind: file.mimeType.hasPrefix("image/") ? .image : .file,
+                                 fileName: file.name, mimeType: file.mimeType, sizeBytes: file.size, contentHash: file.digest)
+    }
+
     private func apply(_ configuration: SessionConfiguration) {
         // A runtime opening for the first time on its machine has no options
         // to show yet: they load, rather than read as none, beside the choices
@@ -875,13 +881,10 @@ final class SessionStore {
                 ended = false
                 append(WorkspaceMessageRecord(
                     id: entry.id, conversationID: sessionID, role: .user, content: text, status: .complete, createdAt: entry.date,
-                    attachments: attachments.map {
-                        SessionMessageAttachment(id: $0.digest, kind: $0.mimeType.hasPrefix("image/") ? .image : .file,
-                                                 fileName: $0.name, mimeType: $0.mimeType, sizeBytes: $0.size, contentHash: $0.digest)
-                    }, senderKind: sender, senderSessionID: sender == nil ? nil : sessionID))
+                    attachments: attachments.map(Self.attachment), senderKind: sender, senderSessionID: sender == nil ? nil : sessionID))
                 runs.append(WorkspaceRunRecord(id: "run-\(entry.id)", conversationID: sessionID, status: .completed,
                                                userMessageID: entry.id, startedAt: entry.date, completedAt: entry.date))
-            case .assistantMessage(let text):
+            case .assistantMessage(let text, let attachments):
                 let run = currentRun(at: entry.date, id: entry.id, live: entry.live)
                 let id = Self.replyID(runs[run].id)
                 let shown: Int
@@ -895,6 +898,8 @@ final class SessionStore {
                 if entry.live { liveReplies[entry.id] = (id, messages[shown].content) }
                 messages[shown].content += text
                 messages[shown].itemIDs.append(entry.id)
+                // The files the agent handed back (`send_file`) show with the turn's reply.
+                messages[shown].attachments += attachments.map(Self.attachment)
                 messages[shown].status = entry.live ? .streaming : .complete
                 if !entry.live {
                     activities.append(WorkspaceRunActivityRecord(

@@ -33,7 +33,7 @@ struct PiBotForumPost: Equatable, Identifiable, Sendable {
     let unanswered: [Unanswered]
     /// A visual reply the bot published here with `render_html`, shown in place of text.
     var visualReply: ConversationHTMLRenderReference?
-    /// Images the person attached to the post.
+    /// Images the person attached to the post, or the file a bot handed back with `send_file`.
     var attachments: [Attachment] = []
 }
 
