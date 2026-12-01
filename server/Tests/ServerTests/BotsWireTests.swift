@@ -96,6 +96,7 @@ private func shape(_ name: String) -> (any Codable.Type)? {
     "reply.models.catalog": BotsWire.ModelCatalog.self,
     "reply.models.setRoles": BotsWire.RolesResult.self,
     "reply.onboarding.status": BotsWire.OnboardingStatus.self,
+    "reply.runs.list": BotsWire.RunsList.self,
     "reply.user.get": BotsWire.UserName.self,
     "reply.user.setName": BotsWire.UserName.self,
     "reply.forum.get": BotsWire.ForumState.self,

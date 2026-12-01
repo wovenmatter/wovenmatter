@@ -256,6 +256,8 @@ struct RailRow: View {
     var selected = false
     var isRunningConversation = false
     var conversationID: String? = nil
+    /// A reply the person has not seen: the dot chat rows show.
+    var isUnread = false
     var iconColor: Color? = nil
     var pinMenuTitle: String? = nil
     var onTogglePin: (() -> Void)? = nil
@@ -305,6 +307,7 @@ struct RailRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID) }
+                if isUnread { UnreadDot() }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
                         .foregroundStyle(WovenPalette.foreground)
@@ -510,12 +513,7 @@ struct ConversationRow: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     WorkspaceSessionIndicators(sessionID: conversation.id)
-                    if conversation.unread {
-                        Circle()
-                            .fill(WovenPalette.foreground)
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel("Unread")
-                    }
+                    if conversation.unread { UnreadDot() }
                     Text(presentation.time)
                         .font(.system(size: 11))
                         .foregroundStyle(WovenPalette.foreground)
@@ -621,6 +619,16 @@ struct ConversationRow: View {
                 }
             }
         )
+    }
+}
+
+/// The dot a row shows for a reply the person has not seen.
+struct UnreadDot: View {
+    var body: some View {
+        Circle()
+            .fill(WovenPalette.foreground)
+            .frame(width: 6, height: 6)
+            .accessibilityLabel("Unread")
     }
 }
 

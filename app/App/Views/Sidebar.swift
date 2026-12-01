@@ -663,7 +663,8 @@ struct SidebarNavigationPage: View {
                                 hoverID: "recent-conversation:\(conversation.id)",
                                 selected: selectedConversationID == conversation.id,
                                 isRunningConversation: runningConversationIDs.contains(conversation.id),
-                                conversationID: conversation.id
+                                conversationID: conversation.id,
+                                isUnread: conversation.unread
                             ) {
                                 actions.onSelectConversation(conversation.id)
                             }

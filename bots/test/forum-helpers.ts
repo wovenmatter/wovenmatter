@@ -122,10 +122,12 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
   const db = await openSharedDatabase(join(dir, "db.sqlite"));
   const posts: ForumPost[] = [];
   const thinking: { roomId: number; botIds: string[] }[] = [];
+  const running: number[][] = [];
   let changes = 0;
   const events: ForumEvents = {
     post: (post) => posts.push(post),
     thinking: (roomId, botIds) => thinking.push({ roomId, botIds }),
+    running: (roomIds) => running.push(roomIds),
     changed: () => {
       changes += 1;
     },
@@ -230,6 +232,7 @@ export async function openForumTest(dir: string, options: ForumTestOptions = {})
     turns,
     posts,
     thinking,
+    running,
     platform,
     models,
     get changes() {

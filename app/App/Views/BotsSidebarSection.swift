@@ -160,6 +160,11 @@ struct BotsSidebarSection: View {
         let expanded = forumThreadsExpanded
         let paused = bots.forum?.paused == true
         let onForum = isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == nil
+        // While its threads are hidden, the Forum's row also shows theirs.
+        let running = bots.isRunning(.forum(machineID: machineID))
+            || (!expanded && bots.isAnyThreadRunning(botID: BotTarget.forumBotID))
+        let unread = bots.isUnread(.forum(machineID: machineID))
+            || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 RailRow(
@@ -167,7 +172,9 @@ struct BotsSidebarSection: View {
                     title: "Forum",
                     hoverID: "bots:forum",
                     trailing: paused ? "Paused" : nil,
-                    selected: onForum
+                    selected: onForum,
+                    isRunningConversation: running,
+                    isUnread: unread
                 ) {
                     onSelect(.forum(machineID: machineID))
                 }
@@ -200,18 +207,21 @@ struct BotsSidebarSection: View {
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
+                let target = BotTarget.forum(machineID: machineID, roomID: thread.roomId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
                     hoverID: "forum-thread:\(thread.roomId)",
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.isForum == true && selectedTarget?.conversationID == thread.roomId,
+                    isRunningConversation: bots.isRunning(target),
+                    isUnread: bots.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await bots.setForumThreadPinned(roomID: thread.roomId, pinned: !thread.isPinned) }
                     }
                 ) {
-                    onSelect(.forum(machineID: machineID, roomID: thread.roomId))
+                    onSelect(target)
                 }
             }
         }
@@ -303,6 +313,10 @@ struct BotsSidebarSection: View {
         let bot = row.bot
         let expanded = expandedThreads.contains(bot.id)
         let onMain = isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == nil
+        let main = BotTarget(machineID: machineID, botID: bot.id)
+        // While its threads are hidden, the bot's row also shows theirs.
+        let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
+        let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
         return AnyView(VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 RailRow(
@@ -310,9 +324,11 @@ struct BotsSidebarSection: View {
                     title: bot.name,
                     hoverID: "bot:" + bot.id,
                     trailing: statusLabel(bot),
-                    selected: onMain
+                    selected: onMain,
+                    isRunningConversation: running,
+                    isUnread: unread
                 ) {
-                    onSelect(BotTarget(machineID: machineID, botID: bot.id))
+                    onSelect(main)
                 }
                 .contextMenu { botMenu(bot) }
                 Button { toggleThreads(bot.id) } label: {
@@ -369,18 +385,21 @@ struct BotsSidebarSection: View {
                     .padding(.vertical, 4)
             }
             ForEach(threads) { thread in
+                let target = BotTarget(machineID: machineID, botID: bot.id, conversationID: thread.conversationId)
                 RailRow(
                     icon: .messageSquare,
                     title: thread.label,
                     hoverID: "bot-thread:\(bot.id):\(thread.conversationId)",
                     showsPin: thread.isPinned,
                     selected: isWorkspaceDestination && selectedTarget?.botID == bot.id && selectedTarget?.conversationID == thread.conversationId,
+                    isRunningConversation: bots.isRunning(target),
+                    isUnread: bots.isUnread(target),
                     pinMenuTitle: thread.isPinned ? "Unpin thread" : "Pin thread",
                     onTogglePin: {
                         Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
                 ) {
-                    onSelect(BotTarget(machineID: machineID, botID: bot.id, conversationID: thread.conversationId))
+                    onSelect(target)
                 }
             }
         }

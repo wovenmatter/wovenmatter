@@ -77,6 +77,8 @@ struct PiBotForumState: Equatable, Sendable {
         var id: String { botId }
     }
 
+    /// The Forum's own room; its threads are rooms of their own.
+    let mainRoomId: Int?
     let paused: Bool
     /// Every live bot, in or out.
     let bots: [Member]

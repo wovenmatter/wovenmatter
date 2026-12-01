@@ -305,6 +305,16 @@ struct WorkspaceView: View {
                 model.workspace.markConversationRead(id: conversationID)
             }
         }
+        .onChange(of: chatPanels.activeBotTarget) { _, target in
+            if let target {
+                model.bots.markRead(target)
+            }
+        }
+        .onChange(of: chatPanels.activeBotTarget.map { model.bots.isUnread($0) }) { _, unread in
+            if unread == true, let target = chatPanels.activeBotTarget {
+                model.bots.markRead(target)
+            }
+        }
     }
 
     private var workspaceSurface: some View {
@@ -1469,6 +1479,7 @@ struct WorkspaceSurface: View {
                 bots: model.bots,
                 panelID: panelID,
                 target: target,
+                isActive: chatPanels.activePanelID == panelID,
                 context: botContext(for: panelID),
                 headerInsets: botHeaderInsets(for: panelID),
                 focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
