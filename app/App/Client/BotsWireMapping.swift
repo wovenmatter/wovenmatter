@@ -80,6 +80,7 @@ extension PiBotGroup {
 extension PiBotDisplayEntry {
     init(_ entry: BotsWire.DisplayEntry) {
         self.init(id: entry.id, conversationId: entry.conversationId, isUser: entry.role == "user", text: entry.text,
+                  createdAt: Date(timeIntervalSince1970: Double(entry.createdAt) / 1_000),
                   error: entry.error, issue: BotReplyIssue(wire: entry.issue), isStopped: entry.stopped == true,
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
@@ -92,8 +93,8 @@ extension PiBotDisplayEntry {
     static func saved(_ items: [SessionItem], conversationID: Int) -> [PiBotDisplayEntry] {
         var entries: [PiBotDisplayEntry] = []
         func entry(_ item: SessionItem, isUser: Bool, text: String, error: String? = nil, stopped: Bool = false) -> PiBotDisplayEntry {
-            PiBotDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text, error: error,
-                              issue: nil, isStopped: stopped)
+            PiBotDisplayEntry(id: item.sequence, conversationId: conversationID, isUser: isUser, text: text,
+                              createdAt: item.createdAt, error: error, issue: nil, isStopped: stopped)
         }
         for item in items.sorted(by: { $0.sequence < $1.sequence }) {
             switch item.content {
@@ -113,9 +114,7 @@ extension PiBotDisplayEntry {
                 entries.append(shown)
             case .notice(let notice) where notice.kind == .interrupted:
                 if let last = entries.last, !last.isUser {
-                    entries[entries.count - 1] = PiBotDisplayEntry(id: last.id, conversationId: last.conversationId, isUser: false,
-                                                                   text: last.text, error: last.error, issue: last.issue,
-                                                                   isStopped: true)
+                    entries[entries.count - 1].isStopped = true
                 } else {
                     entries.append(entry(item, isUser: false, text: "", stopped: true))
                 }

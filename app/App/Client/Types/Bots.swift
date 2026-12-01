@@ -202,9 +202,10 @@ struct PiBotDisplayEntry: Equatable, Identifiable, Sendable {
     let conversationId: Int
     let isUser: Bool
     let text: String
+    let createdAt: Date
     let error: String?
     let issue: BotReplyIssue?
-    let isStopped: Bool
+    var isStopped: Bool
     /// Visual replies the bot published with `render_html`, shown after the text.
     var visualReplies: [ConversationHTMLRenderReference] = []
     /// Images the person attached to their message, or the files the bot handed back with `send_file`.

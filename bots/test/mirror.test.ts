@@ -296,6 +296,8 @@ describe("library items", () => {
     const failed = entry(4, [assistant([], { stopReason: "error", errorMessage: "overloaded" })]);
     const stopped = entry(5, [assistant([{ type: "text", text: "Partial" }], { stopReason: "aborted", usage: { ...usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })]);
 
+    expect(displayEntry(user)?.createdAt).toBe(1000);
+    expect(displayEntry(call)?.createdAt).toBe(2000);
     expect(mirrorItems([user, call]).heldAt).toBe(2);
     expect(mirrorItems([user, call]).items.map((built) => built.item.key)).toEqual(["1"]);
 
@@ -347,7 +349,7 @@ describe("library items", () => {
     ]);
     expect(mirrorItems([call, result]).items.map((built) => built.item.kind)).toEqual(["assistant", "visualReply"]);
     expect(mirrorItems([call, result]).items[1]?.item.visualReply).toEqual(visualReply);
-    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", visualReplies: [visualReply] });
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "", createdAt: 2500, visualReplies: [visualReply] });
   });
 
   it("saves a file send_file handed back as the bot's message with it, after the call, in the copy and in the chat", () => {
@@ -363,7 +365,7 @@ describe("library items", () => {
       ["tool", undefined, undefined],
       ["assistant", "Q3", [attachment]],
     ]);
-    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "Q3", attachments: [attachment] });
+    expect(displayEntry(result)).toEqual({ id: 3, conversationId: 1, role: "assistant", text: "Q3", createdAt: 2500, attachments: [attachment] });
     // A failed call hands nothing back.
     const failed = entry(3, [{ ...(result.model?.[0] as object), isError: true }]);
     expect(mirrorItems([call, failed]).items.map((built) => built.item.kind)).toEqual(["tool"]);
