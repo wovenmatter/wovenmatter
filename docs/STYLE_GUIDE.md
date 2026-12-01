@@ -428,7 +428,10 @@ when an intentional design change is accepted.
   plain 12-point medium text saying what it shows ("All types", "Images",
   "Research", "2 workspaces"), in the primary color while it narrows the list,
   and each choice in effect has a native checkmark. Choose to add a choice; a
-  menu with nothing chosen shows everything. Inside menus toggles use the native style, never the app's
+  menu with nothing chosen shows everything. The stream shows 25 items a page
+  with Dictation History's pager under them (first, previous, the page number,
+  next); new filters or words go back to the first page. Clicking anywhere off
+  the search field ends typing in it. Inside menus toggles use the native style, never the app's
   switches. A row offers Open for a link, Preview and Download for an image or
   file, and Show in conversation.
 - **Pages:** make the flowing document the primary experience. Reuse the native

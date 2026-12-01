@@ -19,16 +19,21 @@ struct LibrarySurface: View {
             stream
         }
         .background(theme.palette.workspace)
-        .task(id: LoadKey(query: query, revision: library.revision)) {
+        // A click anywhere off the search field ends typing in it.
+        .formFocusDismissal {}
+        .task(id: LoadKey(query: query, revision: library.revision, page: library.page)) {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             await library.load(query: query)
         }
+        // Other filters or words start again from the first page.
+        .onChange(of: query) { _, _ in library.page = 0 }
     }
 
     private struct LoadKey: Equatable {
         let query: LibraryQuery
         let revision: Int
+        let page: Int
     }
 
     private var header: some View {
@@ -268,24 +273,48 @@ struct LibrarySurface: View {
                                 onDownload: { library.download(item) },
                                 onShowInConversation: { onShowInConversation(item) })
                         }
-                        if library.hasMore {
-                            Button("Load more") { Task { await library.load(query: query, more: true) } }
-                                .buttonStyle(WovenQuietButtonStyle()).disabled(library.loading)
-                                .padding(.vertical, 12)
-                        }
+                        if library.page > 0 || library.hasNextPage { pager.padding(.top, 8) }
                     }
                     .padding(.horizontal, 32).padding(.top, 4).padding(.bottom, 32)
                 }
                 .scrollIndicators(.never)
+                // A new page opens at its top.
+                .id(library.page)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
+    /// The pages, as Dictation History moves through its own.
+    private var pager: some View {
+        HStack(spacing: 8) {
+            if library.page > 0 {
+                Button { library.page = 0 } label: {
+                    LucideIcon(glyph: .chevronsLeft, size: 16).frame(width: 32, height: 32)
+                }.accessibilityLabel("First page").help("First page")
+            } else {
+                Color.clear.frame(width: 32, height: 32).accessibilityHidden(true)
+            }
+            Button { library.page -= 1 } label: {
+                LucideIcon(glyph: .arrowLeft, size: 16).frame(width: 32, height: 32)
+            }.disabled(library.page == 0).accessibilityLabel("Previous page").help("Previous page")
+            Text("Page \(library.page + 1)").font(.settingsBody).monospacedDigit()
+                .foregroundStyle(WovenPalette.mutedForeground).fixedSize()
+            Button { library.page += 1 } label: {
+                LucideIcon(glyph: .arrowRight, size: 16).frame(width: 32, height: 32)
+            }.disabled(!library.hasNextPage).accessibilityLabel("Next page").help("Next page")
+            // Balance the first-page slot so the page number stays centered.
+            Color.clear.frame(width: 32, height: 32).accessibilityHidden(true)
+        }
+        .buttonStyle(WovenIconButtonStyle()).frame(maxWidth: .infinity)
+    }
+
+    /// How many items this page shows, and which of all those that match.
     private var itemCount: String {
         let count = library.items.count
-        let noun = count == 1 && !library.hasMore ? "item" : "items"
-        return "\(count)\(library.hasMore ? "+" : "") \(noun)"
+        guard library.page > 0 || library.hasNextPage else { return "\(count) \(count == 1 ? "item" : "items")" }
+        let first = library.page * LibraryItemsStore.pageSize + 1
+        return "Items \(first)–\(first + count - 1)"
     }
 }
 

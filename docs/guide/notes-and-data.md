@@ -46,6 +46,8 @@ Sent to me), **Workspace** (This Mac or a remote workspace, or one or more of
 the folders listed under each), **Agent type** (Bots for your bots'
 chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
+The stream shows 25 items at a time; move between pages with the arrows under
+it.
 
 Click a link to open it in your browser. Click an image or file to preview it,
 or choose **Download** to save a copy; one from another machine is fetched for

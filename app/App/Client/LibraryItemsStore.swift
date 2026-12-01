@@ -16,7 +16,9 @@ final class LibraryItemsStore {
     private(set) var places: [LibraryPlace] = []
     private(set) var folders: [LibraryFolder] = []
     private(set) var runtimes: [RuntimeKind] = []
-    private(set) var hasMore = false
+    /// The page shown, from 0, and whether another follows it.
+    var page = 0
+    private(set) var hasNextPage = false
     private(set) var loading = false
     /// Read once, so the empty page can say whether there is anything at all.
     private(set) var loaded = false
@@ -47,11 +49,11 @@ final class LibraryItemsStore {
     /// Chats or folders changed in the library.
     func libraryChanged() { revision += 1 }
 
-    static let pageSize = 100
+    /// Items on one page, so a long history is read and drawn a page at a time.
+    static let pageSize = 25
 
-    /// Reads items matching `query`. `more` asks for the next page; otherwise
-    /// as many items as are already shown are read again.
-    func load(query: LibraryQuery, more: Bool = false) async {
+    /// Reads the page `page` of the items matching `query`.
+    func load(query: LibraryQuery) async {
         generation += 1
         let current = generation
         guard let server, server.isConnected else {
@@ -67,17 +69,20 @@ final class LibraryItemsStore {
             kinds: query.kinds.isEmpty ? nil : Array(query.kinds),
             since: query.dateRange.start(),
             search: query.search, oldestFirst: query.oldestFirst,
-            offset: more ? items.count : 0,
-            limit: more ? Self.pageSize : min(500, max(Self.pageSize, items.count)))
+            offset: page * Self.pageSize, limit: Self.pageSize)
         do {
-            let page = try await server.call(request)
+            let read = try await server.call(request)
             guard current == generation else { return }
-            folders = page.folders
-            let mapped = page.items.map(workspaceItem)
-            items = more ? items + mapped : mapped
-            hasMore = page.more
-            places = page.places
-            runtimes = page.runtimes
+            // A page emptied by deletions gives way to the one before it.
+            if read.items.isEmpty, page > 0 {
+                page -= 1
+                return
+            }
+            folders = read.folders
+            items = read.items.map(workspaceItem)
+            hasNextPage = read.more
+            places = read.places
+            runtimes = read.runtimes
             loaded = true
             loadError = nil
         } catch {
