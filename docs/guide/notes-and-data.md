@@ -42,8 +42,9 @@ under **Artifacts** in the sidebar.
 - An image or file is one attached to a message.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
-Sent to me), **Location** (Bots, or a workspace and its folders), **Agent type**,
-**Kind** (Links, Images, Files) and **Time span**. The menus combine, and
+Sent to me), **Workspace** (This Mac or a remote workspace; choosing one lists
+its folders under it, to narrow further), **Agent type** (Bots for your bots'
+chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 
 Click a link to open it in your browser. Click an image or file to preview it,

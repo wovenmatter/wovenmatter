@@ -419,14 +419,16 @@ when an intentional design change is accepted.
   message box of its own.
 - **Library:** one stream of the links, images and files exchanged with agents,
   with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Location (Bots, then each workspace and its
-  folders, with No folder), Agent type, Kind (Links, Images, Files) and Time
-  span (Today, Last 7 days, Last 30 days, Last 90 days, All time); the order menu
-  sits at the title's right. Each menu's label is plain 12-point medium text
-  saying what it shows ("All kinds", "Images", "2 locations"), in the primary
-  color while it narrows the list, and each choice in effect has a native
-  checkmark. Choose to add a choice; a menu with nothing chosen shows
-  everything. Inside menus toggles use the native style, never the app's
+  filter menus in one style: Sender, Workspace, Agent type, Type (Links, Images,
+  Files) and Time span; the order menu sits at the title's right. Each menu
+  starts with its All choice ("All workspaces", "All types", "All time"), then
+  a separator, then the choices. Workspace lists This Mac, then the remote
+  workspaces by their sidebar names; a chosen workspace shows its folders
+  indented under it (No folder last), and no other's. Each menu's label is
+  plain 12-point medium text saying what it shows ("All types", "Images",
+  "Research", "2 workspaces"), in the primary color while it narrows the list,
+  and each choice in effect has a native checkmark. Choose to add a choice; a
+  menu with nothing chosen shows everything. Inside menus toggles use the native style, never the app's
   switches. A row offers Open for a link, Preview and Download for an image or
   file, and Show in conversation.
 - **Pages:** make the flowing document the primary experience. Reuse the native

@@ -47,7 +47,7 @@ struct LibrarySurface: View {
             WovenSearchField(text: $library.query.search, prompt: "Search Library")
             HStack(spacing: 16) {
                 senderFilter
-                locationFilter
+                workspaceFilter
                 agentFilter
                 kindFilter
                 timeFilter
@@ -83,18 +83,17 @@ struct LibrarySurface: View {
         }
     }
 
-    private var locationFilter: some View {
-        filter(locationLabel, active: !query.places.isEmpty, help: "Location") {
-            choice("All locations", on: query.places.isEmpty) { library.query.places = [] }
-            if places.contains(.bots) {
-                Divider()
-                Toggle("Bots", isOn: toggle(\.places, .bots))
-            }
+    /// The workspaces, this Mac first. A chosen workspace shows its folders
+    /// under it, so the menu stays short however many folders there are.
+    private var workspaceFilter: some View {
+        filter(workspaceLabel, active: !query.places.isEmpty, help: "Workspace") {
+            choice("All workspaces", on: query.places.isEmpty) { library.query.places = [] }
+            Divider()
             ForEach(machineIDs, id: \.self) { machineID in
-                Section(library.workspaceName(machineID)) {
-                    Toggle("All of \(library.workspaceName(machineID))", isOn: machineToggle(machineID))
+                Toggle(workspaceName(machineID), isOn: workspaceToggle(machineID))
+                if isChosen(machineID) {
                     ForEach(folders(of: machineID), id: \.self) { place in
-                        Toggle(library.folderName(place), isOn: folderToggle(place))
+                        Toggle("\u{2003}" + library.folderName(place), isOn: folderToggle(place))
                     }
                 }
             }
@@ -113,9 +112,9 @@ struct LibrarySurface: View {
     }
 
     private var kindFilter: some View {
-        filter(label(query.kinds, all: "All kinds", plural: "kinds", name: \.title), active: !query.kinds.isEmpty,
-               help: "Kind") {
-            choice("All kinds", on: query.kinds.isEmpty) { library.query.kinds = [] }
+        filter(label(query.kinds, all: "All types", plural: "types", name: \.title), active: !query.kinds.isEmpty,
+               help: "Type") {
+            choice("All types", on: query.kinds.isEmpty) { library.query.kinds = [] }
             Divider()
             ForEach(LibraryItemKind.allCases, id: \.self) { kind in
                 Toggle(kind.title, isOn: toggle(\.kinds, kind))
@@ -125,7 +124,9 @@ struct LibrarySurface: View {
 
     private var timeFilter: some View {
         filter(query.dateRange.title, active: query.dateRange != .all, help: "Time span") {
-            ForEach(LibraryDateRange.allCases) { range in
+            choice(LibraryDateRange.all.title, on: query.dateRange == .all) { library.query.dateRange = .all }
+            Divider()
+            ForEach(LibraryDateRange.allCases.filter { $0 != .all }) { range in
                 choice(range.title, on: query.dateRange == range) { library.query.dateRange = range }
             }
         }
@@ -164,14 +165,27 @@ struct LibrarySurface: View {
         }
     }
 
-    private var locationLabel: String {
+    /// A workspace, one folder, several folders of one workspace, or a count.
+    private var workspaceLabel: String {
         let chosen = query.places
-        guard chosen.count == 1, let place = chosen.first else {
-            return chosen.isEmpty ? "All locations" : "\(chosen.count) locations"
+        let machines = Set(chosen.compactMap(\.machineID))
+        guard machines.count == 1, let machineID = machines.first else {
+            return chosen.isEmpty ? "All workspaces" : "\(machines.count) workspaces"
         }
-        guard let machineID = place.machineID else { return "Bots" }
-        return place.folderID == nil ? library.workspaceName(machineID) : library.folderName(place)
+        let folders = chosen.filter { $0.folderID != nil }
+        switch folders.count {
+        case 0: return workspaceName(machineID)
+        case 1: return library.folderName(folders.first!)
+        default: return "\(folders.count) folders"
+        }
     }
+
+    /// This Mac's own workspace, or another machine's as the sidebar names it.
+    private func workspaceName(_ machineID: String) -> String {
+        machineID == thisMachineID ? "This Mac" : library.workspaceName(machineID)
+    }
+
+    private func isChosen(_ machineID: String) -> Bool { query.places.contains { $0.machineID == machineID } }
 
     /// Places with items, and any chosen that no longer have them, so a filter can always be turned off.
     private var places: [LibraryPlace] {
@@ -202,33 +216,23 @@ struct LibrarySurface: View {
         })
     }
 
-    /// A whole machine: on while it is chosen whole.
-    private func machineToggle(_ machineID: String) -> Binding<Bool> {
-        let whole = LibraryPlace(machineID: machineID)
-        return Binding(get: {
-            library.query.places.contains(whole)
-        }, set: { on in
+    /// A workspace: choosing it takes all its folders; leaving it drops them.
+    private func workspaceToggle(_ machineID: String) -> Binding<Bool> {
+        Binding(get: { isChosen(machineID) }, set: { on in
             library.query.places = library.query.places.filter { $0.machineID != machineID }
-            if on { library.query.places.insert(whole) }
+            if on { library.query.places.insert(LibraryPlace(machineID: machineID)) }
         })
     }
 
-    /// One folder; turning one off while its whole machine is chosen keeps the machine's others.
+    /// One folder of a chosen workspace. With none of its folders chosen, the
+    /// workspace shows all of them.
     private func folderToggle(_ place: LibraryPlace) -> Binding<Bool> {
-        let machineID = place.machineID ?? ""
-        let whole = LibraryPlace(machineID: machineID)
-        return Binding(get: {
-            library.query.places.contains(whole) || library.query.places.contains(place)
-        }, set: { on in
+        let whole = LibraryPlace(machineID: place.machineID)
+        return Binding(get: { library.query.places.contains(place) }, set: { on in
             var chosen = library.query.places
-            if chosen.remove(whole) != nil { chosen.formUnion(folders(of: machineID)) }
+            chosen.remove(whole)
             if on { chosen.insert(place) } else { chosen.remove(place) }
-            // Every folder chosen is the whole machine.
-            let all = Set(folders(of: machineID))
-            if !all.isEmpty, all.isSubset(of: chosen) {
-                chosen.subtract(all)
-                chosen.insert(whole)
-            }
+            if !chosen.contains(where: { $0.machineID == place.machineID }) { chosen.insert(whole) }
             library.query.places = chosen
         })
     }
