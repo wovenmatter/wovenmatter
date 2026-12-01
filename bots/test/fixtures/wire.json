@@ -428,8 +428,8 @@
     "image": {
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.04",
-      "node": "26.13.1",
-      "playwright": "1.65.1",
+      "node": "26.14.0",
+      "playwright": "1.65.2",
       "staleBots": 1,
       "outdatedBots": 2
     }
@@ -1347,8 +1347,8 @@
     "image": {
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.04",
-      "node": "26.13.1",
-      "playwright": "1.65.1",
+      "node": "26.14.0",
+      "playwright": "1.65.2",
       "staleBots": 1,
       "outdatedBots": 2
     }
