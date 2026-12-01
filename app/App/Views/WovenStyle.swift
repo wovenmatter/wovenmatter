@@ -54,7 +54,6 @@ struct LucideGlyph: Hashable, Sendable {
     static let mic = Self("mic")
     static let check = Self("check")
     static let inbox = Self("inbox")
-    static let layers = Self("layers")
 
     static let close = Self("x", stroke: "s175")
     static let chevronDown = Self("chevron-down", stroke: "s175")

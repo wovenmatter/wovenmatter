@@ -74,7 +74,7 @@ struct WorkspaceView: View {
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
-    /// What the workspace rail shows: the selected folder, the Inbox or every artifact.
+    /// What the workspace rail shows: the selected folder or the Inbox.
     @State private var railScope = WorkspaceRailScope.folder
     @State private var sidebarNavigation = SidebarNavigationState()
     @State private var destination = WindowDestination.workspace
@@ -820,7 +820,7 @@ struct WorkspaceView: View {
         showWorkspaceRail()
     }
 
-    /// The Inbox and Artifacts open as a folder does, with no folder selected.
+    /// The Inbox opens as a folder does, with no folder selected.
     private func selectRailScope(_ scope: WorkspaceRailScope) {
         selectedFolderID = nil
         railScope = scope

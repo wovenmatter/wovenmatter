@@ -34,7 +34,7 @@ struct SidebarActions {
     let onShowNavigation: () -> Void
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
-    /// Opens the Inbox or Artifacts page in the workspace rail.
+    /// Opens the Inbox in the workspace rail.
     let onSelectRailScope: (WorkspaceRailScope) -> Void
     let onSelectConversation: (String) -> Void
     let onSelectNote: (String) -> Void
@@ -136,20 +136,6 @@ struct SidebarRail: View {
                 folders: folders,
                 selectedConversationID: selectedConversationID,
                 selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
-                onCollapse: { actions.onCollapse(side) },
-                onBack: style == .split ? nil : actions.onShowNavigation,
-                onMove: style == .single ? actions.onMoveSingleRail : nil,
-                showsQuickActions: !adaptiveExpanded,
-                actions: actions
-            )
-        case .artifacts:
-            SidebarArtifactsPage(
-                model: model,
-                side: side,
-                notes: notes,
-                machines: machines,
-                folders: folders,
-                selectedNoteID: selectedNoteID,
                 onCollapse: { actions.onCollapse(side) },
                 onBack: style == .split ? nil : actions.onShowNavigation,
                 onMove: style == .single ? actions.onMoveSingleRail : nil,
@@ -343,14 +329,6 @@ struct SidebarNavigationPage: View {
                 selected: railScope == .inbox
             ) {
                 actions.onSelectRailScope(.inbox)
-            }
-            RailRow(
-                icon: .layers,
-                title: "Artifacts",
-                hoverID: "scope:artifacts",
-                selected: railScope == .artifacts
-            ) {
-                actions.onSelectRailScope(.artifacts)
             }
             RailRow(
                 icon: .calendarDays,
@@ -1713,12 +1691,11 @@ struct SidebarWorkspacePage: View {
     }
 }
 
-/// Which page the workspace rail shows: a folder's contents (or All workspaces), the
-/// Inbox, or every artifact. Each opens from the navigation rail as a folder does.
+/// Which page the workspace rail shows: a folder's contents (or All workspaces), or
+/// the Inbox. Each opens from the navigation rail as a folder does.
 enum WorkspaceRailScope: Equatable, Sendable {
     case folder
     case inbox
-    case artifacts
 }
 
 /// The workspace rail's header: back or hide, the title and its count line, then
@@ -1851,7 +1828,7 @@ struct WorkspaceRailQuickActions: View {
     }
 }
 
-/// The filter button of the Inbox and Artifacts pages, as a folder has: it opens
+/// The filter button of the Inbox, as a folder has: it opens
 /// a popover of choices, each a row with a check while it is chosen.
 struct RailFilterButton<Content: View>: View {
     @Environment(\.wovenTheme) private var theme
