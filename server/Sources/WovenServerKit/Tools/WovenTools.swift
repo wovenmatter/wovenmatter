@@ -244,13 +244,11 @@ final class WovenTools: Sendable {
       return nil
     }
     guard let from = caller.fromMachine else { return (chosen, nil) }
-    let sender = await machineName(from), used = await machineName(chosen)
-    let why = senderAnswered ? "Woven Matter is not open on \(sender)" : "\(sender) cannot be reached"
-    return (chosen, "The person sent their message from \(sender), but \(why), so this used the window on \(used).")
-  }
-
-  private func machineName(_ id: String) async -> String {
-    (try? await library.machine(id))?.name ?? "another machine"
+    let senderName: String? = (try? await library.machine(from))?.name
+    let sender = senderName.map { "\($0), where the person sent their message from" } ?? "the Mac the person sent their message from"
+    let used = (try? await library.machine(chosen))?.name ?? "another Mac"
+    let why = senderAnswered ? "Woven Matter is not open on \(sender)" : "\(sender)\(senderName == nil ? "" : ",") cannot be reached"
+    return (chosen, "\(why.prefix(1).uppercased() + why.dropFirst()), so this used the window on \(used).")
   }
 
   /// How the server's own handlers see a tool's request: a local caller.
