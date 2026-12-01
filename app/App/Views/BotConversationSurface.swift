@@ -597,7 +597,7 @@ private struct BotConversationPane: View {
     }
 
     private var composerAttachments: [AgentMessageAttachmentDraft] {
-        bots.drafts[key].attachments.map { file in
+        bots.drafts[key].images.map(AgentMessageAttachmentDraft.file) + bots.drafts[key].attachments.map { file in
             .file(AgentFileAttachmentDraft(id: file.id, kind: .file, fileName: file.name, mimeType: "text/plain",
                 sizeBytes: Int64(file.text.utf8.count), contentHash: "", localURL: file.url))
         }
@@ -642,13 +642,16 @@ private struct BotConversationPane: View {
             onSelectThinking: nil,
             onSelectPermission: nil,
             onAttachmentAction: { _ in chooseFiles() },
-            onRemoveAttachment: { id in bots.drafts[key].attachments.removeAll { $0.id == id } },
+            onRemoveAttachment: { id in
+                bots.drafts[key].attachments.removeAll { $0.id == id }
+                bots.drafts[key].images.removeAll { $0.id == id }
+            },
             onOpenAttachment: { NSWorkspace.shared.open($0.localURL) },
             onDropFiles: attach,
             onCommandNavigation: { _ in false },
             onSend: send,
             onStop: stopAction,
-            directAttachmentLabel: "Attach text or code files",
+            directAttachmentLabel: "Attach images, text or code files",
             onEscapeKey: escapeAction
         )
     }
@@ -657,8 +660,8 @@ private struct BotConversationPane: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.text, .sourceCode, .json, .xml, .yaml, .commaSeparatedText, .html, .shellScript]
-        panel.message = "Choose text or code files, each smaller than 80 KB."
+        panel.allowedContentTypes = PiBotAttachmentDraft.choosableTypes
+        panel.message = "Choose images, or text or code files each smaller than 80 KB."
         panel.begin { response in
             guard response == .OK else { return }
             _ = attach(panel.urls)
@@ -666,32 +669,39 @@ private struct BotConversationPane: View {
     }
 
     private func attach(_ urls: [URL]) -> Bool {
-        do {
-            let added = try urls.map(PiBotAttachmentDraft.read)
-            bots.drafts[key].attachments += added
-            controller.error = nil
-            return true
-        } catch {
-            controller.error = error.localizedDescription
-            return false
+        let drafts = bots.drafts
+        let key = key
+        let controller = controller
+        let server = bots.server
+        Task {
+            do {
+                let added = try await PiBotAttachmentDraft.stage(urls, server: server)
+                try drafts[key].add(text: added.text, images: added.images)
+                controller.error = nil
+            } catch {
+                controller.error = error.localizedDescription
+            }
+            ComposerNativeTextView.releaseTemporaryAttachments(urls)
         }
+        return true
     }
 
     private func send() {
         let draft = bots.drafts[key]
         let text = PiBotAttachmentDraft.message(draft: draft.text, attachments: draft.attachments)
-        guard !text.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !text.isEmpty || !draft.images.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
         bots.drafts[key] = BotDraftStore.Draft()
         let drafts = bots.drafts
         let key = key
         Task {
-            let sent = await controller.send(text: text, context: context)
+            let sent = await controller.send(text: text, images: draft.images.map(\.attachment), context: context)
             if !sent {
                 var restored = drafts[key]
                 restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
                 restored.attachments = draft.attachments + restored.attachments
+                restored.images = draft.images + restored.images
                 drafts[key] = restored
             }
         }
@@ -725,7 +735,11 @@ private struct BotMessageRow: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(WovenPalette.foreground)
                 }
-                if !entry.text.isEmpty {
+                if entry.isUser, !entry.attachments.isEmpty {
+                    ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines), hasAttachments: true) {
+                        ConversationAttachmentImages(images: entry.attachments)
+                    }
+                } else if !entry.text.isEmpty {
                     if entry.isUser {
                         ConversationUserBubble(content: entry.text.trimmingCharacters(in: .whitespacesAndNewlines)) { EmptyView() }
                     } else {

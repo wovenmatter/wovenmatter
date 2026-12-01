@@ -84,7 +84,8 @@ extension PiBotDisplayEntry {
                   visualReplies: (entry.visualReplies ?? []).enumerated().map { index, reply in
                       ConversationHTMLRenderReference(id: "\(entry.id):\(index)", title: reply.title, height: reply.height, width: reply.width,
                                                       digest: reply.digest)
-                  })
+                  },
+                  attachments: entry.attachments ?? [])
     }
 
     /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
@@ -96,7 +97,10 @@ extension PiBotDisplayEntry {
         }
         for item in items.sorted(by: { $0.sequence < $1.sequence }) {
             switch item.content {
-            case .userMessage(let text, _): entries.append(entry(item, isUser: true, text: text))
+            case .userMessage(let text, let attachments):
+                var shown = entry(item, isUser: true, text: text)
+                shown.attachments = attachments
+                entries.append(shown)
             case .assistantMessage(let text): entries.append(entry(item, isUser: false, text: text))
             case .toolCall: break
             case .visualReply(let reply):
@@ -180,16 +184,17 @@ extension PiBotForumPost {
                   },
                   visualReply: post.visualReply.map {
                       ConversationHTMLRenderReference(id: "forum:\(post.id)", title: $0.title, height: $0.height, width: $0.width, digest: $0.digest)
-                  })
+                  },
+                  attachments: post.attachments ?? [])
     }
 
     /// A room's saved posts: the person's, and each bot's or agent session's under the name it posted with.
     static func saved(_ items: [SessionItem], roomID: Int) -> [PiBotForumPost] {
         items.sorted { $0.sequence < $1.sequence }.compactMap { item in
             switch item.content {
-            case .userMessage(let text, _):
+            case .userMessage(let text, let attachments):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: item.author == nil, name: item.author?.name ?? "", text: text,
-                               isScheduled: false, thread: nil, unanswered: [])
+                               isScheduled: false, thread: nil, unanswered: [], attachments: attachments)
             case .assistantMessage(let text):
                 PiBotForumPost(id: item.sequence, roomId: roomID, isUser: false, name: item.author?.name ?? "", text: text,
                                isScheduled: false, thread: nil, unanswered: [])

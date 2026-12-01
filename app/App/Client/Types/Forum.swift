@@ -1,4 +1,5 @@
 import Foundation
+import WovenProtocol
 
 // The Forum: one group chat with the user and every bot, and threads, on the bots' host.
 
@@ -32,6 +33,8 @@ struct PiBotForumPost: Equatable, Identifiable, Sendable {
     let unanswered: [Unanswered]
     /// A visual reply the bot published here with `render_html`, shown in place of text.
     var visualReply: ConversationHTMLRenderReference?
+    /// Images the person attached to the post.
+    var attachments: [Attachment] = []
 }
 
 struct PiBotForumThread: Equatable, Identifiable, Sendable {

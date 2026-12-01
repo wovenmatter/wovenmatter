@@ -286,6 +286,28 @@ private func json(_ text: String) -> JSONValue {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func botsRuntimeReadsAnAttachedImageByDigestOnly() async throws {
+  let runtime = StandInBotsRuntime()
+  let host = try await TestServer.start(name: "Studio", runtime: runtime)
+  defer { host.finishLater() }
+  let client = try await host.connect()
+  try await host.makeHost(client, runtime)
+
+  let image = Data("not really a png".utf8)
+  let digest = try await host.server.library.storeContent(image)
+  let reply = try await runtime.host("content.file", .object(["digest": .string(digest)]))
+  let path = try #require(reply["path"]?.string)
+  #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == image)
+  // Content no machine holds, and anything but a digest, are refused.
+  await #expect(throws: (any Error).self) {
+    try await runtime.host("content.file", .object(["digest": .string(String(repeating: "b", count: 64))]))
+  }
+  await #expect(throws: (any Error).self) {
+    try await runtime.host("content.file", .object(["digest": .string("../../library.sqlite")]))
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
 func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   let runtime = StandInBotsRuntime()
   let host = try await TestServer.start(name: "Studio", runtime: runtime)
@@ -301,7 +323,8 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
      "conversations": [{"conversationId": 1, "kind": "main", "createdAt": "2026-11-01T10:00:00.000Z"}],
      "items": [
        {"key": "3", "conversationId": 1, "createdAt": 1000, "kind": "user", "text": "Hello",
-        "from": {"name": "Build", "sessionId": "s-1"}},
+        "from": {"name": "Build", "sessionId": "s-1"},
+        "attachments": [{"name": "Pasted Image.png", "mimeType": "image/png", "digest": "\(String(repeating: "a", count: 64))", "size": 68}]},
        {"key": "4", "conversationId": 1, "createdAt": 2000, "kind": "assistant", "text": "Hi"},
        {"key": "4.1", "conversationId": 1, "createdAt": 2001, "kind": "thinking", "text": "Look first."},
        {"key": "4.2", "conversationId": 1, "createdAt": 2002, "kind": "tool",
@@ -328,7 +351,9 @@ func mirrorPushIsSavedOnceWithItsCheckpoint() async throws {
   let items = try await client.call(SessionItems(sessionID: main.session.id))
   #expect(items.map(\.sequence) == [1, 2, 3, 4])
   #expect(items.map(\.content) == [
-    .userMessage(text: "Hello"), .assistantMessage(text: "Hi"),
+    .userMessage(text: "Hello", attachments: [Attachment(name: "Pasted Image.png", mimeType: "image/png",
+                                                         digest: String(repeating: "a", count: 64), size: 68)]),
+    .assistantMessage(text: "Hi"),
     .toolCall(ToolCall(name: "thinking", input: "", output: "Look first.", title: "Thinking", kind: .thinking)),
     .toolCall(ToolOutput.capped(ToolCall(name: "bash", input: "ls", output: long, kind: .execute))),
   ])

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationView, ConversationWatch, LiveState } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
+import { hostImages } from "./attachments.ts";
 import type { BotManager, ModelStatus } from "./bots.ts";
 import { NotFoundError } from "./bots.ts";
 import type { Forum } from "./forum.ts";
@@ -523,13 +524,20 @@ class Connection {
         if (request.routing && request.conversationId === undefined) {
           throw new Error("invalid request: routing needs a conversationId");
         }
+        const attachments = request.attachments ?? [];
+        if (!request.text.trim() && !attachments.length) {
+          throw new Error("invalid request: a message needs text or an image");
+        }
         const submit = async () => {
+          const images = attachments.length
+            ? { attachments, content: await hostImages(this.#server.host.call)(attachments) }
+            : undefined;
           const { conversation, submission } = await target.send(
             request.text,
             request.conversationId,
             0,
             request.context,
-            { routing: request.routing, from: request.from },
+            { routing: request.routing, from: request.from, ...(images ? { images } : {}) },
           );
           return { conversationId: conversation.id, submissionId: submission.id };
         };
@@ -594,6 +602,7 @@ class Connection {
           post: await forum.postAsUser({
             ...(request.roomId !== undefined ? { roomId: request.roomId } : {}),
             text: request.text,
+            ...(request.attachments?.length ? { attachments: request.attachments } : {}),
             ...(request.mentions ? { mentions: request.mentions } : {}),
             ...(request.everyone ? { everyone: true } : {}),
             ...(request.context ? { context: request.context } : {}),

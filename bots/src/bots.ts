@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type Conversation,
@@ -9,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { type BotHarnessOptions, defaultAgent } from "./agent.ts";
+import type { MessageAttachment } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
@@ -226,6 +228,11 @@ export class Bot {
       readonly fromBot?: { readonly botId: string; readonly conversationId?: number };
       /** An agent session sent it: saved in the library as from that session. */
       readonly from?: { readonly name: string; readonly sessionId: string };
+      /** Images the person attached: what the model sees, and the references the entry keeps. */
+      readonly images?: {
+        readonly attachments: readonly MessageAttachment[];
+        readonly content: readonly ImageContent[];
+      };
     } = {},
   ) {
     const conversation = await this.conversation(conversationId, options.routing);
@@ -233,12 +240,16 @@ export class Bot {
     // A just-chosen model reaches each bot's conversations a moment after the profile saves.
     if (!(await conversation.agent(ctx)).model) throw new Error(NO_MODEL_MESSAGE);
     const note = this.#note();
+    const words = [note, round === 0 && context ? contextNote(context) : undefined, text]
+      .filter(Boolean)
+      .join("\n\n");
+    const images = options.images?.content ?? [];
     const submission = await conversation.submit(
       {
         type: "input",
-        content: [note, round === 0 && context ? contextNote(context) : undefined, text]
-          .filter(Boolean)
-          .join("\n\n"),
+        content: images.length
+          ? [...(words ? [{ type: "text" as const, text: words }] : []), ...images]
+          : words,
         whenBusy: "steer",
         // Hidden inputs reach the model but never the chat (transcript.ts).
         entry: {
@@ -248,13 +259,17 @@ export class Bot {
             ...(options.hidden ? { hidden: true } : {}),
             ...(options.from ? { from: { ...options.from } } : {}),
             ...(options.fromBot ? { fromBot: { ...options.fromBot } } : {}),
+            // The chat and the library copy show these; the model has the images themselves.
+            ...(options.images?.attachments.length
+              ? { attachments: options.images.attachments.map((attachment) => ({ ...attachment })) }
+              : {}),
           },
         },
       },
       ctx,
     );
     const main = await this.main();
-    if (conversation.id !== main.id) this.#titles?.request(this.id, conversation.id, text);
+    if (conversation.id !== main.id && text.trim()) this.#titles?.request(this.id, conversation.id, text);
     return { conversation, submission };
   }
 

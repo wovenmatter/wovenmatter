@@ -277,6 +277,8 @@ public enum BotsWire {
     public var stopped: Bool?
     /// Visual replies the bot published here with `render_html`.
     public var visualReplies: [VisualReply]?
+    /// Images the person attached to their message, in the host's content store.
+    public var attachments: [Attachment]?
   }
 
   public struct ConversationSnapshot: Codable, Sendable, Hashable {
@@ -360,6 +362,8 @@ public enum BotsWire {
     public var botId: String?
     public var name: String
     public var text: String
+    /// Images the person attached to the post, in the host's content store.
+    public var attachments: [Attachment]?
     /// A visual reply the bot published here with `render_html`; the post has no text then.
     public var visualReply: VisualReply?
     public var mentions: [String]?

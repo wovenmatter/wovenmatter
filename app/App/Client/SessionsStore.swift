@@ -62,15 +62,10 @@ final class SessionsStore {
     /// Uploads files to be attached to a message and returns their composer chips.
     /// Each file goes into this Mac's server's content store; a turn to another
     /// machine's session puts it into that machine's store too (`SessionStore.send`).
-    func stageMessageAttachments(_ files: [(url: URL, mimeType: String)]) async throws -> [AgentMessageAttachmentDraft] {
-        guard let server, server.isConnected else { throw ClientError.notConnected }
+    func stageMessageAttachments(_ urls: [URL]) async throws -> [AgentMessageAttachmentDraft] {
         var drafts: [AgentMessageAttachmentDraft] = []
-        for file in files {
-            let data = try await Task.detached { try Data(contentsOf: file.url) }.value
-            let stored = try await server.call(PutContent(data: data))
-            drafts.append(.file(AgentFileAttachmentDraft(
-                kind: file.mimeType.hasPrefix("image/") ? .image : .file, fileName: file.url.lastPathComponent,
-                mimeType: file.mimeType, sizeBytes: stored.size, contentHash: stored.digest, localURL: file.url)))
+        for url in urls {
+            drafts.append(.file(try await MessageAttachmentStaging.stage(url, server: server)))
         }
         return drafts
     }

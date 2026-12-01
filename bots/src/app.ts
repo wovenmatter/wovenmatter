@@ -14,6 +14,7 @@ import {
 import type { BotEnvironmentAdapter } from "./env.ts";
 import { BotEnvironment } from "./environment/container.ts";
 import { DockerEngineAPI } from "./environment/engine-api.ts";
+import { hostImages } from "./attachments.ts";
 import { type Forum, openForum, USER_NAME } from "./forum.ts";
 import { HostChannel } from "./host/channel.ts";
 import { ServerCredentials } from "./host/credentials.ts";
@@ -238,6 +239,7 @@ export async function startRuntime(
       registry,
       manager: platform.manager,
       titles,
+      images: hostImages(host.call),
       events: {
         post: (post) => {
           server?.forumPost(post);

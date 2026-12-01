@@ -1,4 +1,5 @@
 import Foundation
+import WovenProtocol
 
 public enum AgentMessageAttachmentKind: String, Hashable, Sendable {
   case image
@@ -34,6 +35,11 @@ public struct AgentFileAttachmentDraft: Equatable, Identifiable, Sendable {
     self.sizeBytes = sizeBytes
     self.contentHash = contentHash
     self.localURL = localURL
+  }
+
+  /// The file as a message carries it, by its content.
+  public var attachment: Attachment {
+    Attachment(name: fileName, mimeType: mimeType, digest: contentHash, size: sizeBytes)
   }
 }
 

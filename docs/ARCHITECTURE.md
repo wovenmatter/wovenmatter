@@ -250,6 +250,13 @@ behind one adapter interface in the server and are treated alike:
   `turnEnded` notice before it says so, so every view times the turn from
   its saved end, and its text is "stopped" when Stop was asked while the
   turn ran; views draw nothing for it.
+- Files the person attaches go into the content store of the machine that
+  runs the session, and the turn names them by digest. An image is first made
+  one every model takes, on the Mac it is attached on: PNG, JPEG, GIF or WebP,
+  upright, at most 2,000 pixels on its longer side and 3 MiB, scaled down or
+  re-encoded when it is larger, so a Retina screenshot reaches any runtime on
+  any machine as an image the model sees. A file or picture pasted or dropped
+  in a composer becomes an attachment, never its path as text.
 - A tool call's stored input and output are each capped at 256K characters;
   the start and the end are kept, with a line saying how much was left out.
 - A script a harness runs in code mode, calling tools from JavaScript, is
@@ -586,6 +593,12 @@ transfer.
   database keeps a small reference with the post, and the library one
   `visualReply` item. Its HTML is stored once, in the content store, and a new
   host fetches by digest what it does not hold as the posts arrive.
+- A chat message or Forum post can carry images the person attached, made as
+  a session's are and stored in the host's content store. The bots runtime
+  keeps only their references and reads an image by digest through the server
+  (`content.file`) whenever a model is to see it: with the message, and for a
+  post, in each seat's input that shows it. The library saves them as the
+  message's attachments.
 - A bot's items are a session's kinds, saved through the same writer: messages
   (one from another session under its name), the model's thinking, tool calls
   with their input and output under the same cap, visual replies, failures and

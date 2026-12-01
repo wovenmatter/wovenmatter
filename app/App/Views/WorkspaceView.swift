@@ -1238,11 +1238,7 @@ struct WorkspaceView: View {
                 ComposerNativeTextView.releaseTemporaryAttachments(urls)
             }
             do {
-                let files = urls.map { url in
-                    let type = UTType(filenameExtension: url.pathExtension)
-                    return (url: url, mimeType: type?.preferredMIMEType ?? "application/octet-stream")
-                }
-                for attachment in try await model.sessions.stageMessageAttachments(files) {
+                for attachment in try await model.sessions.stageMessageAttachments(urls) {
                     appendAttachment(attachment, conversationID: conversationID)
                 }
             } catch {

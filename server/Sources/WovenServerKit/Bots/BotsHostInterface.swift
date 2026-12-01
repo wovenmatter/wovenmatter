@@ -76,6 +76,15 @@ struct BotsHostInterface: Sendable {
       let caller = ToolCaller(machineID: host, botID: botID, inForum: inForum ? true : nil, botConversation: conversation)
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
                                                       botGroups: access.groups(for: botID)))
+    case "content.file":
+      // An image attached to a message or post, for the model that is to see it. The runtime
+      // never names a path: only a digest, which the content store checks.
+      guard let digest = params["digest"]?.string else { throw RuntimeError.failed("content.file needs a digest.") }
+      if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
+      guard let file = try await library.contentFile(digest) else {
+        throw RuntimeError.failed("That attachment is not on this machine.")
+      }
+      return .object(["path": .string(file.path)])
     case "mirror.checkpoints":
       var bots: [String: JSONValue] = [:], seats: [String: JSONValue] = [:]
       var forum: Int64 = 0
@@ -88,12 +97,12 @@ struct BotsHostInterface: Sendable {
     case "mirror.bot":
       let push = try params.decode(MirrorBot.self)
       try await library.saveBotMirror(BotsMirrorMapping.bot(push, host: sessions))
-      fetchMissing(push.items.compactMap(\.visualReply?.digest))
+      fetchMissing(push.items.compactMap(\.visualReply?.digest) + push.items.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.forum":
       let push = try params.decode(MirrorForum.self)
       try await library.saveBotMirror(BotsMirrorMapping.forum(push, host: sessions))
-      fetchMissing(push.posts.compactMap(\.visualReply?.digest))
+      fetchMissing(push.posts.compactMap(\.visualReply?.digest) + push.posts.flatMap { $0.attachments ?? [] }.map(\.digest))
       return .object([:])
     case "mirror.purge":
       guard let botID = params["botId"]?.string else { throw RuntimeError.failed("mirror.purge needs a botId.") }
@@ -104,8 +113,8 @@ struct BotsHostInterface: Sendable {
     }
   }
 
-  /// After a transfer the visual replies of the chats and the Forum are still
-  /// on the old host: fetched now, so this host holds them before the old one
+  /// After a transfer the visual replies and attached images of the chats and
+  /// the Forum are still on the old host: fetched now, so this host holds them before the old one
   /// goes away.
   private func fetchMissing(_ digests: [String]) {
     guard !digests.isEmpty else { return }
@@ -208,6 +217,8 @@ struct MirrorBot: Decodable, Sendable {
     var visualReply: VisualReply?
     /// A message an agent session sent (`message_bot`).
     var from: From?
+    /// The images the person attached to their message.
+    var attachments: [Attachment]?
 
     struct From: Decodable, Sendable {
       var name: String
@@ -237,6 +248,8 @@ struct MirrorForum: Decodable, Sendable {
     var botId: String?
     var name: String
     var text: String
+    /// The images the person attached to the post.
+    var attachments: [Attachment]?
     /// A visual reply the bot published in the room with `render_html`.
     var visualReply: VisualReply?
     var createdAt: Double
@@ -352,7 +365,7 @@ enum BotsMirrorMapping {
       return BotMirror.Item(
         id: "\(session):\(post.id)", sessionID: session,
         content: post.visualReply.map(ItemContent.visualReply)
-          ?? (bot ? .assistantMessage(text: post.text) : .userMessage(text: post.text)),
+          ?? (bot ? .assistantMessage(text: post.text) : .userMessage(text: post.text, attachments: post.attachments ?? [])),
         author: bot ? ItemAuthor(botID: post.botId, name: post.name) : nil,
         createdAt: Date(timeIntervalSince1970: post.createdAt / 1000))
     }
@@ -372,7 +385,7 @@ enum BotsMirrorMapping {
   private static func content(_ item: MirrorBot.Item) -> ItemContent {
     if item.kind == "visualReply", let reply = item.visualReply { return .visualReply(reply) }
     switch item.kind {
-    case "user": return .userMessage(text: item.text ?? "")
+    case "user": return .userMessage(text: item.text ?? "", attachments: item.attachments ?? [])
     case "assistant": return .assistantMessage(text: item.text ?? "")
     // Saved as sessions save the model's reasoning, and calls capped as theirs are.
     case "thinking":

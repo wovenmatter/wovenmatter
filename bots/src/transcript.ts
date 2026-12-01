@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { attachmentsOf, type MessageAttachment } from "./attachments.ts";
 import { type ErrorIssue, errorIssue } from "./issues.ts";
 import { stripFallbackNote } from "./limits.ts";
 import { stripContextNote } from "./message-context.ts";
@@ -20,6 +21,8 @@ export type DisplayEntry = {
   readonly stopped?: true;
   /** Visual replies the bot published here with `render_html`, shown above the text. */
   readonly visualReplies?: readonly VisualReply[];
+  /** Images the person attached to their message. */
+  readonly attachments?: readonly MessageAttachment[];
 };
 
 /** The visual reply a successful `render_html` call published, from its result's details. */
@@ -61,6 +64,13 @@ export function hiddenInput(entry: EntryRecord): boolean {
   );
 }
 
+/** The images the person attached to a chat message, as its entry records them (`Bot.send`). */
+export function inputAttachments(entry: EntryRecord): MessageAttachment[] {
+  const data = entry.data;
+  if (entry.kind !== "bot.input" || !data || typeof data !== "object" || Array.isArray(data)) return [];
+  return attachmentsOf(data.attachments);
+}
+
 export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
   if (hiddenInput(entry)) return undefined;
   const visualReplies = (entry.model ?? []).flatMap((message) => {
@@ -76,7 +86,8 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       stopReason === "error"
         ? ((message as AssistantMessage).errorMessage ?? "model error")
         : undefined;
-    if (!text && !error) continue;
+    const attachments = message.role === "user" ? inputAttachments(entry) : [];
+    if (!text && !error && !attachments.length) continue;
     const issue = error ? errorIssue(message as AssistantMessage) : undefined;
     return {
       id: entry.id,
@@ -86,6 +97,7 @@ export function displayEntry(entry: EntryRecord): DisplayEntry | undefined {
       ...(error ? { error } : {}),
       ...(issue ? { issue } : {}),
       ...(stopReason === "aborted" ? { stopped: true as const } : {}),
+      ...(attachments.length ? { attachments } : {}),
       ...shown,
     };
   }

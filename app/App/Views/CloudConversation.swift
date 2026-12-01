@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WovenProtocol
 
 private struct ConversationMessageRow: Identifiable {
     let message: WorkspaceMessageRecord
@@ -1147,14 +1148,27 @@ struct ConversationUserMessage: View {
     let attachments: [SessionMessageAttachment]
     let references: [SessionMessageReference]
     var onOpenAttachment: ((SessionMessageAttachment) -> Void)? = nil
+    /// Images show as pictures; other files, and images this Mac cannot fetch, as chips.
+    private var images: [Attachment] {
+        attachments.compactMap { attachment in
+            guard attachment.kind == .image, let digest = attachment.contentHash else { return nil }
+            return Attachment(name: attachment.fileName, mimeType: attachment.mimeType, digest: digest, size: attachment.sizeBytes)
+        }
+    }
+
+    private var files: [SessionMessageAttachment] {
+        attachments.filter { $0.kind != .image || $0.contentHash == nil }
+    }
+
     var body: some View {
         ConversationUserBubble(content: content, hasAttachments: !attachments.isEmpty || !references.isEmpty) {
-            if !attachments.isEmpty || !references.isEmpty {
+            if !images.isEmpty { ConversationAttachmentImages(images: images) }
+            if !files.isEmpty || !references.isEmpty {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 150), spacing: ConversationMetrics.labelGap)],
                     spacing: ConversationMetrics.labelGap
                 ) {
-                    ForEach(attachments) { attachment in
+                    ForEach(files) { attachment in
                         Button { onOpenAttachment?(attachment) } label: {
                             PersistedAttachmentChip(
                                 icon: attachment.kind == .image ? "photo" : "doc",
