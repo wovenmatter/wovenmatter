@@ -117,6 +117,9 @@ describe("a Forum reply a mentioned bot owes", () => {
     }
     expect(await t.db.all(`SELECT * FROM ${FORUM_UNANSWERED_TABLE}`)).toEqual([]);
     expect(t.forum.thinking(thread.roomId)).toEqual([]);
+    // The sidebar is told the thread no longer runs.
+    expect(t.forum.running()).toEqual([]);
+    expect(t.running.at(-1)).toEqual([]);
     expect((await t.forum.state()).threads).toEqual([]);
     // The parent post stays in the Forum and can start a thread again.
     expect(await t.log()).toEqual(["user: a topic"]);

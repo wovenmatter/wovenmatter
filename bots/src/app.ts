@@ -48,7 +48,6 @@ export type BotsRuntime = {
   readonly operations: RuntimeOperations;
   readonly env?: BotEnvironmentAdapter;
   readonly mirror: LibraryMirror;
-  readonly runs: BotRuns;
   readonly forum: Forum;
   readonly settings: SettingsStore;
   /** Startup environment reconcile (in the background; never rejects). */
@@ -421,7 +420,6 @@ export async function startRuntime(
       operations,
       ...(env ? { env } : {}),
       mirror,
-      runs,
       forum: room,
       settings,
       reconciled,

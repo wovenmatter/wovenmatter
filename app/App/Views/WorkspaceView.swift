@@ -1479,6 +1479,7 @@ struct WorkspaceSurface: View {
                 bots: model.bots,
                 panelID: panelID,
                 target: target,
+                isActive: chatPanels.activePanelID == panelID,
                 context: botContext(for: panelID),
                 headerInsets: botHeaderInsets(for: panelID),
                 focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,

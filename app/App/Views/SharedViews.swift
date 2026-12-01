@@ -513,12 +513,7 @@ struct ConversationRow: View {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     WorkspaceSessionIndicators(sessionID: conversation.id)
-                    if conversation.unread {
-                        Circle()
-                            .fill(WovenPalette.foreground)
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel("Unread")
-                    }
+                    if conversation.unread { UnreadDot() }
                     Text(presentation.time)
                         .font(.system(size: 11))
                         .foregroundStyle(WovenPalette.foreground)

@@ -517,15 +517,43 @@ final class BotsStore {
     /// A bot's main channel or own thread, the Forum or a Forum thread has a reply the
     /// person has not seen.
     func isUnread(_ target: BotTarget) -> Bool {
-        workspace?.botChat(id: sessionID(for: target))?.unread == true
+        let unread = unreadIndex
+        if target.isForum { return target.conversationID.map { unread.threads[BotTarget.forumBotID]?.contains($0) == true } ?? unread.forum }
+        return target.conversationID.map { unread.threads[target.botID]?.contains($0) == true } ?? unread.main.contains(target.botID)
     }
 
     /// One of the bot's own threads, or of the Forum's, has a reply the person has not seen.
     func isAnyThreadUnread(botID: String) -> Bool {
-        savedChats.contains { chat in
-            (botID == BotTarget.forumBotID ? chat.kind == .forumThread : chat.kind == .thread && chat.botID == botID)
-                && workspace?.botChat(id: chat.session.id)?.unread == true
+        unreadIndex.threads[botID]?.isEmpty == false
+    }
+
+    /// Which bot chats and Forum rooms have an unread reply, worked out again only when the
+    /// bot sessions or the saved chats change: the sidebar asks once per row.
+    private struct UnreadIndex {
+        var main: Set<String> = []
+        /// Unread threads by bot, the Forum's under `BotTarget.forumBotID`.
+        var threads: [String: Set<Int>] = [:]
+        var forum = false
+    }
+
+    @ObservationIgnored private var unreadMemo: (chats: [WorkspaceConversationRecord], saved: [SavedBotChat], index: UnreadIndex)?
+
+    private var unreadIndex: UnreadIndex {
+        let chats = workspace?.workspaceOverview?.botChats ?? []
+        let saved = savedChats
+        if let memo = unreadMemo, memo.chats == chats, memo.saved == saved { return memo.index }
+        let unread = Set(chats.filter(\.unread).map(\.id))
+        var index = UnreadIndex()
+        for chat in saved where unread.contains(chat.session.id) {
+            switch chat.kind {
+            case .main: if let botID = chat.botID { index.main.insert(botID) }
+            case .thread: if let botID = chat.botID { index.threads[botID, default: []].insert(chat.conversationID) }
+            case .forum: index.forum = true
+            case .forumThread: index.threads[BotTarget.forumBotID, default: []].insert(chat.conversationID)
+            }
         }
+        unreadMemo = (chats, saved, index)
+        return index
     }
 
     func markRead(_ target: BotTarget) {
@@ -535,11 +563,8 @@ final class BotsStore {
 
     /// The session that holds a bot's main channel or own thread, the Forum or a Forum thread.
     func sessionID(for target: BotTarget) -> String? {
-        if target.isForum { return savedForumRoom(roomID: target.conversationID)?.session.id }
-        return savedChats.first { chat in
-            chat.botID == target.botID
-                && (target.conversationID.map { chat.kind == .thread && chat.conversationID == $0 } ?? (chat.kind == .main))
-        }?.session.id
+        (target.isForum ? savedForumRoom(roomID: target.conversationID)
+            : savedChat(botID: target.botID, conversationID: target.conversationID))?.session.id
     }
 
     /// A bot's saved conversation: its main channel when `conversationID` is nil.

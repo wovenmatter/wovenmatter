@@ -42,6 +42,8 @@ struct BotConversationSurface: View {
     @Bindable var bots: BotsStore
     let panelID: ChatPanelID
     let target: BotTarget
+    /// The window's active panel, whose chats are read as they show.
+    let isActive: Bool
     let context: String?
     let headerInsets: BotHeaderInsets
     let focusGeneration: Int?
@@ -90,6 +92,7 @@ struct BotConversationSurface: View {
                     bots: bots,
                     bot: bot,
                     target: target,
+                    isActive: isActive,
                     context: context,
                     headerInsets: headerInsets,
                     focusGeneration: focusGeneration,
@@ -118,6 +121,7 @@ struct BotConversationSurface: View {
             ForumWorkspace(
                 bots: bots,
                 target: target,
+                isActive: isActive,
                 context: context,
                 headerInsets: headerInsets,
                 focusGeneration: focusGeneration,
@@ -204,11 +208,28 @@ struct BotThreadResizer: View {
     }
 }
 
+/// Marks a main channel or the Forum read while it shows beside a thread in the active panel.
+/// The panel's own target, the thread, is marked by `WorkspaceView` as a chat is.
+struct MarksBotChatRead: ViewModifier {
+    let bots: BotsStore
+    let target: BotTarget
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if active { bots.markRead(target) } }
+            .onChange(of: active) { _, active in if active { bots.markRead(target) } }
+            // A reply that arrives while it shows is seen as it arrives.
+            .onChange(of: bots.isUnread(target)) { _, unread in if unread, active { bots.markRead(target) } }
+    }
+}
+
 /// The main channel and, on wide panels, a thread beside it. Narrow panels show one at a time.
 private struct BotConversationWorkspace: View {
     @Bindable var bots: BotsStore
     let bot: PiBotSummary
     let target: BotTarget
+    let isActive: Bool
     let context: String?
     let headerInsets: BotHeaderInsets
     let focusGeneration: Int?
@@ -230,6 +251,8 @@ private struct BotConversationWorkspace: View {
                 if split {
                     pane(conversationID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
+                        .modifier(MarksBotChatRead(bots: bots, target: BotTarget(machineID: target.machineID, botID: bot.id),
+                                                   active: isActive))
                     BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
                     threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
                         .frame(width: BotThreadSplit.clamped(threadWidth, available: geometry.size.width))

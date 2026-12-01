@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ForumWorkspace: View {
     @Bindable var bots: BotsStore
     let target: BotTarget
+    let isActive: Bool
     /// The person's open notes, sent with a post as a chat message sends them.
     let context: String?
     let headerInsets: BotHeaderInsets
@@ -28,6 +29,7 @@ struct ForumWorkspace: View {
                 if split {
                     pane(roomID: nil, insets: BotHeaderInsets(left: headerInsets.left, right: 0),
                          showsClose: showsClosePanel, showsAdd: false)
+                        .modifier(MarksBotChatRead(bots: bots, target: .forum(machineID: target.machineID), active: isActive))
                     BotThreadResizer(threadWidth: $threadWidth, available: geometry.size.width)
                     threadPane(wide: wide, split: true, insets: BotHeaderInsets(left: 0, right: headerInsets.right), showsClose: false, showsAdd: showsAddPanel)
                         .frame(width: BotThreadSplit.clamped(threadWidth, available: geometry.size.width))

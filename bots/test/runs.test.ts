@@ -90,39 +90,39 @@ describe("running chats", () => {
   });
 
   it("says which Forum room has a bot's turn running, and never as the bot's own chats", async () => {
-    const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
+    // Only the first bot the runtime makes: another bot would take a turn on its replies.
+    let bots: BotSummary[] = [];
+    for (let tries = 0; bots.length === 0; tries += 1) {
+      if (tries > 300) throw new Error("the first bot never appeared");
+      bots = (await server.request<{ bots: BotSummary[] }>("bots.list")).bots;
+      if (bots.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(bots).toHaveLength(1);
+    const bot = bots[0] as BotSummary;
     const { mainRoomId } = await server.request<ForumState>("forum.get");
-    // A room is quiet once every turn there, follow-ups included, has ended.
-    const quiet = async () => {
-      for (let tries = 0; ; tries += 1) {
-        if ((await forumListed()).length === 0 && forumPushed().at(-1)?.length === 0) return;
-        if (tries > 300) throw new Error("the Forum never went quiet");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-    };
 
     hold();
-    const { post } = await server.request<{ post: ForumPost }>("forum.post", { text: "@Ada hello", mentions: [bot.id] });
+    const { post } = await server.request<{ post: ForumPost }>("forum.post", { text: "@Bot hello", mentions: [bot.id] });
     await server.until(() => forumPushed().length === 1);
     expect(forumPushed()).toEqual([[mainRoomId]]);
     expect(await forumListed()).toEqual([mainRoomId]);
     // Its seat is not one of its own chats: its row shows nothing running.
     expect(await listed()).toEqual([]);
     letGo();
-    await quiet();
-    expect(new Set(forumPushed().map((rooms) => rooms.join(",")))).toEqual(new Set([String(mainRoomId), ""]));
+    await server.until(() => forumPushed().length === 2);
+    expect(forumPushed()[1]).toEqual([]);
+    expect(await forumListed()).toEqual([]);
 
     const { thread } = await server.request<{ thread: ForumThreadSummary }>("forum.thread.create", { postId: post.id });
-    const before = forumPushed().length;
     hold();
-    await server.request("forum.post", { roomId: thread.roomId, text: "@Ada aside", mentions: [bot.id] });
-    await server.until(() => forumPushed().length > before);
-    expect(forumPushed()[before]).toEqual([thread.roomId]);
+    await server.request("forum.post", { roomId: thread.roomId, text: "@Bot aside", mentions: [bot.id] });
+    await server.until(() => forumPushed().length === 3);
+    expect(forumPushed()[2]).toEqual([thread.roomId]);
     expect(await forumListed()).toEqual([thread.roomId]);
     expect(await listed()).toEqual([]);
     letGo();
-    await quiet();
-    expect(new Set(forumPushed().slice(before).map((rooms) => rooms.join(",")))).toEqual(new Set([String(thread.roomId), ""]));
+    await server.until(() => forumPushed().length === 4);
+    expect(forumPushed()[3]).toEqual([]);
     expect(pushed(bot.id).filter((run) => run.main || run.threads.length)).toEqual([]);
   });
 });
