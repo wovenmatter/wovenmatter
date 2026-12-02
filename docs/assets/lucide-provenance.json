@@ -1,9 +1,9 @@
 {
   "package": "lucide-static",
-  "version": "1.85.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.85.0.tgz",
-  "integrity": "sha512-xDHdPDFEPWlgdMyA0molkUwcqZQMo5mTO0TTAMa1gymr3VeGs7LMZjwrsIDwP4yUAqYuImaOyN0t1Ek54+HusQ==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.85.0",
+  "version": "1.86.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.86.0.tgz",
+  "integrity": "sha512-JYsgWSH7cMVc55/EsKp3RmWBU1zPjnAqWDGnBsNbxD2KlZYb1AwbIuYQSxe3Aqy0R8bYSJlZSXkezKWySE6nVQ==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.86.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
@@ -92,7 +92,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-database-s15.imageset/lucide-database-s15.svg": {
       "upstream": "database.svg",
-      "sha256": "d06a04bc1d7374ec3e04b1a50109865e9ec02dfa25a7e2334d19c440afd252fc"
+      "sha256": "c294cd61a5882b4103c71e5d5c7e4d17413a94b76c048716f1ce36bc686dc46f"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-external-link-s175.imageset/lucide-external-link-s175.svg": {
       "upstream": "external-link.svg",
