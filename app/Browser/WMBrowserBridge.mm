@@ -84,6 +84,7 @@ class AutomationObserver;
 @property(nonatomic) BOOL pumping;
 @property(nonatomic, copy) void (^shutdownCompletion)(BOOL);
 - (void)schedulePump:(int64_t)delay;
+- (void)armPump:(NSTimeInterval)seconds;
 - (void)pageClosed:(WMBrowserPage *)page;
 - (void)finishShutdownIfReady;
 - (void)cancelShutdown;
@@ -637,11 +638,16 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
 - (WMBrowserPage *)createPage {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   if (!_running || _stopping) return nil;
-  WMBrowserPage *page = [WMBrowserPage new]; [_pages addObject:page]; return page;
+  WMBrowserPage *page = [WMBrowserPage new]; [_pages addObject:page];
+  [self schedulePump:0];
+  return page;
 }
 - (void)schedulePump:(int64_t)delay {
+  [self armPump:MIN(33, MAX(0, delay)) / 1000.0];
+}
+- (void)armPump:(NSTimeInterval)seconds {
   if (!_running) return;
-  NSDate *date = [NSDate dateWithTimeIntervalSinceNow:MIN(33, MAX(0, delay)) / 1000.0];
+  NSDate *date = [NSDate dateWithTimeIntervalSinceNow:seconds];
   if (_pumpTimer && [_pumpTimer.fireDate compare:date] != NSOrderedDescending) return;
   [_pumpTimer invalidate];
   __weak WMBrowserRuntime *weakSelf = self;
@@ -653,10 +659,12 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
     runtime.pumping = YES;
     CefDoMessageLoopWork();
     runtime.pumping = NO;
-    // CEF's reference external pump caps idle waits at 30 Hz. Some native
-    // events do not produce OnScheduleMessagePumpWork, so callbacks alone can
-    // stall navigation. Earliest-deadline scheduling avoids duplicate timers.
-    if (runtime.pages.count || runtime.stopping) [runtime schedulePump:33];
+    // CEF's reference external pump caps idle waits at 30 Hz. A time-sliced
+    // pump can end with work pending and no OnScheduleMessagePumpWork to come,
+    // so callbacks alone can stall CEF for good. The pump never stops while
+    // CEF runs; with no pages it only checks once a second. Earliest-deadline
+    // scheduling avoids duplicate timers.
+    [runtime armPump:runtime.pages.count || runtime.stopping ? 0.033 : 1];
   }];
   [NSRunLoop.mainRunLoop addTimer:_pumpTimer forMode:NSRunLoopCommonModes];
 }
@@ -679,6 +687,7 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
   for (WMBrowserPage *page in _pages.allObjects) {
     [page close];
   }
+  [self schedulePump:0];
   [self finishShutdownIfReady];
 }
 - (void)cancelPreparedTermination {
@@ -698,9 +707,11 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
   CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
     if (!self.stopping || !self.running || self.pages.count) return;
     if (self.pumping) {
-      [NSTimer scheduledTimerWithTimeInterval:0.01 repeats:NO block:^(NSTimer *) {
+      // Common modes: AppKit's deferred-quit loop does not run the default mode.
+      NSTimer *retry = [NSTimer timerWithTimeInterval:0.01 repeats:NO block:^(NSTimer *) {
         [self finishShutdownIfReady];
       }];
+      [NSRunLoop.mainRunLoop addTimer:retry forMode:NSRunLoopCommonModes];
       return;
     }
     if (self.shutdownRequested) {
