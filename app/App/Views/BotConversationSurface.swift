@@ -735,7 +735,7 @@ private struct BotConversationPane: View {
             } catch {
                 controller.error = error.localizedDescription
             }
-            ComposerNativeTextView.releaseTemporaryAttachments(urls)
+            ComposerPasteboardAttachments.releaseTemporaryAttachments(urls)
         }
         return true
     }
