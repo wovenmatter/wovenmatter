@@ -1255,7 +1255,7 @@ struct WorkspaceView: View {
             let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
             defer {
                 scoped.forEach { $0.stopAccessingSecurityScopedResource() }
-                ComposerNativeTextView.releaseTemporaryAttachments(urls)
+                ComposerPasteboardAttachments.releaseTemporaryAttachments(urls)
             }
             do {
                 for attachment in try await model.sessions.stageMessageAttachments(urls) {
