@@ -113,13 +113,6 @@ struct CloudConversation: View {
 
     @ViewBuilder var body: some View {
         let actions = refreshedRowActions()
-        let runsByAssistantMessageID = self.runsByAssistantMessageID
-        let activitiesByRunID = self.activitiesByRunID
-        let visibleMessages = self.visibleMessages(runs: runsByAssistantMessageID)
-        let rows = visibleMessages.flatMap { message in
-            ConversationMessageLayout.rows(messageID: message.id, role: message.role)
-                .map { ConversationMessageRow(message: message, layout: $0) }
-        }
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -141,7 +134,7 @@ struct CloudConversation: View {
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
                             Color.clear.frame(height: 1)
-                        } else if visibleMessages.isEmpty {
+                        } else if !hasVisibleMessages {
                             if let runtimeKind = conversation?.runtimeKind {
                                 newChatEmptyState(runtimeKind: runtimeKind)
                             } else {
@@ -170,22 +163,19 @@ struct CloudConversation: View {
                                         }
                                     }
                             }
-                            ForEach(rows) { row in
-                                VStack(spacing: 0) {
-                                    messageRow(row, runs: runsByAssistantMessageID, activities: activitiesByRunID, actions: actions)
-                                }
-                                .id(row.id)
-                                .background {
-                                    if row.id == heldRowID {
-                                        Color.clear.onGeometryChange(for: CGFloat.self) { geometry in
-                                            geometry.frame(in: .named(Self.contentSpace)).minY
-                                        } action: { top in
-                                            heldRowMoved(to: top)
-                                        }
-                                    }
-                                }
-                                .background(row.id == libraryHighlightID ? theme.palette.themeWhisper : Color.clear)
-                                .padding(.top, row.id == rows.first?.id ? 0 : row.layout.spacingBefore)
+                            if let session {
+                                // The rows, drawn again only when what they show changes: a
+                                // keystroke in the composer, another panel becoming active or
+                                // the window's passes leave them as they are.
+                                ConversationTranscriptRows(
+                                    session: session,
+                                    offersNewSession: conversation?.isArchived == false && onNewSession != nil,
+                                    heldRowID: heldRowID,
+                                    highlightedRowID: libraryHighlightID,
+                                    highlight: theme.palette.themeWhisper,
+                                    actions: actions
+                                )
+                                .equatable()
                             }
                         }
                         Color.clear
@@ -391,27 +381,6 @@ struct CloudConversation: View {
         }
     }
 
-    @ViewBuilder
-    private func messageRow(
-        _ fragment: ConversationMessageRow,
-        runs: [String: WorkspaceRunRecord],
-        activities: [String: [WorkspaceRunActivityRecord]],
-        actions: ConversationRowActions
-    ) -> some View {
-        let message = fragment.message
-        let run = runs[message.id]
-        // A row whose data is the same as in the last pass is not drawn again.
-        MessageRow(
-            message: message,
-            run: run.flatMap { $0.status == .queued ? nil : $0 },
-            activities: run.map { activities[$0.id] ?? [] } ?? [],
-            layout: fragment.layout,
-            offersNewSession: message.id == session?.goneNoticeID && conversation?.isArchived == false && onNewSession != nil,
-            actions: actions
-        )
-        .equatable()
-    }
-
     /// `rowActions`, set to act for the chat as it is in this pass, unless
     /// the view is not shown.
     private func refreshedRowActions() -> ConversationRowActions {
@@ -431,6 +400,7 @@ struct CloudConversation: View {
             scroll { $0.scrollTo(y: hold.offset) }
             scrollState.setNearBottom(false)
         }
+        actions.heldRowMoved = { top in heldRowMoved(to: top) }
         actions.activityDetails = { runID, activityID in
             guard let session else { return nil }
             return try await session.activityDetails(runID: runID, activityID: activityID)
@@ -746,9 +716,13 @@ struct CloudConversation: View {
 
     /// An empty reply to a run that has not started yet is not shown.
     private func visibleMessages(runs: [String: WorkspaceRunRecord]) -> [WorkspaceMessageRecord] {
-        messages.filter { message in
-            message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
-        }
+        messages.filter { ConversationTranscriptRows.shows($0, runs: runs) }
+    }
+
+    /// Whether any message shows, found without listing them all.
+    private var hasVisibleMessages: Bool {
+        let runs = runsByAssistantMessageID
+        return messages.contains { ConversationTranscriptRows.shows($0, runs: runs) }
     }
 
     private func historyLoaderID(oldestMessageID: String) -> String {
@@ -761,7 +735,7 @@ struct CloudConversation: View {
         return historyLoaderID(oldestMessageID: oldest)
     }
 
-    private static let contentSpace = "conversation-content"
+    static let contentSpace = "conversation-content"
 
     /// A harness chat with no messages: its logo, and whom a message goes to.
     private func newChatEmptyState(runtimeKind: AgentRuntimeKind) -> some View {
@@ -1016,6 +990,8 @@ final class ConversationRowActions {
     /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
     var newSession: () -> Void = {}
+    /// The row held in place while older rows are laid out above it moved to this top.
+    var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
     var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
     /// The view is not shown: its actions are let go, and none are set until it shows again.
@@ -1025,6 +1001,7 @@ final class ConversationRowActions {
         isRetired = true
         openAttachment = { _ in }
         newSession = {}
+        heldRowMoved = { _ in }
         transcriptInteraction = {}
         activityDetails = { _, _ in nil }
     }
@@ -1040,6 +1017,70 @@ final class ConversationRowActions {
         -> AgentRunActivity? = { [weak self] runID, activityID in
             try await self?.activityDetails(runID, activityID)
         }
+}
+
+/// A chat's rows: every message shown in the paged window, laid out eagerly.
+/// Its own view, equal while the chat, the held and highlighted rows and the
+/// row actions are the same, so a pass of the chat for anything else (a
+/// keystroke in the composer, another panel becoming active) does not list
+/// and compare the rows again. What the rows show it reads from the session
+/// itself, so a change to the chat draws them again.
+private struct ConversationTranscriptRows: View, Equatable {
+    let session: SessionStore
+    /// The notice that the chat's native session is gone may offer a new chat.
+    let offersNewSession: Bool
+    let heldRowID: String?
+    let highlightedRowID: String?
+    let highlight: Color
+    let actions: ConversationRowActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session === rhs.session && lhs.offersNewSession == rhs.offersNewSession && lhs.heldRowID == rhs.heldRowID
+            && lhs.highlightedRowID == rhs.highlightedRowID && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions
+    }
+
+    /// An empty reply to a run that has not started yet is not shown.
+    static func shows(_ message: WorkspaceMessageRecord, runs: [String: WorkspaceRunRecord]) -> Bool {
+        message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
+    }
+
+    var body: some View {
+        let runs = session.runsByAssistantMessageID
+        let activities = session.activitiesByRunID
+        let goneNoticeID = session.goneNoticeID
+        let rows = session.messages.filter { Self.shows($0, runs: runs) }.flatMap { message in
+            ConversationMessageLayout.rows(messageID: message.id, role: message.role)
+                .map { ConversationMessageRow(message: message, layout: $0) }
+        }
+        ForEach(rows) { row in
+            VStack(spacing: 0) {
+                let message = row.message
+                let run = runs[message.id]
+                // A row whose data is the same as in the last pass is not drawn again.
+                MessageRow(
+                    message: message,
+                    run: run.flatMap { $0.status == .queued ? nil : $0 },
+                    activities: run.map { activities[$0.id] ?? [] } ?? [],
+                    layout: row.layout,
+                    offersNewSession: message.id == goneNoticeID && offersNewSession,
+                    actions: actions
+                )
+                .equatable()
+            }
+            .id(row.id)
+            .background {
+                if row.id == heldRowID {
+                    Color.clear.onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named(CloudConversation.contentSpace)).minY
+                    } action: { top in
+                        actions.heldRowMoved(top)
+                    }
+                }
+            }
+            .background(row.id == highlightedRowID ? highlight : Color.clear)
+            .padding(.top, row.id == rows.first?.id ? 0 : row.layout.spacingBefore)
+        }
+    }
 }
 
 struct MessageRow: View, Equatable {
