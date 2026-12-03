@@ -56,7 +56,7 @@ when an intentional design change is accepted.
 - **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
   with **Powered by Pi Durable** in its setup explanation, on the device and on a
   Mac that shows a device's chats. Mac/Linux agents retain their harness names.
-  Quick Chat comes first in the New Chat menu and on Home, and the
+  Quick Chat comes first in the New Chat menu, and the
   workspaces follow it, each once under its own name. Every machine is listed,
   online or offline; an offline machine's agents are off and its saved chats stay
   readable. On a Mac, Settings → Workspaces keeps every saved workspace with its
@@ -695,9 +695,9 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
 - **Home:** "Woven Matter", then New Chat, New Artifact, Scheduled Tasks,
   Library, Databases, Usage and Settings, with the Mac sidebar's glyphs; then
   Folders as the Mac's sidebar has it: All workspaces, the local workspace
-  (this device, with Quick Chat and its folders), the remote workspaces (each
-  machine by name with its agents and folders, an offline one marked), and
-  Trash; then Recents, in a 760-point column. Headings fold. With no machine
+  (this device's folders), the remote workspaces (each machine by name with
+  its folders, an offline one marked), and Trash. Each workspace lists New
+  folder and its folders at one level, with no Agents or Folders headings; then Recents, in a 760-point column. Headings fold. With no machine
   yet, one "Connect your Mac" row and one caption saying what a Mac adds take
   the remote workspaces' place. A folder's page shows its details, its chats
   and artifacts, and New in its header. Scheduled Tasks, Library, Databases and
