@@ -11,8 +11,12 @@ import WovenProtocol
 ///
 /// Opens the library in DATA-FOLDER, listens on a Unix socket for the UI on
 /// this machine (default `server.sock` in the data folder's `SocketFolder`) and on this machine's
-/// Tailscale address for other machines (default port 47337, or `--port`). `--listen auto`
-/// listens there only when Tailscale is connected. `--tailnet none` keeps the
+/// Tailscale address for other machines (default port 47337, or `--port`). It
+/// listens there whenever Tailscale is connected: it starts when Tailscale
+/// connects, stops when it disconnects and moves when the address changes.
+/// Tailscale must be connected at the start, unless `--listen auto` says to
+/// start without it and listen once it connects. `--listen HOST:PORT` listens
+/// on that address instead, whatever Tailscale does. `--tailnet none` keeps the
 /// server to itself: it neither listens for nor looks for other machines.
 /// New blank folders are made in `--folders` (default ~/Woven Matter).
 /// `--instance` names a development instance; servers it installs on other
@@ -94,30 +98,32 @@ public enum ServerCommand {
 
     var tailnet: any Tailnet = alone ? NoTailnet() : TailscaleTailnet(port: port)
     let this = alone ? nil : try? await tailnet.thisMachine()
-    if let this, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, this: this, ports: peerPorts) }
-    var address: (host: String, port: Int)?
+    if !alone, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, ports: peerPorts) }
+    var fixed: (host: String, port: Int)?
+    var tailnetPort: Int?
     switch alone ? "none" : listen {
     case "none":
-      address = nil
+      break
     case "auto":
-      address = this.map { ($0.host, port) }
+      tailnetPort = port
     case let text?:
       guard let colon = text.lastIndex(of: ":"), let port = Int(text[text.index(after: colon)...]) else {
         throw UsageError(description: "--listen takes HOST:PORT, auto or none")
       }
-      address = (String(text[..<colon]), port)
+      fixed = (String(text[..<colon]), port)
     case nil:
-      guard let this else {
+      guard this != nil else {
         throw UsageError(description: "Tailscale is not connected; pass --listen HOST:PORT, auto or none")
       }
-      address = (this.host, port)
+      tailnetPort = port
     }
 
     var options = WovenServer.Options(
-      dataFolder: URL(fileURLWithPath: folder, isDirectory: true), socketPath: socketPath, listen: address,
+      dataFolder: URL(fileURLWithPath: folder, isDirectory: true), socketPath: socketPath, listen: fixed,
       appVersion: appVersion, machineName: name ?? this?.name ?? localHostName(), tailnet: tailnet,
       runtimes: standardRuntimes(dataFolder: URL(fileURLWithPath: folder, isDirectory: true)) + (standIn ? [StandInRuntime()] : []),
       foldersRoot: foldersRoot)
+    options.tailnetPort = tailnetPort
     // A development instance on Linux also runs its bots in its own engine, `woven-bots-engine-NAME`.
     options.instance = instance
     options.offersStandIn = standIn
@@ -132,8 +138,9 @@ public enum ServerCommand {
     // Which machine this data folder is, for a Mac reaching it over SSH to
     // check it has the machine it means before changing anything.
     try Data((server.machineID + "\n").utf8).write(to: options.dataFolder.appendingPathComponent("machine-id"), options: .atomic)
+    let address = await server.address
     FileHandle.standardOutput.write(Data(("woven-server: machine \(server.machineID) on \(socketPath ?? "no socket")"
-          + (address.map { ", \($0.host):\(server.port ?? $0.port)" } ?? "") + "\n").utf8))
+          + (address.map { ", \($0.host):\($0.port)" } ?? "") + "\n").utf8))
 
     // Whichever comes first. Not a task group: that would wait for the other,
     // and neither ends when cancelled.
@@ -186,7 +193,6 @@ private struct NoTailnet: Tailnet {
 /// own address (`--peer-port`).
 private struct AlsoOnThisMachine: Tailnet {
   let base: any Tailnet
-  let this: TailnetMachine
   let ports: [Int]
 
   func caller(at address: String) async -> String? { await base.caller(at: address) }
@@ -195,6 +201,8 @@ private struct AlsoOnThisMachine: Tailnet {
 
   func machines() async throws -> [TailnetMachine] {
     let others = (try? await base.machines()) ?? []
+    // Asked each time: Tailscale may have connected since the server started.
+    guard let this = try? await base.thisMachine() else { return others }
     return others + ports.map { TailnetMachine(name: "\(this.name)-\($0)", host: this.host, port: $0) }
   }
 }

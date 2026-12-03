@@ -88,7 +88,10 @@ final class WovenAutomationHost {
             guard let page = assets.openBrowser(url: destination.absoluteString), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
             return .object(["tabId": .string(id.uuidString.lowercased())])
         }
-        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), let page = assets.pages[id], !page.closed else { throw WorkspaceToolError.invalid("Choose a current tabId from tabs or open.") }
+        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), let page = assets.pages[id], !page.closed else {
+            let failure = args["tabId"]?.string.flatMap(UUID.init(uuidString:)).flatMap(assets.failureReason(forTab:))
+            throw WorkspaceToolError.invalid(failure ?? "Choose a current tabId from tabs or open.")
+        }
         if action == "focus" { assets.focusAutomationBrowser(id); return .object(["focused": .bool(true)]) }
         if action == "close" { assets.close(.browser(id)); return .object(["closed": .bool(true)]) }
         if action == "downloads" { return try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: page.automationDownloads)) }
@@ -97,7 +100,19 @@ final class WovenAutomationHost {
                 offset >= 0, let value = page.readAutomationDownload(downloadID, offset: UInt(offset)) else { throw WorkspaceToolError.invalid("Choose a completed download ID and valid byte offset.") }
             return try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: value))
         }
+        try await untilReady(page)
         return try await WovenBrowserActionProcess().run(page: page, id: id, input: input)
+    }
+
+    /// A tab opens at once, before Chromium has started or created its
+    /// browser; actions wait for it, within the call's own deadline.
+    private func untilReady(_ page: WMBrowserPage) async throws {
+        while !page.ready {
+            if page.closed || page.closing {
+                throw WorkspaceToolError.invalid(page.failureReason ?? "This tab closed before its page opened.")
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
 

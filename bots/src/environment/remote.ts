@@ -404,6 +404,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
     this.#call("truncateFile", [path, size], context);
   flushFile: ExecutionEnv["flushFile"] = (path, context) =>
     this.#call("flushFile", [path], context);
+  flushDir: ExecutionEnv["flushDir"] = (path, context) => this.#call("flushDir", [path], context);
   renameFile: ExecutionEnv["renameFile"] = (source, destination, context) =>
     this.#call("renameFile", [source, destination], context);
   fileInfo: ExecutionEnv["fileInfo"] = (path, context) => this.#call("fileInfo", [path], context);

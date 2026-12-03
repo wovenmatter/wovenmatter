@@ -158,6 +158,8 @@ struct WorkspaceView: View {
         }
         .debugNavigation(openNote: selectNote, show: { destination = $0 })
         .debugRequest("trash") { showsWorkspaceTrash = true }
+        // `browser` opens a new browser tab, as File > New Browser Tab does.
+        .debugRequest("browser") { openNewBrowserTab() }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
         // `source:CHAT` shows the oldest loaded Library item of CHAT in its chat, as the Library does.
@@ -166,9 +168,12 @@ struct WorkspaceView: View {
             showInConversation(item)
         }
         .debugCommand("new:", startDebugChat)
-        // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots.
+        // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots;
+        // `bots` the bot list in the sidebar; `folder:ID` a folder (`folder:` All workspaces).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
+        .debugRequest("bots") { showBots() }
+        .debugCommand("folder:") { selectFolder($0.isEmpty ? nil : $0) }
         // `settings-page:NAME` opens a Settings page, as `--settings-page` does at launch.
         .debugCommand("settings-page:") { model.navigation.pendingConnectionsScope = $0 }
         .onChange(of: model.navigation.pendingConnectionsScope) { _, scope in
@@ -502,6 +507,8 @@ struct WorkspaceView: View {
             selectedNoteID: selectedNoteID,
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
+            workspaceContent: sidebarNavigation.content,
+            showsBots: sidebarNavigation.showsBots(style: sidebarStyle),
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             actions: SidebarActions(
@@ -529,6 +536,7 @@ struct WorkspaceView: View {
                 onConversationAction: handleConversationAction,
                 onNoteAction: handleNoteAction,
                 onUnavailableMutation: showUnavailableMutation,
+                onShowBots: showBots,
                 onSelectBot: selectBot,
                 onOpenBotSettings: openBotSettings
             ),
@@ -809,7 +817,7 @@ struct WorkspaceView: View {
             }
             return
         }
-        guard assets.openBrowser(url: url.absoluteString) != nil else {
+        guard assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
             NSWorkspace.shared.open(url)
             return
         }
@@ -825,8 +833,18 @@ struct WorkspaceView: View {
     private func selectFolder(_ id: String?) {
         selectedFolderID = id
         sidebarNavigation.selectFolder()
+        showWorkspacePage()
+    }
+
+    /// Opens the bot list where a folder's contents open, as a folder does.
+    private func showBots() {
+        sidebarNavigation.showBots()
+        showWorkspacePage()
+    }
+
+    private func showWorkspacePage() {
         destination = .workspace
-        // Only one rail fits a compact window; show the folder's contents.
+        // Only one rail fits a compact window; show the workspace page.
         if sidebarStyle == .split, compactRail == .left {
             compactRail = .right
         }

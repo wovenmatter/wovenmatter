@@ -39,10 +39,34 @@ public struct PeerStatus: Sendable, Hashable {
   }
 }
 
-/// Where this server listens on the tailnet, once it does.
+/// Where this server listens for other machines now: nil while it listens
+/// for none, as on a device, or follows Tailscale and Tailscale is not
+/// connected.
 package final class Listening: Sendable {
-  package let address = Mutex<(host: String, port: Int)?>(nil)
+  private let state = Mutex<(address: (host: String, port: Int)?, watchers: [UUID: AsyncStream<Void>.Continuation])>((nil, [:]))
+
   package init() {}
+
+  package var address: (host: String, port: Int)? { state.withLock { $0.address } }
+
+  /// Records where it listens now, telling every watcher when that moved.
+  package func set(_ address: (host: String, port: Int)?) {
+    let watchers = state.withLock { state -> [AsyncStream<Void>.Continuation] in
+      guard state.address?.host != address?.host || state.address?.port != address?.port else { return [] }
+      state.address = address
+      return Array(state.watchers.values)
+    }
+    for watcher in watchers { watcher.yield() }
+  }
+
+  /// Yields whenever where it listens moves, until the caller stops reading.
+  package func changes() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let id = UUID()
+    state.withLock { $0.watchers[id] = continuation }
+    continuation.onTermination = { [weak self] _ in _ = self?.state.withLock { $0.watchers.removeValue(forKey: id) } }
+    return stream
+  }
 }
 
 /// The server's portable core: it serves connections, the library and the
@@ -174,7 +198,7 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
     linkedOnly.sort { $0.name < $1.name }
     return (known + linkedOnly).map { machine in
       if machine.id == thisMachine {
-        let address = listening.address.withLock { $0 }
+        let address = listening.address
         return MachineStatus(machine: machine, isThisMachine: true, online: true, appVersion: appVersion,
                              address: address?.host, port: address?.port)
       }
@@ -188,14 +212,16 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   router.on(ListMachines.self) { _, _ in
     try await machineStatuses()
   }
-  // A peer's status lives in memory, not in the library, so the list is
-  // read again on either kind of change and sent when it differs.
+  // A peer's status lives in memory, not in the library, and so does where
+  // this machine listens, so the list is read again on any of these changes
+  // and sent when it differs.
   router.subscription(SubscribeMachines.self) { _, _ in
-    let (changes, statusChanges) = (library.changes(), await peers.changes())
+    let (changes, statusChanges, addressChanges) = (library.changes(), await peers.changes(), listening.changes())
     let (looks, look) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let watchers = [
       Task { for await _ in changes { look.yield() }; look.finish() },
       Task { for await _ in statusChanges { look.yield() }; look.finish() },
+      Task { for await _ in addressChanges { look.yield() } },
     ]
     let first: [MachineStatus]
     do { first = try await machineStatuses() } catch {

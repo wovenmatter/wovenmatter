@@ -70,9 +70,12 @@ private final class LastHeard: Sendable {
 }
 
 /// How often each side pings, and how long a silent connection is kept.
-/// A peer that went to sleep or lost power is dropped after `idleLimit`.
-let pingInterval = Duration.seconds(15)
-let idleLimit = Duration.seconds(45)
+/// A peer that went to sleep, lost power or left the tailnet is dropped after
+/// `idleLimit`. The limit is long enough to ride out a short network drop:
+/// after one of up to about ten seconds, TCP sends again within about
+/// fifteen, and the connection carries on.
+let pingInterval = Duration.seconds(5)
+let idleLimit = Duration.seconds(25)
 
 /// One WebSocket connection carrying protocol messages as text frames.
 final class WebSocketTransport: MessageTransport {
@@ -418,6 +421,9 @@ final class Listener: Sendable {
     }
     return Listener(port: server.channel.localAddress?.port, channel: server.channel, task: task)
   }
+
+  /// False once it no longer accepts: stopped, or ended by an error of its own.
+  var isOpen: Bool { channel.isActive }
 
   /// Stops accepting. Open connections are closed by their owners.
   func stop() async {

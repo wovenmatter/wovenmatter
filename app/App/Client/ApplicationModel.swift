@@ -118,7 +118,7 @@ final class ApplicationModel {
         workspace.attach(server, machines: machines)
         settings.attach(server); connections.attach(machines, settings: settings)
         #if os(macOS)
-        updates.attach(machines)
+        updates.attach(machines, bots: bots)
         #endif
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)

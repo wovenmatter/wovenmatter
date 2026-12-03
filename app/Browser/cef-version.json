@@ -1,14 +1,14 @@
 {
-  "version": "158.0.6+g23f1736+chromium-158.0.8127.89",
-  "chromium": "158.0.8127.89",
+  "version": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "chromium": "158.0.8127.108",
   "archives": {
     "arm64": {
       "platform": "macosarm64",
-      "sha1": "63faae7ccd6a497430c06d26b17c4cac20dca387"
+      "sha1": "065a3f6ef3b792f634a000043e66904435a40b9f"
     },
     "x86_64": {
       "platform": "macosx64",
-      "sha1": "49f270a76788af4ff8d5d6de05b1adf22377108c"
+      "sha1": "7bbdda4e68b311ad5b62aa163b64e3afbfd870c1"
     }
   }
 }

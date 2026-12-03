@@ -39,14 +39,21 @@ public struct ServerLog: Request {
 }
 
 /// On which power sources a Mac's server keeps it from idle sleep while a
-/// turn runs there. A per-machine setting under `settingKey(machineID:)`;
-/// unset means both.
+/// turn runs there: never, only when plugged in, or always. A per-machine
+/// setting under `settingKey(machineID:)`; unset means always.
 public struct IdleSleepPolicy: Codable, Sendable, Hashable {
   public var externalPower: Bool
   public var batteryPower: Bool
   public init(externalPower: Bool = true, batteryPower: Bool = true) {
     self.externalPower = externalPower
     self.batteryPower = batteryPower
+  }
+
+  /// Whether the Mac stays awake on this power source. Staying awake on
+  /// battery means staying awake when plugged in too, so a policy saved as
+  /// battery only reads as always.
+  public func keepsAwake(onBattery: Bool) -> Bool {
+    onBattery ? batteryPower : externalPower || batteryPower
   }
 
   public static func settingKey(machineID: String) -> String { "power.idleSleep.\(machineID)" }

@@ -195,36 +195,50 @@ struct SettingsDisclosureGroupStyle: DisclosureGroupStyle {
 }
 
 /// A heading, at most one sentence, then rows. Spacing separates sections.
-struct SettingsSection<Content: View>: View {
+/// A section that is one setting carries its control beside the heading.
+struct SettingsSection<Content: View, Accessory: View>: View {
     var title: String? = nil
     var detail: String? = nil
     @ViewBuilder var content: Content
+    @ViewBuilder var accessory: Accessory
 
-    init(title: String? = nil, detail: String? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String? = nil, detail: String? = nil, @ViewBuilder content: () -> Content,
+         @ViewBuilder accessory: () -> Accessory) {
         self.title = title
         self.detail = detail
         self.content = content()
+        self.accessory = accessory()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if title != nil || detail != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let title {
-                        Text(title).font(.settingsSection)
+                HStack(alignment: .center, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let title {
+                            Text(title).font(.settingsSection)
+                        }
+                        if let detail {
+                            Text(detail)
+                                .font(.settingsBody)
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    if let detail {
-                        Text(detail)
-                            .font(.settingsBody)
-                            .foregroundStyle(WovenPalette.mutedForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    accessory.layoutPriority(1)
                 }
                 .padding(.bottom, 2)
             }
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension SettingsSection where Accessory == EmptyView {
+    init(title: String? = nil, detail: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, detail: detail, content: content) { EmptyView() }
     }
 }
 
@@ -488,27 +502,6 @@ struct SettingsSummaryLink: View {
         .padding(.horizontal, -8)
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "")
-    }
-}
-
-/// Longer explanations stay folded until asked for.
-struct SettingsHelp<Content: View>: View {
-    var title = "How it works"
-    @ViewBuilder var content: Content
-
-    init(title: String = "How it works", @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: 6) { content }
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-        } label: {
-            Text(title).font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
-        }
     }
 }
 

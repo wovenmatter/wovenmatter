@@ -60,7 +60,7 @@ actor KeepAwake {
     let key = IdleSleepPolicy.settingKey(machineID: library.machineID)
     let policy = (try? await library.setting(key)?.value.decode(IdleSleepPolicy.self)) ?? IdleSleepPolicy()
     guard !running.isEmpty else { return hold(false) }
-    hold(Self.onBattery ? policy.batteryPower : policy.externalPower)
+    hold(policy.keepsAwake(onBattery: Self.onBattery))
     #endif
   }
 

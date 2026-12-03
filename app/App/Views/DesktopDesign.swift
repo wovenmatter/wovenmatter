@@ -161,18 +161,45 @@ enum SidebarPage: Hashable, Sendable {
     case workspace
 }
 
+/// What the workspace page lists: the selected folder's contents, or the bots.
+enum SidebarWorkspaceContent: Hashable, Sendable {
+    case folder
+    case bots
+}
+
 struct SidebarNavigationState: Equatable, Sendable {
     private(set) var singlePage = SidebarPage.navigation
     private(set) var adaptiveWorkspaceVisible = false
+    private(set) var content = SidebarWorkspaceContent.folder
 
     mutating func selectFolder() {
-        singlePage = .workspace
-        adaptiveWorkspaceVisible = true
+        open(.folder)
+    }
+
+    /// The bots open where a folder's contents do, and take their place.
+    mutating func showBots() {
+        open(.bots)
     }
 
     mutating func showNavigation() {
         singlePage = .navigation
         adaptiveWorkspaceVisible = false
+    }
+
+    /// Whether the bot list is on screen: Split always shows the workspace page.
+    func showsBots(style: SidebarStyle) -> Bool {
+        guard content == .bots else { return false }
+        switch style {
+        case .adaptive: return adaptiveWorkspaceVisible
+        case .single: return singlePage == .workspace
+        case .split: return true
+        }
+    }
+
+    private mutating func open(_ next: SidebarWorkspaceContent) {
+        content = next
+        singlePage = .workspace
+        adaptiveWorkspaceVisible = true
     }
 
     /// A compact window has room for one rail page, so Adaptive then shows the

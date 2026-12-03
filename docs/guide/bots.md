@@ -53,7 +53,7 @@ machine talks to the bots directly on that machine.
 
 ## Work with bots
 
-Bots appear in the sidebar under **Bots**. Choose **New bot** to create one.
+Choose **Bots** in the sidebar to list your bots, then **New bot** to create one.
 Each bot has a main conversation; start a thread from any message to work on
 something separately. Right-click a bot to **Rename** it, **Move up** or **Move
 down**, **Move to team**, **Move to group**, or **Delete…** it. A deleted bot can
@@ -146,8 +146,8 @@ starts it again, with its files, browser profile and restart list.
 
 ## Settings for your bots
 
-In Settings → Bots, choose the machine under **Where bots run** to open its
-page:
+Settings → Bots lists these for the machine your bots run on, below **Woven MCP
+access**:
 
 - **Profiles**: the main model for a bot's conversation and threads and its
   reasoning level (High unless you pick another), fallback models, a pool of
@@ -161,8 +161,10 @@ page:
 - **Resources**: how much memory all bots share, how much each bot may use, and
   one disk limit for all bots' files.
 - **Subscriptions & API Keys**: the sign-ins bots on that machine use.
-- **Manage → Update bots**: stops running work, saves a snapshot of each bot,
-  updates it, and rolls back if something fails.
+
+Choose the machine under **Where bots run** to open its page, which shows its
+status. There **Manage → Update bots** stops running work, saves a snapshot of
+each bot, updates it, and rolls back if something fails.
 
 **Woven MCP access** on the main Bots page opens **Settings → Woven MCP**.
 There **Give bots Woven MCP** turns the Woven tools on or off for every bot.

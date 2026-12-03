@@ -89,9 +89,8 @@ when an intentional design change is accepted.
   Collapse related options into one summary row rather than listing switches on the
   page, and prefer one dropdown to a pair of switches. Use `SettingsPicker` for
   dropdowns and `SettingsStatus` (dot and text) for readiness. Use the `Font.settings*`
-  tokens and palette tokens, not literal sizes, `.secondary`, or `.red`. Longer
-  explanations fold into `SettingsHelp`. Hide what does not apply. Each capability
-  has one home; other pages show status and link to it.
+  tokens and palette tokens, not literal sizes, `.secondary`, or `.red`. Hide
+  what does not apply. Each capability has one home; other pages show status and link to it.
 - **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a remote workspace's page. Spell **OpenCode** as one word throughout
@@ -114,10 +113,14 @@ when an intentional design change is accepted.
     **Bots** on the one machine that runs bots, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
     Woven Matter", "Update just the bots" where they run, then each harness,
-    each with its own **Update**. Bots never show a version of their own.
+    each with its own **Update**. Bots never show a version of their own; their
+    row says "Up to date" or "Update available" from what an update would
+    change. Updating everything on the bots' machine includes the bots, unless
+    its Woven Matter updates too: then the bots wait for it to restart.
   - **Updates run side by side:** starting one never disables the others. Only
     the rows an update covers show "Updating…"; a button whose parts are all
-    already updating waits.
+    already updating waits. The one exception: the bots and their machine's
+    Woven Matter never update at once, since its restart would cut the bots off.
   - **Plain copy:** subtitles are full sentences saying what the row updates.
     No "How it works" section; the rows explain themselves.
   - **No update counts:** each row says "Update available" itself.
@@ -136,21 +139,24 @@ when an intentional design change is accepted.
   the website parts, then the contact and policy links, and at the bottom the
   one switch, which applies to the library. Change the page and the policy
   together.
-- **Bots:** the Bots section sits below Settings and above Folders in the navigation rail, using the
-  rail's own disclosure headings and rows. There is one "Bots" heading, for the one
-  machine that runs bots; machines still running bots from before that rule are named
-  in one quiet row that opens Settings. A bot's row shows only its name and
+- **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
+  below New artifact and above Scheduled tasks. It opens the bot list where a folder's
+  contents open, in its place, and changes the main area as opening a folder does;
+  opening a folder replaces the bot list again. The row is selected while the list is
+  open. The list's header reads "Bots" with the bot count and the bots' host; right-click
+  it or the Bots row for New group… and Bot settings…. Without a host the list is one
+  Set up bots row. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
   that room. Only team members are indented, one step in
-  under their manager; a group's bots are not. The section lists New bot, the Forum, the bots outside groups, then the groups,
+  under their manager; a group's bots are not. The list shows New bot, the Forum, the bots outside groups, then the groups,
   which sit together like the workspaces under Folders, 8 points below the bot rows
   above them, as under All workspaces. A
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
-  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same section, above
+  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
   the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
@@ -178,13 +184,16 @@ when an intentional design change is accepted.
   "Can't sync right now" link to Settings → Updates. Choosing a machine asks first, then turns bots off
   everywhere else; bots and their files stay where they were made. Below it, for the
   chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
-  "Bots in the Forum" summary row that opens one switch per bot. The machine opens
-  its own page: a status row with a Manage menu (and **Install**, the page's one
-  primary button, or a quiet **Update** when its container engine needs it, with
-  one note under the row saying what that does), then summary links to Profiles, Bots
-  and teams, Resources, and that machine's Subscriptions & API Keys. Profiles and bots
-  are summary rows that open for editing. Bots' Woven MCP access lives in Settings →
-  Woven MCP, with no pause switch; Bots shows it as one summary link. Apple Devices
+  "Bots in the Forum" summary row that opens one switch per bot, then the Woven MCP
+  access link, then summary links to Profiles, Bots and teams, Resources, and the
+  chosen machine's Subscriptions & API Keys. Profiles and bots are summary rows that
+  open for editing, and Back from them returns to Bots. The machine's row opens its
+  own page for status and maintenance only: a status row (with **Install**, the
+  page's one primary button, or a quiet **Update** when its container engine needs
+  it, and one note under the row saying what that does). The bots themselves
+  update from Settings → Updates.
+  Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
+  shows it as one summary link. Apple Devices
   shows no versions. Bots use Subscriptions & API Keys on the
   machine they run on; there is no separate bot sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for
@@ -295,10 +304,8 @@ when an intentional design change is accepted.
   selector, hidden when there is no remote workspace or local override. Keep Use shared
   chat settings inside Defaults for new chats. Changing chat inheritance must not
   change credential selection. Pi Durable uses the sign-ins of the machine it runs on,
-  managed in Subscriptions & API Keys; show their labels. Explain native
-  harness capability differences under How it works: reusable API keys are not the
-  same as automatic credential sync, and native subscription sign-ins stay with their
-  installation. Never show key/token values or infer names that a harness does not expose.
+  managed in Subscriptions & API Keys; show their labels. Never show
+  key/token values or infer names that a harness does not expose.
 - **Pi Durable updates:** use the same compact Software row as other harnesses:
   embedded SDK versions on one summary line, installed status, and one Check for
   updates / Update action per workspace. Update all outdated components in one staged activation. Shared scope
@@ -384,7 +391,7 @@ when an intentional design change is accepted.
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
   share that same single level, with no second level of nesting. One Folders
-  heading, collapsing like Bots and Recents, holds All workspaces above the
+  heading, collapsing like Recents, holds All workspaces above the
   workspaces and Trash below them; the workspace headings sit at its level, not
   indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the

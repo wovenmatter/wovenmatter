@@ -29,10 +29,6 @@ struct SettingsHarnessAccounts: View {
             if scope != "global", inScope.isEmpty {
                 SettingsEmpty("This workspace is no longer configured.")
             }
-            SettingsHelp {
-                SettingsNote("Sign-in belongs to this harness on the selected workspace. Sharing chat settings does not change it.")
-                SettingsNote(sharingDetail)
-            }
         }
         if !inScope.isEmpty {
             SettingsSection(title: "Software") {
@@ -70,20 +66,6 @@ struct SettingsHarnessAccounts: View {
         }
     }
 
-    private var sharingDetail: String {
-        switch runtimeKind {
-        case .codex:
-            "Codex uses its own ChatGPT sign-in or OpenAI API key. An OpenAI API key can also be used in Pi Durable, but Woven Matter does not automatically copy it into Codex or sync Codex sign-ins between machines."
-        case .claudeCode:
-            "Claude Code uses Claude’s credentials on this machine. Pi Durable manages separate Claude profiles; both require native sign-in on each machine. Anthropic API keys are reusable, but are not automatically synced into Claude Code."
-        case .grokBuild:
-            "Grok Build uses its own Grok sign-in on each machine. Pi Durable’s Grok account sharing does not sign in Grok Build."
-        case .opencode:
-            "OpenCode manages accounts and API keys in its own service. Workspaces connected to the same service use that service’s accounts; separate services need their own setup. Pi Durable’s OpenCode API key is not automatically synced into OpenCode."
-        default:
-            "Accounts are managed by this harness on each workspace."
-        }
-    }
 }
 
 /// A harness's installed components on one machine, with install, update and diagnostics.

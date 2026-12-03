@@ -382,6 +382,6 @@ extension BotsUpdateProgress {
         case "done": error == nil ? "Update finished" : "Update failed"
         default: phase
         }
-        self.init(botID: botID, text: [what, error].compactMap { $0 }.joined(separator: ": "))
+        self.init(botID: botID, text: [what, error].compactMap { $0 }.joined(separator: ": "), failed: error != nil)
     }
 }

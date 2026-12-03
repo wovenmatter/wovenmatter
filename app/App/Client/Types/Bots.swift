@@ -608,6 +608,8 @@ struct PiBotEnvironment: Equatable, Sendable {
 struct BotsUpdateProgress: Equatable, Sendable {
     let botID: String?
     let text: String
+    /// The runtime reported an error with it.
+    var failed = false
 }
 
 // MARK: - Resources

@@ -67,9 +67,6 @@ struct SettingsBotsResourcesView: View {
                     var next = settings; next.diskBytes = value; draft = next
                 }
             }
-            SettingsHelp {
-                SettingsNote("Raising the cap applies at once. Lowering it stops at what bots already use.")
-            }
         }
     }
 

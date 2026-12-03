@@ -52,6 +52,7 @@ struct ConversationComposer: View {
     let showsPermissionControl: Bool
     let sessionMetadataLoading: Bool
     let sessionMetadata: SessionSettings?
+    var harnessLogo: HarnessLogo? = nil
     let sessionControlsDisabled: Bool
     /// The chat is still being started: its controls show what it will
     /// start with, as they will look, and take no clicks until it exists.
@@ -744,6 +745,15 @@ struct ConversationComposer: View {
         sessionMetadataLoading || sessionMetadata?.selectableThinkingLevels.isEmpty == false || sessionMetadata?.thinking != nil
     }
 
+    @ViewBuilder
+    private func sessionMenuIcon(kind: ComposerMenuKind, glyph: LucideGlyph, size: CGFloat) -> some View {
+        if kind == .model, let harnessLogo {
+            HarnessLogoIcon(logo: harnessLogo, size: size)
+        } else {
+            LucideIcon(glyph: glyph, size: size)
+        }
+    }
+
     private func compactSessionMenu(
         kind: ComposerMenuKind,
         icon: LucideGlyph,
@@ -758,7 +768,7 @@ struct ConversationComposer: View {
     ) -> some View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
-                LucideIcon(glyph: icon, size: 16)
+                sessionMenuIcon(kind: kind, glyph: icon, size: 16)
                     .frame(width: 36, height: 36)
                     .contentShape(Circle())
             },
@@ -790,10 +800,11 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    icon: icon,
                     title: inlineTitle ?? title,
                     maximumTitleWidth: kind == .thinking ? 40 : nil
-                )
+                ) {
+                    sessionMenuIcon(kind: kind, glyph: icon, size: 14)
+                }
             }
             .fixedSize(horizontal: true, vertical: false),
             kind: kind,
@@ -1044,14 +1055,14 @@ private struct ComposerPermissionTitles {
     }
 }
 
-struct ComposerSessionLabel: View {
-    let icon: LucideGlyph
+private struct ComposerSessionLabel<Icon: View>: View {
     let title: String
     var maximumTitleWidth: CGFloat? = nil
+    @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 8) {
-            LucideIcon(glyph: icon, size: 14)
+            icon()
             Text(title)
                 .lineLimit(1)
                 .truncationMode(.middle)

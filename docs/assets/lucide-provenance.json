@@ -1,9 +1,9 @@
 {
   "package": "lucide-static",
-  "version": "1.86.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.86.0.tgz",
-  "integrity": "sha512-JYsgWSH7cMVc55/EsKp3RmWBU1zPjnAqWDGnBsNbxD2KlZYb1AwbIuYQSxe3Aqy0R8bYSJlZSXkezKWySE6nVQ==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.86.0",
+  "version": "1.87.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.87.0.tgz",
+  "integrity": "sha512-PqBn/aXv1MQLE18HqRO9iBzaH7nehke0Yu9B1Js/PFv0penav2j7LcyHr7lf30ssB1cNjW13OkuYmFfOwYGj+g==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.87.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
@@ -36,7 +36,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-brain-s15.imageset/lucide-brain-s15.svg": {
       "upstream": "brain.svg",
-      "sha256": "f767b48aa6a08924c8311725abfc8ec57035e10bf56b124af37916b772c9d376"
+      "sha256": "f55df6eaef5721c73f4b7120fdd47f8090d84a9e90b6d8421d1bbe76b3010bd4"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-briefcase-s15.imageset/lucide-briefcase-s15.svg": {
       "upstream": "briefcase.svg",
@@ -44,11 +44,11 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-clock-s15.imageset/lucide-calendar-clock-s15.svg": {
       "upstream": "calendar-clock.svg",
-      "sha256": "599dba9b20431d3dff4f3eb5920dbf08886fde9bb2e7712d60d739b0b7e59471"
+      "sha256": "811b2ae500f4de116b50912fefc70328494e656b698306b8bd55804652f6ba9e"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-calendar-clock-s175.imageset/lucide-calendar-clock-s175.svg": {
       "upstream": "calendar-clock.svg",
-      "sha256": "afdff9a931191541abed5a6217e7f5eb49b90d9b9bb265aceeb7a352b4d87488"
+      "sha256": "732416766f09d99ac39fc502ba0a1d5f85c46fd0f845fd81bb4d1deac66f3723"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-check-s15.imageset/lucide-check-s15.svg": {
       "upstream": "check.svg",
@@ -148,7 +148,7 @@
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-message-square-reply-s15.imageset/lucide-message-square-reply-s15.svg": {
       "upstream": "message-square-reply.svg",
-      "sha256": "977e0a8ac1d0f5a22cbc9b71b245c27ae9572c5c62e274c340b6b71541e7c204"
+      "sha256": "3742f730ceef21ccbb510d65668c95c87d246ed4c06ef62fbbc744e0bbace269"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-message-square-s15.imageset/lucide-message-square-s15.svg": {
       "upstream": "message-square.svg",

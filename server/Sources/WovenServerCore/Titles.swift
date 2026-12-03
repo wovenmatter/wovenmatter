@@ -22,14 +22,13 @@ package final class HistoryTurnHook: Sendable {
 }
 
 /// Names a new chat from the person's first message, the same way for every
-/// runtime: when `titles.enabled` is set, a throwaway native session of the
-/// title runtime (Codex, with `titles.model` and `titles.thinking`) is asked
-/// for a short title, which replaces the chat's own unless it was renamed in
-/// the meantime.
+/// runtime. A chat still untitled takes the message's first words at once.
+/// Then, unless `titles.enabled` is turned off, a throwaway native session of
+/// the title runtime (Codex, with `titles.model` and `titles.thinking`, by
+/// default GPT-6 Luna at medium) is asked for a short title, which replaces
+/// the chat's own unless it was renamed in the meantime. Without the title
+/// runtime, as on a device, or when it fails, the first words stay.
 package final class Titles: Sendable {
-  package static let enabledKey = "titles.enabled"
-  package static let modelKey = "titles.model"
-  package static let thinkingKey = "titles.thinking"
   /// How long the title runtime may take.
   package static let limit = Duration.seconds(90)
 
@@ -38,8 +37,8 @@ package final class Titles: Sendable {
   private let runtime: RuntimeKind?
   private let scratch: URL
 
-  /// With no `runtime`, as on a device, a chat is named from the first line
-  /// of its first message, with no model asked.
+  /// With no `runtime`, as on a device, a chat keeps its first words, with
+  /// no model asked.
   package init(library: Library, sessions: SessionManager, runtime: RuntimeKind?, scratch: URL) {
     self.library = library
     self.sessions = sessions
@@ -52,19 +51,24 @@ package final class Titles: Sendable {
   }
 
   private func name(_ sessionID: String, from text: String) async {
-    guard let runtime else {
-      let title = Self.firstLine(text)
-      guard !title.isEmpty, let session = try? await library.session(sessionID), session.runtime != .bots else { return }
-      _ = try? await library.updateSession(sessionID, title: title)
-      return
+    guard var session = try? await library.session(sessionID), session.runtime != .bots else { return }
+    if ConversationTitles.isUntitled(session.title), let words = ConversationTitles.firstWords(text),
+       let named = try? await library.updateSession(sessionID, title: words) {
+      session = named
     }
-    guard case .bool(true)? = try? await library.setting(Self.enabledKey)?.value,
-          let session = try? await library.session(sessionID), session.runtime != .bots,
-          let runtime = await sessions.runtime(runtime) else { return }
+    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime) else { return }
     let before = session.title
     guard let title = try? await generate(text, with: runtime), !title.isEmpty,
           let current = try? await library.session(sessionID), current.title == before else { return }
     _ = try? await library.updateSession(sessionID, title: title)
+  }
+
+  /// Generation is on until the person turns it off.
+  private func enabled() async -> Bool {
+    guard case .bool(let enabled)? = try? await library.setting(ConversationTitles.enabledSetting)?.value else {
+      return ConversationTitles.enabledByDefault
+    }
+    return enabled
   }
 
   private func generate(_ text: String, with runtime: any Runtime) async throws -> String {
@@ -75,7 +79,8 @@ package final class Titles: Sendable {
       guard case .string(let value)? = try? await library.setting(key)?.value, !value.isEmpty else { return nil }
       return value
     }
-    let choices = SessionChoices(model: await string(Self.modelKey), thinking: await string(Self.thinkingKey))
+    let choices = SessionChoices(model: await string(ConversationTitles.modelSetting) ?? ConversationTitles.defaultModel,
+                                 thinking: await string(ConversationTitles.thinkingSetting) ?? ConversationTitles.defaultThinking)
     let live = try await runtime.open(RuntimeStart(sessionID: "title-" + UUID().uuidString.lowercased(),
                                                    directory: directory.path, nativeHandle: nil, choices: choices))
     let reply = Task { () -> String in
@@ -99,15 +104,6 @@ package final class Titles: Sendable {
     let raw = await reply.value
     await live.stop()
     return Self.sanitize(raw)
-  }
-
-  /// The first line of a message with its spaces collapsed, at most 50
-  /// characters.
-  package static func firstLine(_ text: String) -> String {
-    let line = text.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) } ?? ""
-    let normalized = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    guard normalized.count > 50 else { return normalized }
-    return String(normalized.prefix(47)).trimmingCharacters(in: .whitespaces) + "…"
   }
 
   /// The title from the runtime's reply: its JSON `title`, else its first
