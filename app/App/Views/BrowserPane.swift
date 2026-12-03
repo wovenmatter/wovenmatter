@@ -6,6 +6,10 @@ struct BrowserPane: View {
     let revision: Int
     @Environment(\.wovenTheme) private var theme
     @State private var address = ""
+    /// What the person typed and has not submitted, over the page address
+    /// `draftURL`. The field shows it while focused, the page's address otherwise.
+    @State private var draft: String?
+    @State private var draftURL = ""
     @State private var findText = ""
     @State private var showsFind = false
     @State private var showsClearData = false
@@ -122,9 +126,16 @@ struct BrowserPane: View {
             }
         }
         .background(theme.palette.workspace)
-        .onAppear { updateAddress(); if !page.popup && page.url == "about:blank" { addressFocused = true } }
-        .onChange(of: revision) { _, _ in if !addressFocused { updateAddress() } }
-        .onChange(of: addressFocused) { _, focused in if !focused { updateAddress() } }
+        .onAppear { showPageAddress(); if !page.popup && page.url == "about:blank" { addressFocused = true } }
+        .onChange(of: revision) { _, _ in if !addressFocused { showPageAddress() } }
+        .onChange(of: addressFocused) { _, focused in
+            if !focused { showPageAddress() } else if let draft { address = draft }
+        }
+        .onChange(of: address) { _, text in
+            guard addressFocused else { return }
+            draft = text == Self.displayed(page.url) ? nil : text
+            draftURL = page.url
+        }
         .background {
             Group {
                 Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command)
@@ -142,14 +153,22 @@ struct BrowserPane: View {
         }
     }
 
-    private func updateAddress() { address = page.url == "about:blank" ? "" : page.url }
+    /// Moving focus keeps a draft for when the field is focused again; the
+    /// page reaching a new address discards it.
+    private func showPageAddress() {
+        if page.url != draftURL { draft = nil }
+        address = Self.displayed(page.url)
+    }
+    private static func displayed(_ url: String) -> String { url == "about:blank" ? "" : url }
     private func navigate() {
         guard let url = BrowserAddress.destination(for: address) else {
             addressError = "Enter an HTTP or HTTPS address, or a search."
             return
         }
         addressError = nil
+        draft = nil
         page.loadURL(url.absoluteString)
+        showPageAddress()
         addressFocused = false
     }
     private func control(_ title: String, symbol: String, disabled: Bool = false,

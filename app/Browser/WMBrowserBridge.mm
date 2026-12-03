@@ -6,12 +6,18 @@
 #include "include/cef_version.h"
 #include "include/cef_client.h"
 #include "include/cef_parser.h"
+#include "include/cef_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_message_router.h"
 #import <Security/Security.h>
 #include "include/wrapper/cef_library_loader.h"
+#include <fcntl.h>
+#include <mach-o/loader.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <memory>
 #include <map>
+#include <vector>
 
 // SwiftUI owns the application UI; Chromium needs these two AppKit hooks.
 @interface WMBrowserApplication : NSApplication <CefAppProtocol>
@@ -41,6 +47,75 @@ static NSString *PasswordOrigin(NSString *address) {
   return [origin hasSuffix:@"/"] ? [origin substringToIndex:origin.length - 1] : origin;
 }
 
+// Finds the code signature of a thin 64-bit Mach-O. Anything else, or any
+// field that does not fit the file, gives NO: the check is then skipped.
+static BOOL CodeSignature(int file, off_t size, fsignatures_t *signature) {
+  mach_header_64 header;
+  if (size < (off_t)sizeof header || pread(file, &header, sizeof header, 0) != sizeof header) return NO;
+  if (header.magic != MH_MAGIC_64 || header.sizeofcmds > (1 << 20) ||
+      header.sizeofcmds > size - (off_t)sizeof header) return NO;
+  std::vector<uint8_t> commands(header.sizeofcmds);
+  if (pread(file, commands.data(), commands.size(), sizeof header) != (ssize_t)commands.size()) return NO;
+  size_t offset = 0;
+  for (uint32_t index = 0; index < header.ncmds; ++index) {
+    load_command command;
+    if (commands.size() - offset < sizeof command) return NO;
+    memcpy(&command, commands.data() + offset, sizeof command);
+    if (command.cmdsize < sizeof command || command.cmdsize % 8 || command.cmdsize > commands.size() - offset) return NO;
+    if (command.cmd == LC_CODE_SIGNATURE) {
+      linkedit_data_command code;
+      if (command.cmdsize < sizeof code) return NO;
+      memcpy(&code, commands.data() + offset, sizeof code);
+      if (!code.datasize || (off_t)code.dataoff + code.datasize > size) return NO;
+      *signature = {.fs_file_start = 0, .fs_blob_start = (void *)(uintptr_t)code.dataoff, .fs_blob_size = code.datasize};
+      return YES;
+    }
+    offset += command.cmdsize;
+  }
+  return NO;
+}
+// The first load of a newly installed framework waits over a second while
+// macOS checks the file, and dyld holds its lock all that time; the main
+// thread takes that lock too (AppKit asks dyld about every new view). Asking
+// for the same check first, as dyld does (attach the code signature, then
+// validate the library), leaves the load short. This loads nothing, and both
+// results are ignored: the real load still goes through dyld's own checks.
+static void CheckFramework(NSString *path) {
+  int file = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return;
+  struct stat info;
+  fsignatures_t signature;
+  if (fstat(file, &info) == 0 && CodeSignature(file, info.st_size, &signature)) {
+    fcntl(file, F_ADDFILESIGS_RETURN, &signature);
+    char message[256] = {0};
+    fchecklv_t check = {.lv_file_start = 0, .lv_error_message_size = sizeof message, .lv_error_message = message};
+    fcntl(file, F_CHECK_LV, &check);
+  }
+  close(file);
+}
+// The binary CefScopedLibraryLoader::LoadInMain loads.
+static NSString *FrameworkPath() {
+  return [NSBundle.mainBundle.privateFrameworksPath
+      stringByAppendingPathComponent:@"Chromium Embedded Framework.framework/Chromium Embedded Framework"];
+}
+// Core Animation's commit observer runs before waiting at this order.
+static const CFIndex AfterCoreAnimationCommit = 2000001;
+// The check runs once per process, on one queue: the check soon after launch
+// and a first start share it. A start waiting behind the launch check raises
+// its priority. `then` runs on the main thread.
+static void CheckFrameworkOnce(qos_class_t priority, int64_t delay, void (^then)(void)) {
+  static dispatch_queue_t queue = dispatch_queue_create("wovenmatter.browser.framework-check", DISPATCH_QUEUE_SERIAL);
+  static BOOL checked = NO; // Only read and written on the queue.
+  NSString *framework = FrameworkPath();
+  dispatch_block_t block = dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS, priority, 0, ^{
+    if (!checked) { CheckFramework(framework); checked = YES; }
+    if (!then) return;
+    // Not the main dispatch queue: a quitting app's nested run loop may hold it.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, then);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), queue, block);
+}
 class BrowserClient;
 class AutomationObserver;
 @interface WMBrowserPage () {
@@ -59,8 +134,20 @@ class AutomationObserver;
 @property(nonatomic, readwrite) BOOL canGoForward;
 @property(nonatomic, readwrite) BOOL closed;
 @property(nonatomic, readwrite) BOOL popup;
+@property(nonatomic, readwrite, nullable) NSString *failureReason;
 @property(nonatomic) BOOL started;
-@property(nonatomic) BOOL closing;
+@property(nonatomic, readwrite) BOOL closing;
+// The address to open once Chromium runs and this page's browser exists.
+@property(nonatomic, copy) NSString *pendingURL;
+// The person's own navigation in this page is under way; it may take focus.
+@property(nonatomic) BOOL navigationTakesFocus;
+// The browser exists and its first address is queued to load; until then
+// addresses stay pending, as before the browser existed.
+@property(nonatomic) BOOL firstLoadQueued;
+@property(nonatomic) BOOL pendingTakesFocus;
+// What had the keyboard when the pending address was submitted.
+@property(nonatomic, weak) NSResponder *pendingFocusOwner;
+@property(nonatomic, weak) WMBrowserRuntime *runtime;
 @property(nonatomic) NSAlert *activeDialog;
 @property(nonatomic, readwrite) NSString *passwordOfferTitle;
 @property(nonatomic, readwrite) NSString *passwordOfferOrigin;
@@ -70,6 +157,9 @@ class AutomationObserver;
 @property(nonatomic) NSString *downloadDirectory;
 @property(nonatomic) NSMutableSet<NSString *> *automationScripts;
 - (void)changed;
+- (void)createBrowser;
+- (void)loadPendingURL;
+- (void)failToStart:(NSString *)message;
 @end
 @interface WMBrowserRuntime () {
   std::unique_ptr<CefScopedLibraryLoader> loader_;
@@ -78,6 +168,12 @@ class AutomationObserver;
 @property(nonatomic) NSMutableSet<WMBrowserPage *> *pages;
 @property(nonatomic) NSTimer *pumpTimer;
 @property(nonatomic) BOOL running;
+@property(nonatomic) BOOL starting;
+// Inside CefInitialize, which may run a nested run loop.
+@property(nonatomic) BOOL initializing;
+@property(nonatomic, copy) NSString *startingProfilePath;
+// Chromium cannot initialize twice in one process; this is why it failed.
+@property(nonatomic, copy) NSString *finalFailure;
 @property(nonatomic, copy) NSString *temporaryProfileRoot;
 @property(nonatomic) BOOL stopping;
 @property(nonatomic) BOOL shutdownRequested;
@@ -88,6 +184,10 @@ class AutomationObserver;
 - (void)pageClosed:(WMBrowserPage *)page;
 - (void)finishShutdownIfReady;
 - (void)cancelShutdown;
+- (void)afterDrawing:(void (^)(void))step;
+- (void)loadFramework;
+- (void)initializeChromium;
+- (void)failStart:(NSString *)message;
 @end
 
 @implementation WMBrowserApplication
@@ -101,7 +201,9 @@ class AutomationObserver;
   // Chromium can dispatch Cmd-Q while CefDoMessageLoopWork is on the stack.
   // AppKit's deferred-quit loop would then prevent that pump from returning,
   // while browser cleanup waits for it. Leave the pump before starting quit.
-  if ([WMBrowserRuntime sharedRuntime].pumping) {
+  // CefInitialize can run a nested loop too, and a quit answered later would
+  // wait for it while it waits for AppKit's termination loop.
+  if ([WMBrowserRuntime sharedRuntime].pumping || [WMBrowserRuntime sharedRuntime].initializing) {
     _terminationScheduled = YES;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.01 repeats:NO block:^(NSTimer *) {
       self.terminationScheduled = NO;
@@ -113,6 +215,18 @@ class AutomationObserver;
   [super terminate:sender];
 }
 @end
+
+// Loads a page's pending address in a later CEF task: CEF defers a load asked
+// for inside OnAfterCreated to a task that could otherwise run after, and
+// replace, a newer address.
+class PendingLoadTask final : public CefTask {
+ public:
+  explicit PendingLoadTask(WMBrowserPage *page) : page_(page) {}
+  void Execute() override { [page_ loadPendingURL]; }
+ private:
+  __weak WMBrowserPage *page_;
+  IMPLEMENT_REFCOUNTING(PendingLoadTask);
+};
 
 class BrowserApp final : public CefApp, public CefBrowserProcessHandler {
  public:
@@ -136,6 +250,7 @@ class BrowserClient final : public CefClient,
                             public CefRequestHandler,
                             public CefDownloadHandler,
                             public CefJSDialogHandler,
+                            public CefFocusHandler,
                             public CefMessageRouterBrowserSide::Handler {
  public:
   explicit BrowserClient(WMBrowserPage *page) : page_(page) {}
@@ -197,6 +312,20 @@ class BrowserClient final : public CefClient,
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource source) override {
+    CEF_REQUIRE_UI_THREAD();
+    // Chromium focuses a page whenever its main frame starts loading an
+    // address. A page loading on its own, such as one Chromium creates after
+    // starting, must not take the keyboard from a field the person is typing
+    // in: the address field or a chat's composer. Returning true refuses.
+    if (source != FOCUS_SOURCE_NAVIGATION) return false;
+    WMBrowserPage *page = page_;
+    if (!page || page.closing || !page.view.window) return true;
+    if (page.navigationTakesFocus) return false;
+    NSResponder *responder = page.view.window.firstResponder;
+    return [responder isKindOfClass:NSTextView.class] && ![(NSView *)responder isDescendantOf:page.view];
+  }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
     CefMessageRouterConfig config;
@@ -206,12 +335,20 @@ class BrowserClient final : public CefClient,
     passwords_->AddHandler(this, false);
     WMBrowserPage *page = page_;
     if (!page) { browser->GetHost()->CloseBrowser(true); return; }
+    // Before anything hears of the browser, so no delegate sees the page ready
+    // while its first address is still to load.
+    if (page.pendingURL && !page.closing) page.firstLoadQueued = YES;
     page->browser_ = browser;
     NSView *native = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
     native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     native.frame = page.view.bounds;
     [page changed];
-    if (page.closing) browser->GetHost()->CloseBrowser(false);
+    if (page.closing) { browser->GetHost()->CloseBrowser(false); return; }
+    // The browser is created without an address, so the latest one entered
+    // while Chromium started or created it is the only one it loads.
+    // If CEF refuses the task, load it here instead (CEF then defers it, as
+    // before), so the tab still opens and becomes ready.
+    if (page.firstLoadQueued && !CefPostTask(TID_UI, new PendingLoadTask(page))) [page loadPendingURL];
   }
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
@@ -232,7 +369,7 @@ class BrowserClient final : public CefClient,
     page->browser_ = nullptr;
     page->client_ = nullptr;
     [page.delegate browserPageDidClose:page];
-    [[WMBrowserRuntime sharedRuntime] pageClosed:page];
+    [page.runtime pageClosed:page];
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popupID,
       const CefString &url, const CefString &, WindowOpenDisposition, bool,
@@ -265,7 +402,7 @@ class BrowserClient final : public CefClient,
     if (page && !page->browser_) {
       page.closed = YES; page->client_ = nullptr;
       [page.delegate browserPageDidClose:page];
-      [[WMBrowserRuntime sharedRuntime] pageClosed:page];
+      [page.runtime pageClosed:page];
     }
   }
   bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString &, bool reload,
@@ -285,7 +422,7 @@ class BrowserClient final : public CefClient,
       BOOL leave = response == NSAlertFirstButtonReturn;
       if (!leave) {
         page.closing = NO;
-        [[WMBrowserRuntime sharedRuntime] cancelShutdown];
+        [page.runtime cancelShutdown];
       }
       callback->Continue(leave, CefString());
     };
@@ -486,31 +623,73 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
 - (void)loadURL:(NSString *)url {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   if (_closed || _closing || !AllowedURL(url)) return;
-  _url = url; [self changed];
-  if (browser_) { browser_->GetMainFrame()->LoadURL(Cef(url)); return; }
-  if (_started) return;
+  _url = url;
+  if (browser_ && !_firstLoadQueued) {
+    [self changed];
+    _navigationTakesFocus = YES;
+    browser_->GetMainFrame()->LoadURL(Cef(url));
+    _navigationTakesFocus = NO;
+    return;
+  }
+  // Before its browser exists, a page keeps the latest address: Chromium may
+  // still be starting, or creating this browser. It shows as loading.
+  _pendingURL = [url copy];
+  _pendingTakesFocus = browser_ != nullptr; // Asked for once the browser exists.
+  _pendingFocusOwner = _view.window.firstResponder;
+  _loading = ![url isEqualToString:@"about:blank"];
+  [self changed];
+  if (!_started && _runtime.running) [self createBrowser];
+}
+- (void)loadPendingURL {
+  _firstLoadQueued = NO;
+  NSString *url = _pendingURL;
+  _pendingURL = nil;
+  if (!browser_ || _closing || !url) return;
+  // Only if the keyboard has not moved on since the address was submitted.
+  _navigationTakesFocus = _pendingTakesFocus && _view.window.firstResponder == _pendingFocusOwner;
+  _pendingTakesFocus = NO;
+  browser_->GetMainFrame()->LoadURL(Cef(url));
+  _navigationTakesFocus = NO;
+  [self changed];
+}
+- (void)createBrowser {
+  if (_started || _closed || _closing) return;
   _started = YES;
   CefWindowInfo window;
   window.SetAsChild((__bridge void *)_view, CefRect(0, 0, _view.bounds.size.width, _view.bounds.size.height));
   window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
   CefBrowserSettings settings;
-  if (!CefBrowserHost::CreateBrowser(window, client_, Cef(url), settings, nullptr, nullptr)) {
-    _closed = YES;
-    client_ = nullptr;
-    [_delegate browserPage:self showMessage:@"Chromium could not create a browser tab."];
-    [_delegate browserPageDidClose:self];
-    [[WMBrowserRuntime sharedRuntime] pageClosed:self];
-  }
+  if (!CefBrowserHost::CreateBrowser(window, client_, CefString(), settings, nullptr, nullptr))
+    [self failToStart:@"Chromium could not create a browser tab."];
 }
+- (void)failToStart:(NSString *)message {
+  if (_closed) return;
+  _closed = YES;
+  _failureReason = [message copy];
+  client_ = nullptr;
+  [_delegate browserPage:self showMessage:message];
+  [_delegate browserPageDidClose:self];
+  [_runtime pageClosed:self];
+}
+- (BOOL)ready { return browser_ != nullptr && !_firstLoadQueued && !_closing && !_closed; }
 - (void)goBack { if (browser_ && !_closing) browser_->GoBack(); }
 - (void)goForward { if (browser_ && !_closing) browser_->GoForward(); }
 - (void)reload { if (browser_ && !_closing) browser_->Reload(); }
-- (void)stop { if (browser_ && !_closing) browser_->StopLoad(); }
+- (void)stop {
+  if (_closing) return;
+  if (browser_ && !_firstLoadQueued) { browser_->StopLoad(); return; }
+  if (!_loading) return;
+  // An address still waiting for Chromium: the tab stays blank.
+  _pendingURL = @"about:blank"; _url = @"about:blank"; _loading = NO; _pendingTakesFocus = NO;
+  [self changed];
+}
 - (void)find:(NSString *)text forward:(BOOL)forward next:(BOOL)next {
   if (browser_ && !_closing) browser_->GetHost()->Find(Cef(text), forward, false, next);
 }
 - (void)stopFinding { if (browser_ && !_closing) browser_->GetHost()->StopFinding(true); }
 - (NSArray<NSString *> *)passwordUsernames {
+  // Parsing the address needs Chromium, which may still be starting.
+  if (!browser_) return @[];
   NSString *origin = PasswordOrigin(_url);
   if (!origin || !_delegate) return @[];
   return [[_delegate browserPage:self passwordsForOrigin:origin] valueForKey:@"username"] ?: @[];
@@ -552,7 +731,7 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   if (!_started) {
     _closed = YES; client_ = nullptr;
     [_delegate browserPageDidClose:self];
-    [[WMBrowserRuntime sharedRuntime] pageClosed:self];
+    [_runtime pageClosed:self];
   }
 }
 @end
@@ -569,76 +748,158 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
     savedPath ? [savedPath stringByAppendingPathComponent:@"Default"] : @"", savedPath != nil};
 }
 
+#if !defined(WOVEN_BROWSER_STATE_TESTING)
+// The state-machine fixture loads no Chromium, so it replaces this step.
+static bool InitializeCef(NSString *path, CefRefPtr<CefApp> app, NSString **temporaryProfileRoot) {
+  const char *executable = NSBundle.mainBundle.executablePath.UTF8String;
+#if defined(WOVEN_BROWSER_TESTING)
+  // Only the standalone synthetic fixture is compiled with this definition.
+  // Shipping code cannot select a mock key or a different browser profile.
+  char mock[] = "--use-mock-keychain";
+  char *argv[] = {const_cast<char *>(executable), mock, nullptr};
+  const int argc = 2;
+#else
+  char *argv[] = {const_cast<char *>(executable), nullptr};
+  const int argc = 1;
+#endif
+  CefSettings settings;
+  settings.external_message_pump = true;
+  settings.log_severity = LOGSEVERITY_WARNING;
+  NSString *temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:
+    [@"wovenmatter-browser-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+  *temporaryProfileRoot = path ? nil : temporaryRoot;
+  auto storage = BrowserStorageForProfile(path, temporaryRoot);
+  settings.persist_session_cookies = storage.persistSessionCookies;
+  CefString(&settings.root_cache_path) = Cef(storage.root);
+  CefString(&settings.cache_path) = Cef(storage.cache);
+  CefString(&settings.log_file) = Cef([storage.root stringByAppendingPathComponent:@"chromium.log"]);
+  if (!CefInitialize(CefMainArgs(argc, argv), settings, app, nullptr)) return false;
+  CefString preferenceError;
+  auto enabled = CefValue::Create(); enabled->SetBool(true);
+  auto context = CefRequestContext::GetGlobalContext();
+  context->SetPreference("credentials_enable_service", enabled, preferenceError);
+  context->SetPreference("profile.password_manager_enabled", enabled, preferenceError);
+  return true;
+}
+#endif
+
 @implementation WMBrowserRuntime
-+ (void)prepareApplication { [WMBrowserApplication sharedApplication]; }
++ (void)prepareApplication {
+  [WMBrowserApplication sharedApplication];
+  // After an install or update, macOS checks the framework file the first
+  // time it is loaded, which takes over a second. Have it checked soon after
+  // launch, so a first tab starts without that wait. This loads nothing and
+  // starts no process.
+  CheckFrameworkOnce(QOS_CLASS_UTILITY, 10 * NSEC_PER_SEC, nil);
+}
 + (instancetype)sharedRuntime {
   static WMBrowserRuntime *runtime;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ runtime = [WMBrowserRuntime new]; runtime.pages = [NSMutableSet new]; });
   return runtime;
 }
+static BOOL CredentialPromptsBlocked() {
+  Boolean interactive = true;
+  return SecKeychainGetUserInteractionAllowed(&interactive) == errSecSuccess && !interactive;
+}
+static NSString *const CredentialPromptFailure =
+    @"The browser could not start without system credential prompts. Restart Woven Matter and try again.";
 - (BOOL)startWithProfilePath:(NSString *)path error:(NSError **)error {
   NSAssert(NSThread.isMainThread, @"CEF initialization requires the main thread");
+  NSString *failure = nil;
+  NSInteger code = 1;
+  if (_stopping) failure = @"The browser is shutting down.";
+  else if (_finalFailure) failure = _finalFailure;
   // Swift installs a process-wide policy before entering CEF. Refuse an
   // unguarded entry point rather than allowing an asynchronous system prompt.
-  Boolean interactive = true;
-  if (SecKeychainGetUserInteractionAllowed(&interactive) != errSecSuccess || interactive) {
-    if (error) *error = [NSError errorWithDomain:@"WovenBrowser" code:2 userInfo:@{
-      NSLocalizedDescriptionKey: @"The browser could not start without system credential prompts. Restart Woven Matter and try again."}];
-    return NO;
-  }
-  if (_running) return YES;
-  NSString *failure = nil;
-  if (_stopping) failure = @"The browser is shutting down.";
+  else if (!CredentialPromptsBlocked()) { failure = CredentialPromptFailure; code = 2; }
+  else if (_running || _starting) return YES;
   else if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)])
     failure = @"The browser requires Woven Matter's native application event loop.";
-  if (!failure) {
-    loader_ = std::make_unique<CefScopedLibraryLoader>();
-    if (!loader_->LoadInMain()) failure = @"The bundled Chromium framework could not be loaded.";
+  if (failure) {
+    if (error) *error = [NSError errorWithDomain:@"WovenBrowser" code:code userInfo:@{NSLocalizedDescriptionKey:failure}];
+    return NO;
   }
-  if (!failure) {
-    const char *executable = NSBundle.mainBundle.executablePath.UTF8String;
-#if defined(WOVEN_BROWSER_TESTING)
-    // Only the standalone synthetic fixture is compiled with this definition.
-    // Shipping code cannot select a mock key or a different browser profile.
-    char mock[] = "--use-mock-keychain";
-    char *argv[] = {const_cast<char *>(executable), mock, nullptr};
-    const int argc = 2;
-#else
-    char *argv[] = {const_cast<char *>(executable), nullptr};
-    const int argc = 1;
-#endif
-    CefSettings settings;
-    settings.external_message_pump = true;
-    settings.log_severity = LOGSEVERITY_WARNING;
-    NSString *temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:
-      [@"wovenmatter-browser-" stringByAppendingString:NSUUID.UUID.UUIDString]];
-    self.temporaryProfileRoot = path ? nil : temporaryRoot;
-    auto storage = BrowserStorageForProfile(path, temporaryRoot);
-    settings.persist_session_cookies = storage.persistSessionCookies;
-    CefString(&settings.root_cache_path) = Cef(storage.root);
-    CefString(&settings.cache_path) = Cef(storage.cache);
-    CefString(&settings.log_file) = Cef([storage.root stringByAppendingPathComponent:@"chromium.log"]);
-    app_ = new BrowserApp;
-    _running = CefInitialize(CefMainArgs(argc, argv), settings, app_, nullptr);
-    if (!_running) failure = @"Chromium could not initialize its browser profile.";
-    else {
-      CefString preferenceError;
-      auto enabled = CefValue::Create(); enabled->SetBool(true);
-      auto context = CefRequestContext::GetGlobalContext();
-      context->SetPreference("credentials_enable_service", enabled, preferenceError);
-      context->SetPreference("profile.password_manager_enabled", enabled, preferenceError);
-      [self schedulePump:0];
-    }
+  // Only macOS's check of the framework runs off the main thread: dyld's lock
+  // would stall the main thread anyway. Loading the framework and
+  // CefInitialize, about 50 ms each, run on the main thread in separate run
+  // loop passes, each after Core Animation's commit of that pass.
+  _starting = YES;
+  _startingProfilePath = [path copy];
+  void (^load)(void) = ^{ [self afterDrawing:^{ [self loadFramework]; }]; };
+  if (loader_) load();
+  else CheckFrameworkOnce(QOS_CLASS_USER_INITIATED, 0, load);
+  return YES;
+}
+// Runs `step` from a one-shot before-waiting observer ordered after Core
+// Animation's commit observer; asked from such a step, in a later pass. This
+// is an observed ordering: it does not promise that a frame was displayed or
+// that input was handled in between (nested run loops, occluded windows).
+- (void)afterDrawing:(void (^)(void))step {
+  // Not repeating: the run loop invalidates it after this call. Invalidating
+  // it here would release this block, and what it holds, while it runs.
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(nullptr, kCFRunLoopBeforeWaiting, false,
+      AfterCoreAnimationCommit, ^(CFRunLoopObserverRef, CFRunLoopActivity) { step(); });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+// A start goes on only while a tab still waits for it; quit, an update or
+// closing every tab leaves Chromium unstarted until a tab needs it again.
+- (BOOL)startStillWanted {
+  if (!_starting) return NO;
+  if (!_stopping && _pages.count) return YES;
+  _starting = NO;
+  return NO;
+}
+- (void)loadFramework {
+  if (![self startStillWanted]) return;
+  if (!loader_) {
+    auto loader = std::make_unique<CefScopedLibraryLoader>();
+    // A later tab tries again.
+    if (!loader->LoadInMain()) { [self failStart:@"The bundled Chromium framework could not be loaded."]; return; }
+    loader_ = std::move(loader);
   }
-  if (failure && error) *error = [NSError errorWithDomain:@"WovenBrowser" code:1
-      userInfo:@{NSLocalizedDescriptionKey:failure}];
-  return !failure;
+  [self afterDrawing:^{ [self initializeChromium]; }];
+}
+- (void)initializeChromium {
+  if (![self startStillWanted]) return;
+  if (!CredentialPromptsBlocked()) { [self failStart:CredentialPromptFailure]; return; }
+  app_ = new BrowserApp;
+  NSString *temporaryRoot = nil;
+  // A termination prepared while this runs waits for it: see
+  // prepareForTerminationWithCompletion:.
+  _initializing = YES;
+  BOOL running = InitializeCef(_startingProfilePath, app_, &temporaryRoot);
+  _initializing = NO;
+  self.temporaryProfileRoot = temporaryRoot;
+  if (!running) {
+    app_ = nullptr;
+    self.finalFailure = @"Chromium could not start. Restart Woven Matter to use the browser.";
+    [self failStart:_finalFailure];
+    void (^completion)(BOOL) = _shutdownCompletion;
+    _shutdownCompletion = nil;
+    if (completion) completion(YES); // Nothing started, so nothing to shut down.
+    return;
+  }
+  _starting = NO;
+  _running = YES;
+  [self schedulePump:0];
+  if (_stopping) { [self finishShutdownIfReady]; return; }
+  for (WMBrowserPage *page in _pages.allObjects) [page createBrowser];
+}
+- (void)failStart:(NSString *)message {
+  _starting = NO;
+  for (WMBrowserPage *page in _pages.allObjects) [page failToStart:message];
+  // Inside a run loop observer: let the closed tabs be drawn now.
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (WMBrowserPage *)createPage {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
-  if (!_running || _stopping) return nil;
-  WMBrowserPage *page = [WMBrowserPage new]; [_pages addObject:page];
+  if ((!_running && !_starting) || _stopping) return nil;
+  WMBrowserPage *page = [WMBrowserPage new];
+  page.runtime = self;
+  [_pages addObject:page];
   [self schedulePump:0];
   return page;
 }
@@ -682,7 +943,14 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
   // A second request must not replace an in-flight continuation.
   if (_shutdownCompletion) { completion(NO); return; }
   _stopping = YES;
-  if (!_running) { completion(YES); return; }
+  // Inside CefInitialize (a nested run loop can admit quit there), the answer
+  // waits until it returns: a running Chromium then shuts down as usual.
+  if (!_running && !_initializing) {
+    // Pages waiting for Chromium to start have no browser to unload.
+    for (WMBrowserPage *page in _pages.allObjects) [page close];
+    completion(YES);
+    return;
+  }
   _shutdownCompletion = [completion copy];
   for (WMBrowserPage *page in _pages.allObjects) {
     [page close];

@@ -38,8 +38,15 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         documents[id] = url
     }
 
+    /// Addresses to open in the default browser if their tab cannot start.
+    private var externalFallbacks: [UUID: URL] = [:]
+    /// Why Chromium could not start recent tabs, for an agent's next action.
+    private var recentFailures: [(id: UUID, reason: String)] = []
+
+    /// `fallback` opens the address in the default browser when Chromium
+    /// cannot start this tab; not when the person closes it, nor on quit.
     @discardableResult
-    func openBrowser(url: String = "about:blank", load: Bool = true) -> WMBrowserPage? {
+    func openBrowser(url: String = "about:blank", load: Bool = true, fallback: URL? = nil) -> WMBrowserPage? {
         guard tabs.browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
             notice = WorkspaceAssetTabs.Capacity.browsers.localizedDescription
             return nil
@@ -54,6 +61,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             pages[id] = page
             page.delegate = self
             try tabs.open(.browser(id))
+            externalFallbacks[id] = fallback
             if load { page.loadURL(url) }
             return page
         } catch {
@@ -101,11 +109,25 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         return .init(artifacts: openArtifacts, browserTabs: openTabs)
     }
 
-    func browserPageDidChange(_ page: WMBrowserPage) { pageRevision &+= 1 }
+    func browserPageDidChange(_ page: WMBrowserPage) {
+        pageRevision &+= 1
+        // A tab whose browser exists has started; it no longer needs a fallback.
+        if !externalFallbacks.isEmpty, page.ready, let id = pages.first(where: { $0.value === page })?.key {
+            externalFallbacks.removeValue(forKey: id)
+        }
+    }
+    func failureReason(forTab id: UUID) -> String? { recentFailures.last { $0.id == id }?.reason }
     func browserPageDidClose(_ page: WMBrowserPage) {
         guard let id = pages.first(where: { $0.value === page })?.key else { return }
         pages.removeValue(forKey: id)
         tabs.close(.browser(id))
+        guard let reason = page.failureReason else { externalFallbacks.removeValue(forKey: id); return }
+        recentFailures = Array((recentFailures + [(id, reason)]).suffix(WorkspaceAssetTabs.maximumBrowsers))
+        // Only while the tab was still going to the address it was opened
+        // for: Stop or another address means the person changed their mind.
+        if let url = externalFallbacks.removeValue(forKey: id), page.url == url.absoluteString {
+            NSWorkspace.shared.open(url)
+        }
     }
     func browserPage(_ page: WMBrowserPage, createPopup url: String) -> WMBrowserPage? {
         openBrowser(url: url, load: false)
