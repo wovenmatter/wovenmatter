@@ -120,6 +120,18 @@ func aDeviceSyncsWithTheMacItAddsAndStartsAgainWhenRemoved() async throws {
   _ = try await onMac.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI", platform: .mac), appVersion: appVersion))
   let note = try await onMac.call(CreateArtifact(kind: .note, title: "Groceries"))
   #expect(try await eventually { (try? await phone.device.library.artifact(note.artifact.id)) != nil })
+
+  // Reading and settling the Mac's chat on the device is an edit of its
+  // session row, which reaches the Mac like any other.
+  let macChat = try await mac.createSession(runtime: .codex, title: "On the Mac")
+  _ = try await mac.appendItem(sessionID: macChat.id, content: .assistantMessage(text: "Done"))
+  #expect(try await eventually {
+    try await phone.ui.call(ListSessions()).first { $0.id == macChat.id }.map { $0.unread && !$0.settled } == true
+  })
+  _ = try await phone.ui.call(UpdateSession(sessionID: macChat.id, read: true, settled: true))
+  #expect(try await eventually {
+    try await mac.sessions().first { $0.id == macChat.id }.map { !$0.unread && $0.settled } == true
+  })
   let listed = try await phone.ui.call(ListMachines())
   #expect(listed.map(\.machine.id) == [mac.machineID] && listed.first?.online == true)
 

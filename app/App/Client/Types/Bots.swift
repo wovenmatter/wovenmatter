@@ -108,6 +108,23 @@ struct PiBotThread: Equatable, Identifiable, Sendable {
     }
 }
 
+/// A bot's main channel or own thread, the Forum or a Forum thread, as the Inbox lists it.
+struct BotChatSummary: Identifiable, Equatable, Sendable {
+    let sessionID: String
+    let target: BotTarget
+    let kind: SavedBotChat.Kind
+    let title: String
+    let botName: String?
+    let preview: String?
+    let lastActivityAt: Date
+    let unread: Bool
+    let isPinned: Bool
+    /// Settled in the Inbox, and nothing newer has come since.
+    let isSettled: Bool
+
+    var id: String { sessionID }
+}
+
 struct PiBotGroup: Equatable, Identifiable, Sendable {
     let id: String
     let name: String

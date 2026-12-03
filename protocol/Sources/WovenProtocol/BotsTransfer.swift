@@ -90,16 +90,19 @@ public struct BotsTransferExpected: Codable, Sendable, Hashable {
     public var pinned: Bool
     /// The newest item seen, by its `createdAt` in milliseconds.
     public var readAt: Int64
+    /// The newest item when it was settled, in milliseconds; 0 when it is not.
+    public var settledAt: Int64
     public var createdAt: Int64
 
     public init(title: String, archived: Bool, archivedAt: Int64, folderID: String?, pinned: Bool, readAt: Int64,
-                createdAt: Int64) {
+                settledAt: Int64 = 0, createdAt: Int64) {
       self.title = title
       self.archived = archived
       self.archivedAt = archivedAt
       self.folderID = folderID
       self.pinned = pinned
       self.readAt = readAt
+      self.settledAt = settledAt
       self.createdAt = createdAt
     }
   }

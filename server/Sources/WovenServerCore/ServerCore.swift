@@ -237,8 +237,8 @@ private func registerCore(_ router: inout Router, library: Library, sessions: Se
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
-                                           pinned: request.pinned, read: request.read, folderID: folder,
-                                           tools: request.tools)
+                                           pinned: request.pinned, read: request.read, settled: request.settled,
+                                           folderID: folder, tools: request.tools)
   }
   router.on(DeleteSession.self) { request, _ in
     await sessions.close(request.sessionID)
