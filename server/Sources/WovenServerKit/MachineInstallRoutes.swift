@@ -4,10 +4,12 @@ import WovenLibrary
 import WovenProtocol
 
 /// Finding Linux machines to add, installing and updating the Linux server over SSH, and
-/// Remove, which uninstalls a Linux machine's server before deleting the
-/// machine from every library. `install` is nil where this server carries no
-/// Linux release (on Linux, and in tests); those requests are then refused.
-func registerMachineInstall(_ router: inout Router, library: Library, peers: PeerSync, tailnet: any Tailnet, install: LinuxInstall?) {
+/// Remove, which uninstalls a Linux machine's server (or deletes a cloud
+/// workspace's boat machine) before deleting the machine from every library.
+/// `install` is nil where this server carries no Linux release (on Linux, and
+/// in tests); those requests are then refused.
+func registerMachineInstall(_ router: inout Router, library: Library, peers: PeerSync, secrets: Secrets, tailnet: any Tailnet,
+                            install: LinuxInstall?) {
   router.on(FindMachines.self) { _, _ in
     let machinesToAdd = try await tailnet.machinesToAdd()
     var linked: Set<String> = []
@@ -81,8 +83,9 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
     return (Done(), events)
   }
 
-  router.on(UpdateServer.self) { request, _ in
-    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
+  router.on(UpdateServer.self) { request, caller in
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, secrets: secrets,
+                                                  install: install, caller: caller)
     do {
       try await install.install(on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -93,13 +96,19 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
     return Done()
   }
 
-  router.on(RemoveMachine.self) { request, _ in
+  router.on(RemoveMachine.self) { request, caller in
     guard let machine = try await library.machine(request.machineID) else { return Done() }
+    // A cloud workspace's boat machine is deleted first, its disk with it, so
+    // nothing is left running up the bill; its link is forgotten everywhere.
     // A Linux machine's server is stopped and uninstalled there first, its
     // server running or not; a Mac's server learns of its removal by sync and
     // stops itself. One that cannot be reached and is not online is removed
     // anyway: it erases its library if it comes back.
-    if machine.platform == .linux, let install, let target = try await sshTarget(of: machine, library: library, peers: peers) {
+    if let target = try await cloudTarget(of: machine, library: library, secrets: secrets, caller: caller),
+       let cloud = target.cloud {
+      try await deleteCloudWorkspace(target, install: install)
+      try await secrets.setCloudLink(nil, of: cloud.sandbox)
+    } else if machine.platform == .linux, let install, let target = try await sshTarget(of: machine, library: library, peers: peers) {
       do {
         try await install.uninstall(on: target)
       } catch let failure as LinuxInstall.Failure {

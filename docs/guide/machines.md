@@ -54,6 +54,27 @@ harnesses.
 The Linux server keeps running when your Macs are off. Its chats, scheduled
 tasks and databases carry on there.
 
+## Add a cloud workspace
+
+A cloud workspace is a Linux machine Woven Matter runs for you at boat. It
+stays on, keeps its files, and works like one of your own Linux machines: sign
+in to your agents there, open folders, run chats, and run your bots there if
+you like. It needs no Tailscale and no SSH. While cloud hosting is in testing,
+it runs on your own boat account.
+
+1. Open **Settings → Workspaces** and choose **Add cloud workspace**.
+2. Choose a plan: **Starter** (2 vCPUs, 4 GB), **Standard** (4 vCPUs, 8 GB) or
+   **Pro** (8 vCPUs, 16 GB).
+3. Paste your boat API key the first time. It stays in this Mac's Keychain and
+   never syncs.
+4. Name the workspace, read the note about boat hosting it, select **I
+   understand boat hosts this workspace**, and choose **Create cloud
+   workspace**.
+
+When it is ready it joins your machines like any other, and Woven Matter
+offers to set up its harnesses. boat runs the machine and can see what runs on
+it. **Remove…** deletes the machine at boat, with its files.
+
 ## Manage a machine
 
 Open a machine in **Settings → Workspaces** to see its status and agents.

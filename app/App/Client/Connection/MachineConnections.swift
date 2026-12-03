@@ -7,8 +7,9 @@ import WovenProtocol
 /// server never relays another machine's live streams.
 ///
 /// A machine gets a connection once this Mac's server reports where its
-/// server listens; a new address replaces it. Another machine counts as
-/// online while its connection is connected.
+/// server listens; a new address replaces it. A cloud workspace's goes
+/// through its link, with a pass from this Mac's server for each connection.
+/// Another machine counts as online while its connection is connected.
 @MainActor
 @Observable
 final class MachineConnections {
@@ -47,12 +48,17 @@ final class MachineConnections {
         }
         for status in statuses where !status.isThisMachine {
             guard let address = status.address, let port = status.port else { continue }
-            let endpoint = ServerEndpoint.tcp(host: address, port: port)
-            if let existing = remotes[status.machine.id] {
+            let id = status.machine.id
+            let endpoint = status.machine.cloudPlan != nil ? ServerEndpoint.link(machineID: id)
+                : ServerEndpoint.tcp(host: address, port: port)
+            if let existing = remotes[id] {
                 guard existing.endpoint != endpoint else { continue }
                 existing.stop()
             }
-            let connection = ServerConnection(endpoint: endpoint)
+            let pass: (@MainActor () async throws -> CloudLinkPass)? = if case .link = endpoint {
+                { [local] in try await local.call(CloudLinkTicket(machineID: id)) }
+            } else { nil }
+            let connection = ServerConnection(endpoint: endpoint, pass: pass)
             remotes[status.machine.id] = connection
             connection.start()
         }

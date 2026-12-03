@@ -29,6 +29,8 @@ actor PeerSync {
   private var links: [TailnetMachine: Task<Void, Never>] = [:]
   /// The wait of each link asleep between attempts.
   private var naps: [TailnetMachine: Task<Void, Never>] = [:]
+  /// How many times `retryNow` was asked, so a link mid-attempt sees it.
+  private var retries = 0
   private var clients: [String: Client] = [:]
   private(set) var statuses: [String: Status] = [:] {
     didSet { for watcher in watchers.values { watcher.yield() } }
@@ -93,8 +95,9 @@ actor PeerSync {
 
   /// Looks at the tailnet now, and every link asleep between attempts tries
   /// again at once, its delay started afresh. A connect under way is left to
-  /// finish.
+  /// finish, then tries again at once too.
   func retryNow() async {
+    retries += 1
     await discover()
     for nap in naps.values { nap.cancel() }
   }
@@ -193,6 +196,8 @@ actor PeerSync {
   private func link(_ machine: TailnetMachine) async {
     var delay = Duration.seconds(1)
     while !Task.isCancelled {
+      let began = ContinuousClock.now
+      let asked = retries
       do {
         try await follow(machine)
         delay = .seconds(1)
@@ -204,8 +209,19 @@ actor PeerSync {
         reached(machine)
         unlinked(machine)
         return
-      } catch {}
+      } catch {
+        // A link that was up a while and then dropped (the other machine
+        // slept, the network changed) is tried again soon, not after the
+        // longest wait.
+        if ContinuousClock.now - began > .seconds(30) { delay = .seconds(1) }
+      }
       reached(machine)
+      // Asked to try again while this attempt ran, with no nap to end: a
+      // cloud workspace's Mac may have just dialed in again.
+      if retries != asked {
+        delay = .seconds(1)
+        continue
+      }
       // A task of its own, so `retryNow` can end it early.
       let nap = Task { [delay] in _ = try? await Task.sleep(for: delay) }
       naps[machine] = nap
@@ -216,7 +232,7 @@ actor PeerSync {
   }
 
   private func follow(_ machine: TailnetMachine) async throws {
-    let client = Client(transport: try await connectWebSocket(.tcp(host: machine.host, port: machine.port)))
+    let client = Client(transport: try await tailnet.connect(to: machine))
     // A machine that accepts the connection but never says hello is dropped.
     let timer = Task {
       try await Task.sleep(for: .seconds(10))

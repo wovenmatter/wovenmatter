@@ -13,6 +13,7 @@ struct SettingsWorkspacesView: View {
     var onBack: () -> Void
     @State private var selectedMachineID: String?
     @State private var addingMachine = false
+    @State private var addingCloud = false
     @State private var setupMachine: Machine?
     @State private var hostName = ""
     @State private var userName = ""
@@ -21,7 +22,6 @@ struct SettingsWorkspacesView: View {
     /// The password sheet, while sudo on a machine being removed asks for one.
     @State private var enginePassword: BotsEnginePasswordRequest?
     @State private var logsMachine: Machine?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var trimmedHost: String { hostName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedUser: String? {
@@ -30,7 +30,7 @@ struct SettingsWorkspacesView: View {
     }
 
     private var pageTitle: String {
-        selectedMachine?.name ?? (addingMachine ? "Add Workspace" : "Workspaces")
+        selectedMachine?.name ?? (addingCloud ? "Add Cloud Workspace" : addingMachine ? "Add Workspace" : "Workspaces")
     }
 
     private var workspacePage: some View {
@@ -38,10 +38,12 @@ struct SettingsWorkspacesView: View {
             title: pageTitle,
             detail: selectedMachine.map(machineLocation),
             reservesRailControlSpace: reservesRailControlSpace,
-            backTitle: selectedMachine != nil || addingMachine ? "Workspaces" : "Settings",
+            backTitle: selectedMachine != nil || addingMachine || addingCloud ? "Workspaces" : "Settings",
             onBack: {
                 if selectedMachineID != nil {
                     selectedMachineID = nil
+                } else if addingCloud {
+                    addingCloud = false
                 } else if addingMachine {
                     addingMachine = false
                 } else {
@@ -57,6 +59,8 @@ struct SettingsWorkspacesView: View {
                 agentsSection(selectedMachine)
                 detailsSection(selectedMachine)
                 if let error = model.serverErrors[selectedMachine.id] { SettingsError(error) }
+            } else if addingCloud {
+                SettingsCloudWorkspace(model: model)
             } else if addingMachine {
                 machineCard
                 if currentPreflight?.ready == true { createCard }
@@ -106,6 +110,13 @@ struct SettingsWorkspacesView: View {
             }
             if let request = enginePassword, !machineIDs.contains(request.machineID) { enginePassword = nil }
         }
+        // Add Cloud Workspace stays open while it is created, then opens it.
+        .onChange(of: model.finishedCloudWorkspace) { _, finished in
+            guard addingCloud, let machineID = finished else { return }
+            model.finishedCloudWorkspace = nil
+            addingCloud = false
+            selectedMachineID = machineID
+        }
         // Add Workspace stays open while the install runs, then opens the new machine.
         .onChange(of: model.finishedInstalls) { _, finished in
             guard addingMachine, let machineID = finished[trimmedHost] else { return }
@@ -145,7 +156,11 @@ struct SettingsWorkspacesView: View {
             }
             Button("Cancel", role: .cancel) { pendingRemoval = nil }
         } message: {
-            Text("This removes the bots' container engine there, stops and uninstalls the server, then removes the machine, its chats and its folders from every machine.")
+            if pendingRemoval?.cloudPlan != nil {
+                Text("This deletes the cloud workspace's machine at boat, with its files, then removes it, its chats and its folders from every machine.")
+            } else {
+                Text("This removes the bots' container engine there, stops and uninstalls the server, then removes the machine, its chats and its folders from every machine.")
+            }
         }
         .sheet(item: $enginePassword) { request in
             BotsEnginePasswordSheet(request: request, perform: { password in
@@ -210,8 +225,11 @@ struct SettingsWorkspacesView: View {
                     ForEach(model.otherMachines) { machine in machineRow(machine) }
                 }
             }
-            Button("Add workspace") { addingMachine = true }
-                .buttonStyle(SettingsQuietButtonStyle())
+            HStack(spacing: 8) {
+                Button("Add workspace") { addingMachine = true }
+                Button("Add cloud workspace") { addingCloud = true }
+            }
+            .buttonStyle(SettingsQuietButtonStyle())
         }
     }
 
@@ -322,7 +340,8 @@ struct SettingsWorkspacesView: View {
     }
 
     private func machineLocation(_ machine: Machine) -> String {
-        model.address(of: machine.id) ?? machine.platform.displayName
+        if let plan = machine.cloudPlan { return "Cloud · \(plan.name)" }
+        return model.address(of: machine.id) ?? machine.platform.displayName
     }
 
     private var machineCard: some View {
@@ -423,33 +442,7 @@ struct SettingsWorkspacesView: View {
             }
             .buttonStyle(WovenPrimaryButtonStyle())
             .disabled(installing || currentPreflight?.ready != true || !acknowledgedMachineAccess)
-            if installing { installProgress(model.installStages[trimmedHost]) }
-        }
-    }
-
-    /// Where the install has got to: a bar at the current stage's place among them all, and its name.
-    private func installProgress(_ stage: InstallStage?) -> some View {
-        let stages = InstallStage.allCases
-        let index = stage.flatMap { stages.firstIndex(of: $0) } ?? 0
-        return VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: (Double(index) + 0.5) / Double(stages.count))
-                .progressViewStyle(.linear)
-                .tint(WovenPalette.primary)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: index)
-            SettingsNote(installStageLabel(stage ?? .checking))
-        }
-        .frame(maxWidth: 320, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func installStageLabel(_ stage: InstallStage) -> String {
-        switch stage {
-        case .checking: "Checking the machine…"
-        case .packing: "Packing Woven Matter…"
-        case .sending: "Sending to \(trimmedHost)…"
-        case .node: "Installing Node…"
-        case .starting: "Starting the server…"
-        case .connecting: "Connecting…"
+            if installing { WorkspaceInstallProgress(stage: model.installStages[trimmedHost], target: trimmedHost) }
         }
     }
 
@@ -556,6 +549,43 @@ private struct WorkspaceNameRow: View {
                 self.error = "Couldn't save the name. \(error.localizedDescription)"
             }
             saving = false
+        }
+    }
+}
+
+/// Where creating a workspace has got to: a bar at the current stage's place
+/// among them all, and its name. A cloud workspace's machine is made at boat first.
+struct WorkspaceInstallProgress: View {
+    let stage: InstallStage?
+    /// Where the release is sent, for "Sending to …".
+    let target: String
+    var cloud = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let stages = InstallStage.allCases.filter { cloud || $0 != .provisioning }
+        let current = stage ?? stages[0]
+        let index = stages.firstIndex(of: current) ?? 0
+        VStack(alignment: .leading, spacing: 6) {
+            ProgressView(value: (Double(index) + 0.5) / Double(stages.count))
+                .progressViewStyle(.linear)
+                .tint(WovenPalette.primary)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: index)
+            SettingsNote(label(current))
+        }
+        .frame(maxWidth: 320, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func label(_ stage: InstallStage) -> String {
+        switch stage {
+        case .provisioning: "Starting the machine at boat…"
+        case .checking: "Checking the machine…"
+        case .packing: "Packing Woven Matter…"
+        case .sending: "Sending to \(target)…"
+        case .node: "Installing Node…"
+        case .starting: "Starting the server…"
+        case .connecting: "Connecting…"
         }
     }
 }

@@ -15,16 +15,20 @@ public enum MachinePlatform: String, Codable, Sendable, Hashable {
   }
 }
 
-/// A Mac or Linux machine on the person's tailnet that runs the server.
+/// A Mac or Linux machine of the person's that runs the server: on their
+/// tailnet, or a cloud workspace Woven Matter hosts for them.
 public struct Machine: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var name: String
   public var platform: MachinePlatform
+  /// The `CloudPlan` id of a cloud workspace; nil for the person's own machines.
+  public var cloudPlan: String?
 
-  public init(id: String, name: String, platform: MachinePlatform = .current) {
+  public init(id: String, name: String, platform: MachinePlatform = .current, cloudPlan: String? = nil) {
     self.id = id
     self.name = name
     self.platform = platform
+    self.cloudPlan = cloudPlan
   }
 }
 

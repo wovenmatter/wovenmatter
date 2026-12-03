@@ -166,7 +166,9 @@ actor Secrets {
 
   /// Sets an API key for every machine that has a public key, or removes it everywhere.
   func setAPIKey(_ provider: String, _ key: String?) async throws {
-    guard !Self.gitHubSecrets.contains(provider) else { throw RuntimeError.failed("\(provider) is not an API key.") }
+    guard !Self.gitHubSecrets.contains(provider), !provider.hasPrefix(Self.cloudLinkPrefix) else {
+      throw RuntimeError.failed("\(provider) is not an API key.")
+    }
     try await setSecret(provider, key.map { Data($0.utf8) })
   }
 
@@ -192,7 +194,36 @@ actor Secrets {
 
   /// The API keys sealed for this machine, opened, by provider.
   func apiKeys() async throws -> [String: String] {
-    try await openedSecrets().filter { !Self.gitHubSecrets.contains($0.key) }.mapValues { String(decoding: $0, as: UTF8.self) }
+    try await openedSecrets().filter { !Self.gitHubSecrets.contains($0.key) && !$0.key.hasPrefix(Self.cloudLinkPrefix) }
+      .mapValues { String(decoding: $0, as: UTF8.self) }
+  }
+
+  // MARK: Cloud workspace links (synced, sealed per machine)
+
+  /// A cloud workspace's link secret is named this, then the workspace's boat
+  /// machine id, which is known before its server first runs.
+  static let cloudLinkPrefix = "cloud-link."
+
+  /// How this machine reaches a cloud workspace: its link's address and key.
+  struct CloudLink: Codable, Sendable, Equatable {
+    var url: String
+    var key: Data
+  }
+
+  /// Seals a cloud workspace's link for every machine, or unsets it everywhere.
+  func setCloudLink(_ link: CloudLink?, of sandbox: String) async throws {
+    try await setSecret(Self.cloudLinkPrefix + sandbox, try link.map { try JSONEncoder().encode($0) })
+  }
+
+  /// The links of the cloud workspaces this machine holds a copy for, by
+  /// boat machine id.
+  func cloudLinks() async throws -> [String: CloudLink] {
+    var links: [String: CloudLink] = [:]
+    for (name, data) in try await openedSecrets() where name.hasPrefix(Self.cloudLinkPrefix) {
+      guard let link = try? JSONDecoder().decode(CloudLink.self, from: data), link.key.count >= 32 else { continue }
+      links[String(name.dropFirst(Self.cloudLinkPrefix.count))] = link
+    }
+    return links
   }
 
   /// Every secret sealed for this machine, opened, by name.
@@ -241,6 +272,47 @@ actor Secrets {
 
   func setSubscription(_ provider: String, _ credential: JSONValue?) throws {
     try store.write("sign-in/" + provider, try credential.map { try JSONEncoder().encode($0) })
+  }
+
+  // MARK: boat API key (this machine only)
+
+  /// The boat API key this Mac creates and manages cloud workspaces with.
+  /// Kept on this machine only, never synced, so no other machine (a cloud
+  /// workspace included) can use the boat account.
+  func boatAPIKey() throws -> String? {
+    try store.read("cloud/boat-api-key").map { String(decoding: $0, as: UTF8.self) }
+  }
+
+  func setBoatAPIKey(_ key: String?) throws {
+    try store.write("cloud/boat-api-key", key.map { Data($0.utf8) })
+  }
+
+  /// A cloud workspace being created on this Mac: kept from before its boat
+  /// machine is asked for until it has joined or been deleted, so a create
+  /// cut short (the server quit, the Mac slept) is cleaned up at the next start.
+  struct PendingCloudCreate: Codable, Sendable, Equatable {
+    var idempotencyKey: String
+    var plan: String
+    var name: String
+    /// When boat was first asked, for how long the idempotency key still names its machine.
+    var askedAt: Date
+    /// Which boat API key it was made with (`boatKeyID(of:)`), so it is
+    /// never cleaned up with another key.
+    var keyID: String
+    var sandbox: String?
+  }
+
+  /// Names a boat API key without keeping it: the start of its SHA-256.
+  static func boatKeyID(of key: String) -> String {
+    SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+  }
+
+  func pendingCloudCreate() throws -> PendingCloudCreate? {
+    try store.read("cloud/pending-create").flatMap { try? JSONDecoder().decode(PendingCloudCreate.self, from: $0) }
+  }
+
+  func setPendingCloudCreate(_ pending: PendingCloudCreate?) throws {
+    try store.write("cloud/pending-create", try pending.map { try JSONEncoder().encode($0) })
   }
 
   // MARK: Local model servers (this machine only)

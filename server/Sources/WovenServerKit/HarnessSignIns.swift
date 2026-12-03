@@ -180,6 +180,7 @@ struct SignInLink: Equatable {
   }
 }
 
-private extension String {
+extension String {
+  /// nil for an empty string.
   var nilIfEmpty: String? { isEmpty ? nil : self }
 }

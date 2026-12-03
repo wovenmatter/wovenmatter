@@ -36,7 +36,8 @@ final class MachinesStore {
                            isThisMachine: status.isThisMachine,
                            connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,
                            appVersion: (status.isThisMachine ? nil : connection?.remote?.appVersion) ?? status.appVersion,
-                           runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) })
+                           runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) },
+                           cloudPlan: status.machine.cloudPlan.flatMap(CloudPlan.named))
         }.sorted { ($0.isThisMachine ? 0 : 1, $0.name.localizedLowercase, $0.id)
             < ($1.isThisMachine ? 0 : 1, $1.name.localizedLowercase, $1.id) }
     }
@@ -106,7 +107,7 @@ final class MachinesStore {
 
     /// A machine that joins while an install runs reads as starting until it connects.
     private func setStatuses(_ new: [MachineStatus]) {
-        if let host = installingHostnames.first, !statuses.isEmpty {
+        if let host = installingHostnames.first ?? (isCreatingCloudWorkspace ? Self.cloudJoiningHost : nil), !statuses.isEmpty {
             let known = Set(statuses.map(\.machine.id))
             for status in new where !status.isThisMachine && !known.contains(status.machine.id) {
                 markJoining(status.machine.id, host: host)
@@ -205,6 +206,17 @@ final class MachinesStore {
     var finishedInstalls: [String: String] = [:]
     var machineErrors: [String: String] = [:]
 
+    // MARK: Cloud workspaces
+
+    /// Whether this Mac keeps a boat API key; nil until its server has said.
+    private(set) var hasBoatAPIKey: Bool?
+    private(set) var isCreatingCloudWorkspace = false
+    /// Where creating a cloud workspace has got to.
+    private(set) var cloudStage: InstallStage?
+    var cloudError: String?
+    /// The cloud workspace just created, until the page that created it opens it.
+    var finishedCloudWorkspace: String?
+
     // MARK: This Mac's power policy
 
     private(set) var idleSleepPolicy = IdleSleepPolicy()
@@ -292,7 +304,9 @@ final class MachinesStore {
         do {
             guard let server else { throw ClientError.notConnected }
             // The server's link decides, not this window's connection, which may be reconnecting.
-            if let status = statuses.first(where: { $0.machine.id == machineID }), !status.isThisMachine, status.online {
+            // A cloud workspace's engine goes with its boat machine, which Remove deletes.
+            if let status = statuses.first(where: { $0.machine.id == machineID }), !status.isThisMachine, status.online,
+               status.machine.cloudPlan == nil {
                 let machine = status.machine
                 guard let connection = connection(for: machineID), connection.remote?.machine.id == machineID else {
                     throw ProtocolError(.ownerUnreachable, "\(machine.name) is online but not connected here yet, so the bots' engine there can't be removed. Try again in a moment.")
@@ -542,6 +556,68 @@ final class MachinesStore {
             }
             installingHostnames.remove(hostName)
             installStages[hostName] = nil
+        }
+    }
+
+    /// What a cloud workspace joining while one is created is marked with.
+    private static let cloudJoiningHost = "cloud workspace"
+
+    /// Asks this Mac's server whether it keeps a boat API key.
+    func loadCloudAccount() async {
+        guard let server, server.isConnected else { return }
+        hasBoatAPIKey = (try? await server.call(CloudAccount()))?.hasBoatAPIKey
+    }
+
+    /// Keeps a boat API key on this Mac, or removes it when nil.
+    func setBoatAPIKey(_ key: String?) async {
+        guard let server else { return cloudError = ClientError.notConnected.localizedDescription }
+        do {
+            _ = try await server.call(SetBoatAPIKey(key: key))
+            cloudError = nil
+            await loadCloudAccount()
+        } catch {
+            cloudError = error.localizedDescription
+        }
+    }
+
+    /// Creates a cloud workspace through this Mac's server, following its
+    /// stages. Opened once, as `installServer` is: if the connection drops
+    /// first, creating goes on and the workspace joins on its own.
+    func createCloudWorkspace(plan: CloudPlan, name: String?, boatAPIKey: String?) {
+        guard let server else { return cloudError = ClientError.notConnected.localizedDescription }
+        guard !isCreatingCloudWorkspace else { return }
+        isCreatingCloudWorkspace = true
+        cloudStage = nil
+        cloudError = nil
+        Task {
+            var machineID: String?
+            var failure: String?
+            do {
+                try await server.once(CreateCloudWorkspace(plan: plan.id, name: name, boatAPIKey: boatAPIKey)) { event in
+                    switch event {
+                    case .stage(let stage): cloudStage = stage
+                    case .finished(let id): machineID = id
+                    case .failed(let message): failure = message
+                    }
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            if let machineID {
+                await reload()
+                if connection(for: machineID) == nil { markJoining(machineID, host: Self.cloudJoiningHost) }
+                pendingHarnessSetupMachineIDs.insert(machineID)
+                finishedCloudWorkspace = machineID
+            } else if let failure {
+                joiningMachineIDs = joiningMachineIDs.filter { $0.value.host != Self.cloudJoiningHost }
+                cloudError = failure
+            } else {
+                cloudError = "The connection to this Mac's server was lost. The cloud workspace is still being created."
+                await reload()
+            }
+            await loadCloudAccount()
+            isCreatingCloudWorkspace = false
+            cloudStage = nil
         }
     }
 
