@@ -171,8 +171,8 @@ struct LibraryPage: View {
         library.open(item) { url, _ in preview = url }
     }
 
-    /// The chat the item came from: a bot's channel or the Forum in Bots, a
-    /// chat in Chat, or the message itself for a chat the device no longer lists.
+    /// The chat the item came from: a bot's channel or thread or the Forum, a
+    /// chat, or the message itself for a chat the device no longer lists.
     private func openChat(_ item: WorkspaceLibraryItem) {
         if let chat = item.item.bot {
             let host = model.app.bots.hostMachineID ?? item.item.machineID
@@ -182,10 +182,7 @@ struct LibraryPage: View {
             case .forum: .forum(machineID: host)
             case .forumThread: .forum(machineID: host, roomID: chat.conversationID)
             }
-            var path = NavigationPath()
-            path.append(target)
-            model.paths[.bots] = path
-            model.tab = .bots
+            model.open(bot: target)
         } else if model.app.workspace.conversation(id: item.conversationID) != nil {
             model.open(sessionID: item.conversationID)
         } else {

@@ -2,18 +2,6 @@ import SwiftUI
 
 // Stand-ins until each page lands.
 
-struct ScheduledTasksPage: View {
-    @Bindable var model: MobileModel
-
-    var body: some View { UtilityPlaceholder(title: "Scheduled Tasks") }
-}
-
-struct LibraryPage: View {
-    @Bindable var model: MobileModel
-
-    var body: some View { UtilityPlaceholder(title: "Library") }
-}
-
 struct DatabasesPage: View {
     @Bindable var model: MobileModel
 

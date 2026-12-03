@@ -1,12 +1,6 @@
 import SwiftUI
 import WovenProtocol
 
-/// The pages Scheduled Tasks pushes onto its stack.
-enum ScheduledTasksRoute: Hashable {
-    /// One task, by its entry's id.
-    case task(String)
-}
-
 /// A task being created or edited in the form sheet.
 struct ScheduledTaskEditing: Identifiable {
     let id = UUID()
@@ -54,11 +48,6 @@ struct ScheduledTasksPage: View {
                     .accessibilityLabel("New task")
                     .accessibilityIdentifier("scheduled-tasks-new")
                 }
-            }
-        }
-        .navigationDestination(for: ScheduledTasksRoute.self) { route in
-            switch route {
-            case .task(let id): ScheduledTaskPage(model: model, taskID: id)
             }
         }
         .sheet(item: $editing) { item in
@@ -134,7 +123,7 @@ private struct ScheduledTaskRow: View {
         let draft = task.draft
         let changeable = ScheduledTaskTerms.isChangeable(task, model: model)
         HStack(spacing: 4) {
-            NavigationLink(value: ScheduledTasksRoute.task(task.id)) {
+            NavigationLink(value: MobileRoute.scheduledTask(task.id)) {
                 HStack(alignment: .top, spacing: 12) {
                     AgentIcon(runtime: draft.taskRuntime, size: logo)
                         .frame(width: iconColumn)

@@ -10,6 +10,8 @@ enum MobileRoute: Hashable {
     case folder(String)
     case trash
     case scheduledTasks, library, databases, usage
+    /// One scheduled task, by its entry's id.
+    case scheduledTask(String)
     // Pages that hide it.
     /// The chat `MobileModel.chat` shows. There is one, so a stack holds it once.
     case chat
@@ -19,7 +21,7 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allWorkspaces, .folder, .trash, .scheduledTasks, .library, .databases, .usage: false
+        case .allWorkspaces, .folder, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .usage: false
         case .chat, .bot, .artifact: true
         }
     }
@@ -36,6 +38,7 @@ struct MobileRoutePage: View {
         case .folder(let id): FolderPage(model: model, folderID: id).mobileBarInset()
         case .trash: FoldersTrashPage(model: model).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
+        case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
         case .library: LibraryPage(model: model).mobilePageSurface().mobileBarInset()
         case .databases: DatabasesPage(model: model).mobilePageSurface().mobileBarInset()
         case .usage: UsagePage(model: model).mobilePageSurface().mobileBarInset()
