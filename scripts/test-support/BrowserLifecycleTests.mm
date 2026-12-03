@@ -45,6 +45,20 @@ static void DrainUntil(BOOL (^finished)()) {
 }
 @end
 
+@interface PageProbe : NSObject <WMBrowserPageDelegate>
+@property(nonatomic) NSMutableArray<NSString *> *messages;
+@property(nonatomic) NSUInteger closes;
+@end
+@implementation PageProbe
+- (instancetype)init { if ((self = [super init])) _messages = [NSMutableArray new]; return self; }
+- (void)browserPageDidChange:(WMBrowserPage *)page {}
+- (void)browserPageDidClose:(WMBrowserPage *)page { ++_closes; }
+- (WMBrowserPage *)browserPage:(WMBrowserPage *)page createPopup:(NSString *)url { return nil; }
+- (void)browserPage:(WMBrowserPage *)page showMessage:(NSString *)message { [_messages addObject:message]; }
+- (NSArray *)browserPage:(WMBrowserPage *)page passwordsForOrigin:(NSString *)origin { return @[]; }
+- (NSString *)browserPage:(WMBrowserPage *)page saveUsername:(NSString *)username password:(NSString *)password origin:(NSString *)origin { return nil; }
+@end
+
 static WMBrowserRuntime *Runtime(BOOL running) {
   WMBrowserRuntime *runtime = [WMBrowserRuntime new];
   runtime.pages = [NSMutableSet new];
@@ -71,6 +85,36 @@ int main() {
     Check(prepared && cold.stopping && !cold.shutdownRequested);
     [cold cancelPreparedTermination];
     Check(!cold.stopping);
+
+    // A tab opens while Chromium starts: it keeps the latest address and has
+    // no browser yet. Quit closes it at once and the start never initializes.
+    WMBrowserRuntime *starting = Runtime(NO);
+    starting.starting = YES;
+    PageProbe *waitingDelegate = [PageProbe new];
+    WMBrowserPage *waiting = [starting createPage];
+    Check(waiting != nil && !waiting.ready);
+    waiting.delegate = waitingDelegate;
+    [waiting loadURL:@"about:blank"];
+    [waiting loadURL:@"https://example.com/"];
+    Check(!waiting.started && [waiting.pendingURL isEqualToString:@"https://example.com/"]);
+    Check(waiting.passwordUsernames.count == 0); // The pane reads this; it needs no Chromium.
+    __block BOOL quitAllowed = NO;
+    [starting shutdownWithCompletion:^(BOOL allowed) { quitAllowed = allowed; }];
+    Check(quitAllowed && waiting.closed && waitingDelegate.closes == 1 && waitingDelegate.messages.count == 0);
+    [starting finishStartWithProfilePath:nil loaded:YES]; // CefInitialize would abort.
+    Check(!starting.starting && !starting.running && [starting createPage] == nil);
+
+    // A start that cannot load Chromium closes its waiting tabs with the reason.
+    WMBrowserRuntime *failing = Runtime(NO);
+    failing.starting = YES;
+    PageProbe *failed = [PageProbe new];
+    WMBrowserPage *first = [failing createPage], *second = [failing createPage];
+    first.delegate = failed; second.delegate = failed;
+    [first loadURL:@"about:blank"];
+    [failing finishStartWithProfilePath:nil loaded:NO];
+    Check(first.closed && second.closed && failed.closes == 2 && failed.messages.count == 2);
+    Check([failed.messages.firstObject isEqualToString:@"The bundled Chromium framework could not be loaded."]);
+    Check(!failing.starting && !failing.running && [failing createPage] == nil);
 
     WMBrowserRuntime *runtime = Runtime(YES);
     __weak WMBrowserPage *retainedPage;
@@ -143,6 +187,6 @@ int main() {
     Check(probe.requests == 1 && !application.terminationScheduled);
     [application terminate:nil];
     Check(probe.requests == 2);
-    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. No Chromium or Keychain access.");
+    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts. No Chromium or Keychain access.");
   }
 }

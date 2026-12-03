@@ -10,6 +10,8 @@
 #include "include/wrapper/cef_message_router.h"
 #import <Security/Security.h>
 #include "include/wrapper/cef_library_loader.h"
+#include <fcntl.h>
+#include <unistd.h>
 #include <memory>
 #include <map>
 
@@ -41,6 +43,25 @@ static NSString *PasswordOrigin(NSString *address) {
   return [origin hasSuffix:@"/"] ? [origin substringToIndex:origin.length - 1] : origin;
 }
 
+// The first load of a newly installed framework waits about a second for
+// macOS to check the file, and dyld holds its lock all that time; the main
+// thread takes that lock too (AppKit asks dyld about every new view). Asking
+// for the same library check first, without dyld's lock, keeps the load short.
+static void CheckFramework(NSString *path) {
+  int file = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return;
+  char message[256] = {0};
+  fchecklv_t check = {.lv_file_start = 0, .lv_error_message_size = sizeof message, .lv_error_message = message};
+  fcntl(file, F_CHECK_LV, &check); // The load reports any real failure.
+  close(file);
+}
+// The binary CefScopedLibraryLoader::LoadInMain loads.
+static NSString *FrameworkPath() {
+  return [NSBundle.mainBundle.privateFrameworksPath
+      stringByAppendingPathComponent:@"Chromium Embedded Framework.framework/Chromium Embedded Framework"];
+}
+// Core Animation commits a run loop pass's drawing at this observer order.
+static const CFIndex AfterCoreAnimationCommit = 2000001;
 class BrowserClient;
 class AutomationObserver;
 @interface WMBrowserPage () {
@@ -61,6 +82,8 @@ class AutomationObserver;
 @property(nonatomic, readwrite) BOOL popup;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL closing;
+// The address to open once Chromium runs and this page's browser exists.
+@property(nonatomic, copy) NSString *pendingURL;
 @property(nonatomic) NSAlert *activeDialog;
 @property(nonatomic, readwrite) NSString *passwordOfferTitle;
 @property(nonatomic, readwrite) NSString *passwordOfferOrigin;
@@ -70,6 +93,8 @@ class AutomationObserver;
 @property(nonatomic) NSString *downloadDirectory;
 @property(nonatomic) NSMutableSet<NSString *> *automationScripts;
 - (void)changed;
+- (void)createBrowser;
+- (void)failToStart:(NSString *)message;
 @end
 @interface WMBrowserRuntime () {
   std::unique_ptr<CefScopedLibraryLoader> loader_;
@@ -78,6 +103,9 @@ class AutomationObserver;
 @property(nonatomic) NSMutableSet<WMBrowserPage *> *pages;
 @property(nonatomic) NSTimer *pumpTimer;
 @property(nonatomic) BOOL running;
+@property(nonatomic) BOOL starting;
+@property(nonatomic) BOOL loadingFramework;
+@property(nonatomic) NSMutableArray<void (^)(BOOL)> *frameworkWaiters;
 @property(nonatomic, copy) NSString *temporaryProfileRoot;
 @property(nonatomic) BOOL stopping;
 @property(nonatomic) BOOL shutdownRequested;
@@ -88,6 +116,7 @@ class AutomationObserver;
 - (void)pageClosed:(WMBrowserPage *)page;
 - (void)finishShutdownIfReady;
 - (void)cancelShutdown;
+- (void)finishStartWithProfilePath:(NSString *)path loaded:(BOOL)loaded;
 @end
 
 @implementation WMBrowserApplication
@@ -211,7 +240,9 @@ class BrowserClient final : public CefClient,
     native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     native.frame = page.view.bounds;
     [page changed];
-    if (page.closing) browser->GetHost()->CloseBrowser(false);
+    if (page.closing) { browser->GetHost()->CloseBrowser(false); return; }
+    // An address entered while Chromium was creating this browser.
+    if (NSString *url = page.pendingURL) { page.pendingURL = nil; browser->GetMainFrame()->LoadURL(Cef(url)); }
   }
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
@@ -488,20 +519,32 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   if (_closed || _closing || !AllowedURL(url)) return;
   _url = url; [self changed];
   if (browser_) { browser_->GetMainFrame()->LoadURL(Cef(url)); return; }
-  if (_started) return;
+  // Before its browser exists, a page keeps the latest address: Chromium may
+  // still be starting, or creating this browser.
+  _pendingURL = [url copy];
+  if (!_started && [WMBrowserRuntime sharedRuntime].running) [self createBrowser];
+}
+- (void)createBrowser {
+  if (_started || _closed || _closing || !_pendingURL) return;
   _started = YES;
+  NSString *url = _pendingURL;
+  _pendingURL = nil;
   CefWindowInfo window;
   window.SetAsChild((__bridge void *)_view, CefRect(0, 0, _view.bounds.size.width, _view.bounds.size.height));
   window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
   CefBrowserSettings settings;
-  if (!CefBrowserHost::CreateBrowser(window, client_, Cef(url), settings, nullptr, nullptr)) {
-    _closed = YES;
-    client_ = nullptr;
-    [_delegate browserPage:self showMessage:@"Chromium could not create a browser tab."];
-    [_delegate browserPageDidClose:self];
-    [[WMBrowserRuntime sharedRuntime] pageClosed:self];
-  }
+  if (!CefBrowserHost::CreateBrowser(window, client_, Cef(url), settings, nullptr, nullptr))
+    [self failToStart:@"Chromium could not create a browser tab."];
 }
+- (void)failToStart:(NSString *)message {
+  if (_closed) return;
+  _closed = YES;
+  client_ = nullptr;
+  [_delegate browserPage:self showMessage:message];
+  [_delegate browserPageDidClose:self];
+  [[WMBrowserRuntime sharedRuntime] pageClosed:self];
+}
+- (BOOL)ready { return browser_ != nullptr && !_closing && !_closed; }
 - (void)goBack { if (browser_ && !_closing) browser_->GoBack(); }
 - (void)goForward { if (browser_ && !_closing) browser_->GoForward(); }
 - (void)reload { if (browser_ && !_closing) browser_->Reload(); }
@@ -511,6 +554,8 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
 }
 - (void)stopFinding { if (browser_ && !_closing) browser_->GetHost()->StopFinding(true); }
 - (NSArray<NSString *> *)passwordUsernames {
+  // Parsing the address needs Chromium, which may still be starting.
+  if (!browser_) return @[];
   NSString *origin = PasswordOrigin(_url);
   if (!origin || !_delegate) return @[];
   return [[_delegate browserPage:self passwordsForOrigin:origin] valueForKey:@"username"] ?: @[];
@@ -587,15 +632,63 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
       NSLocalizedDescriptionKey: @"The browser could not start without system credential prompts. Restart Woven Matter and try again."}];
     return NO;
   }
-  if (_running) return YES;
+  if (_running || _starting) return YES;
   NSString *failure = nil;
   if (_stopping) failure = @"The browser is shutting down.";
   else if (![NSApp conformsToProtocol:@protocol(CefAppProtocol)])
     failure = @"The browser requires Woven Matter's native application event loop.";
-  if (!failure) {
-    loader_ = std::make_unique<CefScopedLibraryLoader>();
-    if (!loader_->LoadInMain()) failure = @"The bundled Chromium framework could not be loaded.";
+  if (failure) {
+    if (error) *error = [NSError errorWithDomain:@"WovenBrowser" code:1 userInfo:@{NSLocalizedDescriptionKey:failure}];
+    return NO;
   }
+  // Loading Chromium's framework can take over a second, so it loads off the
+  // main thread; pages made meanwhile wait for it. CefInitialize must run on
+  // the main thread, about 50 ms: it waits until the window has drawn what
+  // this run loop pass changed, so a new tab is on screen first.
+  _starting = YES;
+  NSString *profile = [path copy];
+  [self loadFramework:^(BOOL loaded) {
+    // Not repeating: the run loop invalidates it after this call. Invalidating
+    // it here would release this block, and what it holds, while it runs.
+    CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(nullptr, kCFRunLoopBeforeWaiting, false,
+        AfterCoreAnimationCommit, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+      [self finishStartWithProfilePath:profile loaded:loaded];
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+    CFRelease(observer);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  }];
+  return YES;
+}
+// Loads the framework once, off the main thread; completion runs on the main thread.
+- (void)loadFramework:(void (^)(BOOL loaded))completion {
+  if (loader_) { completion(YES); return; }
+  if (!_frameworkWaiters) _frameworkWaiters = [NSMutableArray new];
+  [_frameworkWaiters addObject:[completion copy]];
+  if (_loadingFramework) return;
+  _loadingFramework = YES;
+  NSString *framework = FrameworkPath();
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    CheckFramework(framework);
+    auto loader = std::make_unique<CefScopedLibraryLoader>();
+    CefScopedLibraryLoader *loaded = loader->LoadInMain() ? loader.release() : nullptr;
+    // Not the main dispatch queue: a quitting app's nested run loop may hold it.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+      self.loadingFramework = NO;
+      if (loaded) self->loader_.reset(loaded);
+      NSArray<void (^)(BOOL)> *waiters = self.frameworkWaiters;
+      self.frameworkWaiters = nil;
+      for (void (^waiter)(BOOL) in waiters) waiter(loaded != nullptr);
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  });
+}
+- (void)finishStartWithProfilePath:(NSString *)path loaded:(BOOL)loaded {
+  if (!_starting) return;
+  _starting = NO;
+  // Quit or an update closed this start's pages; the next page starts again.
+  if (_stopping) return;
+  NSString *failure = loaded ? nil : @"The bundled Chromium framework could not be loaded.";
   if (!failure) {
     const char *executable = NSBundle.mainBundle.executablePath.UTF8String;
 #if defined(WOVEN_BROWSER_TESTING)
@@ -631,13 +724,14 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
       [self schedulePump:0];
     }
   }
-  if (failure && error) *error = [NSError errorWithDomain:@"WovenBrowser" code:1
-      userInfo:@{NSLocalizedDescriptionKey:failure}];
-  return !failure;
+  for (WMBrowserPage *page in _pages.allObjects) {
+    if (failure) [page failToStart:failure];
+    else [page createBrowser];
+  }
 }
 - (WMBrowserPage *)createPage {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
-  if (!_running || _stopping) return nil;
+  if ((!_running && !_starting) || _stopping) return nil;
   WMBrowserPage *page = [WMBrowserPage new]; [_pages addObject:page];
   [self schedulePump:0];
   return page;
@@ -682,7 +776,12 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
   // A second request must not replace an in-flight continuation.
   if (_shutdownCompletion) { completion(NO); return; }
   _stopping = YES;
-  if (!_running) { completion(YES); return; }
+  if (!_running) {
+    // Pages waiting for Chromium to start have no browser to unload.
+    for (WMBrowserPage *page in _pages.allObjects) [page close];
+    completion(YES);
+    return;
+  }
   _shutdownCompletion = [completion copy];
   for (WMBrowserPage *page in _pages.allObjects) {
     [page close];

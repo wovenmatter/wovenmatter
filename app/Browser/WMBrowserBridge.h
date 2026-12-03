@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL canGoForward;
 @property(nonatomic, readonly) BOOL closed;
 @property(nonatomic, readonly) BOOL popup;
+// Chromium has created this page's browser, so it can take automation.
+@property(nonatomic, readonly) BOOL ready;
 - (void)loadURL:(NSString *)url;
 - (void)goBack;
 - (void)goForward;
@@ -50,6 +52,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface WMBrowserRuntime : NSObject
 + (void)prepareApplication;
 + (instancetype)sharedRuntime;
+// Starts Chromium and returns at once; NO only when it cannot start at all.
+// Pages created while it starts open when it runs, or close with the reason.
 // Pass nil to browse in memory without opening the saved profile. The mode
 // stays fixed for this app process; restarting restores access to saved sessions.
 - (BOOL)startWithProfilePath:(nullable NSString *)profilePath error:(NSError **)error;

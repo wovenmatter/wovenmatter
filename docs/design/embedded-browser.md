@@ -16,6 +16,12 @@ sandbox before loading CEF. Pages have no Woven bridge, no remote debugging
 port and no certificate-error bypass. A download the person starts uses a save
 dialog and never opens by itself.
 
+A new tab shows at once and keeps what is typed into it while Chromium starts.
+The framework loads off the main thread, after macOS has checked the file
+(about a second the first time after an install or update), outside dyld's
+lock, which the main thread also takes. CefInitialize must run on the main
+thread, about 50 ms, so it waits until the tab is drawn.
+
 ## Profile and passwords
 
 The browser runs on an in-memory profile, so cookies and site data last only
