@@ -172,13 +172,15 @@ when an intentional design change is accepted.
   "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns bots off
   everywhere else; bots and their files stay where they were made. Below it, for the
   chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
-  "Bots in the Forum" summary row that opens one switch per bot. The machine opens
-  its own page: a status row with a Manage menu (and **Install**, the page's one
-  primary button, or a quiet **Update** when its container engine needs it, with
-  one note under the row saying what that does), then summary links to Profiles, Bots
-  and teams, Resources, and that machine's Subscriptions & API Keys. Profiles and bots
-  are summary rows that open for editing. Bots' Woven MCP access lives in Settings →
-  Woven MCP, with no pause switch; Bots shows it as one summary link. Apple Devices
+  "Bots in the Forum" summary row that opens one switch per bot, then the Woven MCP
+  access link, then summary links to Profiles, Bots and teams, Resources, and the
+  chosen machine's Subscriptions & API Keys. Profiles and bots are summary rows that
+  open for editing, and Back from them returns to Bots. The machine's row opens its
+  own page for status and maintenance only: a status row with a Manage menu (and
+  **Install**, the page's one primary button, or a quiet **Update** when its
+  container engine needs it, with one note under the row saying what that does).
+  Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
+  shows it as one summary link. Apple Devices
   shows only a version status link to Updates. Bots use Subscriptions & API Keys on the
   machine they run on; there is no separate bot sign-in.
 - **Harness setup:** use compact rows grouped on the theme-whisper surface for

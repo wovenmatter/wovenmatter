@@ -169,32 +169,32 @@ struct SettingsView: View {
                     onBack: { back(from: .bots) },
                     onOpenMachine: { route = .botsMachine($0) },
                     onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
-                    onOpenUpdates: { open(.updates, .updates, from: .bots) }
+                    onOpenUpdates: { open(.updates, .updates, from: .bots) },
+                    onOpenSection: { route = .botsSection(machineID: $0, $1) },
+                    onOpenResources: { route = .botsResources(machineID: $0) },
+                    onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
                 )
             case .botsMachine(let machineID):
                 SettingsBotsMachineView(
                     bots: model.bots,
                     machineID: machineID,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    onBack: { route = .bots },
-                    onOpenSection: { route = .botsSection(machineID: machineID, $0) },
-                    onOpenResources: { route = .botsResources(machineID: machineID) },
-                    onOpenAccounts: { open(.accounts, .accounts($0), from: .botsMachine(machineID)) }
+                    onBack: { route = .bots }
                 )
-            case let .botsSection(machineID, botSection):
+            case .botsSection(_, let botSection):
                 SettingsBotsSectionPage(
                     bots: model.bots,
                     section: botSection,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: machineTitle(machineID),
-                    onBack: { route = .botsMachine(machineID) }
+                    backTitle: "Bots",
+                    onBack: { route = .bots }
                 )
             case .botsResources(let machineID):
                 SettingsBotsResourcesView(
                     bots: model.bots, machineID: machineID,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: machineTitle(machineID),
-                    onBack: { route = .botsMachine(machineID) }
+                    backTitle: "Bots",
+                    onBack: { route = .bots }
                 )
             }
         }
