@@ -45,6 +45,9 @@ targets:
       - path: ../app/App/Views/ConversationMessageRow.swift
       - path: ../app/App/Views/RemoteInteractionCard.swift
       - path: ../app/App/Views/WorkspaceSessionActivity.swift
+      # Usage's chart and formatting, which the Usage page shares with the Mac.
+      - path: ../app/App/Views/UsageChart.swift
+      - path: ../app/App/Views/UsageFormat.swift
       # The artifact editors both apps share: Sheets, Apps and their histories.
       - path: ../app/App/Documents
       - path: ../app/App/Views/ArtifactEditor.swift
