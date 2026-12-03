@@ -1,0 +1,246 @@
+import AppKit
+import SwiftUI
+
+/// What a panel's hierarchy needs from the window's, through one box that each
+/// pass of the window refreshes: the window's closures change on every pass,
+/// and a panel must not be rebuilt for that.
+@MainActor final class ChatPanelWindowActions {
+    var openDocumentPreview: (@MainActor (URL, String?) -> Void)?
+    var openWorkspaceConversation: (String) -> Void = { _ in }
+    /// Moves the active panel with Command and an arrow key; false when there is nowhere to move.
+    var navigate: (ChatPanelDirection) -> Bool = { _ in false }
+}
+
+/// A chat panel in a SwiftUI hierarchy of its own, in a hosting view of its
+/// own. A window holds up to five long transcripts; in one hierarchy, each
+/// scrolled frame lays out and hit-tests all of them. Here, scrolling a panel
+/// updates that panel's hierarchy only.
+///
+/// The panel is made again only when `inputs` change. Everything else it
+/// needs reaches it through `actions`, a box made once for the panel and given
+/// the newest closures on every pass, so a closure never acts on a past pass:
+/// the content must take its values from `inputs` and its closures from
+/// `actions`, nothing else. Its size comes from the window's layout only.
+struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSViewRepresentable {
+    let inputs: Inputs
+    /// Makes the panel's action box, once.
+    let makeActions: () -> Actions
+    /// Gives the box this pass's closures.
+    let updateActions: (Actions) -> Void
+    let navigate: (ChatPanelDirection) -> Bool
+    @ViewBuilder let content: (Inputs, Actions) -> Content
+
+    @Environment(\.wovenTheme) private var theme
+    @Environment(\.workspaceApplicationModel) private var model
+    @Environment(\.openDocumentPreview) private var openDocumentPreview
+    @Environment(\.openWorkspaceConversation) private var openWorkspaceConversation
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// What the panel is made from: a change in any of it makes the panel again.
+    struct Shown: Equatable {
+        let inputs: Inputs
+        let theme: WovenTheme
+        let previewsDocuments: Bool
+        let isEnabled: Bool
+    }
+
+    @MainActor final class Coordinator {
+        let actions: Actions
+        let window = ChatPanelWindowActions()
+        var shown: Shown?
+        init(actions: Actions) { self.actions = actions }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(actions: makeActions()) }
+
+    func makeNSView(context: Context) -> NSHostingView<ChatPanelRoot<Content>> {
+        refresh(context.coordinator)
+        let host = NSHostingView(rootView: root(context.coordinator))
+        // The window's layout sizes the panel; its content never sizes the window's layout.
+        host.sizingOptions = []
+        // The window's layout has already placed the panel within the safe area.
+        host.safeAreaRegions = []
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<ChatPanelRoot<Content>>, context: Context) {
+        refresh(context.coordinator)
+        if context.coordinator.shown != shown {
+            host.rootView = root(context.coordinator)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<ChatPanelRoot<Content>>,
+                      context: Context) -> CGSize? {
+        // Whatever it is offered, never what its content would like.
+        CGSize(width: proposal.width ?? 10, height: proposal.height ?? 10)
+    }
+
+    private var shown: Shown {
+        Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil, isEnabled: isEnabled)
+    }
+
+    private func refresh(_ coordinator: Coordinator) {
+        updateActions(coordinator.actions)
+        coordinator.window.openDocumentPreview = openDocumentPreview
+        coordinator.window.openWorkspaceConversation = openWorkspaceConversation
+        coordinator.window.navigate = navigate
+    }
+
+    private func root(_ coordinator: Coordinator) -> ChatPanelRoot<Content> {
+        let shown = self.shown
+        coordinator.shown = shown
+        return ChatPanelRoot(content: content(inputs, coordinator.actions), theme: shown.theme, model: model,
+                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled,
+                             window: coordinator.window)
+    }
+}
+
+/// A panel's hierarchy: the panel, with what the window's hierarchy gives
+/// everything inside it set again here, since nothing crosses a hosting view
+/// on its own. Values set inside the panel stay inside it.
+struct ChatPanelRoot<Content: View>: View {
+    let content: Content
+    let theme: WovenTheme
+    let model: ApplicationModel?
+    let previewsDocuments: Bool
+    let isEnabled: Bool
+    let window: ChatPanelWindowActions
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Command and an arrow key move between panels from inside one, as from the window.
+            .onKeyPress(.leftArrow, phases: .down) { navigate($0, .left) }
+            .onKeyPress(.rightArrow, phases: .down) { navigate($0, .right) }
+            .onKeyPress(.upArrow, phases: .down) { navigate($0, .up) }
+            .onKeyPress(.downArrow, phases: .down) { navigate($0, .down) }
+            .environment(\.openDocumentPreview, openDocumentPreview)
+            .environment(\.openWorkspaceConversation) { [window] id in window.openWorkspaceConversation(id) }
+            .environment(\.workspaceApplicationModel, model)
+            .environment(\.wovenTheme, theme)
+            .disabled(!isEnabled)
+            .scrollIndicators(.never)
+            .toggleStyle(CompactSwitchToggleStyle())
+            .tint(WovenPalette.primary)
+            .foregroundStyle(WovenPalette.foreground)
+    }
+
+    private var openDocumentPreview: (@MainActor (URL, String?) -> Void)? {
+        guard previewsDocuments else { return nil }
+        return { [window] url, identity in window.openDocumentPreview?(url, identity) }
+    }
+
+    private func navigate(_ press: KeyPress, _ direction: ChatPanelDirection) -> KeyPress.Result {
+        guard press.modifiers == .command, window.navigate(direction) else { return .ignored }
+        return .handled
+    }
+}
+
+/// Lays out the chat panels and the dividers between them: the first panel
+/// on the left half, the others in rows on the right half. The panels come
+/// first, in `ChatPanelState.panels` order, then the dividers. Each panel
+/// keeps its place in the hierarchy whatever row it moves to.
+struct ChatPanelGridLayout: Layout {
+    /// How many panels each row on the right holds; none for the first panel alone.
+    let rows: [Int]
+
+    static func dividerCount(rows: [Int]) -> Int {
+        rows.isEmpty ? 0 : 1 + (rows.count - 1) + rows.reduce(0) { $0 + max(0, $1 - 1) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (panels, dividers) = frames(in: bounds)
+        for (subview, frame) in zip(subviews, panels + dividers) {
+            subview.place(at: frame.origin, anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    /// The panels' frames in `ChatPanelState.panels` order, and the dividers'.
+    func frames(in bounds: CGRect) -> (panels: [CGRect], dividers: [CGRect]) {
+        guard !rows.isEmpty else { return ([bounds], []) }
+        let thickness = ChatPanelMetrics.dividerThickness
+        let half = max(0, (bounds.width - thickness) / 2)
+        var panels = [CGRect(x: bounds.minX, y: bounds.minY, width: half, height: bounds.height)]
+        var dividers = [CGRect(x: bounds.minX + half, y: bounds.minY, width: thickness, height: bounds.height)]
+        let right = bounds.minX + half + thickness
+        let rowHeight = max(0, (bounds.height - thickness * CGFloat(rows.count - 1)) / CGFloat(rows.count))
+        for (rowIndex, count) in rows.enumerated() {
+            let y = bounds.minY + CGFloat(rowIndex) * (rowHeight + thickness)
+            if rowIndex > 0 {
+                dividers.append(CGRect(x: right, y: y - thickness, width: half, height: thickness))
+            }
+            let columnWidth = max(0, (half - thickness * CGFloat(count - 1)) / CGFloat(count))
+            for column in 0..<count {
+                let x = right + CGFloat(column) * (columnWidth + thickness)
+                panels.append(CGRect(x: x, y: y, width: columnWidth, height: rowHeight))
+                if column > 0 {
+                    dividers.append(CGRect(x: x - thickness, y: y, width: thickness, height: rowHeight))
+                }
+            }
+        }
+        return (panels, dividers)
+    }
+}
+
+/// What a chat panel shows: a panel is made again only when this changes.
+struct ConversationPanelInputs: Equatable {
+    let panelID: ChatPanelID
+    let agent: WorkspaceAgent?
+    let conversation: WorkspaceConversationRecord?
+    let startingAgent: WorkspaceAgent?
+    let startingFolderID: String?
+    let attachedNoteTitle: String?
+    let draft: String
+    let attachments: [AgentMessageAttachmentDraft]
+    let sendInProgress: Bool
+    let startsComposerCollapsed: Bool
+    let showsClosePanel: Bool
+    let showsAddPanel: Bool
+    let focusRequestGeneration: Int?
+    let isActivePanel: Bool
+    /// The chat's native session is gone and a new one can take its place.
+    let offersNewSession: Bool
+}
+
+/// A chat panel's actions, given the window's newest closures on every pass.
+@MainActor final class ConversationPanelActions {
+    var draft: Binding<String> = .constant("")
+    var activate: () -> Void = {}
+    var close: () -> Void = {}
+    var add: () -> Void = {}
+    var send: () -> Void = {}
+    var attachmentAction: (ComposerAttachmentAction) -> Void = { _ in }
+    var removeAttachment: (String) -> Void = { _ in }
+    var dropFiles: ([URL]) -> Bool = { _ in false }
+    var commandNavigation: (ComposerNavigationDirection) -> Bool = { _ in false }
+    var newSession: () -> Void = {}
+}
+
+/// What a bot panel shows: a panel is made again only when this changes.
+struct BotPanelInputs: Equatable {
+    let panelID: ChatPanelID
+    let target: BotTarget
+    let isActive: Bool
+    let context: String?
+    let headerInsets: BotHeaderInsets
+    let focusGeneration: Int?
+    let startsComposerCollapsed: Bool
+    let showsClosePanel: Bool
+    let showsAddPanel: Bool
+}
+
+/// A bot panel's actions, given the window's newest closures on every pass.
+@MainActor final class BotPanelActions {
+    var activate: () -> Void = {}
+    var close: () -> Void = {}
+    var add: () -> Void = {}
+    var route: (BotTarget) -> Void = { _ in }
+    var openSettings: () -> Void = {}
+    var openConnections: () -> Void = {}
+    var openProfiles: () -> Void = {}
+}

@@ -1588,32 +1588,54 @@ struct WorkspaceSurface: View {
         target: BotTarget,
         showNoteButton: Bool
     ) -> some View {
-        ZStack(alignment: .topTrailing) {
-            BotConversationSurface(
-                bots: model.bots,
-                panelID: panelID,
-                target: target,
-                isActive: chatPanels.activePanelID == panelID,
-                context: botContext(for: panelID),
-                headerInsets: botHeaderInsets(for: panelID),
-                focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
-                startsComposerCollapsed: panelID != .primary,
-                showsClosePanel: chatPanels.canClosePanel(panelID),
-                showsAddPanel: chatPanels.canAddPanel(from: panelID),
-                onActivate: { onActivatePanel(panelID) },
-                onClosePanel: { onClosePanel(panelID) },
-                onAddPanel: { onAddPanel(panelID) },
-                onRoute: { onBotRoute($0, panelID) },
-                onOpenSettings: onOpenBotSettings,
-                onOpenConnections: {
+        let inputs = BotPanelInputs(
+            panelID: panelID,
+            target: target,
+            isActive: chatPanels.activePanelID == panelID,
+            context: botContext(for: panelID),
+            headerInsets: botHeaderInsets(for: panelID),
+            focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
+            startsComposerCollapsed: panelID != .primary,
+            showsClosePanel: chatPanels.canClosePanel(panelID),
+            showsAddPanel: chatPanels.canAddPanel(from: panelID)
+        )
+        let bots = model.bots
+        return ZStack(alignment: .topTrailing) {
+            ChatPanelHost(inputs: inputs, makeActions: BotPanelActions.init, updateActions: { actions in
+                actions.activate = { onActivatePanel(panelID) }
+                actions.close = { onClosePanel(panelID) }
+                actions.add = { onAddPanel(panelID) }
+                actions.route = { onBotRoute($0, panelID) }
+                actions.openSettings = onOpenBotSettings
+                actions.openConnections = {
                     // Bots use the sign-ins of the machine they run on.
                     model.navigation.pendingConnectionsScope = target.machineID
-                },
-                onOpenProfiles: {
+                }
+                actions.openProfiles = {
                     model.navigation.pendingBotProfilesMachine = target.machineID
                     onOpenBotSettings()
                 }
-            )
+            }, navigate: navigatePanels) { inputs, actions in
+                BotConversationSurface(
+                    bots: bots,
+                    panelID: inputs.panelID,
+                    target: inputs.target,
+                    isActive: inputs.isActive,
+                    context: inputs.context,
+                    headerInsets: inputs.headerInsets,
+                    focusGeneration: inputs.focusGeneration,
+                    startsComposerCollapsed: inputs.startsComposerCollapsed,
+                    showsClosePanel: inputs.showsClosePanel,
+                    showsAddPanel: inputs.showsAddPanel,
+                    onActivate: { actions.activate() },
+                    onClosePanel: { actions.close() },
+                    onAddPanel: { actions.add() },
+                    onRoute: { actions.route($0) },
+                    onOpenSettings: { actions.openSettings() },
+                    onOpenConnections: { actions.openConnections() },
+                    onOpenProfiles: { actions.openProfiles() }
+                )
+            }
             if showNoteButton { compactAssetsButton }
         }
     }
@@ -1646,37 +1668,66 @@ struct WorkspaceSurface: View {
         let attachments = conversation.flatMap {
             attachmentDraftsByConversation[$0.id]
         } ?? []
+        let inputs = ConversationPanelInputs(
+            panelID: panelID,
+            agent: agent(for: conversation) ?? startingAgent,
+            conversation: conversation,
+            startingAgent: startingAgent,
+            startingFolderID: starting?.folderID,
+            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
+            draft: draftsByConversationID[conversation?.id ?? "", default: ""],
+            attachments: attachments,
+            sendInProgress: conversation.map { submittingConversationIDs.contains($0.id) } ?? false,
+            startsComposerCollapsed: panelID != .primary,
+            showsClosePanel: chatPanels.canClosePanel(panelID),
+            showsAddPanel: chatPanels.canAddPanel(from: panelID),
+            focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
+                ? chatPanels.focusRequest?.generation
+                : nil,
+            isActivePanel: chatPanels.activePanelID == panelID,
+            offersNewSession: conversation != nil
+        )
+        let model = self.model
         return ZStack(alignment: .topTrailing) {
-            CloudConversation(
-                model: model,
-                agent: agent(for: conversation) ?? startingAgent,
-                conversation: conversation,
-                startingAgent: startingAgent,
-                startingFolderID: starting?.folderID,
-                attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
-                    ? workspaceContextLabel : nil,
-                draft: draftBinding(for: conversation?.id),
-                attachments: attachments,
-                sendInProgress: conversation.map {
-                    submittingConversationIDs.contains($0.id)
-                } ?? false,
-                startsComposerCollapsed: panelID != .primary,
-                showsClosePanel: chatPanels.canClosePanel(panelID),
-                showsAddPanel: chatPanels.canAddPanel(from: panelID),
-                focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
-                    ? chatPanels.focusRequest?.generation
-                    : nil,
-                isActivePanel: chatPanels.activePanelID == panelID,
-                onActivatePanel: { onActivatePanel(panelID) },
-                onClosePanel: { onClosePanel(panelID) },
-                onAddPanel: { onAddPanel(panelID) },
-                onSend: { onSend(panelID, conversation?.id) },
-                onAttachmentAction: { onAttachmentAction(panelID, $0) },
-                onRemoveAttachment: { onRemoveAttachment($0, panelID) },
-                onDropFiles: { onDropFiles($0, panelID) },
-                onCommandNavigation: handleComposerNavigation,
-                onNewSession: conversation.map { gone in { onReplaceSession(gone) } }
-            )
+            ChatPanelHost(inputs: inputs, makeActions: ConversationPanelActions.init, updateActions: { actions in
+                actions.draft = draftBinding(for: conversation?.id)
+                actions.activate = { onActivatePanel(panelID) }
+                actions.close = { onClosePanel(panelID) }
+                actions.add = { onAddPanel(panelID) }
+                // The chat shown, not the one chosen while it loads.
+                actions.send = { onSend(panelID, conversation?.id) }
+                actions.attachmentAction = { onAttachmentAction(panelID, $0) }
+                actions.removeAttachment = { onRemoveAttachment($0, panelID) }
+                actions.dropFiles = { onDropFiles($0, panelID) }
+                actions.commandNavigation = handleComposerNavigation
+                actions.newSession = { if let conversation { onReplaceSession(conversation) } }
+            }, navigate: navigatePanels) { inputs, actions in
+                CloudConversation(
+                    model: model,
+                    agent: inputs.agent,
+                    conversation: inputs.conversation,
+                    startingAgent: inputs.startingAgent,
+                    startingFolderID: inputs.startingFolderID,
+                    attachedNoteTitle: inputs.attachedNoteTitle,
+                    draft: Binding(get: { actions.draft.wrappedValue }, set: { actions.draft.wrappedValue = $0 }),
+                    attachments: inputs.attachments,
+                    sendInProgress: inputs.sendInProgress,
+                    startsComposerCollapsed: inputs.startsComposerCollapsed,
+                    showsClosePanel: inputs.showsClosePanel,
+                    showsAddPanel: inputs.showsAddPanel,
+                    focusRequestGeneration: inputs.focusRequestGeneration,
+                    isActivePanel: inputs.isActivePanel,
+                    onActivatePanel: { actions.activate() },
+                    onClosePanel: { actions.close() },
+                    onAddPanel: { actions.add() },
+                    onSend: { actions.send() },
+                    onAttachmentAction: { actions.attachmentAction($0) },
+                    onRemoveAttachment: { actions.removeAttachment($0) },
+                    onDropFiles: { actions.dropFiles($0) },
+                    onCommandNavigation: { actions.commandNavigation($0) },
+                    onNewSession: inputs.offersNewSession ? { actions.newSession() } : nil
+                )
+            }
             if showNoteButton { compactAssetsButton }
         }
         .task(id: conversation?.id) {
@@ -1731,13 +1782,15 @@ struct WorkspaceSurface: View {
         _ press: KeyPress,
         direction: ChatPanelDirection
     ) -> KeyPress.Result {
-        guard press.modifiers == .command,
-              chatPanels.hasAuxiliaryPanels,
-              !chatPanels.assetPresented else {
-            return .ignored
-        }
-        _ = onNavigatePanel(direction)
+        guard press.modifiers == .command, navigatePanels(direction) else { return .ignored }
         return .handled
+    }
+
+    /// Moves the active panel; false when there is nowhere to move between panels.
+    private func navigatePanels(_ direction: ChatPanelDirection) -> Bool {
+        guard chatPanels.hasAuxiliaryPanels, !chatPanels.assetPresented else { return false }
+        _ = onNavigatePanel(direction)
+        return true
     }
 
     private func handleComposerNavigation(
@@ -1766,52 +1819,22 @@ struct ChatPanelGrid<Content: View>: View {
     @ViewBuilder let content: (ChatPanelID) -> Content
 
     var body: some View {
-        if state.auxiliaryRows.isEmpty {
-            content(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            HStack(spacing: 0) {
-                content(.primary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                verticalDivider
-                VStack(spacing: 0) {
-                    ForEach(Array(state.auxiliaryRows.enumerated()), id: \.offset) { index, row in
-                        panelRow(row)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if index < state.auxiliaryRows.count - 1 {
-                            horizontalDivider
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func panelRow(_ row: [ChatPanel]) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(row.enumerated()), id: \.element.id) { index, panel in
+        let rows = state.auxiliaryRows.map(\.count)
+        // One list keyed by panel: a panel keeps its place in the hierarchy,
+        // and its hosting view, when panels open or close around it.
+        ChatPanelGridLayout(rows: rows) {
+            ForEach(state.panels) { panel in
                 content(panel.id)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if index < row.count - 1 {
-                    verticalDivider
-                }
+            }
+            ForEach(0..<ChatPanelGridLayout.dividerCount(rows: rows), id: \.self) { _ in
+                divider
             }
         }
     }
 
-    private var verticalDivider: some View {
+    private var divider: some View {
         Rectangle()
             .fill(theme.palette.border)
-            .frame(width: ChatPanelMetrics.dividerThickness)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    private var horizontalDivider: some View {
-        Rectangle()
-            .fill(theme.palette.border)
-            .frame(height: ChatPanelMetrics.dividerThickness)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
