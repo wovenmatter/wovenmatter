@@ -30,7 +30,9 @@ public struct FindMachines: Request {
 
 /// Where an install has got to, in the order the stages happen.
 public enum InstallStage: String, Codable, Sendable, CaseIterable {
-  /// Looking at the machine over SSH.
+  /// Creating a cloud workspace's machine at boat and waiting for it to run.
+  case provisioning
+  /// Looking at the machine over SSH, or a cloud workspace's through boat.
   case checking
   /// Packing the release on this Mac.
   case packing

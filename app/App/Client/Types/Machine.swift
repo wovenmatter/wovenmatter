@@ -1,8 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// A Mac or Linux machine on the person's tailnet that runs the Woven server.
-/// This Mac is one of them. A machine that is switched off stays listed, offline.
+/// A Mac or Linux machine on the person's tailnet that runs the Woven server,
+/// or a cloud workspace Woven Matter hosts for them. This Mac is one of them.
+/// A machine that is switched off stays listed, offline.
 struct Machine: Identifiable, Hashable, Sendable {
     enum Platform: String, Hashable, Sendable {
         case mac
@@ -39,6 +40,8 @@ struct Machine: Identifiable, Hashable, Sendable {
     var appVersion: String?
     /// The runtimes installed there that can start a session.
     var runtimes: [AgentRuntimeKind]
+    /// The plan of a cloud workspace; nil for the person's own machines.
+    var cloudPlan: CloudPlan? = nil
 
     func canRun(_ runtime: AgentRuntimeKind) -> Bool { runtimes.contains(runtime) }
 }

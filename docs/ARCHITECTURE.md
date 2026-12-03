@@ -15,7 +15,10 @@ and the library. The iPhone and iPad app will be a UI client later; `ios/` is
 not part of the build.
 
 Tailscale is the security boundary. Every machine on the person's own tailnet
-that runs the server is one of their Woven machines.
+that runs the server is one of their Woven machines. The one exception is a
+cloud workspace, a Linux machine Woven Matter hosts for the person on boat: it
+is never on their tailnet, and its link key is its boundary (see
+[Cloud workspaces](#cloud-workspaces)).
 
 ## Rules
 
@@ -33,7 +36,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 7. The database is not in the live path. A server streams to the UI directly
    and saves finished items as it goes.
 8. No signing, pairing, approval or bearer tokens between machines. Tailscale
-   decides who may connect.
+   decides who may connect. The one exception is a cloud workspace's link,
+   where every connection proves that both ends hold that workspace's link
+   key, because the workspace is not on the tailnet.
 9. No version numbers on anything inside the codebase: not on schemas,
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
@@ -63,8 +68,9 @@ Node is used only for the two child processes. There is no Node server.
 ## Machines
 
 A machine is a Mac or Linux computer on the person's tailnet, with or without
-the server. It has a permanent identifier, created on first start, and a name
-that starts as its tailnet name and can be renamed; the name syncs.
+the server, or a cloud workspace's Linux machine at boat. It has a permanent
+identifier, created on first start, and a name that starts as its tailnet name
+(a cloud workspace's, as the person named it) and can be renamed; the name syncs.
 
 The words for these things are fixed, in the code and in everything a person
 or an agent reads. A **machine** is the computer itself. Its **workspace** is
@@ -84,8 +90,12 @@ run on. The **library** is the synced database, never a workspace. A
   settings say. A machine with none recorded is reached by its tailnet
   name, and an update records it. Before each later command over SSH, the
   machine reached must hold that machine's identifier, or nothing runs.
+- **Add cloud workspace** creates a Linux machine of the chosen plan's size at
+  boat, installs the server there through boat's API with the same installer,
+  and links to it over its link. See [Cloud workspaces](#cloud-workspaces).
 - **Remove** deletes the machine, its sessions and its folders from every
-  library. A Linux machine's server is stopped and uninstalled over SSH first;
+  library. A cloud workspace's machine is deleted at boat first, its disk with
+  it. A Linux machine's server is stopped and uninstalled over SSH first;
   a Mac's server stops itself when the removal reaches it. There is no way to
   hide a machine. A machine that is only switched off stays listed as offline.
 - A server accepts a connection only when Tailscale reports the caller as a
@@ -146,6 +156,11 @@ events. Its types are defined once in `protocol/`.
   with where its server answered, which the server knows only while it is
   linked to that machine, so the list is sent again whenever a link starts or
   ends, and the UI connects to the address listed.
+- A cloud workspace listens only on its link. Each Mac holding its link dials
+  it there for its own pulls and for its UI, and once more for the
+  workspace's: the Mac serves that connection as if the workspace had dialed
+  in. The UI never holds the key; its own server gives it a pass for each
+  connection.
 
 Every connection is pinged every 15 seconds and closed after 45 seconds of
 silence, so a machine that slept or lost power is noticed.
@@ -155,6 +170,46 @@ while their libraries have the same shape: each server's hello carries a digest
 of its synced tables, their rules and their columns. With different shapes
 they stay linked but pull nothing, and the UI says the machine can't sync right
 now until the one behind is updated.
+
+## Cloud workspaces
+
+A cloud workspace is a remote workspace Woven Matter hosts on boat
+(boat.dev): an always-on Linux machine of a plan's size (`CloudPlan`), with its
+disk kept, that the person uses as they would one of their own Linux machines.
+Its agents, folders, sessions and bots work the same; the person signs in to
+their agents there as on any workspace. [CLOUD.md](CLOUD.md) has the details
+and how to test it.
+
+- **Its link instead of the tailnet.** The workspace's server listens on one
+  port, which boat publishes over HTTPS, and runs with no tailnet. Its link
+  key, 32 random bytes made when the workspace is created, is a sealed secret
+  named for its boat machine, so every machine of the person's holds it, and a
+  0600 file in the workspace's data folder. Every handshake carries an HMAC of
+  its role, the dialing machine's id, the time and a nonce; the workspace
+  checks the code first, in constant time, then refuses a time more than two
+  minutes off or a nonce it has seen. Its `101` reply carries an HMAC of that
+  proof, which the dialer checks before it sends anything, so a stranger
+  answering at the address never reaches the Mac. Unproven callers are never
+  upgraded. Behind boat's proxy every caller has one address, so the 64
+  unfinished handshakes a link listener allows are one count for all.
+- **Nothing listens on the Mac.** Each Mac dials three kinds of connection:
+  `peer` for its own pulls and calls, `ui` for its UI, and `reverse`, which
+  the workspace takes for its pulls and its tools and the Mac serves as a
+  connection from that machine. The workspace keeps each Mac's newest
+  `reverse` connection and closes the one before; a Mac dials again, with
+  backoff, once it loses its own.
+- **Only a Mac with the boat key manages it.** The boat API key stays in the
+  secret store of the Mac it was entered on and never syncs, so the workspace
+  cannot spend at boat. Creating, update, start, stop, the log and Remove go
+  through boat's API, with the same installer as over SSH, and only when asked
+  on that Mac itself; only its UI may create one, take a pass, or set the key.
+  Remove deletes only a boat machine boat labels as a workspace's and, while
+  it runs, whose server is that machine, since any machine can write a machine
+  row. A create is recorded on the Mac until it ends, and one cut short is
+  deleted at the next start.
+- **boat is trusted with the workspace.** It ends TLS and has root there, so
+  it can see everything the workspace holds, the person's synced API keys and
+  sign-ins among them, as any host of a machine can.
 
 ## The library
 
@@ -759,9 +814,11 @@ transfer.
   workspace admin, allow it; when it is refused or the code expires, the
   sign-in says so and names that setting. Grok's sign-in is a device code
   everywhere.
-- API keys for Pi Durable and bots, and the GitHub SSH key and access token,
-  sync. Each is sealed separately for each machine with that machine's public
-  key, so only that machine can open its copy.
+- API keys for Pi Durable and bots, the GitHub SSH key and access token, and
+  cloud workspaces' link keys sync. Each is sealed separately for each machine
+  with that machine's public key, so only that machine can open its copy. A
+  link key is never handed to a runtime as an API key. The boat API key a Mac
+  creates cloud workspaces with stays in that Mac's secret store.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file. A relay in each bot container forwards
   requests to the server under that bot's identity.

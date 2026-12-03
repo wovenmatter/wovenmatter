@@ -18,9 +18,12 @@ final class ServerConnection {
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private let hello: Hello
+    /// For a cloud workspace: a fresh pass from this Mac's server for each connection.
+    @ObservationIgnored private let pass: (@MainActor () async throws -> CloudLinkPass)?
 
-    init(endpoint: ServerEndpoint) {
+    init(endpoint: ServerEndpoint, pass: (@MainActor () async throws -> CloudLinkPass)? = nil) {
         self.endpoint = endpoint
+        self.pass = pass
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         hello = Hello(role: .ui, machine: WovenProtocol.Machine(id: "ui-" + UUID().uuidString.lowercased(), name: "Woven Matter"),
                       appVersion: version)
@@ -43,7 +46,8 @@ final class ServerConnection {
         var delay = Duration.milliseconds(250)
         while !Task.isCancelled {
             do {
-                let transport = try await SocketTransport.connect(endpoint)
+                let transport = if let pass { try await SocketTransport.connect(try await pass()) }
+                    else { try await SocketTransport.connect(endpoint) }
                 let client = Client(transport: transport)
                 let remote = try await client.open(hello)
                 guard !Task.isCancelled else {

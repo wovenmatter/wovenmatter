@@ -4,24 +4,31 @@ import Synchronization
 import WovenProtocol
 
 /// Where a server is: this Mac's over its Unix socket, another machine's at
-/// its tailnet address.
+/// its tailnet address, or a cloud workspace's through its link, whose address
+/// and headers this Mac's server gives for each connection (`CloudLinkTicket`).
 enum ServerEndpoint: Hashable, Sendable, CustomStringConvertible {
     case unix(path: String)
     case tcp(host: String, port: Int)
+    case link(machineID: String)
 
     var description: String {
         switch self {
         case .unix(let path): path
         case .tcp(let host, let port): "\(host):\(port)"
+        case .link(let machineID): "cloud link to \(machineID)"
         }
     }
 }
 
 /// One WebSocket connection to a server, carrying protocol messages as text
 /// frames. Network.framework's own WebSocket does not run over a Unix socket,
-/// so this speaks the small client side of RFC 6455 over a plain stream.
+/// so this speaks the small client side of RFC 6455 over a plain stream, or
+/// over TLS for a cloud workspace's link. This Mac's server dials links with
+/// it too (`ServerEntry`).
 final class SocketTransport: MessageTransport, Sendable {
     let incoming: AsyncThrowingStream<String, any Error>
+    /// The headers of the server's `101` reply, their names lowercased.
+    let upgradeHeaders: [String: String]
 
     private struct State {
         var buffer = Data()
@@ -37,32 +44,81 @@ final class SocketTransport: MessageTransport, Sendable {
     private let received: AsyncThrowingStream<String, any Error>.Continuation
     private let state = Mutex(State())
 
-    private init(connection: NWConnection, queue: DispatchQueue, leftover: Data) {
+    private init(connection: NWConnection, queue: DispatchQueue, leftover: Data, upgradeHeaders: [String: String]) {
         let (incoming, received) = AsyncThrowingStream<String, any Error>.makeStream()
         self.incoming = incoming
         self.received = received
         self.connection = connection
         self.queue = queue
+        self.upgradeHeaders = upgradeHeaders
         state.withLock { $0.buffer = leftover }
     }
 
     /// Connects, upgrades to WebSocket and starts reading. Fails within
-    /// `timeout` when nothing answers.
+    /// `timeout` when nothing answers. A link endpoint needs a pass: see `connect(_:)`.
     static func connect(_ endpoint: ServerEndpoint, timeout: Duration = .seconds(5)) async throws -> SocketTransport {
-        let target: NWEndpoint = switch endpoint {
-        case .unix(let path): .unix(path: path)
-        case .tcp(let host, let port): .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: UInt16(port)))
+        switch endpoint {
+        case .unix(let path):
+            return try await open(.unix(path: path), using: .tcp, host: "woven", timeout: timeout)
+        case .tcp(let host, let port):
+            return try await open(.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: UInt16(port))),
+                                  using: .tcp, host: "woven", timeout: timeout)
+        case .link:
+            throw ProtocolError(.failed, "A cloud workspace is reached with a pass from this Mac's server.")
         }
+    }
+
+    /// Connects to `url` (`wss://` over TLS, `ws://` plain) with `headers` added.
+    static func connect(url: URL, headers: [String: String], timeout: Duration = .seconds(10)) async throws -> SocketTransport {
+        guard let host = url.host, let scheme = url.scheme, ["ws", "wss"].contains(scheme) else {
+            throw ProtocolError(.failed, "\(url) is not a WebSocket address.")
+        }
+        let secure = scheme == "wss"
+        let port = url.port ?? (secure ? 443 : 80)
+        let parameters: NWParameters = secure ? NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options()) : .tcp
+        let hostHeader = url.port == nil ? host : "\(host):\(port)"
+        return try await open(.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: UInt16(port))),
+                              using: parameters, host: hostHeader, path: url.path.isEmpty ? "/" : url.path,
+                              headers: headers, timeout: timeout)
+    }
+
+    /// Connects to a cloud workspace with a pass from this Mac's server, and
+    /// checks the workspace answered as only the holder of its link key can.
+    static func connect(_ pass: CloudLinkPass) async throws -> SocketTransport {
+        guard let url = URL(string: pass.url), url.scheme == "wss" else {
+            throw ProtocolError(.failed, "The cloud workspace's address is not a wss:// address.")
+        }
+        let transport = try await connect(url: url, headers: pass.headers)
+        guard let answered = transport.upgradeHeaders[pass.replyHeader.lowercased()],
+              Data(answered.utf8).elementsEqual(Data(pass.replyValue.utf8)) else {
+            transport.close()
+            throw ProtocolError(.refused, "The cloud workspace did not prove itself.")
+        }
+        return transport
+    }
+
+    private static func open(_ target: NWEndpoint, using parameters: NWParameters, host: String, path: String = "/",
+                             headers: [String: String] = [:], timeout: Duration) async throws -> SocketTransport {
         let queue = DispatchQueue(label: "woven.socket")
-        let connection = NWConnection(to: target, using: .tcp)
+        let connection = NWConnection(to: target, using: parameters)
         do {
             try await ready(connection, queue: queue, timeout: timeout)
             let key = Data((0..<16).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
-            let request = "GET / HTTP/1.1\r\nHost: woven\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                + "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            // A header with a line break would end the request early, so none is sent.
+            let extra = headers.filter { !"\($0.key)\($0.value)".contains(where: \.isNewline) }
+                .map { "\($0.key): \($0.value)\r\n" }.sorted().joined()
+            let request = "GET \(path) HTTP/1.1\r\nHost: \(host)\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                + "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n" + extra + "\r\n"
+            // The whole upgrade has a deadline: a server (or a proxy before it)
+            // that stalls mid-reply never holds a dial forever.
+            let upgraded = Mutex(false)
+            queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeout.components.seconds * 1000))) {
+                if !upgraded.withLock({ $0 }) { connection.cancel() }
+            }
             try await write(Data(request.utf8), on: connection)
-            let leftover = try await readUpgrade(connection, timeout: timeout)
-            let transport = SocketTransport(connection: connection, queue: queue, leftover: leftover)
+            let (replyHeaders, leftover) = try await readUpgrade(connection, timeout: timeout)
+            upgraded.withLock { $0 = true }
+            let transport = SocketTransport(connection: connection, queue: queue, leftover: leftover, upgradeHeaders: replyHeaders)
             transport.start()
             return transport
         } catch {
@@ -74,6 +130,18 @@ final class SocketTransport: MessageTransport, Sendable {
     func send(_ text: String) throws {
         guard !state.withLock({ $0.isClosed }) else { throw ConnectionClosed() }
         connection.send(content: Self.frame(opcode: 0x1, payload: Data(text.utf8)), completion: .contentProcessed { _ in })
+    }
+
+    /// Returns once the message has been handed to the network, so a sender of
+    /// many large ones (sync pages, a bots transfer) waits instead of queueing them all.
+    func sendWhenWritten(_ text: String) async throws {
+        guard !state.withLock({ $0.isClosed }) else { throw ConnectionClosed() }
+        let frame = Self.frame(opcode: 0x1, payload: Data(text.utf8))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            connection.send(content: frame, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            })
+        }
     }
 
     func close() {
@@ -203,7 +271,9 @@ final class SocketTransport: MessageTransport, Sendable {
         }
         let mask = (0..<4).map { _ in UInt8.random(in: 0...255) }
         frame.append(contentsOf: mask)
-        frame.append(contentsOf: payload.enumerated().map { $0.element ^ mask[$0.offset % 4] })
+        var masked = [UInt8](payload)
+        for index in masked.indices { masked[index] ^= mask[index & 3] }
+        frame.append(contentsOf: masked)
         return frame
     }
 
@@ -274,8 +344,9 @@ final class SocketTransport: MessageTransport, Sendable {
         }
     }
 
-    /// Reads the server's answer to the upgrade; returns any bytes after it.
-    private static func readUpgrade(_ connection: NWConnection, timeout: Duration) async throws -> Data {
+    /// Reads the server's answer to the upgrade; returns its headers, names
+    /// lowercased, and any bytes after it.
+    private static func readUpgrade(_ connection: NWConnection, timeout: Duration) async throws -> (headers: [String: String], leftover: Data) {
         var data = Data()
         let separator = Data("\r\n\r\n".utf8)
         while data.range(of: separator) == nil {
@@ -293,6 +364,12 @@ final class SocketTransport: MessageTransport, Sendable {
         guard head.hasPrefix("HTTP/1.1 101") else {
             throw ProtocolError(.refused, "The server did not accept a WebSocket connection.")
         }
-        return Data(data[end.upperBound...])
+        var headers: [String: String] = [:]
+        for line in head.components(separatedBy: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()] =
+                line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        return (headers, Data(data[end.upperBound...]))
     }
 }

@@ -9,13 +9,13 @@ extension Library {
 
   public func machines() async throws -> [Machine] {
     try await read { db in
-      try db.query("SELECT id, name, platform FROM machines WHERE deleted = 0 ORDER BY name, id").map(Self.machine)
+      try db.query("SELECT id, name, platform, cloud_plan FROM machines WHERE deleted = 0 ORDER BY name, id").map(Self.machine)
     }
   }
 
   public func machine(_ id: String) async throws -> Machine? {
     try await read { db in
-      try db.query("SELECT id, name, platform FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.machine)
+      try db.query("SELECT id, name, platform, cloud_plan FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.machine)
     }
   }
 
@@ -24,7 +24,8 @@ extension Library {
     try await write { writer -> Machine in
       guard let row = try writer.row("machines", id) else { throw LibraryError(.notFound, "No machine \(id).") }
       try writer.put("machines", id: id, ["name": .text(name)])
-      return Machine(id: id, name: name, platform: MachinePlatform(rawValue: row.text("platform") ?? "") ?? .mac)
+      return Machine(id: id, name: name, platform: MachinePlatform(rawValue: row.text("platform") ?? "") ?? .mac,
+                     cloudPlan: Self.cloudPlan(row.text("cloud_plan")))
     }
   }
 
@@ -46,6 +47,28 @@ extension Library {
       guard let row = try writer.row("machines", id) else { throw LibraryError(.notFound, "No machine \(id).") }
       guard row.text("ssh_host") != host || (row.text("ssh_user") ?? "") != (user ?? "") else { return }
       _ = try writer.put("machines", id: id, ["ssh_host": .text(host), "ssh_user": .text(user ?? "")])
+    }
+  }
+
+  /// A cloud workspace's plan and its machine at boat, as given at install,
+  /// or nil for the person's own machines.
+  public func cloudPlacement(of id: String) async throws -> (plan: String, sandbox: String)? {
+    try await read { db in
+      guard let row = try db.query("SELECT cloud_plan, cloud_sandbox FROM machines WHERE id = ? AND deleted = 0",
+                                   [.text(id)]).first,
+            let plan = row.text("cloud_plan"), !plan.isEmpty,
+            let sandbox = row.text("cloud_sandbox"), !sandbox.isEmpty else { return nil }
+      return (plan, sandbox)
+    }
+  }
+
+  /// Records that this machine is a cloud workspace, for every Mac. Writes
+  /// nothing when that is already recorded.
+  public func setCloudPlacement(of id: String, plan: String, sandbox: String) async throws {
+    try await write { writer in
+      guard let row = try writer.row("machines", id) else { throw LibraryError(.notFound, "No machine \(id).") }
+      guard row.text("cloud_plan") != plan || row.text("cloud_sandbox") != sandbox else { return }
+      _ = try writer.put("machines", id: id, ["cloud_plan": .text(plan), "cloud_sandbox": .text(sandbox)])
     }
   }
 
@@ -569,7 +592,13 @@ extension Library {
 
   private static func machine(_ row: Row) -> Machine {
     Machine(id: row.text("id") ?? "", name: row.text("name") ?? "",
-            platform: MachinePlatform(rawValue: row.text("platform") ?? "") ?? .mac)
+            platform: MachinePlatform(rawValue: row.text("platform") ?? "") ?? .mac,
+            cloudPlan: cloudPlan(row.text("cloud_plan")))
+  }
+
+  private static func cloudPlan(_ text: String?) -> String? {
+    guard let text, !text.isEmpty else { return nil }
+    return text
   }
 
   /// Maps a row of `sessionSelect`.

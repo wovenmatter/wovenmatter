@@ -8,11 +8,11 @@ import WovenProtocol
 /// them out over SSH for a Linux machine it cannot reach, which is how a
 /// stopped one is started. Both platforms write the server's log to
 /// `server.log` in its data folder.
-func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, peers: PeerSync,
+func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                            tailnet: any Tailnet, dataFolder: URL, instance: String?, install: LinuxInstall?) {
   let log = dataFolder.appendingPathComponent("server.log")
 
-  router.on(ControlServer.self) { request, _ in
+  router.on(ControlServer.self) { request, caller in
     if request.machineID == library.machineID {
       if request.action != .start, !request.confirmed, sessions.board.current.contains(where: { $0.run == .running }) {
         return ServerControlResult(confirmationRequired: true)
@@ -20,7 +20,10 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
       if request.action != .start { try controlSelf(request.action, instance: instance) }
       return ServerControlResult(confirmationRequired: false)
     }
-    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, secrets: secrets,
+                                                  install: install, caller: caller)
+    // boat may have stopped a cloud workspace's machine: it is started first.
+    if request.action != .stop { try await resumeCloudWorkspace(target) }
     do {
       try await install.control(request.action, on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -31,9 +34,10 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
     return ServerControlResult(confirmationRequired: false)
   }
 
-  router.on(ServerLog.self) { request, _ in
+  router.on(ServerLog.self) { request, caller in
     if request.machineID == library.machineID { return tail(of: log) }
-    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
+    let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, secrets: secrets,
+                                                  install: install, caller: caller)
     do {
       return try await install.log(on: target)
     } catch let failure as LinuxInstall.Failure {
@@ -42,14 +46,15 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
   }
 }
 
-/// A Linux machine and how this machine reaches it over SSH, for a request
-/// that needs both.
-func linuxTarget(_ machineID: String, library: Library, peers: PeerSync,
-                 install: LinuxInstall?) async throws -> (LinuxInstall, LinuxInstall.Target) {
+/// A Linux machine and how this machine reaches it, over SSH or, for a cloud
+/// workspace, through boat, for a request that needs both.
+func linuxTarget(_ machineID: String, library: Library, peers: PeerSync, secrets: Secrets,
+                 install: LinuxInstall?, caller: Caller) async throws -> (LinuxInstall, LinuxInstall.Target) {
   guard let install else { throw ProtocolError(.failed, "This machine cannot reach another machine's server over SSH.") }
   guard let machine = try await library.machine(machineID), machine.platform == .linux else {
     throw ProtocolError(.notFound, "No Linux machine \(machineID).")
   }
+  if let target = try await cloudTarget(of: machine, library: library, secrets: secrets, caller: caller) { return (install, target) }
   guard let target = try await sshTarget(of: machine, library: library, peers: peers) else {
     throw ProtocolError(.failed, "\(machine.name) has no tailnet name SSH can use, and no SSH host was recorded for it.")
   }
@@ -112,13 +117,13 @@ extension LinuxInstall {
 
   /// Starts, stops or restarts the unit there.
   func control(_ action: ServerAction, on target: Target) async throws {
-    _ = try await ssh(target, script: "systemctl --user \(action.rawValue) \(unit).service")
+    _ = try await shell(target, script: "systemctl --user \(action.rawValue) \(unit).service")
   }
 
   /// Whether the server can be installed there, and its storage. Changes nothing.
   func inspect(on target: Target) async throws -> MachineFacts {
     let host = target.host
-    let lines = try await ssh(target, script: """
+    let lines = try await shell(target, script: """
       uname -m
       command -v systemctl >/dev/null && echo systemd || echo none
       df -Pk "$HOME" | tail -n 1
@@ -141,6 +146,6 @@ extension LinuxInstall {
 
   /// The end of the server's log there.
   func log(on target: Target) async throws -> String {
-    try await ssh(target, script: "tail -c 262144 \"$HOME/.local/share/\(unit)/data/server.log\" 2>/dev/null || true")
+    try await shell(target, script: "tail -c 262144 \"$HOME/.local/share/\(unit)/data/server.log\" 2>/dev/null || true")
   }
 }

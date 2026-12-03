@@ -212,8 +212,10 @@ func isFromWebPage(_ headers: HTTPHeaders) -> Bool {
 /// asking to upgrade (`Connection: upgrade`) to only `websocket`, version 13,
 /// with one key, no body, and not from a web page. Without
 /// `Connection: upgrade`, NIO's HTTP parser would go on reading what follows
-/// as HTTP after the upgrade had begun.
-func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
+/// as HTTP after the upgrade had begun. `fromAnyPage` lets a request naming a
+/// page through, for a listener whose callers prove themselves by headers no
+/// page can set (a cloud workspace's link), where a proxy may add `Origin`.
+func isWovenHandshake(_ head: HTTPRequestHead, fromAnyPage: Bool = false) -> Bool {
   let offers = head.headers[canonicalForm: "Upgrade"]
   let connection = head.headers[canonicalForm: "Connection"].map { $0.lowercased() }
   let versions = head.headers["Sec-WebSocket-Version"].map { $0.trimmingCharacters(in: .whitespaces) }
@@ -225,7 +227,7 @@ func isWovenHandshake(_ head: HTTPRequestHead) -> Bool {
     && isWebSocketKey(head.headers["Sec-WebSocket-Key"])
     && length.allSatisfy { $0.trimmingCharacters(in: .whitespaces) == "0" }
     && !head.headers.contains(name: "Transfer-Encoding")
-    && !isFromWebPage(head.headers)
+    && (fromAnyPage || !isFromWebPage(head.headers))
 }
 
 /// Whether `values` (as sent, not split at commas) is one WebSocket key:
@@ -266,10 +268,15 @@ private final class HandshakeGate: ChannelInboundHandler, RemovableChannelHandle
   typealias OutboundOut = HTTPServerResponsePart
 
   private var refused = false
+  private let fromAnyPage: Bool
+
+  init(fromAnyPage: Bool) {
+    self.fromAnyPage = fromAnyPage
+  }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     guard !refused else { return }
-    guard case .head(let head) = unwrapInboundIn(data), isWovenHandshake(head) else {
+    guard case .head(let head) = unwrapInboundIn(data), isWovenHandshake(head, fromAnyPage: fromAnyPage) else {
       refused = true
       let refusal = HTTPResponseHead(version: .http1_1, status: .forbidden,
                                      headers: ["Connection": "close", "Content-Length": "0"])
@@ -288,6 +295,17 @@ private final class HandshakeGate: ChannelInboundHandler, RemovableChannelHandle
 /// shared into the tailnet) cannot first take every descriptor.
 let maximumPendingHandshakes = 16
 
+/// The most unfinished handshakes a listener behind a proxy has at once. Every
+/// caller there comes from the proxy's address, so the cap is one for all.
+let maximumProxiedHandshakes = 64
+
+/// A caller a listener admits by its handshake's headers, and the headers its
+/// `101` reply adds.
+struct Admission: Sendable {
+  var caller: String
+  var reply: HTTPHeaders
+}
+
 /// A listening socket that hands each accepted WebSocket to `accept`. Only a
 /// Woven handshake (`isWovenHandshake`) is upgraded; anything else, a web page
 /// included, is answered `403 Forbidden` (NIO answers malformed HTTP `400`) and
@@ -297,6 +315,10 @@ let maximumPendingHandshakes = 16
 ///
 /// A TCP caller is upgraded only once `identify` names it, and `accept` is
 /// given that name (the address, without `identify`); a Unix caller is given nil.
+/// A listener with `admit` is behind a proxy, so every caller has its address:
+/// a caller is upgraded only once `admit` accepts its handshake's headers,
+/// `accept` is given the name `admit` gave, and the cap on unfinished
+/// handshakes is one for all of them.
 final class Listener: Sendable {
   /// The TCP port it is bound to, when it is a TCP listener.
   let port: Int?
@@ -311,14 +333,18 @@ final class Listener: Sendable {
 
   static func start(_ endpoint: Endpoint, handshakeTimeout: Duration = .seconds(10),
                     identify: (@Sendable (_ address: String) async -> String?)? = nil,
+                    admit: (@Sendable (_ headers: HTTPHeaders) -> Admission?)? = nil,
                     accept: @escaping @Sendable (WebSocketTransport, _ caller: String?) async -> Void) async throws -> Listener {
     let handshakeTimeout = TimeAmount.nanoseconds(Int64(handshakeTimeout / .nanoseconds(1)))
     let pending = Mutex<[String: Int]>([:])
     let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<Upgrade>> = { channel in
-      let peer: String? = if case .unixDomainSocket = channel.remoteAddress { nil } else { channel.remoteAddress?.ipAddress ?? "" }
+      let address: String? = if case .unixDomainSocket = channel.remoteAddress { nil } else { channel.remoteAddress?.ipAddress ?? "" }
+      // Behind a proxy every caller shares one slot count.
+      let peer = admit == nil ? address : address.map { _ in "proxy" }
+      let limit = admit == nil ? maximumPendingHandshakes : maximumProxiedHandshakes
       if let peer {
         let admitted = pending.withLock { counts in
-          guard counts[peer, default: 0] < maximumPendingHandshakes else { return false }
+          guard counts[peer, default: 0] < limit else { return false }
           counts[peer, default: 0] += 1
           return true
         }
@@ -360,7 +386,12 @@ final class Listener: Sendable {
         let upgrader = NIOTypedWebSocketServerUpgrader<Upgrade>(
           maxFrameSize: maximumMessageSize,
           // Refusing here is safe: the gate leaves NIO a single offer to try.
-          shouldUpgrade: { channel, _ in
+          shouldUpgrade: { channel, head in
+            if let admit {
+              let admission = peer == nil ? nil : admit(head.headers)
+              caller.value = admission?.caller
+              return channel.eventLoop.makeSucceededFuture(admission?.reply)
+            }
             guard let identify, let peer else { return channel.eventLoop.makeSucceededFuture(HTTPHeaders()) }
             let named = channel.eventLoop.makePromise(of: String?.self)
             holds.value += 1
@@ -388,7 +419,7 @@ final class Listener: Sendable {
             return channel.eventLoop.makeSucceededFuture(Upgrade.notUpgraded)
           })))
         let upgradeHandler = try channel.pipeline.syncOperations.handler(type: NIOTypedHTTPServerUpgradeHandler<Upgrade>.self)
-        try channel.pipeline.syncOperations.addHandler(HandshakeGate(), position: .before(upgradeHandler))
+        try channel.pipeline.syncOperations.addHandler(HandshakeGate(fromAnyPage: admit != nil), position: .before(upgradeHandler))
         try channel.pipeline.syncOperations.addHandler(HandshakeSizeLimit(), position: .first)
         return upgrade
       }
@@ -427,25 +458,36 @@ final class Listener: Sendable {
 }
 
 private enum ClientUpgrade: Sendable {
-  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>)
+  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, reply: [String: String])
   case notUpgraded
 }
 
 /// Opens a WebSocket connection to a server.
 public func connectWebSocket(_ endpoint: Endpoint) async throws -> any MessageTransport {
+  try await openWebSocket(endpoint).transport
+}
+
+/// Opens a WebSocket connection to a server with `host` as its `Host` and
+/// `headers` added, and returns it with the headers of the server's `101`
+/// reply, their names lowercased.
+func openWebSocket(_ endpoint: Endpoint, host: String = "woven", headers extra: [String: String] = [:]) async throws
+  -> (transport: any MessageTransport, reply: [String: String]) {
   let initializer: @Sendable (any Channel) -> EventLoopFuture<EventLoopFuture<ClientUpgrade>> = { channel in
     channel.eventLoop.makeCompletedFuture {
       let upgrader = NIOTypedWebSocketClientUpgrader<ClientUpgrade>(
         maxFrameSize: maximumMessageSize,
-        upgradePipelineHandler: { channel, _ in
+        upgradePipelineHandler: { channel, response in
           channel.eventLoop.makeCompletedFuture {
             try addAggregator(channel)
-            return ClientUpgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel))
+            var reply: [String: String] = [:]
+            for (name, value) in response.headers { reply[name.lowercased()] = value }
+            return ClientUpgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), reply: reply)
           }
         })
       var headers = HTTPHeaders()
-      headers.add(name: "Host", value: "woven")
+      headers.add(name: "Host", value: host)
       headers.add(name: "Content-Length", value: "0")
+      for (name, value) in extra { headers.add(name: name, value: value) }
       let head = HTTPRequestHead(version: .http1_1, method: .GET, uri: "/", headers: headers)
       let upgrade = NIOTypedHTTPClientUpgradeConfiguration<ClientUpgrade>(
         upgradeRequestHead: head, upgraders: [upgrader],
@@ -465,8 +507,8 @@ public func connectWebSocket(_ endpoint: Endpoint) async throws -> any MessageTr
   case .tcp(let host, let port):
     negotiated = try await bootstrap.connect(host: host, port: port, channelInitializer: initializer)
   }
-  guard case .websocket(let channel) = try await negotiated.get() else {
+  guard case .websocket(let channel, let reply) = try await negotiated.get() else {
     throw ProtocolError(.refused, "The server did not accept a WebSocket connection.")
   }
-  return WebSocketTransport(channel: channel, isClient: true)
+  return (WebSocketTransport(channel: channel, isClient: true), reply)
 }

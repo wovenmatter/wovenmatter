@@ -44,6 +44,15 @@ public final class WovenServer: Sendable {
     /// How a Mac reaches this machine over SSH, for a Linux server a Mac
     /// installed: written onto this machine's row before anything can read it.
     public var sshRoute: (host: String, user: String?)?
+    /// A cloud workspace's plan and boat machine, given at install: written
+    /// onto this machine's row before anything can read it.
+    public var cloudPlacement: (plan: String, sandbox: String)?
+    /// A cloud workspace's link, which it listens on instead of a tailnet
+    /// address; `tailnet` is then the same link.
+    public var cloudLink: CloudLinkHost?
+    /// How this machine dials the links of cloud workspaces it holds; nil for
+    /// a server that links to none (a Linux server, for now).
+    public var dialLink: LinkDialer?
     /// The home folder whose harness histories (Codex, Claude Code, Grok
     /// Build, OpenCode, the Pi CLI) this server counts usage from; nil for none.
     public var harnessHome: URL?
@@ -72,6 +81,8 @@ public final class WovenServer: Sendable {
   public let hello: Hello
   /// The TCP port other machines reach this server on, when it listens.
   public let port: Int?
+  /// The port a cloud workspace's link listens on.
+  public let linkPort: Int?
   var secretsForTests: Secrets { secrets }
   var toolKeysForTests: ToolKeys { endpoint.keys }
   /// This machine's permanent identifier.
@@ -87,6 +98,7 @@ public final class WovenServer: Sendable {
   private let titles: Titles
   private let keepAwake: KeepAwake
   private let usage: UsageScanner?
+  private let reverse: CloudLinkReverse?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
   private let watcher = Mutex<Task<Void, Never>?>(nil)
@@ -95,15 +107,29 @@ public final class WovenServer: Sendable {
 
   public static func start(_ options: Options) async throws -> WovenServer {
     let library = try await Library.open(folder: options.dataFolder, machineName: options.machineName)
-    guard let machine = try await library.machine(library.machineID) else {
-      throw ProtocolError(.failed, "The library has no row for this machine.")
-    }
-    // Before it listens or links, so its row never reaches another machine without it.
+    // Before it listens or links, so its row never reaches another machine
+    // without it, and before its hello is made from that row.
     if let route = options.sshRoute {
       try await library.setSSHRoute(of: library.machineID, host: route.host, user: route.user)
     }
+    if let placement = options.cloudPlacement {
+      try await library.setCloudPlacement(of: library.machineID, plan: placement.plan, sandbox: placement.sandbox)
+    }
+    guard let machine = try await library.machine(library.machineID) else {
+      throw ProtocolError(.failed, "The library has no row for this machine.")
+    }
     let secrets = try await Secrets.open(library: library, store: options.secretStore ?? standardSecretStore(
       dataFolder: options.dataFolder, machineID: library.machineID))
+    // A machine reaches the cloud workspaces it holds links to as it does the
+    // tailnet's machines; a workspace itself has only its own link.
+    var network = options.tailnet
+    var reverse: CloudLinkReverse?
+    if options.cloudLink == nil, let dial = options.dialLink {
+      let links = CloudLinkNetwork(base: network, secrets: secrets, dial: dial, machineID: library.machineID)
+      network = links
+      reverse = CloudLinkReverse(network: links)
+    }
+    let tailnet = network
     for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
@@ -116,7 +142,7 @@ public final class WovenServer: Sendable {
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
-    let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let peers = PeerSync(library: library, tailnet: tailnet, hello: hello, interval: options.discoveryInterval)
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
                             libraryShape: options.libraryShape, thisAddress: options.listen?.host)
     registerFolders(&routes, library: library, root: options.foldersRoot)
@@ -150,9 +176,12 @@ public final class WovenServer: Sendable {
     #else
     let install: LinuxInstall? = nil
     #endif
-    registerMachineInstall(&routes, library: library, peers: peers, tailnet: options.tailnet, install: install)
-    registerServerControl(&routes, library: library, sessions: sessions, peers: peers, tailnet: options.tailnet,
+    registerMachineInstall(&routes, library: library, peers: peers, secrets: secrets, tailnet: tailnet, install: install)
+    registerServerControl(&routes, library: library, sessions: sessions, peers: peers, secrets: secrets, tailnet: tailnet,
                           dataFolder: options.dataFolder, instance: options.instance, install: install)
+    let cloudCreates = CloudCreates()
+    registerCloud(&routes, library: library, peers: peers, secrets: secrets, creates: cloudCreates,
+                  network: tailnet as? CloudLinkNetwork, reverse: reverse, install: install)
     let keepAwake = KeepAwake(library: library)
     let stores: [(kind: PiStoreKind, url: URL)] = [
       (.piDurable, options.dataFolder.appendingPathComponent("pi-durable/pi-durable.sqlite")),
@@ -173,9 +202,9 @@ public final class WovenServer: Sendable {
     routes.handled = { method, params, caller in analytics.handled(method, params, caller) }
     let router = routes
     let pending = PendingServer()
-    let tailnet = options.tailnet
 
     var listeners: [Listener] = []
+    var linkListener: Listener?
     do {
       if let path = options.socketPath {
         listeners.append(try await Listener.start(.unix(path: path)) { transport, _ in
@@ -194,6 +223,24 @@ public final class WovenServer: Sendable {
           await pending.accept(transport, origin: .tailnet(name: name), router: router, hello: hello)
         })
       }
+      if let link = options.cloudLink {
+        // Admitted by its proof before the upgrade, so a caller without the
+        // link key is never upgraded.
+        // A short deadline: every caller shares the proxy's slots.
+        linkListener = try await Listener.start(.tcp(host: link.listen.host, port: link.listen.port),
+                                                  handshakeTimeout: .seconds(5), admit: { link.admit($0) }) { transport, name in
+          guard let name, let caller = CloudLinkHost.caller(of: name) else {
+            transport.close()
+            return
+          }
+          switch caller.role {
+          case .reverse: link.arrive(transport, from: caller.machine)
+          case .peer, .ui: await pending.accept(transport, origin: .tailnet(name: caller.machine), router: router, hello: hello)
+          }
+        }
+        listeners.append(linkListener!)
+        link.whenArrived { await peers.retryNow() }
+      }
     } catch {
       for listener in listeners { await listener.stop() }
       endpoint.stop()
@@ -203,10 +250,17 @@ public final class WovenServer: Sendable {
       throw error
     }
     let server = WovenServer(library: library, dataFolder: options.dataFolder, socketPath: options.socketPath,
-                             hello: hello, port: listeners.compactMap(\.port).first,
+                             hello: hello, port: options.listen == nil ? nil : listeners.compactMap(\.port).first,
+                             linkPort: linkListener?.port,
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
-                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage)
+                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
+                             reverse: reverse)
     pending.server.withLock { $0 = server }
+    // A workspace's link connection is served as one from that machine.
+    await reverse?.start { transport, name in
+      await pending.accept(transport, origin: .tailnet(name: name), router: router, hello: hello)
+    }
+    if reverse != nil { Task { await cloudCreates.finishInterrupted(secrets: secrets, library: library) } }
     await peers.start()
     await bots.start()
     await scheduler.start()
@@ -217,9 +271,10 @@ public final class WovenServer: Sendable {
     return server
   }
 
-  private init(library: Library, dataFolder: URL, socketPath: String?, hello: Hello, port: Int?, sessions: SessionManager, peers: PeerSync, secrets: Secrets,
+  private init(library: Library, dataFolder: URL, socketPath: String?, hello: Hello, port: Int?, linkPort: Int?, sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                github: GitHub, bots: BotsHost, listeners: [Listener], endpoint: MCPEndpoint, scheduler: Scheduler,
-               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?) {
+               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, reverse: CloudLinkReverse?) {
+    self.reverse = reverse
     self.keepAwake = keepAwake
     self.usage = usage
     self.dataFolder = dataFolder
@@ -230,6 +285,7 @@ public final class WovenServer: Sendable {
     self.library = library
     self.hello = hello
     self.port = port
+    self.linkPort = linkPort
     self.sessions = sessions
     self.peers = peers
     self.secrets = secrets
@@ -243,8 +299,10 @@ public final class WovenServer: Sendable {
     await peers.discover()
   }
 
-  /// Retries every machine not linked now at once, as a wait for a server does.
+  /// Retries every machine not linked now at once, as a wait for a server
+  /// does, cloud workspaces' links among them.
   func retryMachinesNow() async {
+    await reverse?.nudge()
     await peers.retryNow()
   }
 
@@ -270,6 +328,7 @@ public final class WovenServer: Sendable {
     await keepAwake.stop()
     await usage?.stop()
     for listener in listeners { await listener.stop() }
+    await reverse?.stop()
     endpoint.stop()
     await bots.stop()
     await peers.stop()

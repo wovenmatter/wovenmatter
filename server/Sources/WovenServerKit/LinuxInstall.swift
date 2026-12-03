@@ -42,6 +42,17 @@ struct LinuxInstall: Sendable {
     var host: String
     var user: String?
     var machineID: String?
+    /// A cloud workspace, reached through boat's API instead of SSH; `host`
+    /// is then its boat machine id, for messages.
+    var cloud: CloudRoute?
+  }
+
+  /// How a Mac reaches a cloud workspace: its plan and boat machine, and the
+  /// boat API key this Mac keeps.
+  struct CloudRoute: Sendable, Equatable {
+    var plan: String
+    var sandbox: String
+    var apiKey: String
   }
 
   /// The release this Mac carries for each architecture, from the app's resources.
@@ -54,10 +65,11 @@ struct LinuxInstall: Sendable {
   /// Returns the id of the machine the server there runs as. `progress` is
   /// told each stage as it begins, up to `starting`.
   @discardableResult
-  func install(on target: Target, progress: @escaping @Sendable (InstallStage) -> Void = { _ in }) async throws -> String {
+  func install(on target: Target, environment: [String: String] = [:],
+               progress: @escaping @Sendable (InstallStage) -> Void = { _ in }) async throws -> String {
     let host = target.host
     progress(.checking)
-    let facts = try await ssh(target, script: """
+    let facts = try await shell(target, script: """
       uname -m
       command -v systemctl >/dev/null && echo systemd || echo none
       loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo unknown
@@ -92,10 +104,19 @@ struct LinuxInstall: Sendable {
     // A development instance keeps its new folders with its data, not in ~/Woven Matter.
     if let instance { arguments += ["--instance", instance, "--folders", "%h/.local/share/\(unit)/folders"] }
     if standIn { arguments.append("--stand-in-runtime") }
-    // How this Mac reached it, which the server keeps on its own row. Both
-    // are plain (`sshArguments` refused them otherwise), so safe in the unit file.
-    arguments += ["--ssh-host", host]
-    if let user = target.user, !user.isEmpty { arguments += ["--ssh-user", user] }
+    if let cloud = target.cloud {
+      // A cloud workspace is reached over its link, on boat's public address
+      // for this port, and keeps its plan and boat machine on its own row.
+      // All three are plain (`CloudPlan.named` and `BoatClient.plainID`).
+      guard CloudPlan.named(cloud.plan) != nil else { throw Failure(description: "\(cloud.plan) is not a cloud plan.") }
+      arguments += ["--cloud-link", "0.0.0.0:\(wovenPort)", "--cloud-plan", cloud.plan,
+                    "--cloud-sandbox", try plainSandbox(cloud.sandbox)]
+    } else {
+      // How this Mac reached it, which the server keeps on its own row. Both
+      // are plain (`sshArguments` refused them otherwise), so safe in the unit file.
+      arguments += ["--ssh-host", host]
+      if let user = target.user, !user.isEmpty { arguments += ["--ssh-user", user] }
+    }
     let resourcesFolder = "%h/.local/share/\(unit)/release/resources"
     let unitText = """
       [Unit]
@@ -118,12 +139,21 @@ struct LinuxInstall: Sendable {
       WantedBy=default.target
       """
     progress(.sending)
-    let installed = try await ssh(target, input: upload, onLine: { line in
+    let installed = try await shell(target, input: upload, environment: environment, onLine: { line in
       if let stage = Self.stage(marked: line) { progress(stage) }
     }, script: """
       set -eu
       root="\(root)"
       mkdir -p "$root/data" "$HOME/.config/systemd/user"
+      # A new cloud workspace's link key, uploaded as a file at its first
+      # install. boat does not say who owns an uploaded file, so sudo (which
+      # asks no password there) takes over when this user cannot.
+      if [ -n "${WOVEN_LINK_KEY_FILE:-}" ]; then
+        key="$root/data/cloud-link.key"
+        install -m 600 "$WOVEN_LINK_KEY_FILE" "$key" 2>/dev/null \
+          || sudo -n install -m 600 -o "$(id -u)" -g "$(id -g)" "$WOVEN_LINK_KEY_FILE" "$key"
+        rm -f "$WOVEN_LINK_KEY_FILE" 2>/dev/null || sudo -n rm -f "$WOVEN_LINK_KEY_FILE" || true
+      fi
       rm -rf "$root/release.next"
       mkdir -p "$root/release.next/resources"
       tar -xzf - -C "$root/release.next/resources"
@@ -170,7 +200,7 @@ struct LinuxInstall: Sendable {
       """)
     if linger == "no" {
       // Without lingering the unit stops when the person logs out there.
-      _ = try? await ssh(target, script: "loginctl enable-linger \"$(id -un)\"")
+      _ = try? await shell(target, script: "loginctl enable-linger \"$(id -un)\"")
     }
     let machineID = Self.machineID(installed)
     guard !machineID.isEmpty else { throw Failure(description: "The server on \(host) did not start.") }
@@ -216,7 +246,7 @@ struct LinuxInstall: Sendable {
   /// Stops and disables the unit and deletes everything it had there, its
   /// socket directory under /tmp included.
   func uninstall(on target: Target) async throws {
-    _ = try await ssh(target, script: Self.engineRemoval(instance: instance) + """
+    _ = try await shell(target, script: Self.engineRemoval(instance: instance) + """
       systemctl --user disable --now \(unit).service >/dev/null 2>&1 || true
       sockets="$("$HOME/.local/share/\(unit)/release/woven-server" --socket-folder "$HOME/.local/share/\(unit)/data" 2>/dev/null)" || true
       case "$sockets" in "/tmp/woven-$(id -u)/"?*) rm -rf "$sockets" ;; esac
@@ -247,12 +277,19 @@ struct LinuxInstall: Sendable {
       """
   }
 
-  /// Runs `script` with `sh` there and returns its standard output. Every
-  /// SSH use goes through here; the unit's name goes into shell lines and the
-  /// unit file, so it must be plain. `onLine` is given each line of its output as it arrives.
-  func ssh(_ target: Target, input: URL? = nil, onLine: (@Sendable (String) -> Void)? = nil,
-           script: String) async throws -> String {
+  /// Runs `script` with `sh` there and returns its standard output: over SSH,
+  /// or through boat's API for a cloud workspace. Every use of another machine's
+  /// shell goes through here; the unit's name goes into shell lines and the
+  /// unit file, so it must be plain. `onLine` is given each line of its output
+  /// as it arrives (for a cloud workspace, once the script has ended).
+  /// `environment` reaches a cloud workspace's script only.
+  func shell(_ target: Target, input: URL? = nil, environment: [String: String] = [:],
+             onLine: (@Sendable (String) -> Void)? = nil, script: String) async throws -> String {
     guard Self.isPlain(instance ?? "", extra: "._-") else { throw Failure(description: "\(unit) is not a plain unit name.") }
+    if let cloud = target.cloud {
+      return try await boat(cloud, script: try checked(target, script: script), input: input, environment: environment,
+                            onLine: onLine)
+    }
     let arguments = try sshArguments(target, script: script)
     let result = await ChildProcess.run("/usr/bin/ssh", arguments, mergeErrors: false, input: input, timeout: .seconds(600),
                                         onLine: onLine)
@@ -272,28 +309,86 @@ struct LinuxInstall: Sendable {
     if let user = target.user, !user.isEmpty, !Self.isPlain(user, extra: "._-") {
       throw Failure(description: "\(user) is not a plain user name.")
     }
-    var script = script
-    if let machineID = target.machineID {
-      guard !machineID.isEmpty, Self.isPlain(machineID, extra: "-") else { throw Failure(description: "\(machineID) is not a machine id.") }
-      script = """
-        if [ "$(cat "$HOME/.local/share/\(unit)/data/machine-id" 2>/dev/null)" != "\(machineID)" ]; then
-          echo "\(target.host) is not this machine: its Woven server (\(unit)) is another machine's or is not installed there." >&2
-          exit 97
-        fi
-        """ + "\n" + script
-    }
+    let script = try checked(target, script: script)
     var arguments = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15"]
     if let user = target.user, !user.isEmpty { arguments += ["-l", user] }
     // SSH joins its arguments into one command line for the remote shell.
     return arguments + ["--", target.host, "sh -c " + Self.quoted(script)]
   }
 
+  /// `script`, after a check that the server there is the target's machine
+  /// when the target names one, so a host that now names another machine is
+  /// never changed.
+  private func checked(_ target: Target, script: String) throws -> String {
+    guard let machineID = target.machineID else { return script }
+    guard !machineID.isEmpty, Self.isPlain(machineID, extra: "-") else { throw Failure(description: "\(machineID) is not a machine id.") }
+    return """
+      if [ "$(cat "$HOME/.local/share/\(unit)/data/machine-id" 2>/dev/null)" != "\(machineID)" ]; then
+        echo "\(target.host) is not this machine: its Woven server (\(unit)) is another machine's or is not installed there." >&2
+        exit 97
+      fi
+      """ + "\n" + script
+  }
+
+  /// Runs a script on a cloud workspace through boat's API, as boat's own
+  /// user: `input`, when given, is uploaded first and becomes its standard
+  /// input, as SSH's would be. A command boat runs has no login session, so
+  /// lingering is turned on first (boat's sudo needs no password) and the user
+  /// manager's addresses are set, for `systemctl --user`.
+  private func boat(_ route: CloudRoute, script: String, input: URL?, environment: [String: String],
+                    onLine: (@Sendable (String) -> Void)?) async throws -> String {
+    let client = BoatClient(apiKey: route.apiKey)
+    let sandbox = try plainSandbox(route.sandbox)
+    var command = Self.boatSession + "sh -c " + Self.quoted(script)
+    do {
+      if let input {
+        let path = "/tmp/woven-input-\(UUID().uuidString.lowercased())"
+        try await client.upload(sandbox, file: input, to: path)
+        // Removed however the command ends, an `exit` in it included.
+        command = "trap 'rm -f \(path) 2>/dev/null || sudo -n rm -f \(path)' EXIT\n{\n\(command)\n} < \(path)"
+      }
+      let result = try await client.run(sandbox, command: command, environment: environment, timeout: 600)
+      if let onLine { for line in result.stdout.split(separator: "\n") { onLine(String(line)) } }
+      guard result.exitCode == 0, !result.timedOut else {
+        let detail = (result.timedOut ? "it ran past ten minutes. " : "") + result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        throw Failure(description: "The command on cloud workspace \(sandbox) failed\(detail.isEmpty ? "" : ": " + String(detail.suffix(600)))")
+      }
+      return result.stdout
+    } catch let failure as BoatClient.Failure {
+      throw Failure(description: failure.description)
+    }
+  }
+
+  /// Before each command boat runs: lingering on, so the unit starts at boot
+  /// with no login, and a user manager to talk to, at the private socket
+  /// `systemctl --user` uses. Without either, nothing more runs.
+  static let boatSession = """
+    uid="$(id -u)"
+    if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+      sudo -n loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
+    fi
+    i=0; while [ ! -S "/run/user/$uid/systemd/private" ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ] || [ ! -S "/run/user/$uid/systemd/private" ]; then
+      echo "The cloud workspace has no lingering systemd user manager for $(id -un), so its server cannot run there." >&2
+      exit 98
+    fi
+    export XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+
+    """
+
+  private func plainSandbox(_ id: String) throws -> String {
+    do { return try BoatClient.plainID(id) } catch let failure as BoatClient.Failure {
+      throw Failure(description: failure.description)
+    }
+  }
+
   static func quoted(_ text: String) -> String {
     "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
   }
 
-  /// Letters, digits and `extra`, not starting with `-`. Empty is plain.
-  private static func isPlain(_ text: String, extra: String) -> Bool {
+  /// Letters, digits and the characters of `extra`, not starting with `-`:
+  /// safe in a shell line, a unit file or a path. Empty is plain.
+  static func isPlain(_ text: String, extra: String) -> Bool {
     !text.hasPrefix("-") && text.unicodeScalars.allSatisfy {
       ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || extra.unicodeScalars.contains($0)
     }

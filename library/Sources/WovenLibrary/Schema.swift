@@ -144,6 +144,10 @@ public enum Schema {
       // install, which every later SSH action on it reuses exactly.
       .text("ssh_host", ""),
       .text("ssh_user", ""),
+      // A cloud workspace: its plan and its machine at boat, as given at
+      // install, which every later action on it through boat uses.
+      .text("cloud_plan", ""),
+      .text("cloud_sandbox", ""),
     ]),
     Table("sessions", .newestWins, [
       .text("machine_id", ""),

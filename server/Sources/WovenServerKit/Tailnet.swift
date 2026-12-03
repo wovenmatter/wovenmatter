@@ -2,16 +2,22 @@ import Foundation
 import Synchronization
 import WovenProtocol
 
-/// A machine of the tailnet that may run a Woven server.
+/// A machine of the tailnet that may run a Woven server, or one reached over
+/// a cloud workspace's link.
 public struct TailnetMachine: Sendable, Hashable {
   public var name: String
   public var host: String
   public var port: Int
+  /// For a machine reached over a cloud workspace's link rather than on the
+  /// tailnet, what names that link: on a Mac, the workspace's boat machine id;
+  /// on the workspace, the Mac's machine id.
+  public var link: String?
 
-  public init(name: String, host: String, port: Int = wovenPort) {
+  public init(name: String, host: String, port: Int = wovenPort, link: String? = nil) {
     self.name = name
     self.host = host
     self.port = port
+    self.link = link
   }
 }
 
@@ -30,11 +36,17 @@ public protocol Tailnet: Sendable {
   func thisMachine() async throws -> TailnetMachine
   /// The other machines of the tailnet that are online now, for adding a workspace.
   func machinesToAdd() async throws -> [MachineToAdd]
+  /// Opens a connection to the server of one of `machines()`.
+  func connect(to machine: TailnetMachine) async throws -> any MessageTransport
 }
 
 extension Tailnet {
   public func machinesToAdd() async throws -> [MachineToAdd] {
     try await machines().map { MachineToAdd(name: $0.name, address: $0.host, platform: .linux) }
+  }
+
+  public func connect(to machine: TailnetMachine) async throws -> any MessageTransport {
+    try await connectWebSocket(.tcp(host: machine.host, port: machine.port))
   }
 }
 

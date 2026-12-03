@@ -1,11 +1,13 @@
 import Foundation
 import Synchronization
+import WovenProtocol
 import WovenServerKit
 
 /// The app's own signed program run as this Mac's background server
 /// (`--server DATA-FOLDER …`). It runs `WovenServerKit` and nothing of the UI,
 /// so the permissions macOS grants Woven Matter cover the server and every
-/// process it starts. This is the only file in the app that imports the server.
+/// process it starts. This is the only file in the app that imports the server;
+/// it hands the server the UI's own WebSocket client for cloud workspaces' links.
 enum ServerEntry {
     static let argument = "--server"
 
@@ -22,7 +24,13 @@ enum ServerEntry {
                 // The status `run` returns: a machine another one removed exits
                 // with `removedStatus`, and launchd, which restarts the server only
                 // after a crash, leaves it stopped.
-                let status = try await ServerCommand.run(arguments)
+                // Cloud workspaces' links are dialed as the UI dials them.
+                let status = try await ServerCommand.run(arguments, dialLink: { url, headers in
+                    // Only over TLS: a link address written by another machine is never dialed in the clear.
+                    guard url.scheme == "wss" else { throw ProtocolError(.refused, "\(url) is not a wss:// link.") }
+                    let transport = try await SocketTransport.connect(url: url, headers: headers)
+                    return (transport, transport.upgradeHeaders)
+                })
                 if status == 0, let version = replaced.version { restart(arguments, onto: version) }
                 exit(status)
             } catch {

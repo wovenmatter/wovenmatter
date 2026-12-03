@@ -355,7 +355,9 @@ when an intentional design change is accepted.
     the no-folder choice.
 - **Workspaces:** one list with the local workspace as a status row and remote workspaces
   as rows that open their detail. Forms for adding
-  a workspace open from Add workspace. A remote workspace shows status with a Manage
+  a workspace open from Add workspace, and for a cloud workspace from Add cloud
+  workspace (plan, boat API key, name, one acknowledgement). A cloud
+  workspace's row reads "Cloud · Plan" where others show their address. A remote workspace shows status with a Manage
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev workspaces include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
