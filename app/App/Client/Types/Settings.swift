@@ -1,10 +1,12 @@
 import Foundation
+import WovenProtocol
 
 /// Names new chats from their first message with the Codex account on this Mac.
+/// Without it, a chat keeps the first words of its first message.
 struct ConversationTitleGenerationSettings: Hashable, Sendable {
-    var isEnabled = false
-    var model = ""
-    var thinking = ""
+    var isEnabled = ConversationTitles.enabledByDefault
+    var model = ConversationTitles.defaultModel
+    var thinking = ConversationTitles.defaultThinking
 }
 
 /// The models and thinking levels the Codex account offers for titles.

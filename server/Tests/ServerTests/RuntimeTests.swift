@@ -51,6 +51,8 @@ private struct TestMachine {
                                       appVersion: appVersion, machineName: "test", tailnet: tailnet, runtimes: [runtime],
                                       discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+    // Chats are not named here, so a fake Codex store holds only the chats' own native sessions.
+    options.titleRuntime = RuntimeKind(rawValue: "none")
     return TestMachine(server: try await WovenServer.start(options), folder: folder, socket: socket)
   }
 
