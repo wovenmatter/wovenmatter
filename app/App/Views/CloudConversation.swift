@@ -520,7 +520,8 @@ struct CloudConversation: View {
         // A chat being started shows its controls from the start, with what
         // its owner will start it with, until it exists.
         let starting = conversation == nil ? startingAgent : nil
-        let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? (starting != nil)
+        let runtimeKind = conversation?.runtimeKind ?? starting?.runtimeKind
+        let hasRuntime = conversation?.isArchived != true && runtimeKind != nil
         let settings = session?.settings ?? starting.flatMap {
             model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
         }
@@ -534,11 +535,12 @@ struct CloudConversation: View {
             // A chat whose own tool choice this Mac has not read yet has none to change.
             toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
             sessionID: conversation?.id,
-            supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind ?? starting?.runtimeKind),
+            supportsGoals: WorkspaceGoal.supports(runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime,
             sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
             sessionMetadata: hasRuntime ? settings : nil,
+            harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),
             sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
             sessionControlsPending: starting != nil,
             sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)),
