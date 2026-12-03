@@ -204,6 +204,11 @@ struct CloudConversation: View {
                     // growth does, instead of a scroll after the layout.
                     .frame(minHeight: viewportHeight, alignment: .top)
                     .scrollTargetLayout()
+                    // While the reader scrolls, the rows take no pointer: rows moving
+                    // under a resting pointer would otherwise be hit-tested for hover
+                    // on every frame. When the scroll ends, hover comes back where the
+                    // pointer is.
+                    .allowsHitTesting(!isUserScrolling)
                 }
                 // Each chat gets its own scroll view, which opens at the bottom
                 // in its first layout; reusing one would lay the new chat out
