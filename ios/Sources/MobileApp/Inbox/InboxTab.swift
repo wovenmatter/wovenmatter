@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// The Inbox: every chat, newest first, with New Chat at the trailing edge
-/// of its header. A chat opens on this tab's stack.
+/// The Inbox tab: its title with New Chat at the trailing edge, over the
+/// Inbox list. A chat or a bot's page opens on this tab's stack.
 struct InboxTab: View {
     @Bindable var model: MobileModel
-
-    private var places: FolderPlaces { FolderPlaces(model: model) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,26 +16,7 @@ struct InboxTab: View {
                 .accessibilityLabel("New Chat")
                 .accessibilityIdentifier("inbox-new-chat")
             }
-            List {
-                let chats = self.chats
-                if model.app.workspace.workspaceOverview != nil && chats.isEmpty {
-                    FolderCaption("No chats yet").folderRow().accessibilityIdentifier("inbox-empty")
-                }
-                ForEach(chats) { chat in
-                    FolderChatRow(conversation: chat, subtitle: places.place(of: chat)) { model.open(sessionID: chat.id) }
-                        .folderRow()
-                }
-            }
-            .folderList()
-            .refreshable { await model.app.workspace.refresh() }
-            .accessibilityIdentifier("inbox-list")
+            InboxList(model: model, onOpenChat: { model.open(sessionID: $0) }, onOpenBot: { model.open(bot: $0) })
         }
-    }
-
-    /// The chats not archived, newest first.
-    private var chats: [WorkspaceConversationRecord] {
-        (model.app.workspace.workspaceOverview?.conversations ?? [])
-            .filter { !$0.isArchived }
-            .sorted { ($0.lastMessageAt ?? .distantPast, $0.id) > ($1.lastMessageAt ?? .distantPast, $1.id) }
     }
 }

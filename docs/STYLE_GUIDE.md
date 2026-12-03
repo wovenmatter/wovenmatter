@@ -707,7 +707,20 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
   its chevron its threads. At regular width the list sits beside the open
   channel. With no machine running bots it says what bots are and that they are
   set up on a Mac, with Connect your Mac while no machine is connected.
-- **Inbox:** the chats, with New Chat at the trailing edge of its header.
+- **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
+  with New Chat at the trailing edge of its header, under a search field and
+  one filter button. Its menu holds check rows in flat sections: Show;
+  Workspace and Folder; Bot, Group and Team. Don't use submenus or toggles.
+  Rows: agent logo or bot glyph; the title (semibold while unread) with a short
+  time ("<1m", "12m", "3h"); then where it lives, with pin, running and unread
+  marks; on hairlines that start under the text. Swipe from the trailing edge
+  to Settle (a full swipe settles), from the leading edge to Pin. The context
+  menu has Settle, Pin and the chat's actions as words only. Pinned sits on top
+  while anything is pinned, and settling unpins. "Settled (n)" is a shelf
+  folded at the bottom: ten rows, then Show more, and Un-settle by swipe or
+  menu. Empty states: No chats yet, All settled, No threads match, Nothing to
+  settle here (with Clear filters). The Inbox's icon in the bar and its row in
+  the rail show the unread count only when there is one.
 - **Artifacts:** an artifact opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
 - **Scheduled Tasks:** every machine's tasks from the device's library, as the
@@ -724,6 +737,21 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
   file symbol, the site or the file's type and size, and its chat and time.
   Tapping opens a link in the browser and an image or file in a preview with
   the share button; its menu adds Open chat and Copy link.
+- **Databases:** every database under the machine that holds it, each heading
+  folding and showing how many it holds or "Offline", each row with its name
+  and when its data last changed. A database opens its tables with their rows
+  and columns; a table opens its rows read-only, fifty a page, in a grid that
+  scrolls both ways under the column names, and a row opens with each value in
+  full. The device holds none of its own and reads them from a connected
+  machine. With no machine connected it says databases live on your machines
+  and offers Connect your Mac.
+- **Usage:** Analytics only, in the Mac report's order: range, total, graph
+  with its provider rows as the legend, token breakdown, then By machine and
+  device, By agent and By model. A tap on a provider or machine hides or shows
+  it, keeping its place with a hollow swatch. A tap on the graph shows a
+  period's values. This device is "This iPhone" and its Pi Durable is "Quick
+  Chat". API estimates use the price list an online machine downloads. Limits
+  stay in Usage on the Mac, and the page says so.
 - **Settings:** a sheet (a form sheet on iPad) with Done, opened from Home's
   Settings row or the rail. Machines, This iPhone, Quick Chat, Appearance and
   Dictation, then the version. Machines is the connect screen until a Mac is

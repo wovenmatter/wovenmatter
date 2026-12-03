@@ -182,6 +182,15 @@ machine.
   the SDK's own SQLite storage over the device's SQLite. The core counts it
   as a machine's server counts its store, under the device, and the Usage
   page shows it as the device's Quick Chat.
+- **What a device asks a machine for.** Schedules sync like any other table,
+  so the core lists every machine's tasks from the device's library
+  (`ListSchedules` is a core route), with no last-run state of its own, since
+  a device runs no schedules. Last runs come from each connected machine, and
+  a task is saved and deleted on the machine that owns it. A device holds no
+  databases: its UI lists them from a connected machine's server and reads a
+  database's tables and rows from its owner, or from any online machine's
+  latest copy. The price list for API estimates is read from an online
+  machine. A device never reads limits, which are a machine's own sign-ins.
 
 ## Connections
 

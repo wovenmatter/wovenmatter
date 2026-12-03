@@ -20,6 +20,8 @@ struct MobileTabBar: View {
     }
 
     let selection: MobileModel.Tab
+    /// The Inbox's unread threads, counted on its icon while there are any.
+    var unread = 0
     let select: (MobileModel.Tab) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var highlight
@@ -27,7 +29,8 @@ struct MobileTabBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(MobileModel.Tab.allCases) { tab in
-                MobileTabButton(tab: tab, selected: tab == selection, highlight: highlight) {
+                MobileTabButton(tab: tab, selected: tab == selection, unread: tab == .inbox ? unread : 0,
+                                highlight: highlight) {
                     if reduceMotion { select(tab) } else { withAnimation(.snappy(duration: 0.22)) { select(tab) } }
                 }
             }
@@ -46,6 +49,7 @@ private struct MobileTabButton: View {
     @Environment(\.wovenTheme) private var theme
     let tab: MobileModel.Tab
     let selected: Bool
+    let unread: Int
     let highlight: Namespace.ID
     let action: () -> Void
 
@@ -53,6 +57,9 @@ private struct MobileTabButton: View {
         Button(action: action) {
             LucideIcon(glyph: tab.glyph, size: 22)
                 .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
+                .overlay(alignment: .topTrailing) {
+                    if unread > 0 { MobileUnreadCount(count: unread).offset(x: 10, y: -7) }
+                }
                 .frame(width: MobileTabBar.capsule.width, height: MobileTabBar.capsule.height)
                 .background {
                     if selected {
@@ -68,8 +75,28 @@ private struct MobileTabButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tab.title)
+        .accessibilityValue(unread > 0 ? "\(unread) unread" : "")
         .accessibilityIdentifier("tab-\(tab.rawValue)")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The Inbox's unread count, on its icon in the bar and its row in the rail.
+struct MobileUnreadCount: View {
+    let count: Int
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        // The page's own colour reads on the accent in every theme.
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.caption2.weight(.semibold))
+            .monospacedDigit()
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(theme.palette.workspace)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(WovenPalette.primary, in: Capsule(style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

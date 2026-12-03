@@ -26,7 +26,8 @@ struct MobileShell: View {
                     // The bar floats over the pages; the pages that keep it leave
                     // room for it, so it comes and goes without moving them.
                     if showsBar {
-                        MobileTabBar(selection: model.tab, select: model.select)
+                        MobileTabBar(selection: model.tab, unread: InboxContent.unreadCount(model: model),
+                                     select: model.select)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -107,7 +108,8 @@ private struct MobileRail: View {
                 .padding(.top, 20)
                 .padding(.bottom, 16)
             ForEach(MobileModel.Tab.allCases) { tab in
-                MobileRailRow(glyph: tab.glyph, title: tab.title, selected: model.tab == tab) { model.select(tab) }
+                MobileRailRow(glyph: tab.glyph, title: tab.title, selected: model.tab == tab,
+                              unread: tab == .inbox ? InboxContent.unreadCount(model: model) : 0) { model.select(tab) }
                     .accessibilityIdentifier("tab-\(tab.rawValue)")
             }
             Spacer(minLength: 0)
@@ -126,6 +128,8 @@ private struct MobileRailRow: View {
     let glyph: LucideGlyph
     let title: String
     let selected: Bool
+    /// The Inbox's unread threads, counted at the row's trailing edge.
+    var unread = 0
     let action: () -> Void
 
     var body: some View {
@@ -134,6 +138,7 @@ private struct MobileRailRow: View {
                 LucideIcon(glyph: glyph, size: 20).frame(width: 24)
                 Text(title).font(.body.weight(selected ? .semibold : .regular))
                 Spacer(minLength: 0)
+                if unread > 0 { MobileUnreadCount(count: unread) }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
@@ -146,6 +151,7 @@ private struct MobileRailRow: View {
         .hoverEffect(.highlight)
         .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
         .accessibilityLabel(title)
+        .accessibilityValue(unread > 0 ? "\(unread) unread" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
