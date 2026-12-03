@@ -234,3 +234,17 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   #expect(output["contentHeight"]?.int == 120)
   #expect(output["missingImages"]?.array == [.string(missing)])
 }
+
+@Test func aNoteWrittenAsTextKeepsEachRunOfItemsInOneList() {
+  let document = DocumentText.note("Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+  let lists = document.blocks.map { block -> String? in
+    guard case .richText(let text) = block else { return nil }
+    return text.list?.levels.first?.id
+  }
+  #expect(lists[0] == nil)
+  #expect(lists[1] != nil && lists[1] == lists[2] && lists[2] == lists[3])
+  #expect(lists[4] != nil && lists[4] == lists[5] && lists[4] != lists[3])
+  #expect(lists[6] == nil)
+  #expect(lists[7] != nil && lists[7] != lists[1])
+  #expect(DocumentText.text(of: document) == "Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+}

@@ -13,6 +13,7 @@ final class NoteDocumentCache {
     private var editable = false
     private let validateEditable: (String) -> Bool
     private let decode: (String) -> NoteDocument
+    private let encoder = NoteDocumentEncoder()
 
     init(
         validateEditable: @escaping (String) -> Bool = {
@@ -47,7 +48,7 @@ final class NoteDocumentCache {
     func encode(_ document: NoteDocument, noteID: String) throws -> String {
         try document.validateEditableShape()
         let normalized = document.normalized()
-        let source = try normalized.encoded()
+        let source = try encoder.encode(normalized)
         guard source.utf8.count <= DocumentLimits.maximumNoteBytes else {
             throw NoteDocumentSafetyError.tooLarge
         }
@@ -56,5 +57,11 @@ final class NoteDocumentCache {
         self.document = normalized
         self.editable = true
         return source
+    }
+
+    /// Shows an edit that could not be saved until the saved note changes.
+    func keepUnsaved(_ document: NoteDocument, noteID: String) {
+        guard self.noteID == noteID, editable else { return }
+        self.document = document.normalized()
     }
 }

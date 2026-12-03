@@ -26,6 +26,8 @@ struct DesktopNotePane: View {
     @State private var showsCharacterCount = false
     @State private var linkedDataJSON: String?
     @State private var linkedDataError: String?
+    /// Why the note's latest edit could not be saved; the edit stays on screen.
+    @State private var unsavedReason: String?
     @State private var isRefreshingLinkedData = false
     @State private var activeLinkedDataRefreshID: UUID?
 
@@ -45,8 +47,17 @@ struct DesktopNotePane: View {
         Binding(
             get: { documentCache.value(noteID: note.id, source: content) },
             set: { updated in
-                guard documentIsEditable, let content = try? documentCache.encode(updated, noteID: note.id) else { return }
-                model.documents.updateNote(id: note.id, content: content)
+                guard documentIsEditable else { return }
+                do {
+                    let content = try documentCache.encode(updated, noteID: note.id)
+                    unsavedReason = nil
+                    model.documents.updateNote(id: note.id, content: content)
+                } catch {
+                    // Keep showing the edit rather than redrawing the saved
+                    // note over it, and say plainly that it is not saved.
+                    documentCache.keepUnsaved(updated, noteID: note.id)
+                    unsavedReason = error.localizedDescription
+                }
             }
         )
     }
@@ -335,6 +346,15 @@ struct DesktopNotePane: View {
                         .help(linkedDataStatus)
                 }
 
+                if let unsavedReason {
+                    HStack(spacing: 6) {
+                        LucideIcon(glyph: .alertTriangle, size: 12)
+                        Text("Your latest changes aren't saved. \(unsavedReason)").lineLimit(2)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.warning)
+                }
+
                 if let linkedDataError {
                     HStack(spacing: 6) {
                         LucideIcon(glyph: .alertTriangle, size: 12)
@@ -389,6 +409,7 @@ struct DesktopNotePane: View {
         }
         .onChange(of: note) { _, updated in model.documents.open(updated) }
         .onChange(of: note.id) { _, _ in
+            unsavedReason = nil
             sheetHistory = SheetUndoHistory(); artifactHistory = ArtifactCodeHistory(); sheetDictation.unbind()
         }
         // Each change to an Artifact's code, usually by an agent, is one undo step.
