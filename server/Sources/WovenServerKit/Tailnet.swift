@@ -1,4 +1,5 @@
 import Foundation
+import NIOCore
 import Synchronization
 import WovenProtocol
 
@@ -74,7 +75,14 @@ public final class StandInTailnet: Tailnet {
 }
 
 /// The tailnet as the local Tailscale reports it, through its command line.
-public struct TailscaleTailnet: Tailnet {
+///
+/// The server looks at the tailnet again and again, for as long as it runs,
+/// so a look that finds nothing new starts no command. This machine's own
+/// network addresses are read first, which costs nothing: while none is one
+/// Tailscale gives out, Tailscale is not connected (or not installed) and is
+/// not asked; and while the address it last gave is still this machine's,
+/// this machine is not asked for again.
+public final class TailscaleTailnet: Tailnet {
   public struct Unavailable: Error, CustomStringConvertible {
     public let description: String
   }
@@ -82,8 +90,23 @@ public struct TailscaleTailnet: Tailnet {
   /// The port tried on each machine: the one this server listens on, so a
   /// development instance finds only development instances.
   public let port: Int
+  /// This machine's network addresses now; nil when they cannot be read.
+  private let addresses: @Sendable () -> [String]?
+  /// Runs the Tailscale command line and returns what it printed.
+  private let command: @Sendable ([String]) async throws -> Data
+  /// This machine as Tailscale last gave it.
+  private let known = Mutex<TailnetMachine?>(nil)
 
-  public init(port: Int = wovenPort) { self.port = port }
+  public convenience init(port: Int = wovenPort) {
+    self.init(port: port, addresses: Self.ownAddresses, command: Self.tailscale)
+  }
+
+  init(port: Int = wovenPort, addresses: @escaping @Sendable () -> [String]?,
+       command: @escaping @Sendable ([String]) async throws -> Data) {
+    self.port = port
+    self.addresses = addresses
+    self.command = command
+  }
 
   public func caller(at address: String) async -> String? {
     guard let status = try? await json(["status", "--json"]),
@@ -99,6 +122,9 @@ public struct TailscaleTailnet: Tailnet {
   }
 
   public func machines() async throws -> [TailnetMachine] {
+    if let own = addresses(), !own.contains(where: Self.givenByTailscale) {
+      throw Unavailable(description: "Tailscale is not connected.")
+    }
     let status = try await json(["status", "--json"])
     guard status["BackendState"] as? String == "Running" else { throw Unavailable(description: "Tailscale is not connected.") }
     let suffix = ((status["CurrentTailnet"] as? [String: Any])?["MagicDNSSuffix"] as? String ?? "").lowercased()
@@ -130,12 +156,36 @@ public struct TailscaleTailnet: Tailnet {
   }
 
   public func thisMachine() async throws -> TailnetMachine {
+    if let own = addresses() {
+      guard own.contains(where: Self.givenByTailscale) else {
+        known.withLock { $0 = nil }
+        throw Unavailable(description: "Tailscale is not connected.")
+      }
+      // The address Tailscale gave is still this machine's: nothing changed.
+      if let known = known.withLock({ $0 }), own.contains(known.host) { return known }
+    }
+    known.withLock { $0 = nil }
     let status = try await json(["status", "--json"])
     guard status["BackendState"] as? String == "Running", let this = status["Self"] as? [String: Any],
           let address = (this["TailscaleIPs"] as? [String])?.first(where: { !$0.contains(":") }) else {
       throw Unavailable(description: "Tailscale is not connected.")
     }
-    return TailnetMachine(name: this["HostName"] as? String ?? address, host: address, port: port)
+    let machine = TailnetMachine(name: this["HostName"] as? String ?? address, host: address, port: port)
+    known.withLock { $0 = machine }
+    return machine
+  }
+
+  /// The addresses of this machine's network interfaces. Reading them starts nothing.
+  static func ownAddresses() -> [String]? {
+    (try? System.enumerateDevices())?.compactMap { $0.address?.ipAddress }
+  }
+
+  /// Tailscale gives every machine an address from the shared address space:
+  /// four numbers, the first 100 and the second from 64 to 127.
+  static func givenByTailscale(_ address: String) -> Bool {
+    let numbers = address.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+    guard numbers.count == 4, !numbers.contains(nil) else { return false }
+    return numbers[0] == 100 && (64...127).contains(numbers[1] ?? 0)
   }
 
   private static let candidates = [
@@ -146,18 +196,18 @@ public struct TailscaleTailnet: Tailnet {
   ]
 
   private func json(_ arguments: [String]) async throws -> [String: Any] {
-    guard let executable = Self.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-      throw Unavailable(description: "Tailscale is not installed.")
-    }
-    let data = try await run(executable, arguments)
+    let data = try await command(arguments)
     guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       throw Unavailable(description: "Tailscale did not report its status.")
     }
     return object
   }
 
-  private func run(_ executable: String, _ arguments: [String]) async throws -> Data {
-    try await withCheckedThrowingContinuation { continuation in
+  private static func tailscale(_ arguments: [String]) async throws -> Data {
+    guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+      throw Unavailable(description: "Tailscale is not installed.")
+    }
+    return try await withCheckedThrowingContinuation { continuation in
       DispatchQueue.global().async {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
