@@ -108,7 +108,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let reached = try #require(try await heard.next()?.first { $0.machine.id == studio.id })
   #expect(reached.online && !reached.syncs && reached.address == "127.0.0.1" && reached.port == a.server.port)
   try await ui.unsubscribe(listed.id)
-  let chat = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Quick Chat"))
+  let chat = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: ConversationTitles.untitled))
   let watching = try await ui.subscribe(SubscribeSession(sessionID: chat.id))
   var events = watching.events.makeAsyncIterator()
   /// Sends a turn and returns the items announced until the session is idle again.
