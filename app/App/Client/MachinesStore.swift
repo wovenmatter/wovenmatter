@@ -28,17 +28,20 @@ final class MachinesStore {
 
     /// This machine first, then the others by name, each with its connection state.
     var machines: [Machine] {
-        statuses.map { status in
-            let connection = status.isThisMachine ? server : connections?.remotes[status.machine.id]
-            let runtimes = machineRuntimes[status.machine.id] ?? []
-            return Machine(id: status.machine.id, name: status.machine.name,
-                           platform: status.machine.platform == .linux ? .linux : .mac,
-                           isThisMachine: status.isThisMachine,
-                           connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,
-                           appVersion: (status.isThisMachine ? nil : connection?.remote?.appVersion) ?? status.appVersion,
-                           runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) })
-        }.sorted { ($0.isThisMachine ? 0 : 1, $0.name.localizedLowercase, $0.id)
+        statuses.map(machine).sorted { ($0.isThisMachine ? 0 : 1, $0.name.localizedLowercase, $0.id)
             < ($1.isThisMachine ? 0 : 1, $1.name.localizedLowercase, $1.id) }
+    }
+
+    /// One machine as the views show it.
+    private func machine(_ status: MachineStatus) -> Machine {
+        let connection = status.isThisMachine ? server : connections?.remotes[status.machine.id]
+        let runtimes = machineRuntimes[status.machine.id] ?? []
+        return Machine(id: status.machine.id, name: status.machine.name,
+                       platform: status.machine.platform == .linux ? .linux : .mac,
+                       isThisMachine: status.isThisMachine,
+                       connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,
+                       appVersion: (status.isThisMachine ? nil : connection?.remote?.appVersion) ?? status.appVersion,
+                       runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) })
     }
 
     /// Online while the UI is connected to its server. Starting while this UI
@@ -140,7 +143,7 @@ final class MachinesStore {
         var connected = Set(connections.remotes.filter { $0.value.isConnected }.map(\.key))
         if connections.local.isConnected, let thisID = connections.thisMachineID { connected.insert(thisID) }
         for machineID in connected.subtracting(connectedMachineIDs) {
-            joiningMachineIDs[machineID] = nil
+            if joiningMachineIDs[machineID] != nil { joiningMachineIDs[machineID] = nil }
             Task { await readRuntimes(on: machineID, checkForUpdates: false) }
             Task { await refreshProviderSignIns(on: machineID) }
             Task { await readStorage(on: machineID) }
@@ -252,11 +255,12 @@ final class MachinesStore {
 
     // MARK: Machines
 
-    var thisMachine: Machine? { machines.first(where: \.isThisMachine) }
+    /// Looked up without listing every machine: chats ask for it on every pass.
+    var thisMachine: Machine? { statuses.first(where: \.isThisMachine).map(machine) }
     var otherMachines: [Machine] { machines.filter { !$0.isThisMachine } }
     var onlineMachines: [Machine] { machines.filter(\.isOnline) }
 
-    func machine(id: String) -> Machine? { machines.first { $0.id == id } }
+    func machine(id: String) -> Machine? { statuses.first { $0.machine.id == id }.map(machine) }
 
     /// Whether a session with this runtime can start on that machine now.
     func isRuntimeReady(_ runtime: AgentRuntimeKind, on machineID: String) -> Bool {
@@ -321,7 +325,7 @@ final class MachinesStore {
     func readStorage(on machineID: String) async {
         guard let connection = connection(for: machineID),
               let storage = try? await connection.call(ReadStorage()) else { return }
-        machineStorage[machineID] = storage
+        if machineStorage[machineID] != storage { machineStorage[machineID] = storage }
     }
 
     /// This Mac's server through launchd; a Linux machine's over SSH, through
