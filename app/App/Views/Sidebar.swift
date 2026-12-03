@@ -53,6 +53,7 @@ struct SidebarActions {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let onUnavailableMutation: (String) -> Void
+    let onShowBots: () -> Void
     let onSelectBot: (BotTarget) -> Void
     let onOpenBotSettings: () -> Void
 }
@@ -75,6 +76,10 @@ struct SidebarRail: View {
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
+    /// What the workspace page lists: a folder's contents or the bots.
+    let workspaceContent: SidebarWorkspaceContent
+    /// The bot list is open, so the Bots row is selected.
+    let showsBots: Bool
     let destination: WindowDestination
     @Binding var agentDisclosureRaw: String
     let actions: SidebarActions
@@ -86,7 +91,10 @@ struct SidebarRail: View {
             case .navigation:
                 navigationPage
             case .workspace:
-                workspacePage
+                switch workspaceContent {
+                case .folder: workspacePage
+                case .bots: botsPage
+                }
             }
         }
         .environment(\.sidebarForeground, WovenPalette.foreground)
@@ -105,8 +113,8 @@ struct SidebarRail: View {
             runningConversationIDs: runningConversationIDs,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
-            bots: bots,
-            selectedBotTarget: selectedBotTarget,
+            workspaceContent: workspaceContent,
+            showsBots: showsBots,
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             onCollapse: adaptiveExpanded ? nil : { actions.onCollapse(side) },
@@ -137,6 +145,21 @@ struct SidebarRail: View {
         )
     }
 
+    private var botsPage: some View {
+        SidebarBotsPage(
+            side: side,
+            bots: bots,
+            selectedTarget: selectedBotTarget,
+            isWorkspaceDestination: destination == .workspace,
+            disclosureRaw: $agentDisclosureRaw,
+            onCollapse: { actions.onCollapse(side) },
+            onBack: style == .split ? nil : actions.onShowNavigation,
+            onMove: style == .single ? actions.onMoveSingleRail : nil,
+            showsQuickActions: !adaptiveExpanded,
+            actions: actions
+        )
+    }
+
     private var scopedConversations: [WorkspaceConversationRecord] {
         conversations.filter { conversation in
             return selectedFolderID == nil || conversation.folderID == selectedFolderID
@@ -162,8 +185,8 @@ struct SidebarNavigationPage: View {
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
     let selectedConversationID: String?
-    let bots: BotsStore
-    let selectedBotTarget: BotTarget?
+    let workspaceContent: SidebarWorkspaceContent
+    let showsBots: Bool
     let destination: WindowDestination
     @Binding var agentDisclosureRaw: String
     let onCollapse: (() -> Void)?
@@ -203,14 +226,6 @@ struct SidebarNavigationPage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     topActions
-                    BotsSidebar(
-                        bots: bots,
-                        selectedTarget: selectedBotTarget,
-                        isWorkspaceDestination: destination == .workspace,
-                        disclosureRaw: $agentDisclosureRaw,
-                        onSelect: actions.onSelectBot,
-                        onOpenSettings: actions.onOpenBotSettings
-                    )
                     foldersSection
                     recentsSection
                 }
@@ -291,6 +306,14 @@ struct SidebarNavigationPage: View {
             }
             NewArtifactButton(action: actions.onCreateNote)
             RailRow(
+                icon: .bot,
+                title: "Bots",
+                hoverID: "destination:bots",
+                selected: showsBots,
+                action: actions.onShowBots
+            )
+            .modifier(BotsMenu(bots: model.bots, onOpenSettings: actions.onOpenBotSettings))
+            RailRow(
                 icon: .calendarClock,
                 title: "Scheduled tasks",
                 hoverID: "destination:scheduled-tasks",
@@ -335,7 +358,7 @@ struct SidebarNavigationPage: View {
         .padding(.bottom, 10)
     }
 
-    /// All workspaces, each workspace and Trash, under one heading that collapses like Bots.
+    /// All workspaces, each workspace and Trash, under one heading that collapses like Recents.
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             agentDisclosureHeading(title: "Folders", key: AgentDisclosureKey.folders)
@@ -519,7 +542,7 @@ struct SidebarNavigationPage: View {
         HStack(spacing: 0) {
             RailRow(
                 icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
-                selected: selectedFolderID == nil
+                selected: workspaceContent == .folder && selectedFolderID == nil
             ) { actions.onSelectFolder(nil) }
             newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
         }
@@ -549,7 +572,7 @@ struct SidebarNavigationPage: View {
                 hoverID: "folder:\(folder.id)",
                 trailing: "\(counts.total)",
                 showsPin: folder.isPinned,
-                selected: selectedFolderID == folder.id,
+                selected: workspaceContent == .folder && selectedFolderID == folder.id,
                 pinMenuTitle: folder.isPinned ? "Unpin" : "Pin",
                 onTogglePin: { actions.onSetFolderPinned(folder.id, !folder.isPinned) },
                 moveUpTitle: "Move up",
@@ -1397,7 +1420,7 @@ struct SidebarWorkspacePage: View {
         VStack(spacing: 0) {
             railHeader
             if showsQuickActions {
-                quickActions
+                SidebarQuickActions(actions: actions)
             }
             VStack(spacing: 8) {
                 modePicker
@@ -1534,89 +1557,15 @@ struct SidebarWorkspacePage: View {
         )
     }
 
-    private var mirrorsHeader: Bool {
-        side == .right && onBack != nil
-    }
-
     private var railHeader: some View {
-        HStack(spacing: 8) {
-            if mirrorsHeader {
-                collapseButton
-                moveButton
-                Spacer()
-            } else {
-                headerNavigationButton
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(selectedFolderName ?? "All workspaces")
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Text("\(conversations.count) chats · \(notes.count) artifacts")
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.foreground)
-            }
-            if mirrorsHeader {
-                headerNavigationButton
-            } else {
-                Spacer()
-                if onBack == nil {
-                    filterMenu(inSearchRow: false)
-                }
-                moveButton
-                if onBack != nil {
-                    collapseButton
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 68)
-    }
-
-    @ViewBuilder
-    private var headerNavigationButton: some View {
-        if let onBack {
-            Button(action: onBack) {
-                LucideIcon(
-                    glyph: side == .left ? .arrowLeft : .arrowRight,
-                    size: 16
-                )
-                .frame(width: 32, height: 32)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help("Back to workspace")
-            .accessibilityLabel("Back to workspace")
-        } else {
-            Button(action: onCollapse) {
-                LucideIcon(glyph: .rightCollapse, size: 18)
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help("Hide workspace")
-        }
-    }
-
-    @ViewBuilder
-    private var moveButton: some View {
-        if let onMove {
-            Button(action: onMove) {
-                LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help(side == .left ? "Move sidebar right" : "Move sidebar left")
-        }
-    }
-
-    private var collapseButton: some View {
-        Button(action: onCollapse) {
-            LucideIcon(
-                glyph: side == .left ? .leftCollapse : .rightCollapse,
-                size: 18
+        SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            SidebarPageTitle(
+                title: selectedFolderName ?? "All workspaces",
+                subtitle: "\(conversations.count) chats · \(notes.count) artifacts"
             )
-            .frame(width: 36, height: 36)
+        } accessory: {
+            filterMenu(inSearchRow: false)
         }
-        .buttonStyle(WovenIconButtonStyle())
-        .help("Hide sidebar")
     }
 
     private func filterMenu(inSearchRow: Bool) -> some View {
@@ -1665,23 +1614,6 @@ struct SidebarWorkspacePage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private var quickActions: some View {
-        VStack(spacing: 1) {
-            RailRow(
-                icon: .squarePen,
-                title: "New chat",
-                hoverID: "folder-action:new-chat",
-                action: actions.onCreateConversation
-            )
-            NewArtifactButton(
-                hoverID: "folder-action:new-note",
-                action: actions.onCreateNote
-            )
-        }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
     }
 
     private var modePicker: some View {
@@ -2053,5 +1985,148 @@ enum ListTimeContext {
         let calendar = Calendar.current
         let day = calendar.startOfDay(for: Date()).timeIntervalSinceReferenceDate
         return "\(day):\(calendar.timeZone.identifier):\(Locale.current.identifier)"
+    }
+}
+
+/// The header of the page a folder or the bots open in. Single and Adaptive mirror
+/// its buttons when the sidebar sits on the right; the title keeps reading order.
+struct SidebarPageHeader<Heading: View, Accessory: View>: View {
+    let side: SidebarSide
+    let onCollapse: () -> Void
+    let onBack: (() -> Void)?
+    let onMove: (() -> Void)?
+    @ViewBuilder let heading: Heading
+    /// Shown only while the page has no back button; otherwise it sits elsewhere.
+    @ViewBuilder let accessory: Accessory
+
+    private var mirrorsHeader: Bool {
+        side == .right && onBack != nil
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if mirrorsHeader {
+                collapseButton
+                moveButton
+                Spacer()
+            } else {
+                navigationButton
+            }
+            heading
+            if mirrorsHeader {
+                navigationButton
+            } else {
+                Spacer()
+                if onBack == nil {
+                    accessory
+                }
+                moveButton
+                if onBack != nil {
+                    collapseButton
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 68)
+    }
+
+    @ViewBuilder
+    private var navigationButton: some View {
+        if let onBack {
+            Button(action: onBack) {
+                LucideIcon(
+                    glyph: side == .left ? .arrowLeft : .arrowRight,
+                    size: 16
+                )
+                .frame(width: 32, height: 32)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help("Back to workspace")
+            .accessibilityLabel("Back to workspace")
+        } else {
+            Button(action: onCollapse) {
+                LucideIcon(glyph: .rightCollapse, size: 18)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help("Hide workspace")
+        }
+    }
+
+    @ViewBuilder
+    private var moveButton: some View {
+        if let onMove {
+            Button(action: onMove) {
+                LucideIcon(glyph: .arrowLeftRight, size: 16)
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help(side == .left ? "Move sidebar right" : "Move sidebar left")
+        }
+    }
+
+    private var collapseButton: some View {
+        Button(action: onCollapse) {
+            LucideIcon(
+                glyph: side == .left ? .leftCollapse : .rightCollapse,
+                size: 18
+            )
+            .frame(width: 36, height: 36)
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .help("Hide sidebar")
+    }
+}
+
+extension SidebarPageHeader where Accessory == EmptyView {
+    init(
+        side: SidebarSide,
+        onCollapse: @escaping () -> Void,
+        onBack: (() -> Void)?,
+        onMove: (() -> Void)?,
+        @ViewBuilder heading: () -> Heading
+    ) {
+        self.init(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove, heading: heading) {
+            EmptyView()
+        }
+    }
+}
+
+struct SidebarPageTitle: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+            Text(subtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(WovenPalette.foreground)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// New chat and New Artifact, on a page that hides the navigation rail.
+struct SidebarQuickActions: View {
+    let actions: SidebarActions
+
+    var body: some View {
+        VStack(spacing: 1) {
+            RailRow(
+                icon: .squarePen,
+                title: "New chat",
+                hoverID: "folder-action:new-chat",
+                action: actions.onCreateConversation
+            )
+            NewArtifactButton(
+                hoverID: "folder-action:new-note",
+                action: actions.onCreateNote
+            )
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 10)
     }
 }

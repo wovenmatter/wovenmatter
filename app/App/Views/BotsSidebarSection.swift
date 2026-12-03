@@ -16,16 +16,47 @@ enum BotThreadDisclosure {
     }
 }
 
-/// The one Bots section: the bots and Forum on the bots' host.
-struct BotsSidebar: View {
+/// The bots and Forum on the bots' host, which the Bots row opens where a folder's
+/// contents open.
+struct SidebarBotsPage: View {
+    let side: SidebarSide
     @Bindable var bots: BotsStore
     let selectedTarget: BotTarget?
     let isWorkspaceDestination: Bool
     @Binding var disclosureRaw: String
-    let onSelect: (BotTarget) -> Void
-    let onOpenSettings: () -> Void
+    let onCollapse: () -> Void
+    let onBack: (() -> Void)?
+    let onMove: (() -> Void)?
+    let showsQuickActions: Bool
+    let actions: SidebarActions
+
+    @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
 
     var body: some View {
+        VStack(spacing: 0) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+                SidebarPageTitle(title: "Bots", subtitle: subtitle)
+                    .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
+            }
+            if showsQuickActions {
+                SidebarQuickActions(actions: actions)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    list
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 24)
+            }
+            .scrollIndicators(.never)
+            .environment(\.scrollHoverCoordinator, scrollHoverCoordinator)
+            .onScrollPhaseChange { _, phase in
+                scrollHoverCoordinator.setScrolling(phase.isScrolling)
+            }
+        }
+    }
+
+    @ViewBuilder private var list: some View {
         if let machineID = bots.hostMachineID {
             BotsSidebarSection(
                 bots: bots,
@@ -33,22 +64,48 @@ struct BotsSidebar: View {
                 selectedTarget: selectedTarget?.machineID == machineID ? selectedTarget : nil,
                 isWorkspaceDestination: isWorkspaceDestination,
                 disclosureRaw: $disclosureRaw,
-                onSelect: onSelect,
-                onOpenSettings: onOpenSettings)
+                onSelect: actions.onSelectBot,
+                onOpenSettings: actions.onOpenBotSettings)
         } else {
-            // Collapses like a machine's section, with its own key: there is no machine yet.
-            let key = "bots:section"
-            let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
-            VStack(alignment: .leading, spacing: 0) {
-                DisclosureHeading(title: "Bots", expanded: expanded) {
-                    AgentDisclosureStore.toggle(key, in: &disclosureRaw)
+            RailRow(icon: .plus, title: "Set up bots", hoverID: "bots:setup", action: actions.onOpenBotSettings)
+        }
+    }
+
+    private var subtitle: String {
+        guard bots.hostMachineID != nil else { return "Not set up" }
+        let count = bots.bots.count
+        // Until the bots load, a count of none would be wrong.
+        if count == 0, !bots.isConnected { return bots.displayName }
+        return "\(count) \(count == 1 ? "bot" : "bots") · \(bots.displayName)"
+    }
+}
+
+/// The Bots row's and the Bots page title's right-click menu.
+struct BotsMenu: ViewModifier {
+    @Bindable var bots: BotsStore
+    let onOpenSettings: () -> Void
+
+    @State private var creatingGroup = false
+    @State private var newGroupName = ""
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button("New group…") {
+                    newGroupName = ""
+                    creatingGroup = true
                 }
-                if expanded {
-                    RailRow(icon: .plus, title: "Set up bots", hoverID: "bots:setup", action: onOpenSettings)
+                .disabled(!bots.isConnected)
+                Button("Bot settings…", action: onOpenSettings)
+            }
+            .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
+                BotNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
+                               onCancel: { creatingGroup = false }) {
+                    let name = newGroupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    creatingGroup = false
+                    Task { await bots.createGroup(name: name) }
                 }
             }
-            .padding(.bottom, 10)
-        }
     }
 }
 
@@ -69,43 +126,17 @@ struct BotsSidebarSection: View {
     @State private var renamedBotName = ""
     @State private var deletingBot: PiBotSummary?
     @State private var creatingGroupForBotID: String?
-    @State private var creatingGroup = false
     @State private var newGroupName = ""
     @State private var renamingGroupID: String?
     @State private var renamedGroupName = ""
     @State private var deletingGroup: PiBotGroup?
 
-    private var sectionKey: String { "bots:section:" + machineID }
     private var layout: PiBotSidebarLayout { bots.layout }
     private var expandedThreads: Set<String> { BotThreadDisclosure.decode(expandedThreadsRaw) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DisclosureHeading(
-                title: "Bots",
-                expanded: AgentDisclosureStore.isExpanded(sectionKey, in: disclosureRaw)
-            ) {
-                AgentDisclosureStore.toggle(sectionKey, in: &disclosureRaw)
-            }
-            .contextMenu {
-                Button("New group…") {
-                    newGroupName = ""
-                    creatingGroup = true
-                }
-                .disabled(!bots.isConnected)
-                Button("Bot settings…", action: onOpenSettings)
-            }
-            .popover(isPresented: $creatingGroup, arrowEdge: .trailing) {
-                BotNamePopover(title: "New group", placeholder: "Group name", actionTitle: "Create", name: $newGroupName,
-                               onCancel: { creatingGroup = false }) {
-                    let name = trimmed(newGroupName)
-                    creatingGroup = false
-                    Task { await bots.createGroup(name: name) }
-                }
-            }
-            if AgentDisclosureStore.isExpanded(sectionKey, in: disclosureRaw) {
-                content
-            }
+            content
         }
         .padding(.bottom, 10)
         .task(id: selectedTarget) {

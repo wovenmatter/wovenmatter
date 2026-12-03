@@ -53,7 +53,7 @@ machine talks to the bots directly on that machine.
 
 ## Work with bots
 
-Bots appear in the sidebar under **Bots**. Choose **New bot** to create one.
+Choose **Bots** in the sidebar to list your bots, then **New bot** to create one.
 Each bot has a main conversation; start a thread from any message to work on
 something separately. Right-click a bot to **Rename** it, **Move up** or **Move
 down**, **Move to team**, **Move to group**, or **Delete…** it. A deleted bot can
