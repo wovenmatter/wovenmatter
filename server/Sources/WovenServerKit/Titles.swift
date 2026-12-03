@@ -46,14 +46,13 @@ final class BotsUsageHook: Sendable {
 }
 
 /// Names a new chat from the person's first message, the same way for every
-/// runtime: when `titles.enabled` is set, a throwaway native session of the
-/// title runtime (Codex, with `titles.model` and `titles.thinking`) is asked
-/// for a short title, which replaces the chat's own unless it was renamed in
-/// the meantime.
+/// runtime. A chat still untitled takes the message's first words at once.
+/// Then, unless `titles.enabled` is turned off, a throwaway native session of
+/// the title runtime (Codex, with `titles.model` and `titles.thinking`, by
+/// default GPT-6 Luna at medium) is asked for a short title, which replaces
+/// the chat's own unless it was renamed in the meantime. Without the title
+/// runtime, or when it fails, the first words stay.
 final class Titles: Sendable {
-  static let enabledKey = "titles.enabled"
-  static let modelKey = "titles.model"
-  static let thinkingKey = "titles.thinking"
   /// How long the title runtime may take.
   static let limit = Duration.seconds(90)
 
@@ -74,13 +73,24 @@ final class Titles: Sendable {
   }
 
   private func name(_ sessionID: String, from text: String) async {
-    guard case .bool(true)? = try? await library.setting(Self.enabledKey)?.value,
-          let session = try? await library.session(sessionID), session.runtime != .bots,
-          let runtime = await sessions.runtime(runtime) else { return }
+    guard var session = try? await library.session(sessionID), session.runtime != .bots else { return }
+    if ConversationTitles.isUntitled(session.title), let words = ConversationTitles.firstWords(text),
+       let named = try? await library.updateSession(sessionID, title: words) {
+      session = named
+    }
+    guard await enabled(), let runtime = await sessions.runtime(runtime) else { return }
     let before = session.title
     guard let title = try? await generate(text, with: runtime), !title.isEmpty,
           let current = try? await library.session(sessionID), current.title == before else { return }
     _ = try? await library.updateSession(sessionID, title: title)
+  }
+
+  /// Generation is on until the person turns it off.
+  private func enabled() async -> Bool {
+    guard case .bool(let enabled)? = try? await library.setting(ConversationTitles.enabledSetting)?.value else {
+      return ConversationTitles.enabledByDefault
+    }
+    return enabled
   }
 
   private func generate(_ text: String, with runtime: any Runtime) async throws -> String {
@@ -91,7 +101,8 @@ final class Titles: Sendable {
       guard case .string(let value)? = try? await library.setting(key)?.value, !value.isEmpty else { return nil }
       return value
     }
-    let choices = SessionChoices(model: await string(Self.modelKey), thinking: await string(Self.thinkingKey))
+    let choices = SessionChoices(model: await string(ConversationTitles.modelSetting) ?? ConversationTitles.defaultModel,
+                                 thinking: await string(ConversationTitles.thinkingSetting) ?? ConversationTitles.defaultThinking)
     let live = try await runtime.open(RuntimeStart(sessionID: "title-" + UUID().uuidString.lowercased(),
                                                    directory: directory.path, nativeHandle: nil, choices: choices))
     let reply = Task { () -> String in

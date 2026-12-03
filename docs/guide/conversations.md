@@ -11,6 +11,12 @@ the chat its own empty working directory. The first message fixes the folder
 and working directory; start a new chat for another one. See
 [Folders and storage](workspaces.md).
 
+The first message names the chat. With **Generate titles** in **Settings →
+General → Conversation titles**, on by default, your Codex account on this Mac
+writes a short title (GPT-6 Luna at medium thinking unless you choose another).
+Without it, or until the title arrives, the chat is named with the message's
+first words.
+
 ## Models, thinking and permissions
 
 Choices made in the composer belong to that conversation and stay with it.

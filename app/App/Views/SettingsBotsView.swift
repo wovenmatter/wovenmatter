@@ -2,8 +2,9 @@ import SwiftUI
 import WovenProtocol
 
 /// Settings → Bots: the one machine bots run on, moving them to another, and a link to
-/// Settings → Updates when versions differ. The chosen machine opens its own page; what
-/// bots may do through Woven MCP lives in Settings → Woven MCP.
+/// Settings → Updates when versions differ. Below them, the host's profiles, bots and
+/// teams, resources, and sign-ins. The chosen machine opens its own page for status and
+/// maintenance; what bots may do through Woven MCP lives in Settings → Woven MCP.
 struct SettingsBotsView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
@@ -12,6 +13,9 @@ struct SettingsBotsView: View {
     let onOpenMachine: (String) -> Void
     var onOpenWovenMCP: () -> Void = {}
     var onOpenUpdates: () -> Void = {}
+    var onOpenSection: (String, PiBotSettingsSection) -> Void = { _, _ in }
+    var onOpenResources: (String) -> Void = { _ in }
+    var onOpenAccounts: (String) -> Void = { _ in }
 
     private var bots: BotsStore { model.bots }
     /// A chosen machine, waiting for confirmation.
@@ -37,6 +41,7 @@ struct SettingsBotsView: View {
                     SettingsSummaryLink(title: "Woven MCP access", value: bots.toolsPaused ? "Off" : "On", action: onOpenWovenMCP)
                 }
             }
+            if let host, !host.isThisMachine || bots.state != .off { contentSection(host) }
         }
         .task {
             await bots.refresh()
@@ -171,6 +176,29 @@ struct SettingsBotsView: View {
         }
     }
 
+    /// The host's profiles, bots and teams, resources, and the sign-ins its bots use.
+    @ViewBuilder private func contentSection(_ machine: Machine) -> some View {
+        SettingsSection {
+            if bots.isConnected {
+                SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and thread titles") {
+                    onOpenSection(machine.id, .profiles)
+                }
+                SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
+                                    value: bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots") {
+                    onOpenSection(machine.id, .bots)
+                }
+            }
+            if bots.state != .unreachable {
+                SettingsSummaryLink(title: "Resources", value: BotMachineText.resources(bots), action: { onOpenResources(machine.id) })
+            }
+            // Bots use the subscriptions and API keys of the machine they run on.
+            SettingsSummaryLink(title: "Subscriptions & API Keys",
+                                detail: machine.isThisMachine ? "The sign-ins your bots use." : "Sign in for your bots on \(machine.name).") {
+                onOpenAccounts(machine.id)
+            }
+        }
+    }
+
     private func label(_ machine: Machine) -> String {
         machine.isThisMachine ? "This Mac" : machine.name + (machine.platform == .linux ? " (Linux)" : "")
     }
@@ -184,16 +212,13 @@ struct SettingsBotsView: View {
 
 // MARK: - One machine
 
-/// The bots' host: status and its container engine, then its profiles, bots and teams, and
-/// resources. The bots themselves update from Settings → Updates.
+/// The bots' host: status and its container engine. Its profiles, bots and teams, resources,
+/// and sign-ins are on the main Bots page; the bots themselves update from Settings → Updates.
 struct SettingsBotsMachineView: View {
     @Bindable var bots: BotsStore
     let machineID: String
     var reservesRailControlSpace = false
     let onBack: () -> Void
-    let onOpenSection: (PiBotSettingsSection) -> Void
-    let onOpenResources: () -> Void
-    var onOpenAccounts: (String) -> Void = { _ in }
     /// The password sheet, while sudo there asks for one.
     @State private var enginePassword: BotsEnginePasswordRequest?
     /// Install or Update was chosen and the server has not said it is under way yet.
@@ -211,7 +236,6 @@ struct SettingsBotsMachineView: View {
         ) {
             if let machine {
                 statusSection(machine)
-                if !machine.isThisMachine || bots.state != .off { contentSection(machine) }
             } else {
                 SettingsEmpty(bots.loadError ?? "That machine isn't connected.")
             }
@@ -272,28 +296,6 @@ struct SettingsBotsMachineView: View {
             if let progress = bots.progress {
                 let bot = progress.botID.flatMap { id in bots.bots.first { $0.id == id }?.name }
                 SettingsNote([bot, progress.text].compactMap { $0 }.joined(separator: ": "))
-            }
-        }
-    }
-
-    @ViewBuilder private func contentSection(_ machine: Machine) -> some View {
-        SettingsSection {
-            if bots.isConnected {
-                SettingsSummaryLink(title: PiBotSettingsSection.profiles.title, value: "Models, fallbacks, and thread titles") {
-                    onOpenSection(.profiles)
-                }
-                SettingsSummaryLink(title: PiBotSettingsSection.bots.title,
-                                    value: bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots") {
-                    onOpenSection(.bots)
-                }
-            }
-            if bots.state != .unreachable {
-                SettingsSummaryLink(title: "Resources", value: BotMachineText.resources(bots), action: onOpenResources)
-            }
-            // Bots use the subscriptions and API keys of the machine they run on.
-            SettingsSummaryLink(title: "Subscriptions & API Keys",
-                                detail: machine.isThisMachine ? "The sign-ins your bots use." : "Sign in for your bots on \(machine.name).") {
-                onOpenAccounts(machine.id)
             }
         }
     }

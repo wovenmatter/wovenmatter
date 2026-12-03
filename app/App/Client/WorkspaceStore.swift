@@ -253,7 +253,7 @@ final class WorkspaceStore {
     /// shows at once, from the owner's reply, and the overview is read again
     /// meanwhile.
     func startSession(runtime: RuntimeKind, on machineID: String, folderID: String?) async throws -> String {
-        let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: "New Chat", folderID: folderID))
+        let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: ConversationTitles.untitled, folderID: folderID))
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)

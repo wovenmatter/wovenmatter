@@ -137,7 +137,7 @@ private struct SettingsConversationTitlesSection: View {
     }
 
     var body: some View {
-        SettingsSection(title: "Conversation titles", detail: "Names new chats from their first message using your Codex account on this Mac.") {
+        SettingsSection(title: "Conversation titles", detail: "Names new chats from their first message using your Codex account on this Mac. Otherwise a chat is named with the message’s first words.") {
             SettingsToggleRow(
                 title: "Generate titles",
                 detail: settings.isEnabled ? store.titleGenerationStatus : nil,
