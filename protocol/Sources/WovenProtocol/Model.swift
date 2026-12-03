@@ -1038,3 +1038,41 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
     self.tables = tables
   }
 }
+
+/// How chats are named from the person's first message. The words they start
+/// with name every chat at once; with generation on (unless turned off), the
+/// title runtime's short title then replaces them. Settings left unset take
+/// the defaults here.
+public enum ConversationTitles {
+  /// The title a chat the person starts has until its first message names it.
+  public static let untitled = "New Chat"
+
+  public static let enabledSetting = "titles.enabled"
+  public static let modelSetting = "titles.model"
+  public static let thinkingSetting = "titles.thinking"
+
+  public static let enabledByDefault = true
+  public static let defaultModel = "gpt-6-luna"
+  public static let defaultThinking = "medium"
+
+  /// A title still waiting for the first message.
+  public static func isUntitled(_ title: String) -> Bool {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty || trimmed == untitled
+  }
+
+  /// The first words of `text`, at most `maximumWords` and 50 characters,
+  /// ending with "…" when cut short; nil when it has none.
+  public static func firstWords(_ text: String, maximumWords: Int = 6) -> String? {
+    let words = text.split(whereSeparator: \.isWhitespace)
+    guard !words.isEmpty else { return nil }
+    var title = ""
+    for word in words.prefix(maximumWords) {
+      let next = title.isEmpty ? String(word) : title + " " + word
+      guard next.count <= 50 else { break }
+      title = next
+    }
+    if title.isEmpty { title = String(words[0].prefix(49)) }
+    return title.count < words.joined(separator: " ").count ? title + "…" : title
+  }
+}

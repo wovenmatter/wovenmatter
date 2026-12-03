@@ -89,16 +89,18 @@ final class SettingsStore {
     // MARK: Conversation titles
 
     private enum Key {
-        static let titles = "titles.enabled"
-        static let titleModel = "titles.model"
-        static let titleThinking = "titles.thinking"
+        static let titles = ConversationTitles.enabledSetting
+        static let titleModel = ConversationTitles.modelSetting
+        static let titleThinking = ConversationTitles.thinkingSetting
         static let theme = "mac.theme"
         static let sidebarStyle = "mac.sidebarStyle"
     }
 
     var titleGenerationSettings: ConversationTitleGenerationSettings {
-        ConversationTitleGenerationSettings(isEnabled: bool(Key.titles) ?? false, model: string(Key.titleModel) ?? "",
-                                            thinking: string(Key.titleThinking) ?? "")
+        ConversationTitleGenerationSettings(
+            isEnabled: bool(Key.titles) ?? ConversationTitles.enabledByDefault,
+            model: string(Key.titleModel).flatMap { $0.isEmpty ? nil : $0 } ?? ConversationTitles.defaultModel,
+            thinking: string(Key.titleThinking).flatMap { $0.isEmpty ? nil : $0 } ?? ConversationTitles.defaultThinking)
     }
     private(set) var titleGenerationCapabilities: TitleGenerationCapabilities?
     private(set) var titleGenerationStatus = ""
