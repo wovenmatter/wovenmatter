@@ -174,8 +174,8 @@ private struct ConversationResponseText: NSViewRepresentable {
         let textView = viewport.textView
         textView.onOpenLink = onOpenLink
         textView.onOpenFile = onOpenFile
-        textView.onPressWhileGrowing = isStreaming ? transcriptInteraction : nil
-        textView.onSelect = transcriptInteraction
+        textView.onPressWhileGrowing = isStreaming ? transcriptInteraction.perform : nil
+        textView.onSelect = transcriptInteraction.perform
         viewport.onPlaced = onPlaced
         if textView.apply(content: content, isStreaming: isStreaming, style: style, colorScheme: colorScheme) {
             viewport.invalidateIntrinsicContentSize()

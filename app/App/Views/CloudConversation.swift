@@ -289,8 +289,10 @@ struct CloudConversation: View {
                 }
                 // The same two closures on every pass, so the views reading
                 // them are not drawn again for it; each calls this pass's action.
-                .environment(\.conversationTranscriptInteraction, actions.forwardedInteraction)
-                .environment(\.conversationActivityDetails, actions.forwardedActivityDetails)
+                .environment(\.conversationTranscriptInteraction,
+                             ConversationTranscriptInteraction(owner: actions, perform: actions.forwardedInteraction))
+                .environment(\.conversationActivityDetails,
+                             ConversationActivityLoader(owner: actions, load: actions.forwardedActivityDetails))
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 // Following the latest reply, growth keeps the bottom in place
                 // in the same layout pass; a later scroll would show each
