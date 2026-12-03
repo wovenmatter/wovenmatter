@@ -811,7 +811,7 @@ struct WorkspaceView: View {
             }
             return
         }
-        guard assets.openBrowser(url: url.absoluteString) != nil else {
+        guard assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
             NSWorkspace.shared.open(url)
             return
         }

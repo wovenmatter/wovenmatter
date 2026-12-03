@@ -16,13 +16,28 @@ sandbox before loading CEF. Pages have no Woven bridge, no remote debugging
 port and no certificate-error bypass. A download the person starts uses a save
 dialog and never opens by itself.
 
-A new tab shows at once and keeps what is typed into it while Chromium starts.
-The framework loads off the main thread, after macOS has checked the file
-(about a second the first time after an install or update), outside dyld's
-lock, which the main thread also takes. CefInitialize must run on the main
-thread, about 50 ms, so it waits until the tab is drawn. So that a first tab
-after an update does not wait for macOS's check, the app asks for it ten
-seconds after launch; that loads nothing and starts no process.
+A new tab shows at once, and an address typed into it while Chromium starts is
+kept and loaded once its browser exists. Chromium starts only while a tab waits
+for it, in three steps. macOS checks the framework file off the main thread:
+over a second the first time after an install or update, and dyld would hold
+its lock, which the main thread also takes, all that time. The check reads only
+a well-formed thin Mach-O and its results are ignored; the real load still goes
+through dyld's own checks. The app asks for the check ten seconds after launch
+too, once per process; that loads nothing and starts no process. Loading the
+framework and `CefInitialize`, about 50 ms each, then run on the main thread in
+separate run loop passes, each from a one-shot before-waiting observer ordered
+after Core Animation's commit observer. That ordering is observed, not a
+promise that a frame was displayed or that input was handled in between. A
+framework that fails to load can be tried again; a failed `CefInitialize` is
+final until Woven Matter restarts, and a quit that arrives during it waits for
+it to return. A tab Chromium cannot start closes with the reason. A bot's link
+then opens in the default browser, unless the person stopped it or entered
+another address. An agent's `open` returns the tab at once; its actions wait
+for the page, and report the reason if it could not start.
+
+A page loading on its own never takes the keyboard from the address field or
+a chat's composer. An unsubmitted address comes back when the field is focused
+again; meanwhile the field shows the page's own address.
 
 ## Profile and passwords
 
