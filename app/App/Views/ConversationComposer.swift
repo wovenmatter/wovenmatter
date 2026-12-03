@@ -248,12 +248,14 @@ struct ConversationComposer: View {
             )
         )
         .conversationGlassSnapshot(radius: WovenMetrics.composerRadius)
-        // The glass draws its own edge. A stroke or a tight shadow on the same
-        // outline doubles it into a gray rim, so only focus adds a soft glow.
+        .overlay {
+            RoundedRectangle(cornerRadius: WovenMetrics.composerRadius, style: .continuous)
+                .stroke(WovenPalette.foreground.opacity(0.06), lineWidth: 1)
+        }
         .shadow(
-            color: focused ? WovenPalette.primary.opacity(0.18) : .clear,
-            radius: focused ? 14 : 0,
-            y: focused ? 8 : 0
+            color: focused ? WovenPalette.primary.opacity(0.18) : WovenPalette.foreground.opacity(0.04),
+            radius: focused ? 14 : 2,
+            y: focused ? 8 : 1
         )
         .background {
             RoundedRectangle(cornerRadius: WovenMetrics.composerRadius, style: .continuous)

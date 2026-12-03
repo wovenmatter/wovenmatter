@@ -45,8 +45,6 @@ struct HarnessSetupView: View {
         }
         .frame(width: 760, height: 650)
         .foregroundStyle(WovenPalette.foreground)
-        .background(theme.palette.workspace)
-        .containerBackground(theme.palette.workspace, for: .window)
         .environment(\.wovenTheme, theme)
         .preferredColorScheme(theme.colorScheme)
         .toggleStyle(CompactSwitchToggleStyle())
@@ -232,4 +230,54 @@ struct HarnessSetupView: View {
     }
 
     private func finish() { close(); dismissWindow(id: HarnessSetupPresentation.windowID) }
+}
+
+/// The setup window's own frame, in place of the system's: the theme's
+/// workspace in a rounded shape with one hairline in the theme's border color,
+/// and a soft shadow drawn in a clear margin. The system draws its gray rim
+/// with its shadow, so the window has neither.
+struct SetupWindowSurface<Content: View>: View {
+    @ViewBuilder var content: Content
+    @AppStorage(WovenTheme.storageKey) private var themeRawValue = WovenTheme.green.rawValue
+
+    private var theme: WovenTheme { WovenTheme(rawValue: themeRawValue) ?? .green }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: WovenMetrics.setupWindowRadius, style: .continuous)
+    }
+
+    var body: some View {
+        content
+            .background(theme.palette.workspace)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(theme.palette.border, lineWidth: 1) }
+            .compositingGroup()
+            .shadow(color: .black.opacity(theme == .dark ? 0.45 : 0.12), radius: 22, y: 10)
+            .padding(EdgeInsets(top: 28, leading: 36, bottom: 44, trailing: 36))
+            .ignoresSafeArea()
+            .containerBackground(.clear, for: .window)
+            .background { FramelessWindow() }
+            .preferredColorScheme(theme.colorScheme)
+    }
+}
+
+/// Keeps the window a normal one, which takes the keyboard, but draws none of
+/// its frame: no background, no shadow (which carries the rim) and no buttons.
+private struct FramelessWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> FramelessView { FramelessView() }
+    func updateNSView(_ view: FramelessView, context: Context) {}
+
+    final class FramelessView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = false
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+        }
+    }
 }

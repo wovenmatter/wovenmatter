@@ -136,13 +136,19 @@ struct WovenMatterApp: App {
         .commands { WorkspaceMenuCommands() }
 
         Window("Set up Woven Matter", id: HarnessSetupPresentation.windowID) {
-            if applicationModel.state == .ready {
-                HarnessSetupView(model: applicationModel)
-            } else {
-                ProgressView("Opening workspace…").frame(width: 740, height: 640)
+            SetupWindowSurface {
+                if applicationModel.state == .ready {
+                    HarnessSetupView(model: applicationModel)
+                } else {
+                    ProgressView("Opening workspace…").frame(width: 760, height: 650)
+                }
             }
         }
+        // The setup window draws its own edge and shadow (SetupWindowSurface),
+        // so it opens over the main window without the system's gray rim.
+        // Every step has an Escape button, so it needs no window buttons.
         .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         .defaultPosition(.center)
         .windowResizability(.contentSize)
         .commandsRemoved()

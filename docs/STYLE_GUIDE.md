@@ -19,9 +19,10 @@ when an intentional design change is accepted.
   The selected theme controls native appearance on macOS, iPhone, and iPad.
   Filled primary actions retain British Racing Green. Keep spacing, radii, and
   surface treatments consistent with adjacent screens; keep exact values in code.
-  Every window, Set up Woven Matter included, hides its title bar and takes the
-  theme's workspace color as its window background, so only the system's own
-  edge shows. Glass draws its own edge: add no stroke or resting shadow on it.
+  The main window hides its title bar and takes the theme's workspace color as
+  its window background. Set up Woven Matter has no system frame: it draws its
+  own rounded edge, one hairline in the theme's border color, and is dragged by
+  its background.
 - **Typography:** use the macOS system font and the existing size/weight
   hierarchy. Use monospaced text for code and monospaced digits for aligned
   numeric displays.

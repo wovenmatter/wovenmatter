@@ -383,6 +383,8 @@ enum WovenMetrics {
     static let cardRadius: CGFloat = 14
     static let controlRadius: CGFloat = 10
     static let composerRadius: CGFloat = 18
+    /// Set up Woven Matter draws its own frame at this radius.
+    static let setupWindowRadius: CGFloat = 16
     static let rowHeight: CGFloat = 28
     static let defaultChatWidthPercent: CGFloat = 58
     static let minimumChatWidthPercent: CGFloat = 20
