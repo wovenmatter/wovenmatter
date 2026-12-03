@@ -7,13 +7,15 @@ import WovenProtocol
 private let loopback = TailnetMachine(name: "mini", host: "127.0.0.1", port: 0)
 
 /// A server that follows Tailscale for its tailnet address, as `--listen auto` does.
-private func startFollowing(name: String, tailnet: StandInTailnet, port: Int = 0) async throws -> (WovenServer, String) {
+private func startFollowing(name: String, tailnet: StandInTailnet, port: Int = 0,
+                            look: Duration = .seconds(3600)) async throws -> (WovenServer, String) {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
   let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
   var options = WovenServer.Options(
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: name,
     tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
   options.tailnetPort = port
+  options.tailnetLookInterval = look
   options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
   return (try await WovenServer.start(options), socket)
 }
@@ -115,6 +117,36 @@ func aServerListensOnlyWhileTailscaleIsConnected() async throws {
   await studio.retryMachinesNow()
   #expect(try await next(seen.events, mini.machineID) { $0?.online == true } != nil)
   withExtendedLifetime((own.ui, seen.ui)) {}
+}
+
+/// A machine back on the tailnet shows online on the others within seconds,
+/// with nothing asking either server to look: it notices by itself, reaches
+/// for the others at once, and one that hears from it links back without
+/// waiting for its own next attempt.
+@Test(.timeLimit(.minutes(1)))
+func aMachineBackOnTheTailnetIsLinkedAtOnce() async throws {
+  let port = try await freePort()
+  let tailnetMini = StandInTailnet(this: nil), tailnetStudio = StandInTailnet()
+  let (mini, _) = try await startFollowing(name: "Mini", tailnet: tailnetMini, port: port, look: .milliseconds(50))
+  let (studio, studioSocket) = try await startFixed(name: "Studio", tailnet: tailnetStudio)
+  defer { mini.stopLater(); studio.stopLater() }
+  let studioAddress = try #require(await studio.address)
+  let seen = try await machineList(at: studioSocket)
+
+  // The Studio looks for the Mini, which does not listen. It tries at once,
+  // after one second and after three, and would next try after seven.
+  tailnetStudio.setMachines([TailnetMachine(name: "mini", host: "127.0.0.1", port: port)])
+  await studio.discoverMachines()
+  try await Task.sleep(for: .milliseconds(3500))
+
+  // Tailscale connects on the Mini, and it can see the Studio again.
+  let clock = ContinuousClock()
+  let connected = clock.now
+  tailnetMini.setMachines([TailnetMachine(name: "studio", host: studioAddress.host, port: studioAddress.port)])
+  tailnetMini.setThisMachine(loopback)
+  #expect(try await next(seen.events, mini.machineID) { $0?.online == true } != nil)
+  #expect(clock.now - connected < .milliseconds(2500))
+  withExtendedLifetime(seen.ui) {}
 }
 
 /// The sockets a test's listener opened, in order.

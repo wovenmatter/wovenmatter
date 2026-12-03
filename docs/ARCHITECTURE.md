@@ -139,14 +139,18 @@ events. Its types are defined once in `protocol/`.
   person can open.
 - A server listens on its machine's Tailscale address, port 47337, for other
   machines and for UIs on other machines. It follows Tailscale, looking every
-  30 seconds: it starts listening when Tailscale connects, also after the
+  5 seconds: it starts listening when Tailscale connects, also after the
   server started, stops when Tailscale disconnects, and moves when the address
   changes. So a machine shows online on the others while its Tailscale is
   connected and offline while it is not.
 - A look that can find nothing new starts no command. The server first reads
   this machine's own network addresses. While none is one Tailscale gives out,
   Tailscale is disconnected or not installed, and is not asked. While it is
-  connected, it is asked once at each look, for the other machines.
+  connected, it is asked every 30 seconds, for the other machines.
+- A server keeps trying a machine it cannot reach, waiting longer each time,
+  up to a minute. A machine back on the tailnet does not wait for that: it
+  reaches for the other machines at once, and a server that hears from a
+  machine tries it straight away. So it shows online again within seconds.
 - The UI connects to its own server for everything in the library, and
   **directly to the owning machine's server** for the live view of anything
   that runs there. Its own server does not relay live streams.
@@ -155,8 +159,10 @@ events. Its types are defined once in `protocol/`.
   linked to that machine, so the list is sent again whenever a link starts or
   ends, and the UI connects to the address listed.
 
-Every connection is pinged every 15 seconds and closed after 45 seconds of
-silence, so a machine that slept or lost power is noticed.
+Every connection is pinged every 5 seconds and closed after 25 seconds of
+silence, so a machine that slept, lost power or left the tailnet is noticed.
+The 25 seconds ride out a short network drop: a closed connection takes the
+live view of what runs there off the screen until it is connected again.
 
 Machines on any app releases link and show online to each other. They sync
 while their libraries have the same shape: each server's hello carries a digest

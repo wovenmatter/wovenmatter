@@ -19,6 +19,8 @@ actor TailnetListener {
   /// The look under way or last finished; the next one waits for it, so two never overlap.
   private var look: Task<Void, Never>?
   private var said: String?
+  /// Called each time it starts listening after the start.
+  private var opened: (@Sendable () async -> Void)?
   private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
 
   init(tailnet: any Tailnet, port: Int, interval: Duration,
@@ -35,11 +37,14 @@ actor TailnetListener {
   }
 
   /// Looks at Tailscale once, so a server started while it is connected
-  /// listens before this returns, then again at every interval.
-  func start(open: @escaping Open) async {
+  /// listens before this returns, then again at every interval. `opened` is
+  /// called each time it starts listening after that: the machine is back on
+  /// the tailnet.
+  func start(open: @escaping Open, opened: (@Sendable () async -> Void)? = nil) async {
     guard looking == nil else { return }
     self.open = open
     await lookNow()
+    self.opened = opened
     let interval = interval
     looking = Task { [weak self] in
       while !Task.isCancelled {
@@ -55,6 +60,7 @@ actor TailnetListener {
     looking?.cancel()
     looking = nil
     open = nil
+    opened = nil
     await look?.value
     await close()
   }
@@ -105,6 +111,7 @@ actor TailnetListener {
       listener = (host, socket)
       say("listening for other machines on \(host):\(socket.port ?? port)")
       for watcher in watchers.values { watcher.yield() }
+      await opened?()
     } catch {
       say("could not listen for other machines on \(host):\(port): \(error)")
     }

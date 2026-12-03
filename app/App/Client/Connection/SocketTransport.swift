@@ -126,11 +126,12 @@ final class SocketTransport: MessageTransport, Sendable {
         }
     }
 
-    /// Pings every 15 seconds; a connection silent for 45 seconds is dead.
+    /// Pings every 5 seconds; a connection silent for 25 seconds is dead. The
+    /// server keeps the same times, and says why.
     private func keepAlive() {
-        queue.asyncAfter(deadline: .now() + 15) { [weak self] in
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, !state.withLock({ $0.isClosed }) else { return }
-            if ContinuousClock.now - state.withLock({ $0.lastReceived }) > .seconds(45) {
+            if ContinuousClock.now - state.withLock({ $0.lastReceived }) > .seconds(25) {
                 connection.cancel()
                 return finish(ConnectionClosed())
             }

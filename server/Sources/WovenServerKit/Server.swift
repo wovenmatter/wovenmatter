@@ -27,8 +27,12 @@ public final class WovenServer: Sendable {
     public var machineName: String
     public var tailnet: any Tailnet
     public var runtimes: [any Runtime]
-    /// How often the tailnet is looked at, for new machines and for this machine's own address.
+    /// How often the tailnet is looked at for new machines.
     public var discoveryInterval: Duration
+    /// How often this machine's own tailnet address is looked at. Short, so a
+    /// machine back on the tailnet listens within seconds; a look that finds
+    /// nothing new only reads this machine's network addresses.
+    public var tailnetLookInterval: Duration = .seconds(5)
     /// Where new blank folders are made.
     public var foldersRoot: URL
     /// Where this machine's private key and subscription sign-ins are kept;
@@ -134,7 +138,7 @@ public final class WovenServer: Sendable {
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     let tailnetListener = options.tailnetPort.map {
-      TailnetListener(tailnet: options.tailnet, port: $0, interval: options.discoveryInterval)
+      TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
                             libraryShape: options.libraryShape, fixedAddress: options.listen?.host, tailnetListener: tailnetListener)
@@ -205,7 +209,12 @@ public final class WovenServer: Sendable {
       // Identified before the upgrade, so a caller from outside the tailnet
       // is never upgraded.
       let listenForMachines: TailnetListener.Open = { host, port in
-        try await Listener.start(.tcp(host: host, port: port), identify: { await tailnet.caller(at: $0) }) { transport, name in
+        try await Listener.start(.tcp(host: host, port: port), identify: { address in
+          let name = await tailnet.caller(at: address)
+          // A machine that connects is up: a link to it does not wait for its next attempt.
+          if name != nil { await peers.heard(from: address) }
+          return name
+        }) { transport, name in
           guard let name else {
             transport.close()
             return
@@ -215,7 +224,9 @@ public final class WovenServer: Sendable {
       }
       if let listen = options.listen { listeners.append(try await listenForMachines(listen.host, listen.port)) }
       // Tailscale may not be connected yet, so this never fails the start.
-      await tailnetListener?.start(open: listenForMachines)
+      // Back on the tailnet later, it reaches for the other machines at once,
+      // so each hears from it and links back.
+      await tailnetListener?.start(open: listenForMachines, opened: { await peers.retryNow() })
     } catch {
       for listener in listeners { await listener.stop() }
       await tailnetListener?.stop()
