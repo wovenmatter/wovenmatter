@@ -158,6 +158,8 @@ struct WorkspaceView: View {
         }
         .debugNavigation(openNote: selectNote, show: { destination = $0 })
         .debugRequest("trash") { showsWorkspaceTrash = true }
+        // `browser` opens a new browser tab, as File > New Browser Tab does.
+        .debugRequest("browser") { openNewBrowserTab() }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
         // `source:CHAT` shows the oldest loaded Library item of CHAT in its chat, as the Library does.
