@@ -46,6 +46,7 @@ struct HarnessSetupView: View {
         .frame(width: 760, height: 650)
         .foregroundStyle(WovenPalette.foreground)
         .background(theme.palette.workspace)
+        .containerBackground(theme.palette.workspace, for: .window)
         .environment(\.wovenTheme, theme)
         .preferredColorScheme(theme.colorScheme)
         .toggleStyle(CompactSwitchToggleStyle())

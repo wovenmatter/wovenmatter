@@ -28,6 +28,7 @@ struct RootView: View {
         .toggleStyle(CompactSwitchToggleStyle())
         .preferredColorScheme(theme.colorScheme)
         .background(theme.palette.workspace)
+        .containerBackground(theme.palette.workspace, for: .window)
     }
 
     private func failureView(message: String) -> some View {

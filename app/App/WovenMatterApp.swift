@@ -142,6 +142,7 @@ struct WovenMatterApp: App {
                 ProgressView("Opening workspace…").frame(width: 740, height: 640)
             }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultPosition(.center)
         .windowResizability(.contentSize)
         .commandsRemoved()
