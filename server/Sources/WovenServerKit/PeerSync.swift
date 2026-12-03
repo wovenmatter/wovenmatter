@@ -99,6 +99,12 @@ actor PeerSync {
     for nap in naps.values { nap.cancel() }
   }
 
+  /// A connection has just come in from that tailnet address, so the machine
+  /// there is up: a link to it asleep between attempts tries again at once.
+  func heard(from host: String) {
+    for (machine, nap) in naps where machine.host == host { nap.cancel() }
+  }
+
   /// That machine has been pulled from once, or could not be.
   private func reached(_ machine: TailnetMachine?) {
     if let machine { firstRound?.remove(machine) }

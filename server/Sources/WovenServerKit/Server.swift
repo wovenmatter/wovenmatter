@@ -15,8 +15,13 @@ public final class WovenServer: Sendable {
     public var dataFolder: URL
     /// The Unix socket for the UI on this machine, or nil for none.
     public var socketPath: String?
-    /// The TCP address for other machines, or nil for none. Port 0 picks one.
+    /// A fixed TCP address for other machines, or nil for none. Port 0 picks one.
     public var listen: (host: String, port: Int)?
+    /// The port for other machines on this machine's own tailnet address, or
+    /// nil for none. The server listens there whenever Tailscale is connected:
+    /// it starts when Tailscale connects, stops when it disconnects, and moves
+    /// when the address changes.
+    public var tailnetPort: Int?
     public var appVersion: String
     /// This machine's name the first time the library is created.
     public var machineName: String
@@ -24,6 +29,10 @@ public final class WovenServer: Sendable {
     public var runtimes: [any Runtime]
     /// How often the tailnet is looked at for new machines.
     public var discoveryInterval: Duration
+    /// How often this machine's own tailnet address is looked at. Short, so a
+    /// machine back on the tailnet listens within seconds; a look that finds
+    /// nothing new only reads this machine's network addresses.
+    public var tailnetLookInterval: Duration = .seconds(5)
     /// Where new blank folders are made.
     public var foldersRoot: URL
     /// Where this machine's private key and subscription sign-ins are kept;
@@ -70,8 +79,17 @@ public final class WovenServer: Sendable {
 
   let library: Library
   public let hello: Hello
-  /// The TCP port other machines reach this server on, when it listens.
+  /// The TCP port of the fixed address (`Options.listen`), when it has one.
   public let port: Int?
+  /// Where other machines reach this server now: nil when it has no address
+  /// for them, or follows Tailscale (`Options.tailnetPort`) and Tailscale is
+  /// not connected.
+  public var address: (host: String, port: Int)? {
+    get async {
+      if let tailnetListener { return await tailnetListener.address }
+      return port.flatMap { port in fixedHost.map { ($0, port) } }
+    }
+  }
   var secretsForTests: Secrets { secrets }
   var toolKeysForTests: ToolKeys { endpoint.keys }
   /// This machine's permanent identifier.
@@ -82,6 +100,8 @@ public final class WovenServer: Sendable {
   private let github: GitHub
   let bots: BotsHost
   private let listeners: [Listener]
+  private let tailnetListener: TailnetListener?
+  private let fixedHost: String?
   private let endpoint: MCPEndpoint
   private let scheduler: Scheduler
   private let titles: Titles
@@ -117,8 +137,11 @@ public final class WovenServer: Sendable {
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let tailnetListener = options.tailnetPort.map {
+      TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
+    }
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
-                            libraryShape: options.libraryShape, thisAddress: options.listen?.host)
+                            libraryShape: options.libraryShape, fixedAddress: options.listen?.host, tailnetListener: tailnetListener)
     registerFolders(&routes, library: library, root: options.foldersRoot)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
@@ -145,7 +168,8 @@ public final class WovenServer: Sendable {
     try endpoint.start()
     #if os(macOS)
     let install: LinuxInstall? = LinuxInstall(bundle: LinuxInstall.standardBundle, instance: options.instance,
-                                              port: options.listen?.port ?? wovenPort, appVersion: options.appVersion,
+                                              port: options.tailnetPort ?? options.listen?.port ?? wovenPort,
+                                              appVersion: options.appVersion,
                                               standIn: options.offersStandIn)
     #else
     let install: LinuxInstall? = nil
@@ -182,20 +206,30 @@ public final class WovenServer: Sendable {
           await pending.accept(transport, origin: .local, router: router, hello: hello)
         })
       }
-      if let listen = options.listen {
-        // Identified before the upgrade, so a caller from outside the tailnet
-        // is never upgraded.
-        listeners.append(try await Listener.start(.tcp(host: listen.host, port: listen.port),
-                                                  identify: { await tailnet.caller(at: $0) }) { transport, name in
+      // Identified before the upgrade, so a caller from outside the tailnet
+      // is never upgraded.
+      let listenForMachines: TailnetListener.Open = { host, port in
+        try await Listener.start(.tcp(host: host, port: port), identify: { address in
+          let name = await tailnet.caller(at: address)
+          // A machine that connects is up: a link to it does not wait for its next attempt.
+          if name != nil { await peers.heard(from: address) }
+          return name
+        }) { transport, name in
           guard let name else {
             transport.close()
             return
           }
           await pending.accept(transport, origin: .tailnet(name: name), router: router, hello: hello)
-        })
+        }
       }
+      if let listen = options.listen { listeners.append(try await listenForMachines(listen.host, listen.port)) }
+      // Tailscale may not be connected yet, so this never fails the start.
+      // Back on the tailnet later, it reaches for the other machines at once,
+      // so each hears from it and links back.
+      await tailnetListener?.start(open: listenForMachines, opened: { await peers.retryNow() })
     } catch {
       for listener in listeners { await listener.stop() }
+      await tailnetListener?.stop()
       endpoint.stop()
       await sessions.closeAll()
       await github.stop()
@@ -203,8 +237,9 @@ public final class WovenServer: Sendable {
       throw error
     }
     let server = WovenServer(library: library, dataFolder: options.dataFolder, socketPath: options.socketPath,
-                             hello: hello, port: listeners.compactMap(\.port).first,
+                             hello: hello, port: listeners.compactMap(\.port).first, fixedHost: options.listen?.host,
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
+                             tailnetListener: tailnetListener,
                              endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage)
     pending.server.withLock { $0 = server }
     await peers.start()
@@ -217,8 +252,10 @@ public final class WovenServer: Sendable {
     return server
   }
 
-  private init(library: Library, dataFolder: URL, socketPath: String?, hello: Hello, port: Int?, sessions: SessionManager, peers: PeerSync, secrets: Secrets,
-               github: GitHub, bots: BotsHost, listeners: [Listener], endpoint: MCPEndpoint, scheduler: Scheduler,
+  private init(library: Library, dataFolder: URL, socketPath: String?, hello: Hello, port: Int?, fixedHost: String?,
+               sessions: SessionManager, peers: PeerSync, secrets: Secrets,
+               github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
+               endpoint: MCPEndpoint, scheduler: Scheduler,
                titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?) {
     self.keepAwake = keepAwake
     self.usage = usage
@@ -230,6 +267,8 @@ public final class WovenServer: Sendable {
     self.library = library
     self.hello = hello
     self.port = port
+    self.fixedHost = fixedHost
+    self.tailnetListener = tailnetListener
     self.sessions = sessions
     self.peers = peers
     self.secrets = secrets
@@ -238,8 +277,10 @@ public final class WovenServer: Sendable {
     self.listeners = listeners
   }
 
-  /// Looks at the tailnet for machines now, instead of at the next interval.
+  /// Looks at the tailnet now, instead of at the next interval: for this
+  /// machine's own address, then for other machines.
   public func discoverMachines() async {
+    await tailnetListener?.lookNow()
     await peers.discover()
   }
 
@@ -270,6 +311,7 @@ public final class WovenServer: Sendable {
     await keepAwake.stop()
     await usage?.stop()
     for listener in listeners { await listener.stop() }
+    await tailnetListener?.stop()
     endpoint.stop()
     await bots.stop()
     await peers.stop()
@@ -291,6 +333,7 @@ public final class WovenServer: Sendable {
       for await _ in changes { await self?.secrets.sealForEveryMachine() }
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
+      await self.tailnetListener?.stop()
       for transport in self.connections.withLock({ Array($0.values) }) { transport.close() }
       // Nothing of the bots stays behind: the Mac's VM, or a Linux engine
       // where sudo asks for no password.
@@ -329,7 +372,7 @@ private final class PendingServer: Sendable {
 // MARK: Handlers
 
 private func makeRouter(library: Library, sessions: SessionManager, peers: PeerSync, appVersion: String,
-                        libraryShape: String, thisAddress: String?) -> Router {
+                        libraryShape: String, fixedAddress: String?, tailnetListener: TailnetListener?) -> Router {
   var router = Router()
   let thisMachine = library.machineID
 
@@ -344,6 +387,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       if try await library.row("machines", id: id) == nil { linkedOnly.append(status.described) }
     }
     linkedOnly.sort { $0.name < $1.name }
+    // Where this machine listens for the others now: nowhere while it follows
+    // Tailscale and Tailscale is not connected.
+    let thisAddress = if let tailnetListener { await tailnetListener.address?.host } else { fixedAddress }
     return (known + linkedOnly).map { machine in
       if machine.id == thisMachine {
         return MachineStatus(machine: machine, isThisMachine: true, online: true, appVersion: appVersion, address: thisAddress)
@@ -357,14 +403,17 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(ListMachines.self) { _, _ in
     try await machineStatuses()
   }
-  // A peer's status lives in memory, not in the library, so the list is
-  // read again on either kind of change and sent when it differs.
+  // A peer's status lives in memory, not in the library, and so does where
+  // this machine listens, so the list is read again on any of these changes
+  // and sent when it differs.
   router.subscription(SubscribeMachines.self) { _, _ in
     let (changes, statusChanges) = (library.changes(), await peers.statusChanges())
+    let addressChanges = await tailnetListener?.changes()
     let (looks, look) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let watchers = [
       Task { for await _ in changes { look.yield() }; look.finish() },
       Task { for await _ in statusChanges { look.yield() }; look.finish() },
+      Task { if let addressChanges { for await _ in addressChanges { look.yield() } } },
     ]
     let first: [MachineStatus]
     do { first = try await machineStatuses() } catch {
