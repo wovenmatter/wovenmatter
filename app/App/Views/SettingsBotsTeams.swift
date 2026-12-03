@@ -60,11 +60,6 @@ struct BotSettingsBots: View {
             ForEach(layout.rows) { row in
                 botRow(row.bot, all: live, profiles: profiles).padding(.leading, row.isTeamMember ? 16 : 0)
             }
-            SettingsHelp {
-                SettingsNote("Teams are one level deep: a manager hands work to the bots on its team, and a bot is a manager while its team has anyone on it. An orchestrator sits above every team.")
-                SettingsNote("Right-click a bot in the sidebar to move it up or down, or to another team. The order there is the order here.")
-                SettingsNote("Rename a bot here, or by asking any bot.")
-            }
         }
     }
 
@@ -135,9 +130,6 @@ struct BotSettingsBots: View {
                     Button { rebuild(bot) } label: { BotSettingsActionLabel(title: "Rebuild", glyph: .rotate) }
                         .accessibilityLabel("Rebuild \(bot.name)")
                 }
-            }
-            SettingsHelp {
-                SettingsNote("Rebuild recreates a bot's container from a clean image. Its files, home folder, restart list, browser profile, memory, and conversations stay, and the packages it installed are reinstalled.")
             }
         }
         .task(id: "\(state.bots.isConnected):\(state.bots.environmentRevision):\(refreshes)") {

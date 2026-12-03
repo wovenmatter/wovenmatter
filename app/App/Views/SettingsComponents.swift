@@ -491,27 +491,6 @@ struct SettingsSummaryLink: View {
     }
 }
 
-/// Longer explanations stay folded until asked for.
-struct SettingsHelp<Content: View>: View {
-    var title = "How it works"
-    @ViewBuilder var content: Content
-
-    init(title: String = "How it works", @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading, spacing: 6) { content }
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-        } label: {
-            Text(title).font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
-        }
-    }
-}
-
 struct SettingsRuntimeSummaryRow<Actions: View>: View {
     var title = "Software"
     let summary: String

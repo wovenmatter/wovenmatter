@@ -128,9 +128,6 @@ private struct SettingsKeepWorkingSection: View {
                 .disabled(model.isChangingIdleSleepPolicy)
             }
             if let message = model.idleSleepError { SettingsError(message) }
-            SettingsHelp {
-                SettingsNote("When the screen sleeps: the screen can turn off and lock while work continues. Closing the lid or choosing Sleep can still pause work.")
-            }
         }
         .task { await model.loadIdleSleepPolicy() }
     }

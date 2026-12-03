@@ -48,9 +48,6 @@ struct BotSettingsProfiles: View {
                 Button { editing = "" } label: { BotSettingsActionLabel(title: "New profile", glyph: .plus) }
                     .disabled(editing != nil)
             }
-            SettingsHelp {
-                SettingsNote("A profile is a main model for a bot's channel and threads. The main model can run subagents on itself or on the models in its pool.")
-            }
         }
     }
 
