@@ -20,6 +20,7 @@ struct InboxList: View {
     let onOpenBot: (BotTarget) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.wovenTheme) private var theme
     @State private var actions = FolderItemActions()
     @State private var query = ""
     /// The filter, and which sections are folded, kept for the session.
@@ -62,6 +63,8 @@ struct InboxList: View {
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await app.workspace.refresh() }
             .animation(motion, value: content.rowIDs)
+            // Rows keep the hairline colour they were made with, so a new theme makes them again.
+            .id(theme)
             .accessibilityIdentifier("inbox-list")
         }
         .onChange(of: choices, initial: true) { _, choices in
