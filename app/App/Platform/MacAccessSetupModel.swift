@@ -57,9 +57,13 @@ final class MacAccessSetupModel {
     private(set) var turnedOff: Set<Item> = []
     /// What the last prompt-free check found, as a chat's notice reads it:
     /// checked at launch, whenever the person comes back to the app (where
-    /// they grant or revoke access, in System Settings) and whenever this
-    /// page checks, never while a view draws.
+    /// they grant or revoke access, in System Settings) and again shortly
+    /// after, whenever this page checks, and every few seconds while a chat
+    /// could show a notice; never while a view draws.
     private(set) var sessionAccess = MacAccessStatus()
+    /// Checks `sessionAccess` again later; the shared model only.
+    @ObservationIgnored private var sessionRecheck: Task<Void, Never>?
+    private let followsSessionAccess: Bool
     private(set) var settingUp: Item?
     /// "Allow all" is bringing up prompts.
     private(set) var allowingAll = false
@@ -95,6 +99,7 @@ final class MacAccessSetupModel {
         states = initial.states
         turnedOff = initial.turnedOff
         sessionAccess = MacAccessStatus(items: initial.states, appName: Self.appName)
+        followsSessionAccess = observesActivation
         if observesActivation {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -104,6 +109,7 @@ final class MacAccessSetupModel {
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.appDidResignActive() }
             }
+            recheckSessionAccess(afterReturn: false)
         }
     }
 
@@ -182,6 +188,7 @@ final class MacAccessSetupModel {
     func refresh() {
         let observed = probe(defaults)
         sessionAccess = MacAccessStatus(items: observed.states, appName: Self.appName)
+        recheckSessionAccess(afterReturn: false)
         update(observed.states)
         // The probe judges every denial except Automation's, which comes from its own check.
         setTurnedOff(turnedOff.intersection([.automation]).union(observed.turnedOff))
@@ -201,7 +208,8 @@ final class MacAccessSetupModel {
     func appDidResignActive() { leftApp = true }
 
     func appDidBecomeActive() {
-        sessionAccess = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
+        checkSessionAccess()
+        recheckSessionAccess(afterReturn: true)
         // Only a return from System Settings counts, not a closing prompt from before it opened.
         if leftApp { returnedToApp = true }
         let pending = requestedThisLaunch.intersection(Self.reopenSensitive).filter { states[$0] != .ready }
@@ -313,8 +321,42 @@ final class MacAccessSetupModel {
         let status = MacAccessStatus(items: next, appName: Self.appName)
         if let data = try? JSONEncoder().encode(status) { defaults.set(data, forKey: Self.storageKey) }
         // A recorded answer (Automation's) is part of what a chat's notice reads.
+        checkSessionAccess()
+        recheckSessionAccess(afterReturn: false)
+    }
+
+    private func checkSessionAccess() {
         sessionAccess = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
     }
+
+    /// Whether a chat on this Mac could show a notice now.
+    private var sessionNoticeShows: Bool { sessionAccess.sessionNotice(computerUse: true) != nil }
+
+    /// Checks again later, in place of any later check already planned: after
+    /// a return to the app, about 1.5 and 5 seconds on (access granted in
+    /// System Settings can take a moment to reach this app), and then, or
+    /// at once otherwise, every few seconds while a chat could show a
+    /// notice, so one granted or revoked without leaving the app is seen too.
+    private func recheckSessionAccess(afterReturn: Bool) {
+        guard followsSessionAccess else { return }
+        sessionRecheck?.cancel()
+        sessionRecheck = nil
+        guard afterReturn || sessionNoticeShows else { return }
+        sessionRecheck = Task { [weak self] in
+            for delay in afterReturn ? [Duration.milliseconds(1500), .milliseconds(3500)] : [] {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self else { return }
+                self.checkSessionAccess()
+            }
+            while true {
+                guard let self, self.sessionNoticeShows else { return }
+                do { try await Task.sleep(for: Self.sessionRecheckInterval) } catch { return }
+                self.checkSessionAccess()
+            }
+        }
+    }
+
+    private static let sessionRecheckInterval = Duration.seconds(4)
 
     private static func saved(defaults: UserDefaults) -> MacAccessStatus {
         defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode(MacAccessStatus.self, from: $0) }
