@@ -135,21 +135,24 @@ when an intentional design change is accepted.
   the website parts, then the contact and policy links, and at the bottom the
   one switch, which applies to the library. Change the page and the policy
   together.
-- **Bots:** the Bots section sits below Settings and above Folders in the navigation rail, using the
-  rail's own disclosure headings and rows. There is one "Bots" heading, for the one
-  machine that runs bots; machines still running bots from before that rule are named
-  in one quiet row that opens Settings. A bot's row shows only its name and
+- **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
+  below New artifact and above Scheduled tasks. It opens the bot list where a folder's
+  contents open, in its place, and changes the main area as opening a folder does;
+  opening a folder replaces the bot list again. The row is selected while the list is
+  open. The list's header reads "Bots" with the bot count and the bots' host; right-click
+  it or the Bots row for New group… and Bot settings…. Without a host the list is one
+  Set up bots row. A bot's row shows only its name and
   opens its main channel; a chevron reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
   that room. Only team members are indented, one step in
-  under their manager; a group's bots are not. The section lists New bot, the Forum, the bots outside groups, then the groups,
+  under their manager; a group's bots are not. The list shows New bot, the Forum, the bots outside groups, then the groups,
   which sit together like the workspaces under Folders, 8 points below the bot rows
   above them, as under All workspaces. A
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
-  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same section, above
+  their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
   the bots, with the same chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
@@ -371,7 +374,7 @@ when an intentional design change is accepted.
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
   share that same single level, with no second level of nesting. One Folders
-  heading, collapsing like Bots and Recents, holds All workspaces above the
+  heading, collapsing like Recents, holds All workspaces above the
   workspaces and Trash below them; the workspace headings sit at its level, not
   indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
