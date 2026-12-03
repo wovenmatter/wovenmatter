@@ -615,7 +615,17 @@ static BrowserStorage BrowserStorageForProfile(NSString *savedPath, NSString *te
 }
 
 @implementation WMBrowserRuntime
-+ (void)prepareApplication { [WMBrowserApplication sharedApplication]; }
++ (void)prepareApplication {
+  [WMBrowserApplication sharedApplication];
+  // After an install or update, macOS checks the framework file the first
+  // time it is loaded, which takes about a second. Have it checked once the
+  // app has launched, so a first tab starts without that wait. This loads
+  // nothing and starts no process.
+  NSString *framework = FrameworkPath();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    CheckFramework(framework);
+  });
+}
 + (instancetype)sharedRuntime {
   static WMBrowserRuntime *runtime;
   static dispatch_once_t once;

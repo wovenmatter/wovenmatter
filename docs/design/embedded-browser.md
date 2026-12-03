@@ -20,7 +20,9 @@ A new tab shows at once and keeps what is typed into it while Chromium starts.
 The framework loads off the main thread, after macOS has checked the file
 (about a second the first time after an install or update), outside dyld's
 lock, which the main thread also takes. CefInitialize must run on the main
-thread, about 50 ms, so it waits until the tab is drawn.
+thread, about 50 ms, so it waits until the tab is drawn. So that a first tab
+after an update does not wait for macOS's check, the app asks for it ten
+seconds after launch; that loads nothing and starts no process.
 
 ## Profile and passwords
 
