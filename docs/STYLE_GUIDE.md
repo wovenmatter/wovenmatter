@@ -20,9 +20,10 @@ when an intentional design change is accepted.
   Filled primary actions retain British Racing Green. Keep spacing, radii, and
   surface treatments consistent with adjacent screens; keep exact values in code.
   The main window hides its title bar and takes the theme's workspace color as
-  its window background. Set up Woven Matter has no system frame: it draws its
-  own rounded edge, one hairline in the theme's border color, and is dragged by
-  its background.
+  its window background. Set up Woven Matter draws its own frame instead of the
+  system's, whose shadow carries a gray rim: a rounded edge, one hairline in the
+  theme's border color and a soft shadow, with no window buttons. It is dragged
+  by its background and closed with its Escape button.
 - **Typography:** use the macOS system font and the existing size/weight
   hierarchy. Use monospaced text for code and monospaced digits for aligned
   numeric displays.
