@@ -17,7 +17,9 @@ other machine, online or offline, under its name. Each section lists that
 machine's folders. A chat started in a folder runs on that folder's machine.
 
 **Settings → Workspaces** lists your other machines under **Remote workspaces**
-with their status. A machine that is switched off stays listed as **Offline**.
+with their status. A machine that is switched off, or whose Tailscale is
+disconnected, stays listed as **Offline**. It shows online again a minute or
+two after it is back on your tailnet.
 
 ## Add another Mac
 

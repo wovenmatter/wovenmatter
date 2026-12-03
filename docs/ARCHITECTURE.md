@@ -138,7 +138,11 @@ events. Its types are defined once in `protocol/`.
 - On a Mac the UI reaches its own server over a Unix socket that only the
   person can open.
 - A server listens on its machine's Tailscale address, port 47337, for other
-  machines and for UIs on other machines.
+  machines and for UIs on other machines. It follows Tailscale, which it asks
+  every 30 seconds: it starts listening when Tailscale connects, also after
+  the server started, stops when Tailscale disconnects, and moves when the
+  address changes. So a machine shows online on the others while its Tailscale
+  is connected and offline while it is not.
 - The UI connects to its own server for everything in the library, and
   **directly to the owning machine's server** for the live view of anything
   that runs there. Its own server does not relay live streams.

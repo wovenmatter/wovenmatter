@@ -419,6 +419,9 @@ final class Listener: Sendable {
     return Listener(port: server.channel.localAddress?.port, channel: server.channel, task: task)
   }
 
+  /// False once it no longer accepts: stopped, or ended by an error of its own.
+  var isOpen: Bool { channel.isActive }
+
   /// Stops accepting. Open connections are closed by their owners.
   func stop() async {
     try? await channel.close()

@@ -39,19 +39,24 @@ extension Tailnet {
 }
 
 /// A tailnet for tests: callers from listed addresses are let in, and the
-/// machine list is whatever the test sets.
+/// machine list and this machine's own address are whatever the test sets.
 public final class StandInTailnet: Tailnet {
-  private let state: Mutex<(allowed: Set<String>, machines: [TailnetMachine])>
-  private let this: TailnetMachine
+  public struct Disconnected: Error {}
 
-  public init(this: TailnetMachine = TailnetMachine(name: "stand-in", host: "127.0.0.1", port: 0),
+  private let state: Mutex<(allowed: Set<String>, machines: [TailnetMachine], this: TailnetMachine?)>
+
+  public init(this: TailnetMachine? = TailnetMachine(name: "stand-in", host: "127.0.0.1", port: 0),
               allowed: Set<String> = ["127.0.0.1", "::1"]) {
-    self.this = this
-    state = Mutex((allowed, []))
+    state = Mutex((allowed, [], this))
   }
 
   public func setMachines(_ machines: [TailnetMachine]) {
     state.withLock { $0.machines = machines }
+  }
+
+  /// This machine as Tailscale gives it now; nil is Tailscale disconnected.
+  public func setThisMachine(_ machine: TailnetMachine?) {
+    state.withLock { $0.this = machine }
   }
 
   public func caller(at address: String) async -> String? {
@@ -62,7 +67,10 @@ public final class StandInTailnet: Tailnet {
     state.withLock { $0.machines }
   }
 
-  public func thisMachine() async throws -> TailnetMachine { this }
+  public func thisMachine() async throws -> TailnetMachine {
+    guard let this = state.withLock({ $0.this }) else { throw Disconnected() }
+    return this
+  }
 }
 
 /// The tailnet as the local Tailscale reports it, through its command line.
