@@ -31,13 +31,32 @@ extension SettingsStore {
     /// What a new chat with `runtime` on `machineID` starts with, as its owner
     /// will choose it, with the options the runtime last reported on any machine.
     func newSessionSettings(runtime: RuntimeKind, machineID: String) -> SessionSettings? {
+        sessionSettings(runtime: runtime, choices: newSessionChoices(runtime: runtime, machineID: machineID))
+    }
+
+    /// A new chat's settings with what was chosen in it before its first
+    /// message. A model chosen without a thinking level keeps the level
+    /// only if the model offers it.
+    func newSessionSettings(runtime: RuntimeKind, machineID: String, chosen: SessionSettingsChange) -> SessionSettings? {
+        var choices = newSessionChoices(runtime: runtime, machineID: machineID)
+        if let model = chosen.model {
+            choices.model = model
+            if let levels = runtimeOptions[runtime]?.thinkingLevels(for: model), !levels.contains(where: { $0.id == choices.thinking }) {
+                choices.thinking = nil
+            }
+        }
+        if let thinking = chosen.thinking { choices.thinking = thinking }
+        if let permission = chosen.permission { choices.permission = permission }
+        return sessionSettings(runtime: runtime, choices: choices)
+    }
+
+    private func newSessionChoices(runtime: RuntimeKind, machineID: String) -> RuntimeChoices {
         let machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
         let defaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)])
         let options = runtimeOptions[runtime]
-        let choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
-                                                last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]),
-                                                levels: { options?.modelThinkingLevels[$0] })
-        return sessionSettings(runtime: runtime, choices: choices)
+        return RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
+                                         last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]),
+                                         levels: { options?.modelThinkingLevels[$0] })
     }
 
     /// A chat's choices with the options its runtime last reported on any

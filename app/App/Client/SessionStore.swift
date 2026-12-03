@@ -288,7 +288,9 @@ final class SessionStore {
         let refused = refusals.filter { waitedFor.contains($0.key) }.min { $0.key < $1.key }?.value
         refusals = refusals.filter { $0.key >= waitedFor.upperBound }
         if let refused { throw refused }
-        guard let owner, isOwnerReachable else { throw ClientError.notConnected }
+        // Its owner's connection serves it before its live view has come, as
+        // a command: a new chat's first message goes as soon as it exists.
+        guard let owner = owner ?? ownerConnection(), owner.isConnected else { throw ClientError.notConnected }
         // `/goal OBJECTIVE` sets the session's goal, which the owner works toward on every runtime.
         let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if input.attachments.isEmpty, text.lowercased().hasPrefix("/goal ") {
@@ -422,6 +424,13 @@ final class SessionStore {
     /// Shows the choice at once and sends it to the owner after any sent
     /// before it. When the owner refuses it, what is in effect shows again.
     func updateSettings(_ change: SessionSettingsChange) async {
+        await requestSettings(change).value
+    }
+
+    /// Asks the owner for `change` and returns at once with the task that
+    /// waits for its answer: a turn sent after this goes with the choice.
+    @discardableResult
+    func requestSettings(_ change: SessionSettingsChange) -> Task<Void, Never> {
         changesSent += 1
         let number = changesSent
         if change.model != nil { requested.model = change.model; latestChange.model = number }
@@ -444,7 +453,7 @@ final class SessionStore {
             if latestChange.permission == number { requested.permission = nil }
         }
         settingsChanges = task
-        await task.value
+        return task
     }
 
     func updateGoal(_ mutation: WorkspaceGoalMutation) async throws {

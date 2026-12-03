@@ -19,6 +19,10 @@ struct CloudConversation: View {
     var startingAgent: WorkspaceAgent? = nil
     /// The folder a chat being started is started in, which its composer shows until it exists.
     var startingFolderID: String? = nil
+    /// What was chosen in a new chat before its first message, which starts it with them.
+    var startingChoices = SessionSettingsChange()
+    /// Chooses a model, thinking level or permission mode for a new chat before its first message.
+    var onChooseStarting: (SessionSettingsChange) -> Void = { _ in }
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -225,10 +229,11 @@ struct CloudConversation: View {
                             action == "open")
                     }
                 }
-                // `send:TEXT` sends TEXT from this chat's composer.
+                // `send:TEXT` sends TEXT from this chat's composer, a new chat's too.
                 .debugCommand("send:") { text in
                     // Only the active panel's chat, and only if it is still that chat.
-                    guard isActivePanel, let target = conversation?.id else { return }
+                    guard isActivePanel else { return }
+                    let target = conversation?.id
                     draft = text
                     Task { @MainActor in
                         await Task.yield()
@@ -517,12 +522,12 @@ struct CloudConversation: View {
     }
 
     private var composer: some View {
-        // A chat being started shows its controls from the start, with what
-        // its owner will start it with, until it exists.
+        // A new chat shows its controls from the start, with what its owner
+        // will start it with and what is chosen in it, until it exists.
         let starting = conversation == nil ? startingAgent : nil
         let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? (starting != nil)
         let settings = session?.settings ?? starting.flatMap {
-            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
+            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID, chosen: startingChoices)
         }
         let arriving = model.workspace.isArriving(conversation?.id)
         return ConversationComposer(
@@ -540,7 +545,8 @@ struct CloudConversation: View {
             sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
             sessionMetadata: hasRuntime ? settings : nil,
             sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
-            sessionControlsPending: starting != nil,
+            // Its choices are its own until its first message starts it.
+            sessionControlsPending: starting != nil && sendInProgress,
             sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)),
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
@@ -600,6 +606,10 @@ struct CloudConversation: View {
     }
 
     private func updateSettings(_ change: SessionSettingsChange) {
+        if conversation == nil, startingAgent != nil {
+            onChooseStarting(change)
+            return
+        }
         guard let session, canChangeChoices else { return }
         Task { await session.updateSettings(change) }
     }

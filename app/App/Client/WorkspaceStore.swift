@@ -243,15 +243,10 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
-    /// Starts a session with `agent` on the machine that runs it, in `folderID`
-    /// (which must belong to that machine), and returns the new session's id.
-    func startSession(agent: WorkspaceAgent, folderID: String?) async throws -> String {
-        try await startSession(runtime: agent.runtimeKind.runtime, on: agent.machineID, folderID: folderID)
-    }
-
-    /// Starts a session with any runtime the machine's server offers. It
-    /// shows at once, from the owner's reply, and the overview is read again
-    /// meanwhile.
+    /// Starts a session with any runtime the machine's server offers, in
+    /// `folderID` (which must belong to that machine), and returns its id.
+    /// A new chat calls this when its first message is sent. It shows at
+    /// once, from the owner's reply, and the overview is read again meanwhile.
     func startSession(runtime: RuntimeKind, on machineID: String, folderID: String?) async throws -> String {
         let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: "New Chat", folderID: folderID))
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
