@@ -135,7 +135,7 @@ public enum Schema {
     // Newest write wins.
     Table("machines", .newestWins, [
       .text("name", ""),
-      // "mac" or "linux".
+      // "mac" or "linux", or "iphone" or "ipad" for a device.
       .text("platform", "mac"),
       // Sealed secrets for this machine are sealed with this key.
       .text("public_key"),
@@ -162,6 +162,9 @@ public enum Schema {
       .integer("pinned", 0),
       // The newest item the person has seen, by its `created_at`.
       .integer("read_at", 0),
+      // The newest item when the person settled it, by its `created_at`; a
+      // newer item brings it back. 0 when it is not settled.
+      .integer("settled_at", 0),
       .text("goal"),
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
@@ -347,10 +350,12 @@ public enum Schema {
       .integer("changed", 0),
       .integer("removed", 0),
     ]),
-    // How far this library has received each other machine's rows.
+    // How far this library has received each other machine's rows, and when
+    // it last did.
     Table("sync_cursors", .local, [
       .key("machine_id"),
       .integer("received", 0),
+      .integer("received_at"),
     ]),
     // The runtime's own handle for each session this machine owns.
     Table("native_sessions", .local, [

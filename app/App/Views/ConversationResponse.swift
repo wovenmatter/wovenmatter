@@ -1,6 +1,14 @@
+#if os(macOS)
 import AppKit
 private typealias ResponseFont = NSFont
+private typealias ResponseColor = NSColor
 private let responseAbsolute = NSTextBlock.ValueType.absoluteValueType
+#else
+import CoreText
+import UIKit
+private typealias ResponseFont = UIFont
+private typealias ResponseColor = UIColor
+#endif
 import SwiftUI
 import WovenProtocol
 
@@ -8,6 +16,15 @@ import WovenProtocol
 extension EnvironmentValues {
     /// When set, links in a response go here instead of asking to open them externally.
     @Entry var conversationLinkHandler: ((URL) -> Void)?
+}
+
+/// The height TextKit gives one line of `font`.
+@MainActor private func responseLineHeight(_ font: ResponseFont) -> CGFloat {
+    #if os(macOS)
+    NSLayoutManager().defaultLineHeight(for: font)
+    #else
+    font.lineHeight
+    #endif
 }
 
 struct ConversationResponse: View {
@@ -25,7 +42,7 @@ struct ConversationResponse: View {
         /// The plain style's one line pitch. N lines are N pitches tall, so a
         /// window N pitches tall at the text's end shows N whole lines.
         @MainActor static let plainLinePitch: CGFloat =
-            ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 15 * Style.plainReasoning.scale)))
+            ceil(responseLineHeight(.systemFont(ofSize: 15 * Style.plainReasoning.scale)))
             + ConversationMetrics.Prose.lineSpacing
 
         var scale: CGFloat { self == .reply ? 1 : 0.9 }
@@ -47,20 +64,29 @@ struct ConversationResponse: View {
     /// While the turn runs, its dots hold the row Copy takes once it ends.
     var showsRunningDots = false
     var style: Style = .reply
+    #if os(macOS)
     /// The files the reply refers to, as chips after Copy once it settles.
     var fileRow: ConversationFileRow?
     /// The files the agent handed back with the reply (`send_file`): images
     /// under the text, other files as chips after Copy once it settles.
     var handedFiles: [Attachment] = []
+    #endif
+    /// When the reply was sent, shown beside Copy on a Mac.
     var createdAt: Date?
     /// Drawn right after the text's last line, centred on it (a disclosure chevron).
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
     var trailingAccessoryWidth: CGFloat = 10
     @Environment(\.conversationLinkHandler) private var linkHandler
+    #if os(iOS)
+    @State private var copied = false
+    @Environment(\.conversationCopyLead) private var copyLead
+    #endif
     @State private var pendingExternalURL: URL?
+    #if os(macOS)
     /// The last file a link in the text asked to open.
     @State private var fileOpenRequest: ConversationFileOpenRequest?
+    #endif
     /// The text as placed, measured once at its placed width, for the accessory.
     @State private var placed: ConversationPlacedText?
 
@@ -72,18 +98,18 @@ struct ConversationResponse: View {
         let accessory = trailingAccessory.flatMap { _ in placed.map(accessoryPlacement) }
         // The files the reply refers to, as chips under it once it settles; a
         // link in the text to one of them opens it as its chip does.
+        #if os(macOS)
         let files = !showsCopyButton || isStreaming || showsRunningDots ? []
             : fileRow.map { _ in ConversationFileRow.files(in: content) } ?? []
         let handed = !showsCopyButton || isStreaming || showsRunningDots ? [] : ConversationHandedFiles.documents(handedFiles)
         let pictures = ConversationHandedFiles.pictures(handedFiles)
+        #else
+        // A phone lists no files under a reply.
+        let files: [ReplyFile] = []
+        let handed: [Attachment] = []
+        #endif
         VStack(alignment: .leading, spacing: 0) {
-            ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
-                                     onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
-                                     openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
-                                     onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
-                // Page links only work where a handler routes them (bot chats).
-                if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
-            }
+            responseText(shown, files: files)
             .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
             // An accessory on a line of its own below the text gets room for
             // it. The room comes from the same measurement as the placement,
@@ -97,31 +123,41 @@ struct ConversationResponse: View {
                 }
             }
 
+            #if os(macOS)
             if !pictures.isEmpty {
                 // Pictures the agent handed back, an entry gap under the text.
                 ConversationAttachmentImages(images: pictures, alignment: .leading)
                     .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
                     .padding(.top, content.isEmpty ? 0 : ConversationMetrics.entryGap)
             }
+            #endif
 
-            if showsCopyButton, let createdAt {
+            if showsCopyButton, Self.showsActions(at: createdAt) {
                 // One row, the same height while the reply streams and once it
                 // settles, so nothing moves when the turn ends.
                 // Files the reply refers to follow Copy in the same row, which
                 // wraps, an entry gap under the text; with none the row is just
                 // Copy, close under it. The text above never moves for them.
                 ZStack(alignment: .leading) {
+                    #if os(macOS)
                     if showsRunningDots {
                         ConversationRunningDots()
-                    } else if !isStreaming, !files.isEmpty || !handed.isEmpty {
+                    } else if !isStreaming, let createdAt, !files.isEmpty || !handed.isEmpty {
                         FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
                             ConversationMessageActions(text: content, createdAt: createdAt)
                             if let fileRow { fileRow.chips(files, opening: fileOpenRequest) }
                             ConversationHandedFiles.chips(handedFiles)
                         }
-                    } else if !isStreaming {
+                    } else if !isStreaming, let createdAt {
                         ConversationMessageActions(text: content, createdAt: createdAt)
                     }
+                    #else
+                    if showsRunningDots {
+                        ConversationRunningDots()
+                    } else if !isStreaming {
+                        copyButton
+                    }
+                    #endif
                 }
                 // One height in every state: the dots, Copy alone, and Copy with
                 // the files' first line (the chips are as tall as the row).
@@ -139,11 +175,44 @@ struct ConversationResponse: View {
             Button("Cancel", role: .cancel) { pendingExternalURL = nil }
             Button("Open") {
                 pendingExternalURL = nil
+                #if os(macOS)
                 NSWorkspace.shared.open(url)
+                #else
+                UIApplication.shared.open(url)
+                #endif
             }
         } message: { url in
             Text(url.absoluteString)
         }
+    }
+
+    /// The text itself; on a Mac a link in it to a file listed under the reply opens that file's chip.
+    private func responseText(_ shown: String, files: [ReplyFile]) -> some View {
+        #if os(macOS)
+        ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
+                                 onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
+                                 openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
+                                 onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
+            // Page links only work where a handler routes them (bot chats).
+            if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
+        }
+        #else
+        ConversationResponseText(content: shown, style: style,
+                                 onPlaced: trailingAccessory == nil ? nil : { placed = $0 }) { url in
+            // Page links only work where a handler routes them (bot chats).
+            if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
+        }
+        #endif
+    }
+
+    /// A Mac shows the reply's actions with its time, so only once it has one;
+    /// a phone shows Copy alone.
+    private static func showsActions(at createdAt: Date?) -> Bool {
+        #if os(macOS)
+        createdAt != nil
+        #else
+        true
+        #endif
     }
 
     /// The trailing accessory's frame in the text: right after the last line
@@ -156,11 +225,41 @@ struct ConversationResponse: View {
         if let lastLine = placed.lastLine, lastLine.maxX + gap + width <= placed.width {
             return CGRect(x: lastLine.maxX + gap, y: lastLine.minY, width: width, height: lastLine.height)
         }
-        let height = placed.lastLine?.height ?? ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 15 * style.scale)))
+        let height = placed.lastLine?.height ?? ceil(responseLineHeight(.systemFont(ofSize: 15 * style.scale)))
         let top = placed.lastLine.map { $0.maxY + ConversationMetrics.Prose.lineSpacing } ?? 0
         return CGRect(x: 0, y: top, width: width, height: height)
     }
 
+    #if os(iOS)
+    private var copyButton: some View {
+        Button {
+            // The whole answer: anything shown above the text (a visual reply) first.
+            let press = ConversationVisualReplyText.press()
+            Task { @MainActor in
+                let lead = await copyLead?()
+                // A Copy pressed later on another answer that has already written wins.
+                guard ConversationVisualReplyText.claim(press) else { return }
+                UIPasteboard.general.string = lead.map { $0 + "\n\n" + content } ?? content
+                copied = true
+            }
+        } label: {
+            // A step above the muted text, so the glyph's thin strokes read as a control.
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(WovenPalette.foreground.opacity(0.72))
+                // The hover box of the other icon buttons (the panel buttons).
+                .frame(width: ConversationMetrics.iconButtonBox, height: ConversationMetrics.iconButtonBox)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        // It takes the action row's height in the layout, its hover box
+        // reaching past it, and its glyph lines up with the text edge.
+        .padding(.vertical, -(ConversationMetrics.iconButtonBox - ConversationMetrics.actionRowHeight) / 2)
+        .padding(.leading, -(ConversationMetrics.iconButtonBox - 13) / 2)
+        .help("Copy complete response")
+        .accessibilityLabel(copied ? "Response copied" : "Copy response")
+    }
+    #endif
 }
 
 /// A response's text as placed: its width and height, and its last line
@@ -171,6 +270,7 @@ struct ConversationPlacedText: Equatable {
     let lastLine: CGRect?
 }
 
+#if os(macOS)
 private struct ConversationResponseText: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
@@ -868,7 +968,539 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         return true
     }
 }
+#else
+/// The reply's one selectable text surface on an iPhone or iPad: the Mac's
+/// parser and renderer in a UIKit text view, with no scrolling of its own.
+private struct ConversationResponseText: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
+    let content: String
+    let style: ConversationResponse.Style
+    /// Told how the text is placed, once laid out at its placed width.
+    var onPlaced: ((ConversationPlacedText) -> Void)?
+    let onOpenLink: (URL) -> Void
 
+    func makeUIView(context: Context) -> ConversationResponseNativeTextView {
+        ConversationResponseNativeTextView()
+    }
+
+    func updateUIView(_ view: ConversationResponseNativeTextView, context: Context) {
+        view.onOpenLink = onOpenLink
+        view.onSelect = transcriptInteraction
+        view.onPlaced = onPlaced
+        if view.apply(content: content, style: style, colorScheme: colorScheme, typeScale: typeScale) {
+            view.invalidateIntrinsicContentSize()
+            view.placeText()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ConversationResponseNativeTextView,
+                      context: Context) -> CGSize? {
+        uiView.fittingSize(width: proposal.width ?? ConversationMetrics.column)
+    }
+
+    /// Dynamic Type's step from the default size. The live thought's window
+    /// is measured in fixed lines, so plain reasoning keeps its size.
+    private var typeScale: CGFloat {
+        guard style != .plainReasoning else { return 1 }
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return UIFontMetrics(forTextStyle: .body).scaledValue(for: 1, compatibleWith: traits)
+    }
+}
+
+/// TextKit owns selection across paragraphs, list items, code and table rows.
+/// Its layout manager draws the boxes, bars and shading behind the text.
+final class ConversationResponseNativeTextView: UITextView, UITextViewDelegate {
+    var onOpenLink: ((URL) -> Void)?
+    /// The reader selected text: the transcript keeps it in view.
+    var onSelect: (@MainActor () -> Void)?
+    /// Told how the text is placed (its width, height and last line), once
+    /// per change, measured at the width it is placed at.
+    var onPlaced: ((ConversationPlacedText) -> Void)?
+    private var reported: ConversationPlacedText?
+    private var applying = false
+    private var appliedContent: String?
+    private var appliedColorScheme: ColorScheme?
+    private var appliedStyle: ConversationResponse.Style?
+    private var appliedTypeScale: CGFloat?
+    private var blocks: [ConversationMarkdownDocument.Block] = []
+    /// Sizes measured for the current text, by width: the placed width's on
+    /// the displayed text, any other width's on a detached copy.
+    private var measuredSizes: [(width: CGFloat, size: CGSize)] = []
+    /// The width the displayed text is laid out for: the width it is placed at.
+    private var layoutWidth = ConversationMetrics.column
+    private let decorations: ConversationResponseLayoutManager
+
+    init() {
+        let storage = NSTextStorage()
+        let layoutManager = ConversationResponseLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: ConversationMetrics.column, height: CGFloat.greatestFiniteMagnitude))
+        storage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(container)
+        decorations = layoutManager
+        super.init(frame: .zero, textContainer: container)
+        layoutManager.delegate = ResponseLineBreaks.shared
+        isEditable = false
+        isSelectable = true
+        isScrollEnabled = false
+        backgroundColor = .clear
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        // SwiftUI owns the frame; layout uses the width the text is placed at.
+        textContainer.widthTracksTextView = false
+        textContainer.heightTracksTextView = false
+        contentInset = .zero
+        delegate = self
+        linkTextAttributes = [.foregroundColor: WovenColors.success, .underlineStyle: 0]
+        accessibilityLabel = "Agent response"
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Renders the text again when anything it is drawn from changed.
+    func apply(content: String, style: ConversationResponse.Style, colorScheme: ColorScheme, typeScale: CGFloat) -> Bool {
+        guard appliedContent != content || appliedColorScheme != colorScheme
+            || appliedStyle != style || appliedTypeScale != typeScale else { return false }
+        overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        applying = true
+        defer { applying = false }
+        let selection = selectedRange
+        let previous = selection.length > 0 ? NSString(string: textStorage.string) : nil
+        if appliedContent != content { blocks = ConversationMarkdownDocument(content).blocks }
+        appliedContent = content
+        appliedColorScheme = colorScheme
+        appliedStyle = style
+        appliedTypeScale = typeScale
+        decorations.inkOpacity = style.inkOpacity
+        show(render(at: layoutWidth))
+        measuredSizes.removeAll()
+        // Appends keep the selection; once the selected text itself changes,
+        // it no longer identifies what the reader chose.
+        let end = NSMaxRange(selection)
+        let selectionUnchanged = previous.map { previous in
+            let rendered = textStorage.string as NSString
+            return end <= previous.length && end <= rendered.length
+                && previous.substring(to: end) == rendered.substring(to: end)
+        } ?? false
+        selectedRange = selectionUnchanged ? selection : NSRange(location: 0, length: 0)
+        return true
+    }
+
+    private func render(at width: CGFloat) -> NSAttributedString {
+        ConversationResponseAttributedText.render(blocks, after: nil, endsResponse: true, style: appliedStyle ?? .reply,
+                                                  width: width, typeScale: appliedTypeScale ?? 1)
+    }
+
+    private func show(_ text: NSAttributedString) {
+        textStorage.setAttributedString(text)
+        decorations.collect(from: textStorage)
+    }
+
+    /// Whether some of the reply's blocks render differently at another width.
+    private var followsWidth: Bool { blocks.contains(where: ConversationResponseAttributedText.followsWidth) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeText()
+    }
+
+    /// Lays the text out for the width it is placed at, and reports it.
+    func placeText() {
+        let width = bounds.width
+        guard width > 0 else { return }
+        if width != layoutWidth {
+            layoutWidth = width
+            if followsWidth {
+                applying = true
+                defer { applying = false }
+                let selection = selectedRange
+                let before = textStorage.string
+                show(render(at: width))
+                if textStorage.string == before { selectedRange = selection }
+            }
+        }
+        if textContainer.size.width != width {
+            textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        guard let onPlaced else { return }
+        let placed = ConversationPlacedText(width: width, height: fittingSize(width: width).height, lastLine: lastLineRect)
+        if placed == reported { return }
+        reported = placed
+        DispatchQueue.main.async { onPlaced(placed) }
+    }
+
+    /// The text's size at `width`. The placed width is measured on the
+    /// displayed text; any other width SwiftUI asks about on a detached copy,
+    /// so asking never changes what is displayed.
+    func fittingSize(width: CGFloat) -> CGSize {
+        let width = max(1, width)
+        if let known = measuredSizes.first(where: { $0.width == width }) { return known.size }
+        let size: CGSize
+        if width == layoutWidth {
+            if textContainer.size.width != width {
+                textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+            }
+            size = Self.measure(textStorage, layoutManager: layoutManager, container: textContainer)
+        } else {
+            let storage = NSTextStorage(attributedString: followsWidth ? render(at: width) : textStorage)
+            let layoutManager = NSLayoutManager()
+            layoutManager.delegate = ResponseLineBreaks.shared
+            let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            storage.addLayoutManager(layoutManager)
+            layoutManager.addTextContainer(container)
+            size = Self.measure(storage, layoutManager: layoutManager, container: container)
+        }
+        measuredSizes.append((width, size))
+        if measuredSizes.count > 4 { measuredSizes.removeFirst() }
+        return size
+    }
+
+    private static func measure(_ storage: NSTextStorage, layoutManager: NSLayoutManager,
+                                container: NSTextContainer) -> CGSize {
+        layoutManager.ensureLayout(for: container)
+        var height = layoutManager.usedRect(for: container).maxY
+        if storage.length > 0, (storage.string as NSString).character(at: storage.length - 1) == 0x0A {
+            // Text ending in a box keeps its last line break: measure to the
+            // box's edge, not to the empty line after it.
+            height = layoutManager.extraLineFragmentRect.minY
+            if storage.attribute(.responseCode, at: storage.length - 1, effectiveRange: nil) != nil {
+                height += ConversationMetrics.Prose.codePadding - ConversationMetrics.Prose.codeLineSpacing
+            }
+        }
+        return CGSize(width: container.size.width, height: max(1, ceil(height)))
+    }
+
+    /// The text's last line: where its glyphs end, and its height without the
+    /// line spacing below it.
+    private var lastLineRect: CGRect? {
+        guard textStorage.length > 0 else { return nil }
+        let string = textStorage.string as NSString
+        var last = string.length - 1
+        while last > 0, string.character(at: last) == 0x0A { last -= 1 }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: last, length: 1), actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        let used = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let style = textStorage.attribute(.paragraphStyle, at: last, effectiveRange: nil) as? NSParagraphStyle
+        return CGRect(x: used.minX, y: used.minY, width: used.width,
+                      height: max(1, used.height - (last < string.length - 1 ? style?.lineSpacing ?? 0 : 0)))
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if !applying, selectedRange.length > 0 { onSelect?() }
+    }
+
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        // Opening still requires the existing confirmation.
+        return UIAction { [weak self] _ in
+            if ConversationMarkdownDocument.isLiveLink(url) { self?.onOpenLink?(url) }
+        }
+    }
+}
+
+/// Draws a reply's boxes, bars and shading behind its glyphs, as the Mac's
+/// text view draws them.
+private final class ConversationResponseLayoutManager: NSLayoutManager {
+    typealias Prose = ConversationMetrics.Prose
+    /// The text's ink, which the wrap marks in code take a share of.
+    var inkOpacity: CGFloat = 1
+    private var decorations: [(key: NSAttributedString.Key, range: NSRange, block: ResponseBlockDecoration?)] = []
+
+    /// The boxes, bars and shading `text` asks for. Inline code last: it draws
+    /// over code boxes and table fills.
+    func collect(from text: NSAttributedString) {
+        decorations.removeAll()
+        let whole = NSRange(location: 0, length: text.length)
+        for key in [NSAttributedString.Key.responseCode, .responseDivider, .responseTable] {
+            text.enumerateAttribute(key, in: whole) { value, range, _ in
+                if let block = value as? ResponseBlockDecoration { decorations.append((key, range, block)) }
+            }
+        }
+        // Nested quotes overlap: each keeps its own range and bar.
+        var quotes: [(block: ResponseBlockDecoration, range: NSRange)] = []
+        text.enumerateAttribute(.responseQuote, in: whole) { value, range, _ in
+            for block in value as? [ResponseBlockDecoration] ?? [] {
+                if let index = quotes.firstIndex(where: { $0.block === block }) {
+                    quotes[index].range = NSUnionRange(quotes[index].range, range)
+                } else {
+                    quotes.append((block, range))
+                }
+            }
+        }
+        for quote in quotes { decorations.append((.responseQuote, quote.range, quote.block)) }
+        for key in [NSAttributedString.Key.responseInlineCode, .responseTaskBox] {
+            text.enumerateAttribute(key, in: whole) { value, range, _ in
+                if value != nil { decorations.append((key, range, nil)) }
+            }
+        }
+    }
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        if !decorations.isEmpty, let text = textStorage, let container = textContainers.first {
+            let visibleCharacters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            let characters = text.string as NSString
+            let scale = max(1, UITraitCollection.current.displayScale)
+            for decoration in decorations where NSIntersectionRange(decoration.range, visibleCharacters).length > 0 {
+                if decoration.key == .responseInlineCode {
+                    drawInlineCode(decoration.range, within: glyphsToShow, container: container, text: text, origin: origin)
+                    continue
+                }
+                if decoration.key == .responseTaskBox {
+                    drawTaskBox(decoration.range, container: container, text: text, origin: origin)
+                    continue
+                }
+                guard let block = decoration.block else { continue }
+                let glyphs = glyphRange(forCharacterRange: decoration.range, actualCharacterRange: nil)
+                guard glyphs.length > 0 else { continue }
+                // Used rects leave out the spacing above a line, and keep the
+                // line spacing below every line but the text's last.
+                let top = lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                let lastLine = lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+                let width = container.size.width - block.indent
+                switch decoration.key {
+                case .responseCode:
+                    let rect = CGRect(x: origin.x + block.indent, y: origin.y + top - Prose.codePadding, width: width,
+                                      height: lastLine.maxY - top + 2 * Prose.codePadding - Prose.codeLineSpacing)
+                    WovenColors.primary.withAlphaComponent(0.05).setFill()
+                    UIBezierPath(roundedRect: rect, cornerRadius: ConversationMetrics.blockRadius).fill()
+                    drawWrapMarks(NSIntersectionRange(glyphs, glyphsToShow), boxText: block.indent + ConversationMetrics.blockInset,
+                                  text: text, origin: origin)
+                case .responseQuote:
+                    let end = NSMaxRange(decoration.range) - 1
+                    let endStyle = text.attribute(.paragraphStyle, at: end, effectiveRange: nil) as? NSParagraphStyle
+                    let bottom = lastLine.maxY - (characters.character(at: end) == 0x0A ? endStyle?.lineSpacing ?? 0 : 0)
+                    // The full height of the quote's lines, a little past their text.
+                    WovenColors.foreground.withAlphaComponent(0.24).setFill()
+                    UIRectFill(CGRect(x: origin.x + block.indent, y: origin.y + top - ConversationMetrics.hair, width: Prose.quoteBar,
+                                      height: bottom - top + 2 * ConversationMetrics.hair))
+                case .responseDivider:
+                    WovenColors.foreground.withAlphaComponent(0.16).setFill()
+                    UIRectFill(CGRect(x: origin.x + block.indent, y: origin.y + top, width: width, height: 1))
+                default:
+                    drawTable(decoration.range, glyphs: glyphs, indent: block.indent, text: text, origin: origin, scale: scale)
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// A table's frame around its rows, from its first line's top to its last
+    /// line's bottom, and one device pixel rule between each two rows.
+    private func drawTable(_ range: NSRange, glyphs: NSRange, indent: CGFloat, text: NSAttributedString,
+                           origin: CGPoint, scale: CGFloat) {
+        guard let tableWidth = text.attribute(.responseTableWidth, at: range.location, effectiveRange: nil) as? CGFloat else { return }
+        let top = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+        let bottom = lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil).maxY
+        func aligned(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let frame = CGRect(x: aligned(origin.x + indent), y: aligned(origin.y + top), width: aligned(tableWidth),
+                           height: aligned(bottom - top))
+        let path = UIBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), cornerRadius: ConversationMetrics.blockRadius)
+        WovenColors.primary.withAlphaComponent(0.032).setFill()
+        path.fill()
+        // A step stronger in Dark, as a visual reply's frame is.
+        let isDark = UITraitCollection.current.userInterfaceStyle == .dark
+        WovenColors.foreground.withAlphaComponent(isDark ? 0.14 : 0.09).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        WovenColors.foreground.withAlphaComponent(0.09).setFill()
+        text.enumerateAttribute(.responseTableRule, in: range) { value, part, _ in
+            guard let offset = value as? CGFloat else { return }
+            let spacer = glyphRange(forCharacterRange: NSRange(location: part.location, length: 1), actualCharacterRange: nil)
+            guard spacer.length > 0 else { return }
+            let y = aligned(origin.y + lineFragmentRect(forGlyphAt: spacer.location, effectiveRange: nil).minY + offset)
+            UIRectFill(CGRect(x: frame.minX + 1, y: y, width: frame.width - 2, height: 1 / scale))
+        }
+    }
+
+    /// Inline code's background, one rounded box per line around its glyphs:
+    /// never the indent before a wrapped line or the space after it.
+    private func drawInlineCode(_ range: NSRange, within visible: NSRange, container: NSTextContainer,
+                                text: NSAttributedString, origin: CGPoint) {
+        let characters = text.string as NSString
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let shown = NSIntersectionRange(glyphs, visible)
+        guard shown.length > 0 else { return }
+        var index = shown.location
+        let end = NSMaxRange(shown)
+        WovenColors.primary.withAlphaComponent(0.075).setFill()
+        while index < end {
+            var line = NSRange()
+            let fragment = lineFragmentRect(forGlyphAt: index, effectiveRange: &line)
+            index = NSMaxRange(line)
+            var piece = characterRange(forGlyphRange: NSIntersectionRange(line, glyphs), actualGlyphRange: nil)
+            while piece.length > 0, let scalar = UnicodeScalar(characters.character(at: NSMaxRange(piece) - 1)),
+                  CharacterSet.whitespacesAndNewlines.contains(scalar) { piece.length -= 1 }
+            guard piece.length > 0, let font = text.attribute(.font, at: piece.location, effectiveRange: nil) as? UIFont else { continue }
+            let pieceGlyphs = glyphRange(forCharacterRange: piece, actualCharacterRange: nil)
+            let bounds = boundingRect(forGlyphRange: pieceGlyphs, in: container)
+            let baseline = fragment.minY + location(forGlyphAt: pieceGlyphs.location).y
+            let minX = max(0, bounds.minX - ConversationMetrics.hair)
+            let rect = CGRect(x: origin.x + minX, y: origin.y + baseline - font.ascender - 1,
+                              width: bounds.maxX + ConversationMetrics.hair - minX, height: font.ascender - font.descender + 2)
+            UIBezierPath(roundedRect: rect, cornerRadius: ConversationMetrics.tight).fill()
+        }
+    }
+
+    /// A quiet wrap mark before each wrapped code line's first character, in
+    /// its hanging indent and never left of the box's text edge `boxText`.
+    private func drawWrapMarks(_ glyphs: NSRange, boxText: CGFloat, text: NSAttributedString, origin: CGPoint) {
+        guard glyphs.length > 0 else { return }
+        let characters = text.string as NSString
+        var index = glyphs.location
+        while index < NSMaxRange(glyphs) {
+            var line = NSRange()
+            let fragment = lineFragmentRect(forGlyphAt: index, effectiveRange: &line)
+            index = NSMaxRange(line)
+            let first = characterIndexForGlyph(at: line.location)
+            // A line that starts a paragraph is a line of the code, not a wrap.
+            guard first > 0, characters.character(at: first - 1) != 0x0A,
+                  let code = text.attribute(.font, at: first, effectiveRange: nil) as? UIFont,
+                  code.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { continue }
+            let font = UIFont.systemFont(ofSize: (code.pointSize * 0.85).rounded())
+            // The text presentation: UIKit otherwise draws the arrow as an emoji.
+            let mark = NSAttributedString(string: "↪\u{FE0E}", attributes: [
+                .font: font, .foregroundColor: WovenColors.foreground.withAlphaComponent(0.5 * inkOpacity)])
+            let size = mark.size()
+            let textStart = lineFragmentUsedRect(forGlyphAt: line.location, effectiveRange: nil).minX
+            let baseline = fragment.minY + location(forGlyphAt: line.location).y
+            let x = max(boxText, textStart - size.width - ConversationMetrics.hair)
+            let markBaseline = baseline - code.xHeight / 2 + font.xHeight / 2
+            mark.draw(at: CGPoint(x: origin.x + x, y: origin.y + markBaseline - font.ascender))
+        }
+    }
+
+    /// A task's box: one square for both states, ending where the marker
+    /// column ends and centred on the text's x-height.
+    private func drawTaskBox(_ range: NSRange, container: NSTextContainer, text: NSAttributedString, origin: CGPoint) {
+        guard let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
+        let checked = text.attribute(.responseTaskBox, at: range.location, effectiveRange: nil) as? Bool == true
+        let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return }
+        let fragment = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let bounds = boundingRect(forGlyphRange: glyphs, in: container)
+        let baseline = fragment.minY + location(forGlyphAt: glyphs.location).y
+        let side = (font.pointSize * 0.87).rounded()
+        let rect = CGRect(x: origin.x + bounds.maxX - side, y: origin.y + (baseline - font.xHeight / 2 - side / 2).rounded(),
+                          width: side, height: side)
+        let box = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3)
+        if checked {
+            WovenColors.primary.setFill()
+            box.fill()
+            let check = UIBezierPath()
+            check.move(to: CGPoint(x: rect.minX + side * 0.26, y: rect.midY + side * 0.02))
+            check.addLine(to: CGPoint(x: rect.minX + side * 0.43, y: rect.minY + side * 0.7))
+            check.addLine(to: CGPoint(x: rect.minX + side * 0.76, y: rect.minY + side * 0.3))
+            check.lineWidth = 1.6
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            WovenColors.background.setStroke()
+            check.stroke()
+        } else {
+            WovenColors.foreground.withAlphaComponent(0.4).setStroke()
+            box.lineWidth = 1
+            box.stroke()
+        }
+    }
+}
+
+private extension NSAttributedString.Key {
+    /// A table's whole width, on every character of its rows.
+    static let responseTableWidth = Self("WovenMatterResponseTableWidth")
+    /// The spacer line between two rows: how far below its top the rule is drawn.
+    static let responseTableRule = Self("WovenMatterResponseTableRule")
+}
+
+/// A table as UIKit's TextKit lays it out, which has no table blocks: each
+/// row's cells wrap to their columns' widths and share its lines on tab stops,
+/// with spacer lines for the cells' padding and the rules between rows.
+@MainActor
+private enum ResponseTableRows {
+    typealias Prose = ConversationMetrics.Prose
+
+    static func append(_ rows: [[NSMutableAttributedString]], widths: [CGFloat],
+                       alignments: [ConversationMarkdownDocument.TableAlignment], indent: CGFloat,
+                       padding: (x: CGFloat, y: CGFloat), into output: NSMutableAttributedString) {
+        guard !rows.isEmpty, !widths.isEmpty else { return }
+        let start = output.length
+        let tableWidth = widths.reduce(0, +) + CGFloat(widths.count) * 2 * padding.x
+        // Where each column's text starts.
+        var lefts: [CGFloat] = []
+        var x = indent
+        for width in widths {
+            lefts.append(x + padding.x)
+            x += width + 2 * padding.x
+        }
+        let tabs = widths.indices.map { column -> NSTextTab in
+            let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
+            return switch alignment {
+            case .leading: NSTextTab(textAlignment: .left, location: lefts[column])
+            case .center: NSTextTab(textAlignment: .center, location: lefts[column] + widths[column] / 2)
+            case .trailing: NSTextTab(textAlignment: .right, location: lefts[column] + widths[column])
+            }
+        }
+        // A cell's last line keeps its line spacing below it.
+        spacer(height: padding.y, rule: nil, into: output)
+        for (rowIndex, cells) in rows.enumerated() {
+            let wrapped = widths.indices.map { column in
+                lines(cells.indices.contains(column) ? cells[column] : NSAttributedString(), width: widths[column])
+            }
+            // The row's own font, so its tabs and line breaks take its line height.
+            let font = cells.first.flatMap { $0.length > 0 ? $0.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil }
+                ?? UIFont.systemFont(ofSize: 13)
+            for line in 0..<max(1, wrapped.map(\.count).max() ?? 1) {
+                let style = NSMutableParagraphStyle()
+                style.lineSpacing = Prose.cellLineSpacing
+                style.tabStops = tabs
+                style.defaultTabInterval = tableWidth + indent + 1
+                let paragraph = NSMutableAttributedString()
+                for column in widths.indices {
+                    paragraph.append(NSAttributedString(string: "\t", attributes: [.font: font]))
+                    if wrapped[column].indices.contains(line) { paragraph.append(wrapped[column][line]) }
+                }
+                paragraph.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                paragraph.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: paragraph.length))
+                output.append(paragraph)
+            }
+            let last = rowIndex == rows.count - 1
+            spacer(height: last ? padding.y - Prose.cellLineSpacing : 2 * padding.y - Prose.cellLineSpacing,
+                   rule: last ? nil : padding.y - Prose.cellLineSpacing, into: output)
+        }
+        output.addAttribute(.responseTableWidth, value: tableWidth, range: NSRange(location: start, length: output.length - start))
+    }
+
+    /// A line of exactly `height`, with the rule `rule` below its top between two rows.
+    private static func spacer(height: CGFloat, rule: CGFloat?, into output: NSMutableAttributedString) {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = max(0.01, height)
+        style.maximumLineHeight = max(0.01, height)
+        var attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 1), .paragraphStyle: style]
+        if let rule { attributes[.responseTableRule] = rule }
+        output.append(NSAttributedString(string: " \n", attributes: attributes))
+    }
+
+    /// `text` broken into lines no wider than `width`, every character kept.
+    private static func lines(_ text: NSAttributedString, width: CGFloat) -> [NSAttributedString] {
+        guard text.length > 0 else { return [] }
+        let typesetter = CTTypesetterCreateWithAttributedString(text)
+        let source = text.string as NSString
+        var offset = 0
+        var result: [NSAttributedString] = []
+        while offset < text.length {
+            let suggested = CTTypesetterSuggestLineBreak(typesetter, offset, Double(width))
+            // A single wide grapheme still makes progress, without splitting it.
+            let length = suggested > 0 ? suggested : source.rangeOfComposedCharacterSequence(at: offset).length
+            var range = NSRange(location: offset, length: min(length, text.length - offset))
+            if range.length > 0, source.character(at: NSMaxRange(range) - 1) == 0x0A { range.length -= 1 }
+            result.append(text.attributedSubstring(from: range))
+            offset += length
+        }
+        return result
+    }
+}
+#endif
 
 /// How short inline code keeps together: whole (in a table cell); on one
 /// line when a line can hold it, else between its spaces (short code in
@@ -973,9 +1605,11 @@ private enum ConversationResponseAttributedText {
     /// keep their last line break.
     /// `width` is the text's width, which tables share out among their
     /// columns and which caps how far a wrapped code line indents.
+    /// `typeScale` scales every font, for Dynamic Type on an iPhone or iPad.
     static func render(_ values: [Block], after previous: Block?, endsResponse: Bool,
-                       style responseStyle: ConversationResponse.Style, width: CGFloat) -> NSAttributedString {
-        renderPieces(values, after: previous, endsResponse: endsResponse, style: responseStyle, width: width).text
+                       style responseStyle: ConversationResponse.Style, width: CGFloat, typeScale: CGFloat = 1) -> NSAttributedString {
+        renderPieces(values, after: previous, endsResponse: endsResponse, style: responseStyle, width: width,
+                     typeScale: typeScale).text
     }
 
     /// Whether a block renders differently at another width: a table shares
@@ -1005,16 +1639,17 @@ private enum ConversationResponseAttributedText {
     /// rendered again on its own, after the block before it, is exactly that
     /// part, and the last block with any text is the one that ends it.
     static func renderPieces(_ values: [Block], after previous: Block?, endsResponse: Bool,
-                             style responseStyle: ConversationResponse.Style, width: CGFloat) -> (text: NSAttributedString, lengths: [Int]) {
+                             style responseStyle: ConversationResponse.Style, width: CGFloat,
+                             typeScale: CGFloat = 1) -> (text: NSAttributedString, lengths: [Int]) {
         let output = NSMutableAttributedString(string: "")
         // Streaming is conveyed by work activity; answer ink stays stable as
         // paragraphs arrive and the run settles.
         let foreground = WovenColors.foreground.withAlphaComponent(responseStyle.inkOpacity)
         func font(_ size: CGFloat, _ weight: ResponseFont.Weight = .regular) -> ResponseFont {
-            .systemFont(ofSize: size * responseStyle.scale, weight: weight)
+            .systemFont(ofSize: size * responseStyle.scale * typeScale, weight: weight)
         }
         func monospaced(_ size: CGFloat) -> ResponseFont {
-            .monospacedSystemFont(ofSize: size * responseStyle.scale, weight: .regular)
+            .monospacedSystemFont(ofSize: size * responseStyle.scale * typeScale, weight: .regular)
         }
         let body = font(15)
         func headingFont(_ level: Int) -> ResponseFont {
@@ -1040,8 +1675,17 @@ private enum ConversationResponseAttributedText {
             for run in text.rendered.runs {
                 let intent = run.inlinePresentationIntent ?? []
                 var runFont = intent.contains(.code) ? monospaced(inCell ? Prose.cellCodeSize : Prose.inlineCodeSize) : font
+                #if os(macOS)
                 if intent.contains(.stronglyEmphasized) { runFont = NSFontManager.shared.convert(runFont, toHaveTrait: .boldFontMask) }
                 if intent.contains(.emphasized) { runFont = NSFontManager.shared.convert(runFont, toHaveTrait: .italicFontMask) }
+                #else
+                var traits = runFont.fontDescriptor.symbolicTraits
+                if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
+                if intent.contains(.emphasized) { traits.insert(.traitItalic) }
+                if let descriptor = runFont.fontDescriptor.withSymbolicTraits(traits) {
+                    runFont = UIFont(descriptor: descriptor, size: runFont.pointSize)
+                }
+                #endif
                 var attributes: [NSAttributedString.Key: Any] = [.font: runFont, .foregroundColor: foreground]
                 let string = String(text.rendered[run.range].characters)
                 if intent.contains(.code) {
@@ -1151,7 +1795,7 @@ private enum ConversationResponseAttributedText {
         // line's too; TextKit puts the extra height above the text, so the
         // text is raised by it to sit where a line with spacing below would.
         let pitch = ConversationResponse.Style.plainLinePitch
-        let raise = pitch - ceil(NSLayoutManager().defaultLineHeight(for: body))
+        let raise = pitch - ceil(responseLineHeight(body))
         func plainLine(_ text: NSAttributedString, after prefix: String = "") {
             let line = NSMutableAttributedString(string: prefix, attributes: [.font: body, .foregroundColor: foreground])
             line.append(text)
@@ -1266,7 +1910,7 @@ private enum ConversationResponseAttributedText {
                     // A task's box is drawn over its character, which stays for copying.
                     let text: NSAttributedString = if let checked = item.checked {
                         NSAttributedString(string: checked ? "☑" : "☐", attributes: [
-                            .font: body, .foregroundColor: NSColor.clear, .responseTaskBox: checked])
+                            .font: body, .foregroundColor: ResponseColor.clear, .responseTaskBox: checked])
                     } else {
                         NSAttributedString(string: item.marker, attributes: [.font: body, .foregroundColor: foreground])
                     }
@@ -1296,7 +1940,7 @@ private enum ConversationResponseAttributedText {
                         // A line box shorter than the text's by the raise: TextKit
                         // keeps the text's descent, so the text moves up by it.
                         // The citation's own line only: blocks after it keep their styles.
-                        let height = NSLayoutManager().defaultLineHeight(for: body) - Prose.citationRaise
+                        let height = responseLineHeight(body) - Prose.citationRaise
                         let line = (output.string as NSString).paragraphRange(for: NSRange(location: itemStart, length: 0))
                         output.enumerateAttribute(.paragraphStyle, in: line) { value, range, _ in
                             guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle else { return }
@@ -1318,7 +1962,7 @@ private enum ConversationResponseAttributedText {
                 let quoted = foreground.withAlphaComponent(responseStyle.inkOpacity * ConversationResponse.Style.commentary.inkOpacity)
                 let range = NSRange(location: start, length: output.length - start)
                 output.enumerateAttribute(.foregroundColor, in: range) { value, part, _ in
-                    if (value as? NSColor) == foreground { output.addAttribute(.foregroundColor, value: quoted, range: part) }
+                    if (value as? ResponseColor) == foreground { output.addAttribute(.foregroundColor, value: quoted, range: part) }
                 }
                 decorate(.responseQuote, from: start, indent: indent)
             case .code(let language, let content):
@@ -1451,6 +2095,7 @@ private enum ConversationResponseAttributedText {
                     }
                     return widths
                 }
+                #if os(macOS)
                 /// The table's cells at `widths`, as displayed.
                 func tableCells(_ rows: [[NSMutableAttributedString]], _ widths: [CGFloat], into target: NSMutableAttributedString? = nil) {
                     let nativeTable = NSTextTable()
@@ -1485,6 +2130,7 @@ private enum ConversationResponseAttributedText {
                         }
                     }
                 }
+                #endif
                 // Columns mostly of code (a column of commands).
                 let codeColumns: Set<Int> = Set(table.header.indices.filter { column in
                     var code = 0, all = 0
@@ -1497,6 +2143,7 @@ private enum ConversationResponseAttributedText {
                     }
                     return all > 0 && 2 * code > all
                 })
+                #if os(macOS)
                 /// One way to lay the table out: how its code keeps together
                 /// (and which spans of several words stay whole), and its widths.
                 typealias Choice = (code: CellCode, kept: Set<String>, widths: [CGFloat])
@@ -1536,7 +2183,7 @@ private enum ConversationResponseAttributedText {
                     // line or more; then the one breaking the fewest code spans;
                     // then the earliest, natural shares first. So code breaks
                     // only where that makes the table shorter.
-                    let line = (NSLayoutManager().defaultLineHeight(for: font(13)) + Prose.cellLineSpacing) / 2
+                    let line = (responseLineHeight(font(13)) + Prose.cellLineSpacing) / 2
                     var best: (choice: Choice, height: CGFloat, broken: Int)?
                     var measuredChoices: [Choice] = []
                     @discardableResult
@@ -1616,6 +2263,13 @@ private enum ConversationResponseAttributedText {
                     Self.rememberTableChoice(choice, for: Self.tableChoiceKey(whole, width: width, indent: indent, size: font(13).pointSize))
                 }
                 tableCells(cellTexts(choice.code, keeping: choice.kept), choice.widths)
+                #else
+                // UIKit's TextKit lays out no tables: each row's cells wrap to
+                // their columns' widths, line by line, on tab stops.
+                let whole = cellTexts(.whole)
+                ResponseTableRows.append(whole, widths: columnWidths(whole), alignments: table.alignments,
+                                         indent: indent, padding: (padX, padY), into: output)
+                #endif
                 decorate(.responseTable, from: start, indent: indent)
             case .divider:
                 let start = output.length
@@ -1661,6 +2315,7 @@ private enum ConversationResponseAttributedText {
         return pieces()
     }
 
+    #if os(macOS)
     /// Which way of sharing a narrow table's width was chosen, by table and width.
     private static var tableChoices: [String: (code: CellCode, kept: Set<String>, widths: [CGFloat])] = [:]
 
@@ -1706,6 +2361,7 @@ private enum ConversationResponseAttributedText {
         }
         return (layoutManager.usedRect(for: container).maxY, broken)
     }
+    #endif
 
     /// The widest runs in `text` a line cannot break inside: code kept
     /// whole (with room for its shading), and plain words, which a line can
@@ -1857,6 +2513,14 @@ struct ConversationUserBubble<Attachments: View>: View {
     @State private var expanded = false
     /// The width the row offers the bubble, whatever the bubble decides.
     @State private var offeredWidth: CGFloat?
+    #if os(iOS)
+    // The phone's text follows Dynamic Type; the Mac keeps its fixed sizes.
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var toggleSize: CGFloat = 12.5
+    #else
+    private let fontSize: CGFloat = 15
+    private let toggleSize: CGFloat = 12.5
+    #endif
 
     /// A long message shows this many lines until opened.
     private static var collapsedLines: Int { 6 }
@@ -1869,7 +2533,7 @@ struct ConversationUserBubble<Attachments: View>: View {
         VStack(alignment: .trailing, spacing: ConversationMetrics.rowGap) {
             if !content.isEmpty {
                 Text(content)
-                    .font(.system(size: 15))
+                    .font(.system(size: fontSize))
                     .lineSpacing(ConversationMetrics.Prose.lineSpacing)
                     .lineLimit(isLong && !expanded ? Self.collapsedLines : nil)
                     .foregroundStyle(WovenPalette.foreground)
@@ -1884,11 +2548,11 @@ struct ConversationUserBubble<Attachments: View>: View {
                     withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: toggleSize, weight: .medium))
                 .foregroundStyle(WovenPalette.mutedForeground)
             }
         }
-        .frame(maxWidth: isLong ? max(naturalContentWidth, ConversationUserBubbleMeasure.controlWidth) : naturalContentWidth,
+        .frame(maxWidth: isLong ? max(naturalContentWidth, ConversationUserBubbleMeasure.controlWidth(size: toggleSize)) : naturalContentWidth,
                alignment: .trailing)
         .padding(ConversationMetrics.bubbleInsets)
         .background(WovenPalette.primary.opacity(0.13))
@@ -1903,14 +2567,14 @@ struct ConversationUserBubble<Attachments: View>: View {
     /// the control, the room offered or its longest line, whichever is less.
     private func collapses(naturalContentWidth: CGFloat) -> Bool {
         let room = offeredWidth.map { $0 - ConversationMetrics.bubbleInsets.leading - ConversationMetrics.bubbleInsets.trailing }
-        return ConversationUserBubbleMeasure.lineCount(content, width: min(naturalContentWidth, room ?? naturalContentWidth))
+        return ConversationUserBubbleMeasure.lineCount(content, width: min(naturalContentWidth, room ?? naturalContentWidth), size: fontSize)
             >= Self.collapsedLines + Self.hiddenLines
     }
 
     /// The width of the message's longest line, within the bubble's limit.
     private var naturalContentWidth: CGFloat {
         if hasAttachments { return 420 }
-        return ConversationUserBubbleMeasure.naturalWidth(content)
+        return ConversationUserBubbleMeasure.naturalWidth(content, size: fontSize)
     }
 }
 
@@ -1919,37 +2583,50 @@ struct ConversationUserBubble<Attachments: View>: View {
 @MainActor
 enum ConversationUserBubbleMeasure {
     /// Keyed by the text's exact bytes: two spellings that read the same can lay out differently.
+    /// The size is the text's, which Dynamic Type sets on an iPhone or iPad.
     private struct Lines: Hashable {
         let content: WorkTimelineExactText
         let width: CGFloat
+        let size: CGFloat
     }
 
-    private static var widths = WorkTimelineGenerations<WorkTimelineExactText, CGFloat>(
+    private struct Widths: Hashable {
+        let content: WorkTimelineExactText
+        let size: CGFloat
+    }
+
+    private static var widths = WorkTimelineGenerations<Widths, CGFloat>(
         limit: 512, costLimit: 4 * 1_024 * 1_024)
     private static var lines = WorkTimelineGenerations<Lines, Int>(limit: 512, costLimit: 4 * 1_024 * 1_024)
 
     /// How many lines the message takes at `width`.
-    static func lineCount(_ content: String, width: CGFloat) -> Int {
-        let key = Lines(content: WorkTimelineExactText(content), width: width)
+    static func lineCount(_ content: String, width: CGFloat, size: CGFloat = 15) -> Int {
+        let key = Lines(content: WorkTimelineExactText(content), width: width, size: size)
         if let kept = lines.value(key) { return kept }
-        let font = ResponseFont.systemFont(ofSize: 15)
+        let font = ResponseFont.systemFont(ofSize: size)
         let spacing = ConversationMetrics.Prose.lineSpacing
         let style = NSMutableParagraphStyle()
         style.lineSpacing = spacing
+        #if os(macOS)
         let height = (content as NSString).boundingRect(
             with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin], attributes: [.font: font, .paragraphStyle: style]).height
-        let line = NSLayoutManager().defaultLineHeight(for: font)
+        #else
+        let height = (content as NSString).boundingRect(
+            with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin], attributes: [.font: font, .paragraphStyle: style], context: nil).height
+        #endif
+        let line = responseLineHeight(font)
         let count = Int(((height + spacing) / (line + spacing)).rounded())
         lines.insert(key, count, cost: content.utf8.count)
         return count
     }
 
     /// The width of the message's longest line, within the bubble's limit.
-    static func naturalWidth(_ content: String) -> CGFloat {
-        let key = WorkTimelineExactText(content)
+    static func naturalWidth(_ content: String, size: CGFloat = 15) -> CGFloat {
+        let key = Widths(content: WorkTimelineExactText(content), size: size)
         if let kept = widths.value(key) { return kept }
-        let font = ResponseFont.systemFont(ofSize: 15)
+        let font = ResponseFont.systemFont(ofSize: size)
         let longestLine = content.split(separator: "\n", omittingEmptySubsequences: false)
             .map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         let width = min(586, max(1, ceil(longestLine)))
@@ -1958,8 +2635,13 @@ enum ConversationUserBubbleMeasure {
     }
 
     /// Room for the control under a message that collapses, however narrow its lines.
-    static let controlWidth: CGFloat = {
-        let font = ResponseFont.systemFont(ofSize: 12.5, weight: .medium)
-        return ceil(["Show full message", "Show less"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
-    }()
+    static func controlWidth(size: CGFloat = 12.5) -> CGFloat {
+        if let kept = controlWidths[size] { return kept }
+        let font = ResponseFont.systemFont(ofSize: size, weight: .medium)
+        let width = ceil(["Show full message", "Show less"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
+        controlWidths[size] = width
+        return width
+    }
+
+    private static var controlWidths: [CGFloat: CGFloat] = [:]
 }

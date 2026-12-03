@@ -5,6 +5,9 @@ import WovenProtocol
 /// Usage records, analytics, provider limits, per-machine usage and the price table.
 /// This Mac's server sums every machine's synced records, which cover every harness on
 /// that machine, inside Woven Matter or not; limits are this Mac's own sign-ins.
+/// On an iPhone or iPad the device's core sums the same synced records; limits are
+/// not read there, since a device holds no machine's sign-ins, and the public price
+/// table comes from an online machine's server.
 @MainActor
 @Observable
 final class UsageStore {
@@ -19,6 +22,7 @@ final class UsageStore {
     private(set) var prices = UsagePriceState()
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var machineStore: MachinesStore?
+    @ObservationIgnored private weak var deviceStore: DevicesStore?
     @ObservationIgnored private var limits: [UsageLimitAccount] = []
     @ObservationIgnored private var limitsRead = false
     /// Usage reads started, so a reply can tell whether a later one began.
@@ -36,9 +40,10 @@ final class UsageStore {
 
     init() {}
 
-    func attach(_ server: ServerConnection, machines: MachinesStore) {
+    func attach(_ server: ServerConnection, machines: MachinesStore, devices: DevicesStore) {
         self.server = server
         machineStore = machines
+        deviceStore = devices
     }
 
     /// Usage opened: read the selected range.
@@ -65,7 +70,7 @@ final class UsageStore {
         // an earlier refresh still owed them: this call takes that read over
         // from the start, so an older call's reply can no longer apply.
         var limitsOwner: Int?
-        if refreshLimits || limitsOwed || !limitsRead {
+        if Self.readsLimits, refreshLimits || limitsOwed || !limitsRead {
             limitsOwed = true
             limitRequests += 1
             limitsOwner = limitRequests
@@ -118,6 +123,25 @@ final class UsageStore {
 
     private static let automaticInterval: TimeInterval = 5
 
+    /// Limits are the answering server's own sign-ins: this Mac's. A device's
+    /// core has none to read.
+    #if os(macOS)
+    static let readsLimits = true
+    #else
+    static let readsLimits = false
+    #endif
+
+    /// The server the price table is read from: this Mac's. A device's core
+    /// does not download it, so there it is any online machine's.
+    private var pricesServer: ServerConnection? {
+        #if os(macOS)
+        return server
+        #else
+        guard let machineStore else { return nil }
+        return machineStore.machines.lazy.compactMap { machineStore.connection(for: $0.id) }.first
+        #endif
+    }
+
     /// Reads usage for the range and shows it, unless a later read began.
     /// Only a read the page asked for sets or clears the error; an automatic
     /// one leaves it as it is, and on failure changes nothing.
@@ -132,8 +156,11 @@ final class UsageStore {
                                                          periodSeconds: range.usesHourlyBuckets ? 3600 : 86_400,
                                                          timeZone: TimeZone.current.identifier))
             guard generation == refreshes else { return }
-            let names = Dictionary((machineStore?.machines ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            let samples = report.groups.enumerated().map { Self.sample($1, index: $0) }
+            let names = Dictionary((machineStore?.machines ?? []).map { ($0.id, $0.name) }
+                                   + (deviceStore?.devices ?? []).map { ($0.device.id, $0.device.name) },
+                                   uniquingKeysWith: { first, _ in first })
+            let deviceIDs = Set((deviceStore?.devices ?? []).map(\.device.id))
+            let samples = report.groups.enumerated().map { Self.sample($1, index: $0, onDevice: deviceIDs.contains($1.machineID)) }
             let sources = Dictionary(grouping: samples, by: \.machineID).map { machineID, values in
                 UsageSourceCoverage(id: machineID, sourceName: names[machineID] ?? "Removed machine", provider: .unknown, harness: nil,
                                     status: .available, location: "Woven library",
@@ -153,7 +180,7 @@ final class UsageStore {
     /// Loads the API list-price table, again when `force` is set.
     func loadPrices(force: Bool = false) async {
         guard force || (prices.table == nil && !prices.isLoading) else { return }
-        guard let server, server.isConnected else {
+        guard let server = pricesServer, server.isConnected else {
             prices.error = ClientError.notConnected.localizedDescription
             return
         }
@@ -173,9 +200,15 @@ final class UsageStore {
 
     // MARK: Mapping
 
-    /// Each machine, this Mac first.
+    /// Each machine, this Mac first, then each iPhone and iPad, whose usage
+    /// arrives when it syncs.
     private func summaries(_ report: UsageReport) -> [UsageMachineSummary] {
         let all = machineStore?.machines ?? []
+        let devices = (deviceStore?.devices ?? []).map { status in
+            UsageMachineSummary(id: status.device.id, name: status.device.name,
+                                state: status.lastSyncedAt == nil && report.newestByMachine[status.device.id] == nil ? .waiting : .synced,
+                                syncedAt: report.newestByMachine[status.device.id], detail: nil)
+        }
         return all.map { machine in
             let state: UsageMachineSyncState = if machine.isThisMachine { .thisMachine }
                 else if machine.isOnline && !machine.syncs { .cannotSync }
@@ -184,14 +217,16 @@ final class UsageStore {
                 else { .unavailable }
             return UsageMachineSummary(id: machine.id, name: machine.name, state: state,
                                        syncedAt: report.newestByMachine[machine.id], detail: nil)
-        }
+        } + devices
     }
 
-    private static func sample(_ group: UsageGroup, index: Int) -> UsageSample {
+    /// One group of usage. Pi Durable on an iPhone or iPad is its Quick Chat.
+    private static func sample(_ group: UsageGroup, index: Int, onDevice: Bool) -> UsageSample {
         let provider = provider(runtime: group.runtime, model: group.model)
         let bare = group.model.split(separator: "/").last.map(String.init) ?? group.model
         let family = bare.replacingOccurrences(of: #"-\d{8}$"#, with: "", options: .regularExpression)
         let harness = group.runtime == .piCLI ? "Pi CLI"
+            : onDevice && group.runtime == .piDurable ? "Quick Chat"
             : AgentRuntimeKind(runtime: group.runtime)?.displayName ?? group.runtime.rawValue
         // Usage outside Woven Matter has the harness's own session.
         let session = group.sessionID ?? group.nativeSessionID.map { "\(group.runtime.rawValue):\($0)" } ?? ""

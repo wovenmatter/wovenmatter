@@ -265,19 +265,21 @@ actor PeerSync {
       for try await _ in changes.events {}
       return
     }
-    try await pull(from: client, machineID: peerID)
+    try await library.pull(from: client, machineID: peerID)
     reached(machine)
     for try await _ in changes.events {
-      try await pull(from: client, machineID: peerID)
+      try await library.pull(from: client, machineID: peerID)
+    }
+  }
+}
+
+extension PeerSync: Peers {
+  func reached() -> [String: PeerStatus] {
+    statuses.mapValues {
+      PeerStatus(online: $0.online, syncs: $0.syncs, appVersion: $0.appVersion, address: $0.machine.host,
+                 port: $0.machine.port, machine: $0.described)
     }
   }
 
-  private func pull(from client: Client, machineID: String) async throws {
-    while true {
-      let cursor = try await library.cursor(for: machineID)
-      let page = try await client.call(SyncPull(after: cursor))
-      try await library.apply(page, from: machineID)
-      if !page.more { return }
-    }
-  }
+  func changes() -> AsyncStream<Void> { statusChanges() }
 }

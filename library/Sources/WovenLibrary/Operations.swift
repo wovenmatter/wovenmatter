@@ -7,12 +7,24 @@ import WovenProtocol
 extension Library {
   // MARK: Machines
 
+  /// The Macs and Linux machines: each runs a server. Devices are rows of
+  /// `machines` too, but not machines to anything that needs a server.
   public func machines() async throws -> [Machine] {
+    try await allMachines().filter { !$0.platform.isDevice }
+  }
+
+  /// The iPhones and iPads.
+  public func devices() async throws -> [Machine] {
+    try await allMachines().filter(\.platform.isDevice)
+  }
+
+  private func allMachines() async throws -> [Machine] {
     try await read { db in
       try db.query("SELECT id, name, platform FROM machines WHERE deleted = 0 ORDER BY name, id").map(Self.machine)
     }
   }
 
+  /// A machine or a device, by its identifier.
   public func machine(_ id: String) async throws -> Machine? {
     try await read { db in
       try db.query("SELECT id, name, platform FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.machine)
@@ -149,8 +161,9 @@ extension Library {
   /// Changes a session's title, folder, archived or pinned flag, goal or tool
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
+  /// `settled` true settles it until a newer item, false brings it back.
   public func updateSession(_ id: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil,
-                            read: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
+                            read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
                             tools: Set<ToolGroup>? = nil) async throws -> Session {
     var values: [String: SQLValue] = [:]
     if let tools {
@@ -167,12 +180,16 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
-      if let read {
-        // Read up to the newest item, by the owner's clock that stamped it.
+      if read != nil || settled != nil {
+        // Up to the newest item, by the owner's clock that stamped it.
         let newest = try writer.db.query(
           "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
           [.text(id)]).first?.integer("newest") ?? 0
-        changes["read_at"] = .integer(read ? newest : 0)
+        if let read { changes["read_at"] = .integer(read ? newest : 0) }
+        // A session with nothing in it yet is settled as of its creation.
+        if let settled {
+          changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
+        }
       }
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
@@ -576,13 +593,15 @@ extension Library {
   private static func session(_ row: Row) -> Session {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
+    let settledAt = row.integer("settled_at") ?? 0
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
                    pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
-                   unread: unread, tools: row.text("tools").flatMap(Self.toolGroups),
+                   unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }
 

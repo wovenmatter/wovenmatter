@@ -50,6 +50,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var folderID: String?
     var isPinned: Bool
     var isArchived: Bool
+    /// The person settled it in the Inbox, and nothing newer has come since.
+    var isSettled: Bool = false
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
@@ -79,7 +81,7 @@ struct WorkspaceOverview: Equatable, Sendable {
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
     /// Bot chats and Forum rooms on every machine, which show only in the
-    /// bots' own surfaces.
+    /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 
     static let empty = WorkspaceOverview(folders: [], conversations: [], notes: [])
@@ -96,4 +98,21 @@ struct WorkspaceTrashedNote: Identifiable, Hashable, Sendable {
     var title: String
     var kind: NoteArtifactKind
     var trashedAt: Date
+}
+
+/// A machine's folders as lists show them: pinned first, each part in its saved order.
+struct FolderSections {
+    let pinned: [WorkspaceFolderRecord]
+    let unpinned: [WorkspaceFolderRecord]
+
+    init(folders: [WorkspaceFolderRecord]) {
+        let sorted = folders.sorted {
+            if $0.position != $1.position { return $0.position < $1.position }
+            let nameComparison = $0.name.localizedCaseInsensitiveCompare($1.name)
+            if nameComparison != .orderedSame { return nameComparison == .orderedAscending }
+            return $0.id < $1.id
+        }
+        pinned = sorted.filter(\.isPinned)
+        unpinned = sorted.filter { !$0.isPinned }
+    }
 }

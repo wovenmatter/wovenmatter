@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenLibrary
 import WovenProtocol
 #if canImport(Darwin)
@@ -668,9 +669,6 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
   router.subscription(SubscribeBots.self) { request, caller in
     try await bots.subscribe(open: request.open, caller: caller)
   }
-  router.on(ListSavedBots.self) { _, _ in
-    try await library.savedBots()
-  }
   // A bot chat's title is the runtime's (the bot's name, a thread's title),
   // so renaming one goes to the runtime, and its next push brings the title
   // here. Other changes are the library's alone. Replaces the general handler.
@@ -690,7 +688,8 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     let isBotChat = try await library.session(request.sessionID)?.runtime == .bots
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: isBotChat ? nil : request.title, archived: request.archived,
-                                           pinned: request.pinned, read: request.read, folderID: folder,
+                                           pinned: request.pinned, read: request.read, settled: request.settled,
+                                           folderID: folder,
                                            tools: request.tools)
   }
   // A bot chat is deleted in the runtime first, so it is gone at the source
@@ -712,4 +711,29 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     try await library.deleteSession(request.sessionID)
     return Done()
   }
+}
+
+/// How the bots' host keeps their usage counted across a purge and a move:
+/// it reads their store first, hands over where it read it to, and, on the
+/// machine they move to, takes that place over before the store arrives.
+final class BotsUsageHook: Sendable {
+  struct Actions: Sendable {
+    /// Reads the store to its end; whether it could.
+    var read: @Sendable () async -> Bool
+    /// Stops reading the store while the bots move, and says where it was read to.
+    var hold: @Sendable () async -> String?
+    /// Reads the store again once a move has ended, either way.
+    var release: @Sendable () async -> Void
+    /// Takes over the place a move brought, before the store is here.
+    var install: @Sendable (String?) async throws -> Void
+  }
+
+  private let actions = Mutex<Actions?>(nil)
+
+  func set(_ value: Actions) { actions.withLock { $0 = value } }
+  /// With nothing counting usage on this machine there is nothing to read.
+  func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
+  func hold() async -> String? { await actions.withLock { $0 }?.hold() }
+  func release() async { await actions.withLock { $0 }?.release() }
+  func install(_ place: String?) async throws { try await actions.withLock { $0 }?.install(place) }
 }

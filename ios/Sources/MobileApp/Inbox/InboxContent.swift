@@ -1,0 +1,235 @@
+import Foundation
+
+/// One Inbox row: a chat, a bot's channel or thread, the Forum or a Forum thread.
+enum InboxItem: Identifiable, Equatable {
+    case chat(WorkspaceConversationRecord)
+    case bot(BotChatSummary)
+
+    var id: String {
+        switch self {
+        case .chat(let chat): "chat:\(chat.id)"
+        case .bot(let chat): "bot:\(chat.sessionID)"
+        }
+    }
+
+    var sessionID: String {
+        switch self {
+        case .chat(let chat): chat.id
+        case .bot(let chat): chat.sessionID
+        }
+    }
+
+    var date: Date {
+        switch self {
+        case .chat(let chat): chat.lastMessageAt ?? .distantPast
+        case .bot(let chat): chat.lastActivityAt
+        }
+    }
+
+    var isPinned: Bool {
+        switch self {
+        case .chat(let chat): chat.isPinned
+        case .bot(let chat): chat.isPinned
+        }
+    }
+
+    var isSettled: Bool {
+        switch self {
+        case .chat(let chat): chat.isSettled
+        case .bot(let chat): chat.isSettled
+        }
+    }
+
+    var unread: Bool {
+        switch self {
+        case .chat(let chat): chat.unread
+        case .bot(let chat): chat.unread
+        }
+    }
+}
+
+/// What the Inbox's one filter control shows: chats and bot chats together or
+/// one of them, narrowed by workspace and folder for chats, or by bot, group
+/// and team for bots. A chat choice and a bot choice never stand together,
+/// since either would hide everything the other shows.
+struct InboxFilter: Equatable, RawRepresentable {
+    enum Show: String, CaseIterable {
+        case all
+        case chats
+        case bots
+    }
+
+    var show = Show.all
+    var machineID: String?
+    var folderID: String?
+    var botID: String?
+    var groupID: String?
+    var teamID: String?
+
+    init() {}
+
+    var isFiltering: Bool { show != .all || chatFiltered || botFiltered }
+    var chatFiltered: Bool { machineID != nil || folderID != nil }
+    var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
+    /// A workspace or folder choice narrows the list to chats, and a bot,
+    /// group or team choice to bots.
+    var showsChats: Bool { show != .bots && !botFiltered }
+    var showsBots: Bool { show != .chats && !chatFiltered }
+
+    /// A workspace or folder choice clears the bot choices.
+    mutating func chooseChats(_ choose: (inout InboxFilter) -> Void) {
+        choose(&self)
+        botID = nil
+        groupID = nil
+        teamID = nil
+    }
+
+    /// A bot, group or team choice clears the chat choices.
+    mutating func chooseBots(_ choose: (inout InboxFilter) -> Void) {
+        choose(&self)
+        machineID = nil
+        folderID = nil
+    }
+
+    mutating func clear() { self = InboxFilter() }
+
+    /// The bot passes the Bot, Group and Team choices; the Forum has no group or team.
+    func passes(botID id: String, bots: [PiBotSummary]) -> Bool {
+        guard botID == nil || id == botID else { return false }
+        let bot = bots.first { $0.id == id }
+        if let groupID, bot?.groupId != groupID { return false }
+        if let teamID, id != teamID, bot?.managerId != teamID { return false }
+        return true
+    }
+
+    /// What each choice can still be; nil until that part has loaded.
+    struct Choices: Equatable {
+        var machines: Set<String>?
+        var folders: Set<String>?
+        var bots: Set<String>?
+        var groups: Set<String>?
+        var teams: Set<String>?
+    }
+
+    /// The filter without choices of workspaces, folders, bots, groups or
+    /// teams that are gone.
+    func keeping(_ choices: Choices) -> InboxFilter {
+        func kept(_ id: String?, _ known: Set<String>?) -> String? {
+            guard let id, let known else { return id }
+            return known.contains(id) ? id : nil
+        }
+        var filter = self
+        filter.machineID = kept(machineID, choices.machines)
+        filter.folderID = kept(folderID, choices.folders)
+        filter.botID = kept(botID, choices.bots)
+        filter.groupID = kept(groupID, choices.groups)
+        filter.teamID = kept(teamID, choices.teams)
+        return filter
+    }
+
+    // Kept for the session as one line per choice; identifiers hold no newlines.
+    init?(rawValue: String) {
+        let parts = rawValue.components(separatedBy: "\n")
+        guard parts.count == 6, let show = Show(rawValue: parts[0]) else { return nil }
+        func id(_ index: Int) -> String? { parts[index].isEmpty ? nil : parts[index] }
+        self.show = show
+        machineID = id(1)
+        folderID = id(2)
+        botID = id(3)
+        groupID = id(4)
+        teamID = id(5)
+    }
+
+    var rawValue: String {
+        [show.rawValue, machineID, folderID, botID, groupID, teamID].map { $0 ?? "" }.joined(separator: "\n")
+    }
+}
+
+/// The Inbox's rows, worked out from what the UI already reads: every chat
+/// and bot chat that passes the search and filter, newest first, split into
+/// Pinned, the threads to settle, and the Settled shelf.
+struct InboxContent {
+    /// Pinned threads, settled or not, while they stay pinned.
+    private(set) var pinned: [InboxItem] = []
+    /// Unsettled threads that are not pinned.
+    private(set) var threads: [InboxItem] = []
+    /// Settled threads that are not pinned.
+    private(set) var settled: [InboxItem] = []
+    /// There is no chat or bot chat at all, whatever the search and filter.
+    let isEmpty: Bool
+
+    /// `unpinning` holds threads just settled out of Pinned, which leave it at
+    /// once while their unpin is on its way.
+    init(
+        conversations: [WorkspaceConversationRecord],
+        botChats: [BotChatSummary],
+        bots: [PiBotSummary],
+        folders: [WorkspaceFolderRecord],
+        query: String,
+        filter: InboxFilter,
+        unpinning: Set<String> = []
+    ) {
+        let conversations = conversations.filter { !$0.isArchived }
+        isEmpty = conversations.isEmpty && botChats.isEmpty
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ fields: String?...) -> Bool {
+            query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
+        }
+        let folderNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+
+        var items: [InboxItem] = []
+        if filter.showsChats {
+            items += conversations.filter { chat in
+                (filter.machineID == nil || chat.machineID == filter.machineID)
+                    && (filter.folderID == nil || chat.folderID == filter.folderID)
+                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { folderNames[$0] })
+            }.map(InboxItem.chat)
+        }
+        if filter.showsBots {
+            items += botChats.filter { chat in
+                filter.passes(botID: chat.target.botID, bots: bots) && matches(chat.title, chat.preview, chat.botName)
+            }.map(InboxItem.bot)
+        }
+        items.sort { ($0.date, $0.id) > ($1.date, $1.id) }
+
+        for item in items {
+            if item.isPinned && !unpinning.contains(item.sessionID) {
+                pinned.append(item)
+            } else if item.isSettled {
+                settled.append(item)
+            } else {
+                threads.append(item)
+            }
+        }
+    }
+
+    /// Every row in order, with the sections' bounds, to animate changes by.
+    var rowIDs: [String] {
+        pinned.map(\.id) + ["|"] + threads.map(\.id) + ["|"] + settled.map(\.id)
+    }
+
+    /// The Inbox as `model` has it now.
+    @MainActor
+    init(model: MobileModel, query: String = "", filter: InboxFilter = InboxFilter(), unpinning: Set<String> = []) {
+        let overview = model.app.workspace.workspaceOverview ?? .empty
+        self.init(
+            conversations: overview.conversations,
+            botChats: model.app.bots.chatSummaries,
+            bots: model.app.bots.bots,
+            folders: overview.folders,
+            query: query,
+            filter: filter,
+            unpinning: unpinning
+        )
+    }
+
+    /// Unsettled threads with something the person has not seen, for the
+    /// Inbox's place on the bottom bar and the rail.
+    @MainActor
+    static func unreadCount(model: MobileModel) -> Int {
+        let chats = (model.app.workspace.workspaceOverview?.conversations ?? [])
+            .filter { !$0.isArchived && !$0.isSettled && $0.unread }.count
+        let botChats = model.app.bots.chatSummaries.filter { !$0.isSettled && $0.unread }.count
+        return chats + botChats
+    }
+}

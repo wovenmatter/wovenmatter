@@ -2,7 +2,7 @@ import Foundation
 import WovenLibrary
 import WovenProtocol
 
-// The scheduler's and goals' entries in the one Woven tool catalog.
+// The scheduler's entries in the one Woven tool catalog.
 // Bots keep their own schedules in the bots' database, so these are not
 // offered to them.
 
@@ -88,16 +88,6 @@ private func fields(_ entry: ScheduleEntry, here: String) -> JSONValue {
 
 /// When an entry this machine saved fires next: its next time, else its start.
 private func firesAt(_ entry: ScheduleEntry) -> JSONValue { .time(entry.state?.nextFireAt ?? entry.draft.startsAt) }
-
-private extension ToolRequest {
-  /// The calling session, which timers, wake-ups and goals are for.
-  func callingSession() async throws -> Session {
-    guard let sessionID = caller.sessionID, let session = try await tools.library.session(sessionID) else {
-      throw ToolFailure("Only an agent session can use this.")
-    }
-    return session
-  }
-}
 
 let scheduleTools: [WovenTool] = [
   WovenTool(
@@ -222,19 +212,4 @@ let scheduleTools: [WovenTool] = [
       let entry = try await ScheduleBook.save(nil, draft, by: session.id, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": .time(at)])
     }),
-  WovenTool(
-    name: "goal_met",
-    description: "Say that this session's goal is met, with what shows it.\nThe goal is cleared and you are no longer asked to continue toward it. Only call it when the goal truly is met.",
-    input: schema(["evidence": text("What shows the goal is met.")], required: ["evidence"]),
-    output: goalShape.schema,
-    forBots: false,
-    run: { call in
-      let session = try await call.callingSession()
-      if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
-      try await call.tools.sessions.host(for: session.id).goalMet(try call.arguments.string("evidence"))
-      return goalShape.result(["cleared": .bool(true)])
-    }),
 ]
-
-/// `goal_met`: the goal is cleared.
-private let goalShape = Shape(["cleared": Field.boolean], required: ["cleared"])

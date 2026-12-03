@@ -174,7 +174,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let folders = try await listedFolders
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces.
+            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
@@ -229,7 +229,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
+            isPinned: session.pinned, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission)
     }
 
@@ -280,6 +280,28 @@ final class WorkspaceStore {
         case .delete: _ = try await server.call(DeleteSession(sessionID: id))
         }
         await refresh()
+    }
+
+    /// Settles a chat or bot chat, which leaves the Inbox until something newer
+    /// comes, and marks it read; or brings it back. It moves at once.
+    func setSettled(id: String, settled: Bool) {
+        guard let server = try? server(for: nil) else { return }
+        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.conversations[index].isSettled = settled
+            if settled { workspaceOverview?.conversations[index].unread = false }
+        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.botChats[index].isSettled = settled
+            if settled { workspaceOverview?.botChats[index].unread = false }
+        } else {
+            return
+        }
+        Task {
+            do {
+                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+            } catch {
+                await refresh()
+            }
+        }
     }
 
     /// Records that the person has seen everything in the session so far,
