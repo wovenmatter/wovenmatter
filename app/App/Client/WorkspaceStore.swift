@@ -10,7 +10,15 @@ import WovenProtocol
 @Observable
 final class WorkspaceStore {
     /// Folders, sessions and notes of every machine; nil until the server has answered.
-    private(set) var workspaceOverview: WorkspaceOverview?
+    private(set) var workspaceOverview: WorkspaceOverview? {
+        didSet {
+            let folders = workspaceOverview?.folders ?? []
+            if folders != folderList { folderList = folders }
+        }
+    }
+    /// The overview's folders, observed apart from it: a chat that looks up its
+    /// folder is not drawn again when another chat's preview or activity changes.
+    private var folderList: [WorkspaceFolderRecord] = []
     /// Every machine's agents. Each belongs to the machine that runs it.
     var agents: [WorkspaceAgent] { machines?.agents ?? [] }
     private(set) var folderMutationError: String?
@@ -136,11 +144,11 @@ final class WorkspaceStore {
 
     func folder(id: String?) -> WorkspaceFolderRecord? {
         guard let id else { return nil }
-        return workspaceOverview?.folders.first { $0.id == id }
+        return folderList.first { $0.id == id }
     }
 
     func folders(on machineID: String) -> [WorkspaceFolderRecord] {
-        workspaceOverview?.folders.filter { $0.machineID == machineID } ?? []
+        folderList.filter { $0.machineID == machineID }
     }
 
     func conversation(id: String?) -> WorkspaceConversationRecord? {
@@ -186,10 +194,12 @@ final class WorkspaceStore {
             // this Mac is never listed. One whose machine can't sync right now
             // stays, served by its owner.
             let kept = Date().addingTimeInterval(-60)
-            unlistedSessions.removeAll { unlisted in
-                listedIDs.contains(unlisted.session.id)
-                    || (unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
+            let stillUnlisted = unlistedSessions.filter { unlisted in
+                !listedIDs.contains(unlisted.session.id)
+                    && !(unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
             }
+            // Changed only when one is gone: every chat reads it (`isArriving`).
+            if stillUnlisted.count != unlistedSessions.count { unlistedSessions = stillUnlisted }
             let overview = WorkspaceOverview(
                 folders: folders.map { folder in
                     WorkspaceFolderRecord(id: folder.id, name: folder.name, icon: nil, position: folder.position,
