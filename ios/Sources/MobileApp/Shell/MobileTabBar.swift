@@ -1,14 +1,25 @@
 import SwiftUI
 
-/// The iPhone's bottom bar: icon-only tabs spread evenly on the page itself,
-/// with no plate or divider. The selected icon sits full-strength on a
-/// capsule; the others are quieter. Content scrolls beneath it into a soft
-/// fade. It hides while the keyboard is up.
+/// The iPhone's bottom bar: three icon-only tabs clustered in the middle, on
+/// the page itself, with no plate or divider. The selected icon sits
+/// full-strength on a soft capsule; the others are quieter. Content scrolls
+/// beneath it into a soft fade. It floats over the pages, so it can leave
+/// with a push without moving them.
 struct MobileTabBar: View {
+    /// From one icon's centre to the next.
+    static let spacing: CGFloat = 78
+    static let capsule = CGSize(width: 60, height: 38)
+    /// The capsule's centre, above the bottom edge of the screen.
+    static let centreAboveBottom: CGFloat = 43
+    /// Between the end of a page's content and the capsule's top.
+    static let contentGap: CGFloat = 14
+
+    /// The room a page leaves at its bottom, above the screen's own safe area.
+    static func contentInset(bottomSafeArea: CGFloat) -> CGFloat {
+        max(0, centreAboveBottom + capsule.height / 2 + contentGap - bottomSafeArea)
+    }
+
     let selection: MobileModel.Tab
-    /// Whether content above fades into the bar. A tab whose own bottom stack
-    /// sits on the bar (the Chat tab's composer) brings its own fade.
-    var fadesAbove = true
     let select: (MobileModel.Tab) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var highlight
@@ -21,11 +32,14 @@ struct MobileTabBar: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
-        .background { MobileBottomFade(fades: fadesAbove) }
+        .padding(.top, Self.contentGap - (Self.touchHeight - Self.capsule.height) / 2)
+        .padding(.bottom, Self.centreAboveBottom - Self.touchHeight / 2)
+        .frame(maxWidth: .infinity)
+        .background { MobileBottomFade() }
+        .ignoresSafeArea(edges: .bottom)
     }
+
+    fileprivate static let touchHeight: CGFloat = 44
 }
 
 private struct MobileTabButton: View {
@@ -39,7 +53,7 @@ private struct MobileTabButton: View {
         Button(action: action) {
             LucideIcon(glyph: tab.glyph, size: 22)
                 .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
-                .frame(width: 68, height: 44)
+                .frame(width: MobileTabBar.capsule.width, height: MobileTabBar.capsule.height)
                 .background {
                     if selected {
                         Capsule(style: .continuous)
@@ -49,7 +63,7 @@ private struct MobileTabButton: View {
                 }
                 .contentShape(.hoverEffect, Capsule(style: .continuous))
                 .hoverEffect(.highlight)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(width: MobileTabBar.spacing, height: MobileTabBar.touchHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -81,4 +95,23 @@ struct MobileBottomFade: View {
         .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
     }
+}
+
+extension EnvironmentValues {
+    /// The room at the bottom of a page for the bar floating over it; zero
+    /// while it is hidden or on iPad.
+    @Entry var mobileBarInset: CGFloat = 0
+}
+
+private struct MobileBarInset: ViewModifier {
+    @Environment(\.mobileBarInset) private var inset
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: inset) }
+    }
+}
+
+extension View {
+    /// A page that keeps the bottom bar leaves room for it.
+    func mobileBarInset() -> some View { modifier(MobileBarInset()) }
 }

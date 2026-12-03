@@ -37,10 +37,6 @@ struct BotsTab: View {
                 }
             }
         }
-        .navigationDestination(for: BotTarget.self) { target in
-            BotPage(model: model, target: target, embedded: false)
-                .mobilePageSurface()
-        }
         .alert("New bot", isPresented: $naming) {
             TextField("Bot name", text: $newName)
             Button("Cancel", role: .cancel) {}
@@ -76,9 +72,9 @@ struct BotsTab: View {
     private func open(_ target: BotTarget) {
         if sizeClass == .regular {
             selection = target
-            model.paths[.bots] = NavigationPath()
+            model.paths[.bots] = []
         } else {
-            model.paths[.bots, default: NavigationPath()].append(target)
+            model.open(bot: target)
         }
     }
 

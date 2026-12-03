@@ -1,31 +1,44 @@
 import SwiftUI
 import UIKit
 
-/// The app's frame: the four tabs, each with its own navigation stack and
-/// state, switched by the bottom bar on iPhone and a leading rail on iPad.
-/// Settings opens over them.
+/// The app's frame: Home, Bots and Inbox, each with its own navigation stack
+/// and state, switched by the bottom bar on iPhone and a leading rail on iPad.
+/// A chat, a bot's page or an artifact takes the whole screen, with the bar
+/// gone. Settings opens over them.
 struct MobileShell: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardVisible = false
+    /// The screen's bottom safe area without the keyboard: where the bar sits.
+    @State private var bottomInset: CGFloat = 0
+
+    private var showsBar: Bool { sizeClass != .regular && !keyboardVisible && !model.barHidden }
 
     var body: some View {
         HStack(spacing: 0) {
             if sizeClass == .regular {
                 MobileRail(model: model)
             }
-            VStack(spacing: 0) {
-                tabs
-                if sizeClass != .regular && !keyboardVisible {
-                    MobileTabBar(selection: model.tab, fadesAbove: !model.showsComposerOnBar, select: model.select)
+            tabs
+                .overlay(alignment: .bottom) {
+                    // The bar floats over the pages; the pages that keep it leave
+                    // room for it, so it comes and goes without moving them.
+                    if showsBar {
+                        MobileTabBar(selection: model.tab, select: model.select)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
-            }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: showsBar)
         }
         .background(theme.palette.workspace.ignoresSafeArea())
         .background(MobileKeyboardDismissal())
         .overlay(alignment: .top) { MobileDictationFeedback() }
-        .environment(\.presentSettings, { model.openSettings() })
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { inset in
+            if !keyboardVisible { bottomInset = inset }
+        }
+        .environment(\.mobileBarInset, showsBar ? MobileTabBar.contentInset(bottomSafeArea: bottomInset) : 0)
         .environment(\.workspaceApplicationModel, model.app)
         .environment(\.openWorkspaceConversation, { model.open(sessionID: $0) })
         .sheet(isPresented: $model.settingsPresented) {
@@ -33,6 +46,7 @@ struct MobileShell: View {
         }
         // Dictation inserts into the composer it started in, so it ends when that page leaves.
         .onChange(of: model.tab) { _, _ in MobileDictation.shared.stop() }
+        .onChange(of: model.paths[model.tab]?.last) { _, _ in MobileDictation.shared.stop() }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -51,7 +65,10 @@ struct MobileShell: View {
                     root(tab)
                         .toolbar(.hidden, for: .navigationBar)
                         .mobilePageSurface()
-                        .accessibilityHidden(!selected)
+                        .mobileBarInset()
+                        .navigationDestination(for: MobileRoute.self) { route in
+                            MobileRoutePage(model: model, route: route)
+                        }
                 }
                 .opacity(selected ? 1 : 0)
                 .allowsHitTesting(selected)
@@ -63,27 +80,21 @@ struct MobileShell: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func path(_ tab: MobileModel.Tab) -> Binding<NavigationPath> {
-        Binding(get: { model.paths[tab] ?? NavigationPath() }, set: { model.paths[tab] = $0 })
+    private func path(_ tab: MobileModel.Tab) -> Binding<[MobileRoute]> {
+        Binding(get: { model.paths[tab] ?? [] }, set: { model.paths[tab] = $0 })
     }
 
     @ViewBuilder
     private func root(_ tab: MobileModel.Tab) -> some View {
         switch tab {
-        case .chat: ChatTab(model: model)
+        case .home: HomeTab(model: model)
         case .bots: BotsTab(model: model)
-        case .folders: FoldersTab(model: model)
-        case .artifacts: ArtifactsTab(model: model)
+        case .inbox: InboxTab(model: model)
         }
     }
 }
 
-extension EnvironmentValues {
-    /// Opens Settings over the tabs.
-    @Entry var presentSettings: @MainActor () -> Void = {}
-}
-
-/// The iPad's leading rail: the same four destinations, Settings at the bottom.
+/// The iPad's leading rail: the same three destinations, Settings at the bottom.
 private struct MobileRail: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme

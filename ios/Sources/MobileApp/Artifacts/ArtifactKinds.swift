@@ -56,3 +56,44 @@ struct NewArtifactMenuItems: View {
     }
   }
 }
+
+/// One artifact in a picker: its kind, title, the server's one-line preview
+/// and when it last changed.
+struct ArtifactRow: View {
+  let artifact: WorkspaceNoteRecord
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(alignment: .top, spacing: 12) {
+        ArtifactKindIcon(kind: artifact.kind, size: 20)
+          .frame(width: 24, height: 24)
+          .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(artifact.title.isEmpty ? artifact.kind.untitledName : artifact.title)
+              .font(.body.weight(.medium)).lineLimit(1)
+            if artifact.isPinned {
+              LucideIcon(glyph: .pin, size: 12).foregroundStyle(WovenPalette.mutedForeground)
+                .accessibilityLabel("Pinned")
+            }
+            Spacer(minLength: 4)
+            if let updated = artifact.updatedAt {
+              Text(updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                .font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
+            }
+          }
+          Text(artifact.preview.isEmpty ? artifact.kind.displayName : artifact.preview)
+            .font(.subheadline).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
+        }
+      }
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(WovenPalette.foreground)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("artifact-\(artifact.id)")
+  }
+}

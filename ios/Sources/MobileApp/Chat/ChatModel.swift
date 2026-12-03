@@ -14,12 +14,12 @@ struct ChatTarget: Hashable {
     var isQuickChat: Bool { machineID == nil }
 }
 
-/// The Chat tab: which chat it shows, what a new chat starts with, the drafts,
+/// The chat page: which chat it shows, what a new chat starts with, the drafts,
 /// and sending. Sessions and their transcripts are the shared `SessionStore`s.
 @MainActor
 @Observable
 final class ChatModel {
-    /// The chat the tab shows; nil for a new chat.
+    /// The chat the page shows; nil for a new chat.
     private(set) var sessionID: String?
     /// What the next new chat starts with.
     var target = ChatTarget.quickChat

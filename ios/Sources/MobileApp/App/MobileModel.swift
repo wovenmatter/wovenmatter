@@ -9,25 +9,23 @@ import WovenProtocol
 @Observable
 final class MobileModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case chat, bots, folders, artifacts
+        case home, bots, inbox
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .chat: "Chat"
+            case .home: "Home"
             case .bots: "Bots"
-            case .folders: "Folders"
-            case .artifacts: "Artifacts"
+            case .inbox: "Inbox"
             }
         }
 
         var glyph: LucideGlyph {
             switch self {
-            case .chat: .messageSquare
+            case .home: .house
             case .bots: .bot
-            case .folders: .folder
-            case .artifacts: .fileText
+            case .inbox: .inbox
             }
         }
     }
@@ -36,19 +34,17 @@ final class MobileModel {
     let app = ApplicationModel()
     /// The in-app core: the UI's own server on this device.
     let device = DeviceCore()
-    /// The Chat tab's open chat and drafts.
+    /// The open chat and the drafts. There is one, so one chat page.
     let chat: ChatModel
 
-    var tab: Tab = .chat
+    var tab: Tab = .home
     /// Each tab's own navigation stack; reselecting a tab empties its stack.
-    var paths: [Tab: NavigationPath] = Dictionary(uniqueKeysWithValues: Tab.allCases.map { ($0, NavigationPath()) })
+    var paths: [Tab: [MobileRoute]] = [:]
     /// Settings, over whatever tab is showing.
     var settingsPresented = false
     /// The Settings page to open on, for a link elsewhere in the app (a
     /// composer setup notice, say). The Settings root reads and clears it.
     var settingsDestination: SettingsDestination?
-    /// The artifact the Artifacts tab shows; nil until one is opened.
-    var artifactID: String?
 
     init() {
         chat = ChatModel(app: app)
@@ -75,37 +71,61 @@ final class MobileModel {
         #endif
     }
 
-    /// The page showing has a composer on the bottom bar, which brings its own fade:
-    /// a chat, any page opened in the Bots tab, or an open artifact (its gutter).
-    var showsComposerOnBar: Bool {
-        tab == .chat || tab == .bots && paths[.bots]?.isEmpty == false || tab == .artifacts && artifactID != nil
-    }
+    /// A chat, a bot's page or an artifact is showing, with the bottom bar
+    /// gone to make room for the keyboard.
+    var barHidden: Bool { paths[tab]?.last?.hidesBar == true }
 
     /// Chooses a tab; choosing the one showing returns it to its root.
     func select(_ tab: Tab) {
-        if self.tab == tab { paths[tab] = NavigationPath() }
+        if self.tab == tab { paths[tab] = [] }
         self.tab = tab
     }
 
-    /// Shows a chat in the Chat tab.
+    /// Pushes a page onto the showing tab's stack.
+    func push(_ route: MobileRoute) {
+        paths[tab, default: []].append(route)
+    }
+
+    /// Takes a page out of every stack: an artifact or chat removed anywhere.
+    func remove(_ route: MobileRoute) {
+        for tab in Tab.allCases where paths[tab]?.contains(route) == true {
+            paths[tab]?.removeAll { $0 == route }
+        }
+    }
+
+    /// Shows a chat on the showing tab's stack.
     func open(sessionID: String) {
         chat.open(sessionID)
-        paths[.chat] = NavigationPath()
-        tab = .chat
+        showChat()
     }
 
-    /// Shows a new chat with `target` in the Chat tab; its session starts with the first message.
+    /// Shows a new chat with `target`; its session starts with the first message.
     func newChat(_ target: ChatTarget) {
         chat.newChat(target)
-        paths[.chat] = NavigationPath()
-        tab = .chat
+        showChat()
     }
 
-    /// Shows an artifact in the Artifacts tab.
+    /// Shows the chat page with the chat open now. Already on top, it switches
+    /// in place; deeper in the stack, it moves to the top, so back returns to
+    /// where the person was.
+    func showChat() {
+        var path = paths[tab] ?? []
+        guard path.last != .chat else { return }
+        path.removeAll { $0 == .chat }
+        path.append(.chat)
+        paths[tab] = path
+    }
+
+    /// Shows an artifact on the showing tab's stack.
     func open(artifactID: String) {
-        self.artifactID = artifactID
-        paths[.artifacts] = NavigationPath()
-        tab = .artifacts
+        guard paths[tab]?.last != .artifact(artifactID) else { return }
+        push(.artifact(artifactID))
+    }
+
+    /// Shows a bot's channel or thread, or the Forum, on the showing tab's stack.
+    func open(bot target: BotTarget) {
+        guard paths[tab]?.last != .bot(target) else { return }
+        push(.bot(target))
     }
 
     /// Opens Settings, on `destination` when one is given.

@@ -1,70 +1,203 @@
 import SwiftUI
+import UIKit
 
-/// The header every tab's root page starts with: Settings at the leading
-/// edge, the title (with an optional line beneath it, and an optional action
-/// on tapping it), and one action at the trailing edge.
+/// The header every tab's root page starts with: the title, with an optional
+/// line beneath it, and one action at the trailing edge.
 struct TabRootHeader<Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
-    var onTitleTap: (() -> Void)? = nil
-    /// What tapping the title shows, for VoiceOver.
-    var titleHint = "Shows new chats and recent chats"
     @ViewBuilder var trailing: () -> Trailing
-    @Environment(\.presentSettings) private var presentSettings
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         HStack(spacing: 8) {
-            // On iPad, Settings sits at the bottom of the rail instead.
-            if sizeClass != .regular {
-                Button(action: presentSettings) {
-                    LucideIcon(glyph: .settings, size: 20).frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
                 }
-                .buttonStyle(WovenIconButtonStyle())
-                .hoverEffect(.highlight)
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("open-settings")
             }
-            titleBlock
+            .frame(minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("tab-title")
             Spacer(minLength: 0)
             trailing()
                 .buttonStyle(WovenIconButtonStyle())
                 .hoverEffect(.highlight)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
         .padding(.top, 4)
         .padding(.bottom, 6)
-    }
-
-    @ViewBuilder private var titleBlock: some View {
-        let label = VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 4) {
-                Text(title).font(.headline).lineLimit(1)
-                if onTitleTap != nil {
-                    LucideIcon(glyph: .chevronDown, size: 12).foregroundStyle(WovenPalette.mutedForeground)
-                }
-            }
-            if let subtitle {
-                Text(subtitle).font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
-            }
-        }
-        .frame(minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        if let onTitleTap {
-            Button(action: onTitleTap) { label }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("tab-title")
-                .accessibilityHint(titleHint)
-        } else {
-            label.accessibilityAddTraits(.isHeader).accessibilityIdentifier("tab-title")
-        }
     }
 }
 
 extension TabRootHeader where Trailing == EmptyView {
     init(title: String, subtitle: String? = nil) {
-        self.init(title: title, subtitle: subtitle, onTitleTap: nil) { EmptyView() }
+        self.init(title: title, subtitle: subtitle) { EmptyView() }
     }
+}
+
+/// The header of a page that fills the screen (a chat, a bot's page, an
+/// artifact), as an open session looks: a round back button in the top-left
+/// corner, the title in a strong weight with a muted line under it beside
+/// the back button, and the page's actions at the trailing edge. The system
+/// bar centres its title, so this row stands in for it, and the edge swipe
+/// still goes back.
+private struct MobileDetailHeader<Actions: View>: ViewModifier {
+    let title: String
+    let subtitle: String?
+    @ViewBuilder var actions: () -> Actions
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            // Named for the back button's history.
+            .navigationTitle(title)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaBar(edge: .top, spacing: 0) { header }
+            .background(MobileSwipeBack())
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: Circle())
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("detail-back")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("detail-title")
+            // A page without actions shows no empty group.
+            Group(subviews: actions()) { subviews in
+                if !subviews.isEmpty {
+                    HStack(spacing: 0) { subviews }
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 2)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                }
+            }
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+}
+
+/// Keeps the edge swipe back working while the system bar is hidden: UIKit
+/// turns it off with the bar.
+private struct MobileSwipeBack: UIViewRepresentable {
+    func makeUIView(context: Context) -> SwipeBackView { SwipeBackView() }
+    func updateUIView(_ view: SwipeBackView, context: Context) {}
+
+    final class SwipeBackView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            restore()
+            // SwiftUI turns the gestures off again as it hides the bar.
+            DispatchQueue.main.async { [weak self] in self?.restore() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            restore()
+        }
+
+        private func restore() {
+            guard window != nil else { return }
+            var responder: UIResponder? = self
+            while let current = responder, !(current is UINavigationController) { responder = current.next }
+            guard let navigation = responder as? UINavigationController else { return }
+            // The edge swipe, and the swipe from anywhere on the page.
+            for gesture in [navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer] {
+                guard let gesture else { continue }
+                if gesture.delegate !== MobileSwipeBackDelegate.shared {
+                    gesture.delegate = MobileSwipeBackDelegate.shared
+                    MobileSwipeBackDelegate.shared.navigations.add(navigation)
+                }
+                gesture.isEnabled = true
+            }
+        }
+    }
+}
+
+/// Lets the swipe begin whenever there is a page to go back to.
+@MainActor
+private final class MobileSwipeBackDelegate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = MobileSwipeBackDelegate()
+    let navigations = NSHashTable<UINavigationController>.weakObjects()
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let navigation = navigations.allObjects.first(where: {
+            $0.interactivePopGestureRecognizer === gesture || $0.interactiveContentPopGestureRecognizer === gesture
+        }) else { return false }
+        guard navigation.viewControllers.count > 1 else { return false }
+        // The swipe from anywhere goes back only on a rightward pan.
+        if let pan = gesture as? UIPanGestureRecognizer, gesture === navigation.interactiveContentPopGestureRecognizer {
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > 0 && abs(velocity.x) > abs(velocity.y)
+        }
+        return true
+    }
+
+    /// The swipe from anywhere leaves content that scrolls sideways (a
+    /// Sheet, a code block) to scroll until it is at its leading edge.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard navigations.allObjects.contains(where: { $0.interactiveContentPopGestureRecognizer === gesture }) else { return true }
+        var view = touch.view
+        while let current = view {
+            if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1,
+               scroll.contentOffset.x > -scroll.adjustedContentInset.left + 1 {
+                return false
+            }
+            view = current.superview
+        }
+        return true
+    }
+}
+
+extension View {
+    /// The shared header of a chat, a bot's page or an artifact.
+    func mobileDetailHeader<Actions: View>(title: String, subtitle: String?,
+                                           @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        modifier(MobileDetailHeader(title: title, subtitle: subtitle, actions: actions))
+    }
+
+    func mobileDetailHeader(title: String, subtitle: String?) -> some View {
+        modifier(MobileDetailHeader(title: title, subtitle: subtitle) { EmptyView() })
+    }
+}
+
+/// A harness's logo as a native menu's icon.
+func harnessImage(_ runtime: AgentRuntimeKind) -> Image {
+    Image(HarnessLogo(runtimeKind: runtime).assetName)
 }
 
 /// A harness's logo, or a generic chip for a runtime without one.

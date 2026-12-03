@@ -324,7 +324,7 @@ struct MobilePageEmbed<Actions: View>: View {
     case .html:
       Group {
         if source.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          AppBuildPrompt(openChat: { model.select(.chat) })
+          AppBuildPrompt(openChat: { model.showChat() })
         } else {
           PersistentArtifactView(document: .constant(source), linkedDataJSON: nil,
             savedState: documents.appState(noteID: assetID),

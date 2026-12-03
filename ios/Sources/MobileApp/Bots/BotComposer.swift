@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A bot chat's or the Forum's composer: the Chat tab's surface, text area and
+/// A bot chat's or the Forum's composer: the chat page's surface, text area and
 /// dictation microphone, with one row beneath of attach, stop and send. Bots
 /// take text and code files as message text, as on the Mac, and have no model
 /// controls. Typing "@" lists `mentions` inline, narrowing as the name is typed.

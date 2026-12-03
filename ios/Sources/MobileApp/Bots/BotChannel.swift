@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A bot's main channel or one of its threads, followed on the bots' host while
 /// it shows, and read from the library while the host is away. The composer
-/// sits on the bottom bar; a thread started from a message opens as its own page.
+/// sits at the bottom; a thread started from a message opens as its own page.
 struct BotChannel: View {
     /// The window of recent messages shown at once, as on the Mac.
     private static let messagePage = 60
@@ -183,7 +183,6 @@ struct BotChannel: View {
 
     /// A thread opens as its own page: a phone is narrower than the Mac's side-by-side width.
     private func openThread(_ id: Int) {
-        model.paths[.bots, default: NavigationPath()]
-            .append(BotTarget(machineID: key.machineID, botID: bot.id, conversationID: id))
+        model.open(bot: BotTarget(machineID: key.machineID, botID: bot.id, conversationID: id))
     }
 }

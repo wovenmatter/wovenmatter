@@ -56,7 +56,7 @@ when an intentional design change is accepted.
 - **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
   with **Powered by Pi Durable** in its setup explanation, on the device and on a
   Mac that shows a device's chats. Mac/Linux agents retain their harness names.
-  Quick Chat comes first in the New Chat chooser and in the Folders tab, and the
+  Quick Chat comes first in the New Chat menu and on Home, and the
   workspaces follow it, each once under its own name. Every machine is listed,
   online or offline; an offline machine's agents are off and its saved chats stay
   readable. On a Mac, Settings → Workspaces keeps every saved workspace with its
@@ -665,41 +665,59 @@ Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
 The app draws chats, replies, work and artifacts with the Mac's shared views.
 
-- **Frame:** four destinations, Chat, Bots, Folders and Artifacts. On iPhone they
-  are an icon-only bottom bar on the page itself, with no plate or divider; the
-  selected icon sits on a soft capsule and content fades beneath it. A page's
-  composer sits directly above the bar, and the bar hides while the keyboard is
-  up. At regular width a leading rail lists the four by name with Settings at
-  its foot. Each destination keeps its own stack, scroll position and drafts;
-  choosing the one showing returns it to its root. Every root page starts with
-  the same header: the Settings gear at the leading edge (on iPhone), the title,
-  and one action at the trailing edge. Settings opens as a sheet (a form sheet on
-  iPad) with Done.
-- **Chat:** the open chat, or a new one. Tapping the title opens the chooser: New
-  Chat (Quick Chat, then each workspace's agents) and Recents with search. The
-  trailing action starts a new chat with the same agent. The header subtitle
-  says where the chat runs ("Claude Code · Mac name", "Quick Chat") and the
-  folder a new chat starts in.
+- **Frame:** three destinations, Home, Bots and Inbox; the app opens on Home.
+  On iPhone they are an icon-only bottom bar on the page itself, with no plate
+  or divider: the three icons cluster in the middle, 78 points apart, and the
+  selected one sits full-strength on a soft 60 by 38 point capsule whose centre
+  is 43 points above the bottom of the screen; the others are muted. Content
+  ends 14 points above the capsule and fades beneath it. The bar floats over the
+  pages, hides while the keyboard is up, and leaves with the push of a chat, a
+  bot's page or an artifact, coming back on the way out. At regular width a
+  leading rail lists the three by name with Settings at its foot, and stays on
+  every page. Each destination keeps its own stack, scroll position and
+  drafts; a chat, bot or artifact opens on the stack of the tab the person is
+  on, so back returns to where they were, and choosing the tab showing returns
+  it to its root. Every root page starts with the same header: the title, and
+  one action at the trailing edge.
+- **Open pages:** a chat, a bot's channel or thread, the Forum and an artifact
+  fill the screen with one header, as an open session looks: a round glass back
+  button in the top-left corner, the title in a strong weight with a muted line
+  under it beside the back button, and the page's actions in one glass group at
+  the trailing edge. The edge swipe goes back. A page whose chat or artifact is trashed
+  anywhere closes.
+- **Home:** "Woven Matter", then New Chat, New Artifact, Scheduled Tasks,
+  Library, Databases, Usage and Settings, with the Mac sidebar's glyphs; then
+  Folders as the Mac's sidebar has it: All workspaces, the local workspace
+  (this device, with Quick Chat and its folders), the remote workspaces (each
+  machine by name with its agents and folders, an offline one marked), and
+  Trash; then Recents, in a 760-point column. Headings fold. With no machine
+  yet, one "Connect your Mac" row and one caption saying what a Mac adds take
+  the remote workspaces' place. A folder's page shows its details, its chats
+  and artifacts, and New in its header. Scheduled Tasks, Library, Databases and
+  Usage each open as their own page.
+- **New Chat and New Artifact:** native pop-out menus, never sheets. New Chat
+  lists Quick Chat, then a section per machine titled with its name, each agent
+  with its harness logo; an offline machine's section says Offline and its
+  agents are off. New Artifact lists Note, Page, Sheet and App.
+- **Chat:** the open chat, or a new one. The subtitle says where the chat runs
+  ("Claude Code · Mac name", "Quick Chat") and the folder a new chat starts in;
+  the "…" menu starts a new chat with the same agent and holds the chat's own
+  actions. The composer sits at the bottom with only the safe area under it.
 - **Bots:** the Forum and the bots in the rail's order; a row opens its channel and
   its chevron its threads. At regular width the list sits beside the open
   channel. With no machine running bots it says what bots are and that they are
   set up on a Mac, with Connect your Mac while no machine is connected.
-- **Folders:** New Chat, New Artifact, All workspaces, then This iPhone (or This
-  iPad) with Quick Chat and its folders, then each machine with its agents and
-  folders, then Trash and Recents, in a 760-point column. Headings fold. A
-  folder's page shows its details, its chats and artifacts, and New in its
-  header. With no machine yet, one "Connect your Mac" row and one caption saying
-  what a Mac adds take the machines' place.
-- **Artifacts:** every artifact with the type filter and search, or the open
-  artifact filling the page. Its title opens renaming, the other artifacts and
-  New Artifact; its header holds the kind's controls in the Notes order.
-- **Settings:** Machines, This iPhone, Quick Chat, Appearance and Dictation, then
-  the version. Machines is the connect screen until a Mac is connected (Scan code,
-  the typed code and Connect), then lists every machine with its status,
-  Connect with a new code, and Disconnect, which asks first. It is "Connect" and a
-  "code", never pairing. Machines on any releases connect; one whose library has
-  another shape reads "Can't sync right now", as on a Mac, and the landing list
-  shows one "Can't sync right now" link to Machines.
+- **Inbox:** the chats, with New Chat at the trailing edge of its header.
+- **Artifacts:** an artifact opens as its own page, with the kind's controls in
+  its header in the Notes order; renaming is in its "…" menu.
+- **Settings:** a sheet (a form sheet on iPad) with Done, opened from Home's
+  Settings row or the rail. Machines, This iPhone, Quick Chat, Appearance and
+  Dictation, then the version. Machines is the connect screen until a Mac is
+  connected (Scan code, the typed code and Connect), then lists every machine
+  with its status, Connect with a new code, and Disconnect, which asks first. It
+  is "Connect" and a "code", never pairing. Machines on any releases connect;
+  one whose library has another shape reads "Can't sync right now", as on a Mac,
+  and the landing list shows one "Can't sync right now" link to Machines.
 
 The iOS app keeps Dynamic Type, including the shared transcript and user bubble,
 and a 44-point minimum for shared touch controls; desktop sizing is unchanged.

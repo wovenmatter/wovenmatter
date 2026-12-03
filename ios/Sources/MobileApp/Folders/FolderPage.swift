@@ -81,10 +81,6 @@ struct FolderPage: View {
         .accessibilityLabel("New in \(folder.name)")
         .accessibilityIdentifier("folders-folder-add")
     }
-
-    private func harnessImage(_ runtime: AgentRuntimeKind) -> Image {
-        Image(HarnessLogo(runtimeKind: runtime).assetName)
-    }
 }
 
 /// The folder's workspace, what it holds, and its directories, quietly above its contents.
@@ -207,8 +203,6 @@ struct AllWorkspacesPage: View {
     @Bindable var model: MobileModel
     @State private var actions = FolderItemActions()
     @State private var search = ""
-    @State private var chooserPresented = false
-    @Environment(\.wovenTheme) private var theme
 
     var body: some View {
         List {
@@ -222,7 +216,11 @@ struct AllWorkspacesPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { chooserPresented = true } label: { Label("New Chat", glyph: .squarePen) }
+                    Menu {
+                        NewChatMenuItems(model: model)
+                    } label: {
+                        Label("New Chat", glyph: .squarePen)
+                    }
                     Menu {
                         NewArtifactMenuItems { actions.createArtifact($0, folderID: nil, model: model) }
                     } label: {
@@ -235,7 +233,6 @@ struct AllWorkspacesPage: View {
                 .accessibilityIdentifier("folders-all-add")
             }
         }
-        .sheet(isPresented: $chooserPresented) { ChatChooser(model: model).sheetTheme(theme) }
         .folderItemPrompts(actions, model: model)
     }
 }

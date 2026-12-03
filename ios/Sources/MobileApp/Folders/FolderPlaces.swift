@@ -2,14 +2,6 @@ import SwiftUI
 import UIKit
 import WovenProtocol
 
-/// The pages the Folders tab pushes onto its stack.
-enum FoldersRoute: Hashable {
-    /// Every chat and artifact, folderless ones included.
-    case all
-    case folder(String)
-    case trash
-}
-
 /// Who owns a folder about to be made: this device, or one machine.
 struct FolderOwner: Identifiable, Hashable {
     let id: String
@@ -17,7 +9,7 @@ struct FolderOwner: Identifiable, Hashable {
     let isDevice: Bool
 }
 
-/// Where things are, as the Folders pages name them: this device, each
+/// Where things are, as Home and the folder pages name them: this device, each
 /// machine's workspace, and another device's Quick Chats.
 @MainActor
 struct FolderPlaces {

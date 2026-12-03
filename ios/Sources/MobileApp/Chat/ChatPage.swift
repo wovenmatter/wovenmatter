@@ -1,37 +1,47 @@
 import SwiftUI
 
-/// The Chat tab: the open chat, or a new one. The composer sits directly above
-/// the bottom bar; the transcript scrolls beneath both.
-struct ChatTab: View {
+/// The open chat, or a new one, filling the screen: the shared detail header
+/// (where it runs under its title, and its actions), the transcript, and the
+/// composer at the bottom with only the safe area under it.
+struct ChatPage: View {
     @Bindable var model: MobileModel
-    @Environment(\.wovenTheme) private var theme
-    @State private var chooserPresented = false
+    @State private var actions = FolderItemActions()
 
     private var chat: ChatModel { model.chat }
     private var app: ApplicationModel { model.app }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TabRootHeader(title: title, subtitle: subtitle, onTitleTap: { chooserPresented = true }) {
-                Button { chat.newChat(chat.target) } label: {
-                    LucideIcon(glyph: .squarePen, size: 20).frame(width: 44, height: 44)
-                }
-                .disabled(chat.sessionID == nil)
-                .accessibilityLabel("New chat with this agent")
-                .accessibilityIdentifier("chat-new-session")
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack }
+            .mobileDetailHeader(title: title, subtitle: subtitle) { menu }
+            .task(id: chat.sessionID) {
+                guard let id = chat.sessionID else { return }
+                app.workspace.markConversationRead(id: id)
+                await app.sessions.follow(id)
             }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack }
+            .folderItemPrompts(actions, model: model)
+            // Trashed here or on another machine: back to where it was opened from.
+            .onChange(of: chat.conversation?.id) { old, new in
+                if let old, new == nil, chat.sessionID == old { model.remove(.chat) }
+            }
+    }
+
+    /// New chat with this agent, then the chat's own actions once it exists.
+    private var menu: some View {
+        Menu {
+            Button { model.newChat(chat.target) } label: { Label("New Chat with This Agent", glyph: .squarePen) }
+                .disabled(chat.sessionID == nil)
+                .accessibilityIdentifier("chat-new-session")
+            if let conversation = chat.conversation {
+                Divider()
+                FolderMenus(model: model, actions: actions).chat(conversation)
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
         }
-        .task(id: chat.sessionID) {
-            guard let id = chat.sessionID else { return }
-            app.workspace.markConversationRead(id: id)
-            await app.sessions.follow(id)
-        }
-        .sheet(isPresented: $chooserPresented) {
-            ChatChooser(model: model).sheetTheme(theme)
-        }
+        .accessibilityLabel("Chat actions")
+        .accessibilityIdentifier("chat-actions")
     }
 
     private var title: String {

@@ -2,9 +2,35 @@ import SwiftUI
 import UIKit
 import WovenProtocol
 
-/// The open artifact filling the tab: its header (Settings, the title, which
-/// opens renaming and the other artifacts, and the kind's controls), its
-/// editor, and the note's count in the bottom gutter.
+/// An artifact's page: the one listed as `artifactID`, edited in place. It
+/// waits while the library is first read, and closes when the artifact is
+/// trashed or deleted anywhere.
+struct ArtifactPage: View {
+  @Bindable var model: MobileModel
+  let artifactID: String
+
+  private var notes: [WorkspaceNoteRecord]? { model.app.workspace.workspaceOverview?.notes }
+  private var record: WorkspaceNoteRecord? { notes?.first { $0.id == artifactID } }
+
+  var body: some View {
+    Group {
+      if let record {
+        ArtifactScreen(model: model, record: record).id(record.id)
+      } else {
+        // The library is still being read; the artifact shows once it is listed.
+        Color.clear
+      }
+    }
+    // Gone from the library after it was listed: trashed or deleted anywhere.
+    .onChange(of: notes?.contains { $0.id == artifactID }) { was, listed in
+      if was == true, listed == false { model.remove(.artifact(artifactID)) }
+    }
+  }
+}
+
+/// The open artifact filling the screen: the shared detail header (its
+/// title, its kind, and the kind's controls), its editor, and the note's
+/// count in the bottom gutter.
 struct ArtifactScreen: View {
   @Bindable var model: MobileModel
   let record: WorkspaceNoteRecord
@@ -14,7 +40,8 @@ struct ArtifactScreen: View {
   @State private var sheetHistory = SheetUndoHistory()
   @State private var appHistory = ArtifactCodeHistory()
   @State private var documentCache = NoteDocumentCache()
-  @State private var chooserPresented = false
+  @State private var renaming = false
+  @State private var newTitle = ""
   @State private var versionsPresented = false
   @State private var databasePresented = false
   @State private var sheetFormatPresented = false
@@ -60,19 +87,18 @@ struct ArtifactScreen: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      TabRootHeader(title: title.isEmpty ? kind.untitledName : title, subtitle: kind.displayName,
-                    onTitleTap: { chooserPresented = true }, titleHint: "Renames it and shows other artifacts") {
-        ArtifactHeaderControls(model: model, record: record, session: session, page: page,
-                               undo: undoState, editable: editable, hasDatabaseLinks: !databaseLinks.isEmpty,
-                               versions: { versionsPresented = true }, database: { databasePresented = true },
-                               formatSheet: { sheetFormatPresented = true }, editLink: editLink)
-      }
-      // Undo, redo, formatting and dictation continue editing the focused paragraph.
-      .keepsKeyboard()
       editor
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 0) { footer }
         .background { MobileBottomFade(fades: kind == .note || kind == .canvas) }
+    }
+    .mobileDetailHeader(title: title.isEmpty ? kind.untitledName : title, subtitle: kind.displayName) {
+      ArtifactHeaderControls(model: model, record: record, session: session, page: page,
+                             undo: undoState, editable: editable, hasDatabaseLinks: !databaseLinks.isEmpty,
+                             versions: { versionsPresented = true }, database: { databasePresented = true },
+                             formatSheet: { sheetFormatPresented = true }, editLink: editLink, rename: startRename)
+        // Undo, redo, formatting and dictation continue editing the focused paragraph.
+        .keepsKeyboard()
     }
     .onAppear { documents.open(record) }
     .onChange(of: record) { _, updated in documents.open(updated) }
@@ -84,8 +110,11 @@ struct ArtifactScreen: View {
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
     .onDisappear { session.controller.reset() }
-    .sheet(isPresented: $chooserPresented) {
-      ArtifactChooser(model: model, record: record).sheetTheme(theme)
+    .alert("Rename \(kind.displayName)", isPresented: $renaming) {
+      TextField(kind.untitledName, text: $newTitle)
+        .accessibilityIdentifier("artifact-rename")
+      Button("Cancel", role: .cancel) {}
+      Button("Rename", action: commitRename)
     }
     .sheet(isPresented: $versionsPresented) {
       ArtifactVersionHistory(model: model, artifactID: record.id).sheetTheme(theme)
@@ -134,7 +163,7 @@ struct ArtifactScreen: View {
       if !structuredEditable {
         ArtifactSourceView(content: content)
       } else if document.wrappedValue.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        AppBuildPrompt(openChat: { model.select(.chat) })
+        AppBuildPrompt(openChat: { model.showChat() })
       } else {
         // The device's core serves no database reads, so a Live App shows without its data here.
         PersistentArtifactView(document: document, linkedDataJSON: nil,
@@ -226,6 +255,19 @@ struct ArtifactScreen: View {
     link = ""
     linkEditorPresented = true
   }
+
+  private func startRename() {
+    newTitle = title
+    renaming = true
+  }
+
+  /// Renames through the document, so the new title saves with its edits and
+  /// shows at once.
+  private func commitRename() {
+    let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed != title else { return }
+    documents.updateNote(id: record.id, title: trimmed)
+  }
 }
 
 /// Undo and redo for whichever editor the artifact uses.
@@ -251,6 +293,7 @@ private struct ArtifactHeaderControls: View {
   let database: () -> Void
   let formatSheet: () -> Void
   let editLink: () -> Void
+  let rename: () -> Void
   private var dictation: DictationSession { MobileDictation.shared.session }
 
   var body: some View {
@@ -336,6 +379,8 @@ private struct ArtifactHeaderControls: View {
 
   @ViewBuilder private var artifactActions: some View {
     let workspace = model.app.workspace
+    Button("Rename", systemImage: "pencil", action: rename)
+      .accessibilityIdentifier("artifact-rename-action")
     Button(record.isPinned ? "Unpin" : "Pin", systemImage: record.isPinned ? "pin.slash" : "pin") {
       mutate(.setPinned(!record.isPinned))
     }
@@ -350,7 +395,7 @@ private struct ArtifactHeaderControls: View {
     }
     Button(role: .destructive) {
       mutate(.moveToTrash)
-      model.closeArtifact()
+      model.remove(.artifact(record.id))
     } label: { Label("Move to Trash", glyph: .trash) }
   }
 

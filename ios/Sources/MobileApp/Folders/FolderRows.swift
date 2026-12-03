@@ -1,7 +1,7 @@
 import SwiftUI
 import WovenProtocol
 
-/// One line of a Folders list: an icon, a title with an optional line under
+/// One line of a Home or folder list: an icon, a title with an optional line under
 /// it, and what sits at the trailing edge.
 struct FolderRowLabel<Icon: View, Trailing: View>: View {
     let title: String
@@ -60,8 +60,8 @@ struct FolderRowButtonStyle: ButtonStyle {
     }
 }
 
-/// A heading that folds what is under it away; `level` 1 is a workspace,
-/// 2 its Agents or Folders.
+/// A heading that folds what is under it away; `level` 1 is a section
+/// (Folders, Recents), 2 a workspace, 3 a workspace's Agents or Folders.
 struct FolderHeading: View {
     let title: String
     var detail: String? = nil
@@ -74,6 +74,7 @@ struct FolderHeading: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(level == 1 ? .subheadline.weight(.semibold) : .footnote.weight(.semibold))
+                    .foregroundStyle(level == 3 ? WovenPalette.mutedForeground : WovenPalette.foreground)
                     .lineLimit(1)
                 if let detail {
                     Text(detail).font(.caption).foregroundStyle(WovenPalette.mutedForeground)

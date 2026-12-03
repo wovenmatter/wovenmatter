@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One page of the Bots tab: a bot's channel or thread, or the Forum or one of
-/// its threads.
+/// A bot's channel or thread, or the Forum or one of its threads: a page that
+/// fills the screen, or on iPad the channel beside the Bots list.
 struct BotPage: View {
     @Bindable var model: MobileModel
     let target: BotTarget
@@ -40,8 +40,8 @@ struct BotPage: View {
     }
 }
 
-/// A page's header: inline in the navigation bar when pushed, its own row
-/// when it sits beside the list.
+/// A page's header: the shared detail header when pushed, its own row when
+/// it sits beside the list on iPad.
 struct BotPageFrame<Content: View, Actions: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -65,7 +65,7 @@ struct BotPageFrame<Content: View, Actions: View>: View {
         if embedded {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    titleBlock(alignment: .leading)
+                    titleBlock
                     Spacer(minLength: 8)
                     HStack(spacing: 4) { actions() }
                         .buttonStyle(WovenIconButtonStyle())
@@ -77,17 +77,12 @@ struct BotPageFrame<Content: View, Actions: View>: View {
             }
         } else {
             content()
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) { titleBlock(alignment: .center) }
-                    ToolbarItemGroup(placement: .topBarTrailing) { actions() }
-                }
+                .mobileDetailHeader(title: title, subtitle: subtitle, actions: actions)
         }
     }
 
-    private func titleBlock(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 1) {
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.headline)
                 .foregroundStyle(titleIsPlaceholder ? WovenPalette.mutedForeground : WovenPalette.foreground)

@@ -217,7 +217,7 @@ struct ForumChannel: View {
 
     /// A thread opens as its own page: a phone is narrower than the Mac's side-by-side width.
     private func push(_ roomID: Int) {
-        model.paths[.bots, default: NavigationPath()].append(BotTarget.forum(machineID: key.machineID, roomID: roomID))
+        model.open(bot: BotTarget.forum(machineID: key.machineID, roomID: roomID))
     }
 
     // MARK: Banners and composer

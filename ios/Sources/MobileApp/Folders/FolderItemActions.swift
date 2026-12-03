@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 import WovenProtocol
 
-/// What the Folders pages do to chats, artifacts and folders, through the
+/// What Home and the folder pages do to chats, artifacts and folders, through the
 /// shared `WorkspaceStore` as the Mac's sidebar does: renames, pins, moves,
 /// Trash, and folder removal. Each page keeps its own, so its prompts show
 /// over that page. A folder change goes to its owner; pinning is the person's
@@ -62,7 +62,7 @@ final class FolderItemActions {
         }
     }
 
-    /// Makes an artifact, in `folderID` when given, and opens it in the Artifacts tab.
+    /// Makes an artifact, in `folderID` when given, and opens its page.
     func createArtifact(_ kind: NoteArtifactKind, folderID: String?, model: MobileModel) {
         Task {
             if let id = await model.app.workspace.createNote(folderID: folderID, kind: kind) {
