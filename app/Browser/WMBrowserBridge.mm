@@ -6,6 +6,7 @@
 #include "include/cef_version.h"
 #include "include/cef_client.h"
 #include "include/cef_parser.h"
+#include "include/cef_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_message_router.h"
 #import <Security/Security.h>
@@ -140,6 +141,10 @@ class AutomationObserver;
 @property(nonatomic, copy) NSString *pendingURL;
 // The person's own navigation in this page is under way; it may take focus.
 @property(nonatomic) BOOL navigationTakesFocus;
+// The browser exists and its first address is queued to load; until then
+// addresses stay pending, as before the browser existed.
+@property(nonatomic) BOOL firstLoadQueued;
+@property(nonatomic) BOOL pendingTakesFocus;
 @property(nonatomic, weak) WMBrowserRuntime *runtime;
 @property(nonatomic) NSAlert *activeDialog;
 @property(nonatomic, readwrite) NSString *passwordOfferTitle;
@@ -151,6 +156,7 @@ class AutomationObserver;
 @property(nonatomic) NSMutableSet<NSString *> *automationScripts;
 - (void)changed;
 - (void)createBrowser;
+- (void)loadPendingURL;
 - (void)failToStart:(NSString *)message;
 @end
 @interface WMBrowserRuntime () {
@@ -205,6 +211,18 @@ class AutomationObserver;
   [super terminate:sender];
 }
 @end
+
+// Loads a page's pending address in a later CEF task: CEF defers a load asked
+// for inside OnAfterCreated to a task that could otherwise run after, and
+// replace, a newer address.
+class PendingLoadTask final : public CefTask {
+ public:
+  explicit PendingLoadTask(WMBrowserPage *page) : page_(page) {}
+  void Execute() override { [page_ loadPendingURL]; }
+ private:
+  __weak WMBrowserPage *page_;
+  IMPLEMENT_REFCOUNTING(PendingLoadTask);
+};
 
 class BrowserApp final : public CefApp, public CefBrowserProcessHandler {
  public:
@@ -321,7 +339,7 @@ class BrowserClient final : public CefClient,
     if (page.closing) { browser->GetHost()->CloseBrowser(false); return; }
     // The browser is created without an address, so the latest one entered
     // while Chromium started or created it is the only one it loads.
-    if (NSString *url = page.pendingURL) { page.pendingURL = nil; browser->GetMainFrame()->LoadURL(Cef(url)); }
+    if (page.pendingURL) { page.firstLoadQueued = YES; CefPostTask(TID_UI, new PendingLoadTask(page)); }
   }
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
@@ -597,7 +615,7 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   if (_closed || _closing || !AllowedURL(url)) return;
   _url = url;
-  if (browser_) {
+  if (browser_ && !_firstLoadQueued) {
     [self changed];
     _navigationTakesFocus = YES;
     browser_->GetMainFrame()->LoadURL(Cef(url));
@@ -607,9 +625,20 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   // Before its browser exists, a page keeps the latest address: Chromium may
   // still be starting, or creating this browser. It shows as loading.
   _pendingURL = [url copy];
+  _pendingTakesFocus = browser_ != nullptr; // Asked for once the browser exists.
   _loading = ![url isEqualToString:@"about:blank"];
   [self changed];
   if (!_started && _runtime.running) [self createBrowser];
+}
+- (void)loadPendingURL {
+  _firstLoadQueued = NO;
+  NSString *url = _pendingURL;
+  _pendingURL = nil;
+  if (!browser_ || _closing || !url) return;
+  _navigationTakesFocus = _pendingTakesFocus;
+  browser_->GetMainFrame()->LoadURL(Cef(url));
+  _navigationTakesFocus = NO;
+  [self changed];
 }
 - (void)createBrowser {
   if (_started || _closed || _closing) return;
@@ -630,13 +659,13 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   [_delegate browserPageDidClose:self];
   [_runtime pageClosed:self];
 }
-- (BOOL)ready { return browser_ != nullptr && !_closing && !_closed; }
+- (BOOL)ready { return browser_ != nullptr && !_firstLoadQueued && !_closing && !_closed; }
 - (void)goBack { if (browser_ && !_closing) browser_->GoBack(); }
 - (void)goForward { if (browser_ && !_closing) browser_->GoForward(); }
 - (void)reload { if (browser_ && !_closing) browser_->Reload(); }
 - (void)stop {
   if (_closing) return;
-  if (browser_) { browser_->StopLoad(); return; }
+  if (browser_ && !_firstLoadQueued) { browser_->StopLoad(); return; }
   if (!_loading) return;
   // An address still waiting for Chromium: the tab stays blank.
   _pendingURL = @"about:blank"; _url = @"about:blank"; _loading = NO;
