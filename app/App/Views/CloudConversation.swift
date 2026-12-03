@@ -344,6 +344,7 @@ struct CloudConversation: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, ConversationMetrics.sideInset)
                 .conversationPanelControls { leadingPanelControl } trailing: { trailingPanelControl }
+                .background(ConversationReaderCover())
                 .padding(.top, 8)
                 .onGeometryChange(for: CGFloat.self) { geometry in
                     geometry.size.height
@@ -1363,9 +1364,18 @@ private struct TranscriptIdentity: Hashable {
 /// in the same moment is theirs, even when the content resized in the same
 /// update. A wheel counts for the transcript under the pointer, a navigation
 /// key for the active panel of the key window.
+///
+/// The transcript under the pointer is found from the few transcripts on
+/// screen and what lies over them (see `ConversationReaderCover`), never by
+/// hit-testing the window: that costs as much as everything the window
+/// shows, on every event of a scroll.
 @MainActor enum ConversationReaderInput {
     private static var lastWheel = Date.distantPast
     private static var wheelScrollViews: [ObjectIdentifier] = []
+    /// The transcripts' scroll views, as their content reports them.
+    private static let transcripts = NSHashTable<NSScrollView>.weakObjects()
+    /// Views laid over transcripts, such as a composer: input there is not the reader's.
+    fileprivate static let covers = NSHashTable<NSView>.weakObjects()
     private static var lastKey = Date.distantPast
     private static weak var keyWindow: NSWindow?
     private static var monitor: Any?
@@ -1380,6 +1390,22 @@ private struct TranscriptIdentity: Hashable {
         let now = Date()
         if now.timeIntervalSince(lastWheel) < 0.5, wheelScrollViews.contains(ObjectIdentifier(scrollView)) { return true }
         return isActivePanel && now.timeIntervalSince(lastKey) < 0.5 && keyWindow != nil && keyWindow === scrollView.window
+    }
+
+    /// A transcript's scroll view, each time its content is laid out in one.
+    fileprivate static func register(_ scrollView: NSScrollView) {
+        transcripts.add(scrollView)
+    }
+
+    /// The transcript shown at this point of the window, unless something lies over it there.
+    /// Each scroll view is asked afresh: a chat switch can replace one in the middle of a gesture.
+    private static func transcript(at location: NSPoint, in window: NSWindow) -> NSScrollView? {
+        func shows(_ view: NSView) -> Bool {
+            view.window === window && !view.isHiddenOrHasHiddenAncestor
+                && view.convert(view.visibleRect, to: nil).contains(location)
+        }
+        guard let scrollView = transcripts.allObjects.first(where: shows) else { return nil }
+        return covers.allObjects.contains(where: shows) ? nil : scrollView
     }
 
     /// A move of these scroll views (and those around them) as a wheel makes.
@@ -1405,10 +1431,8 @@ private struct TranscriptIdentity: Hashable {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged]) { event in
             // A drag on the scroller, or one selecting text past the edge, scrolls
             // too; one resizing the window does not.
-            if event.type != .keyDown, let content = event.window?.contentView, event.window?.inLiveResize != true {
-                // `hitTest` takes a point in the receiver's superview's coordinates.
-                let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-                noteWheel(over: content.hitTest(point))
+            if event.type != .keyDown, let window = event.window, !window.inLiveResize {
+                noteWheel(over: transcript(at: event.locationInWindow, in: window))
             } else if event.type == .keyDown, keys.contains(event.keyCode), let window = NSApp.keyWindow,
                       (window.firstResponder as? NSText)?.isEditable != true {
                 keyWindow = window
@@ -1426,11 +1450,33 @@ private struct TranscriptIdentity: Hashable {
     }
 }
 
-/// Hands back the scroll view a transcript's content sits in.
+/// Hands back the scroll view a transcript's content sits in, and registers
+/// it as a transcript for the reader's input.
 private struct ConversationScrollViewReader: NSViewRepresentable {
     let found: (NSScrollView?) -> Void
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async { found(view.enclosingScrollView) }
+        DispatchQueue.main.async {
+            let scrollView = view.enclosingScrollView
+            if let scrollView { ConversationReaderInput.register(scrollView) }
+            found(scrollView)
+        }
+    }
+}
+
+/// Marks what it is the background of as lying over transcripts (a composer,
+/// a drawer's dimming): a wheel or click there is not the reader moving the
+/// transcript beneath.
+struct ConversationReaderCover: NSViewRepresentable {
+    func makeNSView(context: Context) -> CoverView { CoverView() }
+    func updateNSView(_ view: CoverView, context: Context) {}
+
+    final class CoverView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { ConversationReaderInput.covers.remove(self) } else { ConversationReaderInput.covers.add(self) }
+        }
+        // Only marks a place: input goes to what is drawn there.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

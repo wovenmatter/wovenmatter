@@ -237,6 +237,7 @@ struct WorkspaceView: View {
                 if showsNewChatChooser || showsNewNoteChooser {
                     Color.black.opacity(0.20)
                         .ignoresSafeArea()
+                        .background(ConversationReaderCover())
                         .onTapGesture {
                             closeNewChatChooser()
                             closeNewNoteChooser()
@@ -308,7 +309,7 @@ struct WorkspaceView: View {
         .onAppear {
             selectDefaults()
         }
-        .overlay(alignment: .top) { DictationFeedback().padding(.top, 12) }
+        .overlay(alignment: .top) { DictationFeedback().background(ConversationReaderCover()).padding(.top, 12) }
         .onChange(of: destination) { _, value in
             if value != .workspace { DictationModel.shared.leaveWorkspace() }
         }
