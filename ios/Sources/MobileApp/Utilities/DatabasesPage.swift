@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// Where the Databases page goes: one database's tables, then one table's rows.
-enum DatabasesRoute: Hashable {
-    case database(machineID: String, databaseID: String)
-    case table(machineID: String, databaseID: String, table: String)
-}
-
 /// The Mac's Databases page on a phone: every database, grouped under the
 /// machine that holds it, as the shared `DatabasesStore` lists them. A device
 /// holds none of its own; the store asks a connected machine's server, which
@@ -38,14 +32,6 @@ struct DatabasesPage: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     DatabasesRefreshButton(isRefreshing: store.isRefreshing) { Task { await store.refresh() } }
                 }
-            }
-        }
-        .navigationDestination(for: DatabasesRoute.self) { route in
-            switch route {
-            case let .database(machineID, databaseID):
-                DatabasesTablesPage(model: model, machineID: machineID, databaseID: databaseID)
-            case let .table(machineID, databaseID, table):
-                DatabasesRowsPage(model: model, machineID: machineID, databaseID: databaseID, table: table)
             }
         }
         .task { await store.refresh() }
@@ -103,7 +89,9 @@ struct DatabasesPage: View {
                 FolderCaption(online ? "No databases" : "Offline. Its databases show when it is back.").folderRow(indent: 8)
             }
             ForEach(source.databases) { database in
-                NavigationLink(value: DatabasesRoute.database(machineID: database.machineID, databaseID: database.databaseID)) {
+                Button {
+                    model.push(.database(machineID: database.machineID, databaseID: database.databaseID))
+                } label: {
                     FolderRowLabel(title: database.name, subtitle: DatabaseFreshness.description(database)) {
                         FolderGlyph(glyph: .database).foregroundStyle(WovenPalette.primary)
                     }

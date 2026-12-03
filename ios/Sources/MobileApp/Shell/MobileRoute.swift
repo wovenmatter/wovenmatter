@@ -12,6 +12,9 @@ enum MobileRoute: Hashable {
     case scheduledTasks, library, databases, usage
     /// One scheduled task, by its entry's id.
     case scheduledTask(String)
+    /// One database's tables, then one table's rows.
+    case database(machineID: String, databaseID: String)
+    case databaseTable(machineID: String, databaseID: String, table: String)
     // Pages that hide it.
     /// The chat `MobileModel.chat` shows. There is one, so a stack holds it once.
     case chat
@@ -21,7 +24,8 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allWorkspaces, .folder, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .usage: false
+        case .allWorkspaces, .folder, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .database,
+             .databaseTable, .usage: false
         case .chat, .bot, .artifact: true
         }
     }
@@ -41,6 +45,12 @@ struct MobileRoutePage: View {
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
         case .library: LibraryPage(model: model).mobilePageSurface().mobileBarInset()
         case .databases: DatabasesPage(model: model).mobilePageSurface().mobileBarInset()
+        case let .database(machineID, databaseID):
+            DatabasesTablesPage(model: model, machineID: machineID, databaseID: databaseID)
+                .mobilePageSurface().mobileBarInset()
+        case let .databaseTable(machineID, databaseID, table):
+            DatabasesRowsPage(model: model, machineID: machineID, databaseID: databaseID, table: table)
+                .mobilePageSurface().mobileBarInset()
         case .usage: UsagePage(model: model).mobilePageSurface().mobileBarInset()
         case .chat: ChatPage(model: model).mobilePageSurface()
         case .bot(let target): BotPage(model: model, target: target, embedded: false).mobilePageSurface()

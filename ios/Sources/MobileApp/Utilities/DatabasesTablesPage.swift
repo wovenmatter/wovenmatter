@@ -90,7 +90,9 @@ struct DatabasesTablesPage: View {
             FolderCaption("No tables yet").folderRow()
         }
         ForEach(description.tables, id: \.name) { table in
-            NavigationLink(value: DatabasesRoute.table(machineID: machineID, databaseID: databaseID, table: table.name)) {
+            Button {
+                model.push(.databaseTable(machineID: machineID, databaseID: databaseID, table: table.name))
+            } label: {
                 FolderRowLabel(title: table.name, subtitle: Self.summary(table)) { FolderGlyph(glyph: .columns) }
             }
             .buttonStyle(FolderRowButtonStyle())
