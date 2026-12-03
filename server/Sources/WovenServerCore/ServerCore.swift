@@ -106,6 +106,7 @@ public final class ServerCore: Sendable {
     registerFolders(&all, library: library, root: foldersRoot)
     registerArtifacts(&all, library: library, sessions: sessions)
     registerLibraryItems(&all, library: library)
+    registerScheduleList(&all, library: library)
     registerGoals(&all, library: library, sessions: sessions)
     registerRuntimeList(&all, sessions: sessions)
     registerUsageHistory(&all, library: library)

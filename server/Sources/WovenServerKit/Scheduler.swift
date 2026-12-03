@@ -249,10 +249,8 @@ enum ScheduleBook {
   }
 }
 
+/// Saving and deleting entries; the core lists them.
 func registerSchedules(_ router: inout Router, library: Library, sessions: SessionManager) {
-  router.on(ListSchedules.self) { _, _ in
-    try await library.schedules()
-  }
   router.on(SaveSchedule.self) { request, _ in
     try await ScheduleBook.save(request.id, request.draft, library: library, sessions: sessions)
   }
