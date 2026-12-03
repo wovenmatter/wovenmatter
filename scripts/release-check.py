@@ -116,8 +116,9 @@ def node_section(outdated, vulnerable):
 def mac_section(outdated, vulnerable):
     cef = record('app/Browser/cef-version.json')
     builds = fetch('https://cef-builds.spotifycdn.com/index.json')['macosarm64']['versions']
-    stable = next(v['cef_version'] for v in builds if v['channel'] == 'stable')
-    if stable != cef['version']:
+    # The index lists builds by publication time, and CEF patches older branches after newer ones.
+    stable = max((v['cef_version'] for v in builds if v['channel'] == 'stable'), key=numeric)
+    if numeric(cef['version']) < numeric(stable):
         outdated.append(f'CEF/Chromium (bundled): {cef["version"]} → {stable}')
         vulnerable.append(f'**security** Chromium {cef["chromium"]} (ships): behind stable '
                           f'{stable.split("chromium-")[-1]}; Chromium stable updates usually carry security fixes')
