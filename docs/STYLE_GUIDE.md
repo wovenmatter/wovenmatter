@@ -710,6 +710,20 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
 - **Inbox:** the chats, with New Chat at the trailing edge of its header.
 - **Artifacts:** an artifact opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
+- **Scheduled Tasks:** every machine's tasks from the device's library, as the
+  Mac lists them: name, "Agent · Machine", when it starts, how it repeats and
+  how its last run went, and a switch. A task opens its details with Edit and
+  Delete, which asks first; New task opens the Mac sheet's fields as a form, on
+  an online machine. A task whose machine is offline is listed, its controls
+  are off, and it says it can be changed when that machine is back. With no
+  machine connected it says tasks run on a Mac and offers Connect your Mac.
+- **Library:** the Mac's one stream under Search Library, with the type
+  selector (All, Links, Images, Files) beneath it and the order, sender,
+  workspace, agent type and time span in one filter menu in the bar. 25 items a
+  page with the Mac's pager. A row shows an image's thumbnail or the link or
+  file symbol, the site or the file's type and size, and its chat and time.
+  Tapping opens a link in the browser and an image or file in a preview with
+  the share button; its menu adds Open chat and Copy link.
 - **Settings:** a sheet (a form sheet on iPad) with Done, opened from Home's
   Settings row or the rail. Machines, This iPhone, Quick Chat, Appearance and
   Dictation, then the version. Machines is the connect screen until a Mac is
