@@ -2,6 +2,16 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
+/// A chat panel's draft: its text as the panel was made with it, which draws
+/// the composer again when it changes, and where it is read and written. Not
+/// a binding the view holds itself: SwiftUI takes a view's own binding as
+/// changed whenever its panel passes over it, and draws the whole transcript
+/// again.
+struct ConversationDraft {
+    let text: String
+    let binding: Binding<String>
+}
+
 private struct ConversationMessageRow: Identifiable {
     let message: WorkspaceMessageRecord
     let layout: ConversationMessageLayout.Row
@@ -9,7 +19,9 @@ private struct ConversationMessageRow: Identifiable {
 }
 
 struct CloudConversation: View {
-    @Environment(\.openDocumentPreview) private var openPreview
+    /// Not the preview closure itself: a view that reads a closure from its
+    /// environment is drawn again on every pass of its panel, as if it changed.
+    @Environment(\.chatPanelWindowActions) private var panelWindow
     @Environment(\.wovenTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: ApplicationModel
@@ -20,7 +32,8 @@ struct CloudConversation: View {
     /// The folder a chat being started is started in, which its composer shows until it exists.
     var startingFolderID: String? = nil
     let attachedNoteTitle: String?
-    @Binding var draft: String
+    /// The panel's draft, where it lives.
+    let draft: ConversationDraft
     let attachments: [AgentMessageAttachmentDraft]
     let sendInProgress: Bool
     let startsComposerCollapsed: Bool
@@ -246,7 +259,7 @@ struct CloudConversation: View {
                 .debugCommand("send:") { text in
                     // Only the active panel's chat, and only if it is still that chat.
                     guard isActivePanel, let target = conversation?.id else { return }
-                    draft = text
+                    draft.binding.wrappedValue = text
                     Task { @MainActor in
                         await Task.yield()
                         guard isActivePanel, conversation?.id == target else { return }
@@ -546,7 +559,7 @@ struct CloudConversation: View {
         let arriving = model.workspace.isArriving(conversation?.id)
         return ConversationComposer(
             placeholder: composerPlaceholder(agent: agent, runtimeKind: conversation?.runtimeKind),
-            draft: $draft,
+            draft: draft.binding,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
             agentTools: hasRuntime ? model.agentTools : nil,
@@ -637,7 +650,7 @@ struct CloudConversation: View {
         Task {
             do {
                 let url = try await model.library.attachmentURL(contentHash: contentHash, fileName: fileName, mimeType: mimeType)
-                openPreview?(url, nil)
+                panelWindow?.openDocumentPreview?(url, nil)
             } catch { attachmentOpenError = error.localizedDescription }
         }
     }

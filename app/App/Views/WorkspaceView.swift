@@ -1710,7 +1710,7 @@ struct WorkspaceSurface: View {
                     startingAgent: inputs.startingAgent,
                     startingFolderID: inputs.startingFolderID,
                     attachedNoteTitle: inputs.attachedNoteTitle,
-                    draft: Binding(get: { actions.draft.wrappedValue }, set: { actions.draft.wrappedValue = $0 }),
+                    draft: ConversationDraft(text: inputs.draft, binding: actions.forwardedDraft),
                     attachments: inputs.attachments,
                     sendInProgress: inputs.sendInProgress,
                     startsComposerCollapsed: inputs.startsComposerCollapsed,

@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The window's actions for the panel this view is in. One object for the
+    /// panel's life: a view reading it is not drawn again when the window's
+    /// closures change, as it would be for a closure it read itself.
+    @Entry var chatPanelWindowActions: ChatPanelWindowActions? = nil
+}
+
 /// What a panel's hierarchy needs from the window's, through one box that each
 /// pass of the window refreshes: the window's closures change on every pass,
 /// and a panel must not be rebuilt for that.
@@ -118,6 +125,7 @@ struct ChatPanelRoot<Content: View>: View {
             .environment(\.openDocumentPreview, openDocumentPreview)
             .environment(\.openWorkspaceConversation) { [window] id in window.openWorkspaceConversation(id) }
             .environment(\.workspaceApplicationModel, model)
+            .environment(\.chatPanelWindowActions, window)
             .environment(\.wovenTheme, theme)
             .disabled(!isEnabled)
             .scrollIndicators(.never)
@@ -210,6 +218,10 @@ struct ConversationPanelInputs: Equatable {
 /// A chat panel's actions, given the window's newest closures on every pass.
 @MainActor final class ConversationPanelActions {
     var draft: Binding<String> = .constant("")
+    /// One binding for the panel's life that reads and writes the newest `draft`.
+    private(set) lazy var forwardedDraft = Binding<String>(
+        get: { [unowned self] in self.draft.wrappedValue },
+        set: { [unowned self] in self.draft.wrappedValue = $0 })
     var activate: () -> Void = {}
     var close: () -> Void = {}
     var add: () -> Void = {}
