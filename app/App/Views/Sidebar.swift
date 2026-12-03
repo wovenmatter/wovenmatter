@@ -1427,13 +1427,11 @@ struct SidebarWorkspacePage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if mode == .chats {
-                        ListSectionHeader(title: "Pinned chats", expanded: pinnedOpen) {
-                            pinnedOpen.toggle()
-                        }
-                        if pinnedOpen {
-                            if content.pinnedChats.isEmpty {
-                                EmptyListRow(text: "No pinned chats")
-                            } else {
+                        if !content.pinnedChats.isEmpty {
+                            ListSectionHeader(title: "Pinned chats", expanded: pinnedOpen) {
+                                pinnedOpen.toggle()
+                            }
+                            if pinnedOpen {
                                 ForEach(content.pinnedChats) { presentation in
                                     conversationRow(presentation)
                                 }
@@ -1453,14 +1451,13 @@ struct SidebarWorkspacePage: View {
                             }
                         }
                     } else {
-                        ListSectionHeader(title: "Pinned artifacts", expanded: pinnedOpen) {
-                            pinnedOpen.toggle()
-                        }
-                        if pinnedOpen {
-                            if content.pinnedNotes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No pinned artifacts")
-                            } else {
-                                ForEach(content.pinnedNotes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
+                        let pinnedNotes = content.pinnedNotes.filter { assetKind == nil || $0.kind == assetKind }
+                        if !pinnedNotes.isEmpty {
+                            ListSectionHeader(title: "Pinned artifacts", expanded: pinnedOpen) {
+                                pinnedOpen.toggle()
+                            }
+                            if pinnedOpen {
+                                ForEach(pinnedNotes) { presentation in
                                     noteRow(presentation)
                                 }
                             }
