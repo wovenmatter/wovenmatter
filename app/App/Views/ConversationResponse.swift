@@ -293,9 +293,13 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     private var appliedStreaming: Bool?
     private var appliedColorScheme: ColorScheme?
     private var appliedStyle: ConversationResponse.Style?
-    /// Sizes measured for the current text, by width: the placed width's on
-    /// the displayed text, any other width's on a detached copy.
-    private var measuredSizes: [(width: CGFloat, size: CGSize)] = []
+    /// Sizes measured for the current text, by exact width: the placed
+    /// width's on the displayed text, any other width's on a detached copy.
+    /// SwiftUI asks a reply about half a dozen widths each pass (its stacks
+    /// probe the least and the most room before placing it), so this holds
+    /// more than that and a pass never lays the text out again for a width it
+    /// has already answered.
+    private var measuredSizes = MeasuredSizes()
     /// The width the displayed text is laid out for: the width it is placed
     /// at. Only placement changes it; measuring another width never does.
     private var layoutWidth = ConversationMetrics.column
@@ -526,7 +530,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     /// answer for a width is the same whatever was asked before.
     func fittingSize(width: CGFloat) -> CGSize {
         let width = max(1, width)
-        if let known = measuredSizes.first(where: { $0.width == width }) { return known.size }
+        if let known = measuredSizes[width] { return known }
         let size: CGSize
         if width == layoutWidth, let textContainer, let layoutManager, let textStorage {
             if textContainer.size.width != width {
@@ -536,8 +540,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         } else {
             size = detachedSize(width: width)
         }
-        measuredSizes.append((width, size))
-        if measuredSizes.count > 4 { measuredSizes.removeFirst() }
+        measuredSizes.insert(size, for: width)
         return size
     }
 
@@ -1943,4 +1946,26 @@ enum ConversationUserBubbleMeasure {
         let font = ResponseFont.systemFont(ofSize: 12.5, weight: .medium)
         return ceil(["Show full message", "Show less"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
     }()
+}
+
+/// A reply's sizes by exact width, only sizes and never a layout; past its
+/// limit the oldest width is forgotten.
+private struct MeasuredSizes {
+    private static let limit = 16
+    private var sizes: [CGFloat: CGSize] = [:]
+    /// The widths in `sizes`, oldest first.
+    private var widths: [CGFloat] = []
+
+    subscript(width: CGFloat) -> CGSize? { sizes[width] }
+
+    mutating func insert(_ size: CGSize, for width: CGFloat) {
+        if sizes.updateValue(size, forKey: width) != nil { return }
+        if widths.count >= Self.limit { sizes[widths.removeFirst()] = nil }
+        widths.append(width)
+    }
+
+    mutating func removeAll() {
+        sizes.removeAll(keepingCapacity: true)
+        widths.removeAll(keepingCapacity: true)
+    }
 }
