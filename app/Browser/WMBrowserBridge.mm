@@ -138,6 +138,8 @@ class AutomationObserver;
 @property(nonatomic, readwrite) BOOL closing;
 // The address to open once Chromium runs and this page's browser exists.
 @property(nonatomic, copy) NSString *pendingURL;
+// The person's own navigation in this page is under way; it may take focus.
+@property(nonatomic) BOOL navigationTakesFocus;
 @property(nonatomic, weak) WMBrowserRuntime *runtime;
 @property(nonatomic) NSAlert *activeDialog;
 @property(nonatomic, readwrite) NSString *passwordOfferTitle;
@@ -226,6 +228,7 @@ class BrowserClient final : public CefClient,
                             public CefRequestHandler,
                             public CefDownloadHandler,
                             public CefJSDialogHandler,
+                            public CefFocusHandler,
                             public CefMessageRouterBrowserSide::Handler {
  public:
   explicit BrowserClient(WMBrowserPage *page) : page_(page) {}
@@ -287,6 +290,20 @@ class BrowserClient final : public CefClient,
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource source) override {
+    CEF_REQUIRE_UI_THREAD();
+    // Chromium focuses a page whenever its main frame starts loading an
+    // address. A page loading on its own, such as one Chromium creates after
+    // starting, must not take the keyboard from a field the person is typing
+    // in: the address field or a chat's composer. Returning true refuses.
+    if (source != FOCUS_SOURCE_NAVIGATION) return false;
+    WMBrowserPage *page = page_;
+    if (!page || page.closing || !page.view.window) return true;
+    if (page.navigationTakesFocus) return false;
+    NSResponder *responder = page.view.window.firstResponder;
+    return [responder isKindOfClass:NSTextView.class] && ![(NSView *)responder isDescendantOf:page.view];
+  }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
     CefMessageRouterConfig config;
@@ -582,7 +599,9 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   _url = url;
   if (browser_) {
     [self changed];
+    _navigationTakesFocus = YES;
     browser_->GetMainFrame()->LoadURL(Cef(url));
+    _navigationTakesFocus = NO;
     return;
   }
   // Before its browser exists, a page keeps the latest address: Chromium may
