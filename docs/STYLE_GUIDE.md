@@ -86,8 +86,8 @@ when an intentional design change is accepted.
   Collapse related options into one summary row rather than listing switches on the
   page, and prefer one dropdown to a pair of switches. Use `SettingsPicker` for
   dropdowns and `SettingsStatus` (dot and text) for readiness. Use the `Font.settings*`
-  tokens and palette tokens, not literal sizes, `.secondary`, or `.red`. Longer
-  explanations fold into `SettingsHelp`. Hide what does not apply. Each capability
+  tokens and palette tokens, not literal sizes, `.secondary`, or `.red`. No
+  "How it works" sections or other folded explanations. Hide what does not apply. Each capability
   has one home; other pages show status and link to it.
 - **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
@@ -116,7 +116,7 @@ when an intentional design change is accepted.
     the rows an update covers show "Updating…"; a button whose parts are all
     already updating waits.
   - **Plain copy:** subtitles are full sentences saying what the row updates.
-    No "How it works" section; the rows explain themselves.
+    The rows explain themselves.
   - **No update counts:** each row says "Update available" itself.
   Work an update would stop is named in one alert before anything starts; Linux
   harness downloads are reviewed in one confirmation per update. Other pages
@@ -291,10 +291,7 @@ when an intentional design change is accepted.
   selector, hidden when there is no remote workspace or local override. Keep Use shared
   chat settings inside Defaults for new chats. Changing chat inheritance must not
   change credential selection. Pi Durable uses the sign-ins of the machine it runs on,
-  managed in Subscriptions & API Keys; show their labels. Explain native
-  harness capability differences under How it works: reusable API keys are not the
-  same as automatic credential sync, and native subscription sign-ins stay with their
-  installation. Never show key/token values or infer names that a harness does not expose.
+  managed in Subscriptions & API Keys; show their labels. Never show key/token values or infer names that a harness does not expose.
 - **Pi Durable updates:** use the same compact Software row as other harnesses:
   embedded SDK versions on one summary line, installed status, and one Check for
   updates / Update action per workspace. Update all outdated components in one staged activation. Shared scope

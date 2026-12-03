@@ -14,7 +14,6 @@ struct SettingsAccountsView: View {
     @State private var connectedProvider: String?
 
     private var agent: AgentSettingsStore { model.connections }
-    private var machine: Machine? { machineID.flatMap { model.machines.machine(id: $0) } }
     /// The chat-settings scope whose web search choice this page edits: this Mac's
     /// is the one for every machine; another machine's is its own.
     private var searchScope: String {
@@ -60,13 +59,6 @@ struct SettingsAccountsView: View {
             SettingsSection(title: "Local model servers") {
                 LocalModelServerConnections(agent: agent, machineID: machineID)
                     .id(machineID)
-            }
-            SettingsHelp {
-                if machine?.platform == .mac {
-                    SettingsNote("Signing in saves credentials in Apple Keychain and allows automatic limit checks. Some providers do not expose limits; those accounts link to the provider’s usage dashboard.")
-                }
-                SettingsNote("Claude requires a native sign-in on each machine. These connections do not sign in the standalone Codex, Claude Code, Grok Build, or OpenCode harnesses.")
-                SettingsNote("Exa and Firecrawl search the web and read pages. Brave returns search context; agents use the browser to read pages.")
             }
         }
         .task(id: initialScope) { select(initialScope == "global" ? model.thisMachineID ?? "" : initialScope) }
