@@ -1,9 +1,10 @@
 import XCTest
 
 /// A fresh install with no machine connected: the app opens on Home, the
-/// three tabs are there, switch, and each stands on its own without a Mac. A
-/// new Quick Chat fills the screen without the bottom bar, says what it
-/// needs, and back returns to Home with the bar.
+/// three tabs are there, switch, and each stands on its own without a Mac.
+/// The Inbox says it has no chats yet, and a page opened from Home keeps the
+/// bottom bar. A new Quick Chat fills the screen without the bar, says what
+/// it needs, and back returns to Home with the bar.
 @MainActor
 final class MobileShellUITests: XCTestCase {
     func testFreshInstallShowsHomeTabsAndChatPage() {
@@ -24,6 +25,17 @@ final class MobileShellUITests: XCTestCase {
             XCTAssertTrue(any[pages[tab]!].waitForExistence(timeout: 5), "\(tab) shows \(pages[tab]!)")
             XCTAssertTrue(any[pages[tab]!].isHittable, "\(tab) shows \(pages[tab]!) in front")
         }
+
+        app.buttons["tab-inbox"].tap()
+        XCTAssertTrue(any["inbox-empty-no-chats"].waitForExistence(timeout: 5), "The Inbox says it has no chats yet")
+        app.buttons["tab-home"].tap()
+
+        // A page opened from Home keeps the bar, and back returns to Home.
+        any["home-usage"].tap()
+        XCTAssertTrue(any["usage-page"].waitForExistence(timeout: 5), "Usage opens from Home")
+        XCTAssertTrue(app.buttons["tab-home"].exists, "Usage keeps the bar")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(any["home-new-chat"].waitForExistence(timeout: 5), "Back returns to Home")
 
         // New Chat's menu: Quick Chat first.
         any["home-new-chat"].tap()
