@@ -564,7 +564,7 @@ private struct ForumPane: View {
             } catch {
                 controller.error = error.localizedDescription
             }
-            ComposerNativeTextView.releaseTemporaryAttachments(urls)
+            ComposerPasteboardAttachments.releaseTemporaryAttachments(urls)
         }
         return true
     }

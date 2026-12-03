@@ -421,11 +421,7 @@ private struct BotConversationPane: View {
             }
             Spacer(minLength: 8)
             if let profile = bot.profileName, !profile.isEmpty {
-                Text(profile)
-                    .font(.system(size: 12))
-                    .foregroundStyle(WovenPalette.mutedForeground)
-                    .lineLimit(1)
-                    .help("Profile")
+                BotProfileSwitcher(bots: bots, bot: bot)
             }
             ForEach(headerActions) { item in
                 Button(action: item.action) {
@@ -735,7 +731,7 @@ private struct BotConversationPane: View {
             } catch {
                 controller.error = error.localizedDescription
             }
-            ComposerNativeTextView.releaseTemporaryAttachments(urls)
+            ComposerPasteboardAttachments.releaseTemporaryAttachments(urls)
         }
         return true
     }

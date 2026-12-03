@@ -28,7 +28,7 @@ struct ComposerTextEditor: NSViewRepresentable {
         scrollView.maximumVisibleLines = maximumVisibleLines
         let textView = scrollView.composerTextView
         textView.delegate = context.coordinator
-        textView.registerForDraggedTypes([.fileURL, .png, .tiff])
+        textView.registerForDraggedTypes(ComposerPasteboardAttachments.types)
         textView.onPrepareInput = { [weak coordinator = context.coordinator, weak textView] in
             guard let coordinator, let textView else { return }
             coordinator.reconcilePendingCompletion(for: textView)
@@ -463,11 +463,13 @@ final class ComposerNativeTextView: NSTextView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let pasteboard = sender.draggingPasteboard
-        if pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { return .copy }
-        if pasteboard.availableType(from: [.png, .tiff]) != nil,
-           pasteboard.string(forType: .string).map(Self.isLink) ?? true { return .copy }
+        if ComposerPasteboardAttachments.holdsAttachments(sender.draggingPasteboard) { return .copy }
         return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if ComposerPasteboardAttachments.holdsAttachments(sender.draggingPasteboard) { return .copy }
+        return super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -483,61 +485,14 @@ final class ComposerNativeTextView: NSTextView {
     /// A plain-text view reads only text, so with a screenshot alone on the
     /// pasteboard Paste would stay disabled and never reach `paste(_:)`.
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        super.readablePasteboardTypes + [.fileURL, .png, .tiff]
+        super.readablePasteboardTypes + ComposerPasteboardAttachments.types
     }
 
-    private static var temporaryAttachmentFolders: Set<URL> = []
-
-    static func releaseTemporaryAttachments(_ urls: [URL]) {
-        for url in urls {
-            let folder = url.deletingLastPathComponent()
-            guard temporaryAttachmentFolders.remove(folder) != nil else { continue }
-            try? FileManager.default.removeItem(at: folder)
-        }
-    }
-
-    /// Files and pictures on the pasteboard become attachments, never text:
-    /// pasted as text they would only leave their path behind. Reports
-    /// whether the pasteboard held either; the attaching side says why one
-    /// it could not take was refused. Text copied with a picture of itself
-    /// (as word processors copy) pastes as text; a picture whose only text is
-    /// its address (as browsers copy an image) is attached.
     @discardableResult
     func attach(from pasteboard: NSPasteboard) -> Bool {
-        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        if !urls.isEmpty {
-            _ = onAttachFiles?(urls)
-            return true
+        ComposerPasteboardAttachments.attach(from: pasteboard) { [weak self] urls in
+            self?.onAttachFiles?(urls) ?? false
         }
-        guard pasteboard.availableType(from: [.png, .tiff]) != nil else { return false }
-        if let text = pasteboard.string(forType: .string), !Self.isLink(text) { return false }
-        let picture: (data: Data, name: String)
-        if let png = pasteboard.data(forType: .png) {
-            picture = (png, "Pasted Image.png")
-        } else if let tiff = pasteboard.data(forType: .tiff) {
-            picture = (tiff, "Pasted Image.tiff")
-        } else {
-            return false
-        }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "wovenmatter-paste-" + UUID().uuidString, directoryHint: .isDirectory)
-        let file = folder.appending(path: picture.name)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try picture.data.write(to: file, options: .atomic)
-            Self.temporaryAttachmentFolders.insert(folder)
-            if onAttachFiles?([file]) == true { return true }
-        } catch {
-            try? FileManager.default.removeItem(at: folder)
-            return true
-        }
-        Self.releaseTemporaryAttachments([file])
-        return true
-    }
-
-    /// One address and nothing else.
-    private static func isLink(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && !trimmed.contains(where: \.isWhitespace) && URL(string: trimmed)?.scheme != nil
     }
 
     override func didChangeText() {

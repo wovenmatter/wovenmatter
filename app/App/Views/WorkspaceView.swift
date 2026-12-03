@@ -673,7 +673,9 @@ struct WorkspaceView: View {
                             compactWorkspacePane = .note
                         }
                     } label: {
-                        Image(systemName: "rectangle.on.rectangle").font(.system(size: 16)).frame(width: 32, height: 32)
+                        // As tall as the rail buttons, so it stays centred on a bot's header row with or without them.
+                        Image(systemName: "rectangle.on.rectangle").font(.system(size: 16))
+                            .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
                     .help(assets.tabs.selected == nil ? "Open browser" : "Show artifacts")
@@ -1255,7 +1257,7 @@ struct WorkspaceView: View {
             let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
             defer {
                 scoped.forEach { $0.stopAccessingSecurityScopedResource() }
-                ComposerNativeTextView.releaseTemporaryAttachments(urls)
+                ComposerPasteboardAttachments.releaseTemporaryAttachments(urls)
             }
             do {
                 for attachment in try await model.sessions.stageMessageAttachments(urls) {

@@ -98,7 +98,6 @@ struct ConversationComposer: View {
     @State private var dictationEditor = DictationEditor()
     @State private var dictationDraftID = UUID().uuidString
     @State private var openMenu: ComposerMenuKind?
-    @State private var isDropTarget = false
     @State private var permitsNarrowExpandedControls = false
 
     private var isCollapsed: Bool {
@@ -209,12 +208,7 @@ struct ConversationComposer: View {
         .conversationGlassSnapshot(radius: WovenMetrics.composerRadius)
         .overlay {
             RoundedRectangle(cornerRadius: WovenMetrics.composerRadius, style: .continuous)
-                .stroke(
-                    isDropTarget
-                        ? WovenPalette.primary
-                        : WovenPalette.foreground.opacity(0.06),
-                    lineWidth: isDropTarget ? 2 : 1
-                )
+                .stroke(WovenPalette.foreground.opacity(0.06), lineWidth: 1)
         }
         .shadow(
             color: focused ? WovenPalette.primary.opacity(0.18) : WovenPalette.foreground.opacity(0.04),
@@ -232,6 +226,7 @@ struct ConversationComposer: View {
                     focused = true
                 }
         }
+        .background { ComposerDropTarget(onAttachFiles: attachFiles) }
         .conversationTasksBadge(taskProgress, isExpanded: Binding(
             get: { transcriptState?.tasksExpanded ?? localTasksExpanded },
             set: { if let transcriptState { transcriptState.tasksExpanded = $0 } else { localTasksExpanded = $0 } }
@@ -255,12 +250,6 @@ struct ConversationComposer: View {
         .onChange(of: draft) { _, _ in
             slashCommandsDismissed = false
             selectedSlashCommandID = nil
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            onActivate()
-            return onDropFiles(urls)
-        } isTargeted: { targeted in
-            isDropTarget = targeted
         }
         .onChange(of: focusRequestGeneration) { _, generation in
             guard generation != nil else { return }
@@ -295,7 +284,7 @@ struct ConversationComposer: View {
             onEscape: { dismissCompletions() || onEscapeKey?() == true },
             completionRequest: $completionRequest,
             onCaretAtEndChange: { caretAtEnd = $0 },
-            onAttachFiles: onDropFiles,
+            onAttachFiles: attachFiles,
             dictationEditor: dictationEditor,
             dictationIdentity: sessionID ?? dictationDraftID
         )
@@ -306,6 +295,11 @@ struct ConversationComposer: View {
             alignment: .topLeading
         )
         .simultaneousGesture(TapGesture().onEnded { openMenu = nil })
+    }
+
+    private func attachFiles(_ urls: [URL]) -> Bool {
+        onActivate()
+        return onDropFiles(urls)
     }
 
     private var canSend: Bool {
