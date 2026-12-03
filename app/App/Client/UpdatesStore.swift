@@ -5,8 +5,9 @@ import Observation
 /// shows them. The server runs updates; this holds their state and sends the commands.
 /// Harness rows come from `MachinesStore`. The newest release is read from the app's update
 /// feed, and this Mac updates itself through Sparkle; another Mac is told to update itself the
-/// same way, with no window there, and the bots come with the app. A Linux machine's server is
-/// updated by this Mac's server to the release this Mac carries.
+/// same way, with no window there. A Linux machine's server is updated by this Mac's server to
+/// the release this Mac carries. The bots runtime comes with the app; the bots' containers are
+/// updated by that runtime, on the one machine they run on.
 @MainActor
 @Observable
 final class UpdatesStore {
@@ -14,7 +15,7 @@ final class UpdatesStore {
     enum Request: Hashable, Sendable {
         /// Everything on every machine.
         case everything
-        /// Woven Matter on every machine, the bots with it.
+        /// Woven Matter on every machine.
         case apps
         /// Every harness on every machine.
         case harnesses
@@ -23,6 +24,8 @@ final class UpdatesStore {
         /// Woven Matter alone on one machine.
         case app(machineID: String)
         case harness(machineID: String, harnessID: String)
+        /// The bots, on the machine they run on.
+        case bots(machineID: String)
     }
 
     /// One harness on one machine.
@@ -47,9 +50,12 @@ final class UpdatesStore {
         /// Its harnesses; nil until the machine has reported them.
         var harnesses: [Harness]?
         var harnessError: String?
+        /// The bots run here, are reachable, and an update would change some of them.
+        var botsUpdateAvailable = false
+        var updatingBots = false
 
-        var hasUpdate: Bool { appUpdateAvailable || (harnesses ?? []).contains(where: \.updateAvailable) }
-        var isUpdating: Bool { updatingApp || (harnesses ?? []).contains(where: \.updating) }
+        var hasUpdate: Bool { appUpdateAvailable || botsUpdateAvailable || (harnesses ?? []).contains(where: \.updateAvailable) }
+        var isUpdating: Bool { updatingApp || updatingBots || (harnesses ?? []).contains(where: \.updating) }
     }
 
     /// The newest published release, once checked.
@@ -58,8 +64,15 @@ final class UpdatesStore {
     private(set) var checkedAt: Date?
     private(set) var releaseError: String?
     @ObservationIgnored private weak var machineStore: MachinesStore?
+    @ObservationIgnored private weak var botsStore: BotsStore?
 
-    func attach(_ machines: MachinesStore) { machineStore = machines }
+    func attach(_ machines: MachinesStore, bots: BotsStore) {
+        machineStore = machines
+        botsStore = bots
+    }
+
+    /// The machine the bots run on, while its bots runtime is reached.
+    private var botsHost: String? { botsStore.flatMap { $0.isConnected ? $0.hostMachineID : nil } }
 
     /// Per machine, by machine id: its Woven Matter, with its harnesses once read. This Mac or
     /// a Linux machine behind the newest release, or behind another machine, has an update.
@@ -96,6 +109,10 @@ final class UpdatesStore {
                                    error: store.harnessError(kind, on: machine.id))
                 }
             }
+            if machine.id == botsHost, let bots = botsStore {
+                state.botsUpdateAvailable = (bots.botsToUpdate ?? 0) > 0
+                state.updatingBots = bots.updating
+            }
             result[machine.id] = state
         }
         return result
@@ -117,6 +134,10 @@ final class UpdatesStore {
     func state(of machineID: String) -> MachineState { machines[machineID] ?? MachineState() }
 
     var running: Bool { machines.values.contains(where: \.isUpdating) }
+    /// A Woven Matter app, Woven server or harness is updating; a bots update syncs nothing.
+    var updatingSoftware: Bool { isUpdating(.apps) || isUpdating(.harnesses) }
+    /// Some machine has something to update.
+    var anyUpdate: Bool { machines.values.contains(where: \.hasUpdate) }
     /// Machines with something to update.
     var availableCount: Int { machines.values.filter(\.hasUpdate).count }
     var summary: String {
@@ -133,11 +154,60 @@ final class UpdatesStore {
         case .app(let id): state(of: id).updatingApp
         case .harness(let machineID, let harnessID):
             (state(of: machineID).harnesses ?? []).contains { $0.id == harnessID && $0.updating }
+        case .bots(let id): state(of: id).updatingBots
         }
     }
 
-    /// Whether a request may start: it waits while everything it covers is already updating.
-    func canStart(_ request: Request) -> Bool { !isUpdating(request) }
+    /// The machines whose Woven Matter, or Woven server, a request updates: this Mac through
+    /// Sparkle when a newer release is out, another Mac that is behind, and a Linux machine on
+    /// another release than this Mac's.
+    private func appTargets(_ request: Request) -> (thisMac: Machine?, otherMacs: [Machine], linuxServers: [Machine]) {
+        guard let store = machineStore, let thisMac = store.thisMachine else { return (nil, [], []) }
+        let thisMacBehind = Self.isBehind(thisMac.appVersion, latest: latestVersion)
+        let updatesThisMac: Bool = switch request {
+        case .everything, .apps: thisMacBehind
+        case .machine(let id), .app(let id): id == thisMac.id && thisMacBehind
+        case .harnesses, .harness, .bots: false
+        }
+        let servers: [Machine] = switch request {
+        case .everything, .apps: store.otherMachines
+        case .machine(let id), .app(let id): store.otherMachines.filter { $0.id == id }
+        case .harnesses, .harness, .bots: []
+        }
+        return (updatesThisMac ? thisMac : nil,
+                servers.filter { $0.platform == .mac && $0.isOnline && state(of: $0.id).appUpdateAvailable },
+                servers.filter { $0.platform == .linux && $0.appVersion != nil && $0.appVersion != thisMac.appVersion })
+    }
+
+    /// Whether a request updates Woven Matter, or the Woven server, on `machineID`.
+    private func updatesApp(_ request: Request, on machineID: String) -> Bool {
+        let targets = appTargets(request)
+        return ([targets.thisMac].compactMap { $0 } + targets.otherMacs + targets.linuxServers).contains { $0.id == machineID }
+    }
+
+    /// Whether a request updates the bots now. Restarting their machine would cut their update
+    /// off, so a request that also updates that machine's Woven Matter leaves them for after it.
+    func includesBots(_ request: Request) -> Bool {
+        guard let host = botsHost else { return false }
+        let covers = switch request {
+        case .everything: true
+        case .machine(let id), .bots(let id): id == host
+        case .apps, .app, .harnesses, .harness: false
+        }
+        let state = state(of: host)
+        guard covers, state.botsUpdateAvailable, !state.updatingBots, !state.updatingApp else { return false }
+        if case .bots = request { return true }
+        return !updatesApp(request, on: host)
+    }
+
+    /// Whether a request may start: it waits while everything it covers is already updating,
+    /// and the bots and their machine's Woven Matter never update at once.
+    func canStart(_ request: Request) -> Bool {
+        guard !isUpdating(request) else { return false }
+        guard let host = botsHost else { return true }
+        if case .bots = request { return !state(of: host).updatingApp }
+        return !(updatesApp(request, on: host) && state(of: host).updatingBots)
+    }
 
     /// Reads the newest release once, and this Mac's harnesses when they have not been read.
     func loadIfNeeded() {
@@ -163,6 +233,7 @@ final class UpdatesStore {
         failures = []
         async let release = Self.newestRelease()
         for machine in store.onlineMachines { await store.checkAllHarnesses(on: machine.id) }
+        await botsStore?.refreshUpdateStatus()
         do {
             latestVersion = try await release
             releaseError = nil
@@ -193,9 +264,10 @@ final class UpdatesStore {
     /// Runs the updates a request covers: this Mac's Woven Matter through Sparkle, which
     /// restarts the app and with it the server; another Mac's, behind, which that Mac installs
     /// itself; a Linux machine's server, on another release than this Mac's, through this Mac's
-    /// server; and each machine's harnesses.
+    /// server; each machine's harnesses; and the bots, unless their machine's Woven Matter
+    /// updates too. Settings asks first when the bots have work an update would stop.
     func start(_ request: Request) {
-        guard let store = machineStore, let thisMac = store.thisMachine else {
+        guard let store = machineStore, store.thisMachine != nil else {
             failures = [ClientError.notConnected.localizedDescription]
             return
         }
@@ -210,21 +282,11 @@ final class UpdatesStore {
         case .machine(let id): harnesses = outdated(id).map { (id, $0) }
         case .harness(let machineID, let harnessID):
             harnesses = AgentRuntimeKind.allCases.filter { $0.rawValue == harnessID }.map { (machineID, $0) }
-        case .apps, .app: break
+        case .apps, .app, .bots: break
         }
-        let updatesThisApp: Bool = switch request {
-        case .everything, .apps: Self.isBehind(thisMac.appVersion, latest: latestVersion)
-        case .machine(let id), .app(let id): id == thisMac.id && Self.isBehind(thisMac.appVersion, latest: latestVersion)
-        case .harnesses, .harness: false
-        }
-        let servers: [Machine] = switch request {
-        case .everything, .apps: store.otherMachines
-        case .machine(let id), .app(let id): store.otherMachines.filter { $0.id == id }
-        case .harnesses, .harness: []
-        }
-        let linuxServers = servers.filter { $0.platform == .linux && $0.appVersion != nil && $0.appVersion != thisMac.appVersion }
-        let otherMacs = servers.filter { $0.platform == .mac && $0.isOnline && state(of: $0.id).appUpdateAvailable }
-        if updatesThisApp, let failure = DesktopUpdater.shared.installUpdate() { failures.append(failure) }
+        let (updatesThisApp, otherMacs, linuxServers) = appTargets(request)
+        if includesBots(request), let bots = botsStore { Task { await bots.updateBots() } }
+        if updatesThisApp != nil, let failure = DesktopUpdater.shared.installUpdate() { failures.append(failure) }
         for machine in otherMacs {
             Task { if let failure = await store.sendUpdateApp(machine.id) { failures.append(failure) } }
         }

@@ -111,10 +111,14 @@ when an intentional design change is accepted.
     **Bots** on the one machine that runs bots, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
     Woven Matter", "Update just the bots" where they run, then each harness,
-    each with its own **Update**. Bots never show a version of their own.
+    each with its own **Update**. Bots never show a version of their own; their
+    row says "Up to date" or "Update available" from what an update would
+    change. Updating everything on the bots' machine includes the bots, unless
+    its Woven Matter updates too: then the bots wait for it to restart.
   - **Updates run side by side:** starting one never disables the others. Only
     the rows an update covers show "Updating…"; a button whose parts are all
-    already updating waits.
+    already updating waits. The one exception: the bots and their machine's
+    Woven Matter never update at once, since its restart would cut the bots off.
   - **Plain copy:** subtitles are full sentences saying what the row updates.
     No "How it works" section; the rows explain themselves.
   - **No update counts:** each row says "Update available" itself.
@@ -173,9 +177,10 @@ when an intentional design change is accepted.
   everywhere else; bots and their files stay where they were made. Below it, for the
   chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
   "Bots in the Forum" summary row that opens one switch per bot. The machine opens
-  its own page: a status row with a Manage menu (and **Install**, the page's one
-  primary button, or a quiet **Update** when its container engine needs it, with
-  one note under the row saying what that does), then summary links to Profiles, Bots
+  its own page: a status row (with **Install**, the page's one primary button, or
+  a quiet **Update** when its container engine needs it, and one note under the
+  row saying what that does; the bots themselves update from Settings → Updates),
+  then summary links to Profiles, Bots
   and teams, Resources, and that machine's Subscriptions & API Keys. Profiles and bots
   are summary rows that open for editing. Bots' Woven MCP access lives in Settings →
   Woven MCP, with no pause switch; Bots shows it as one summary link. Apple Devices
