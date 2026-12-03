@@ -55,6 +55,11 @@ final class MacAccessSetupModel {
 
     private(set) var states: [Item: State] = [:]
     private(set) var turnedOff: Set<Item> = []
+    /// What the last prompt-free check found, as a chat's notice reads it:
+    /// checked at launch, whenever the person comes back to the app (where
+    /// they grant or revoke access, in System Settings) and whenever this
+    /// page checks, never while a view draws.
+    private(set) var sessionAccess = MacAccessStatus()
     private(set) var settingUp: Item?
     /// "Allow all" is bringing up prompts.
     private(set) var allowingAll = false
@@ -89,6 +94,7 @@ final class MacAccessSetupModel {
         let initial = probe(defaults)
         states = initial.states
         turnedOff = initial.turnedOff
+        sessionAccess = MacAccessStatus(items: initial.states, appName: Self.appName)
         if observesActivation {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -175,6 +181,7 @@ final class MacAccessSetupModel {
 
     func refresh() {
         let observed = probe(defaults)
+        sessionAccess = MacAccessStatus(items: observed.states, appName: Self.appName)
         update(observed.states)
         // The probe judges every denial except Automation's, which comes from its own check.
         setTurnedOff(turnedOff.intersection([.automation]).union(observed.turnedOff))
@@ -194,6 +201,7 @@ final class MacAccessSetupModel {
     func appDidResignActive() { leftApp = true }
 
     func appDidBecomeActive() {
+        sessionAccess = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
         // Only a return from System Settings counts, not a closing prompt from before it opened.
         if leftApp { returnedToApp = true }
         let pending = requestedThisLaunch.intersection(Self.reopenSensitive).filter { states[$0] != .ready }
@@ -304,6 +312,8 @@ final class MacAccessSetupModel {
         states = next
         let status = MacAccessStatus(items: next, appName: Self.appName)
         if let data = try? JSONEncoder().encode(status) { defaults.set(data, forKey: Self.storageKey) }
+        // A recorded answer (Automation's) is part of what a chat's notice reads.
+        sessionAccess = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
     }
 
     private static func saved(defaults: UserDefaults) -> MacAccessStatus {
@@ -351,7 +361,8 @@ extension ApplicationModel {
     /// permission the session needs.
     func macAccessNotice(for conversation: WorkspaceConversationRecord) -> String? {
         guard !conversation.isArchived, conversation.machineID == thisMachineID else { return nil }
-        let computerUse = agentTools.sessionPolicies[conversation.id]?.enabled.contains(.computer) == true
-        return MacAccessSetupModel.current().sessionNotice(computerUse: computerUse)
+        // The session's own choice only: one this Mac has not read yet asks for nothing more.
+        let computerUse = agentTools.hasPolicy(for: conversation.id) && agentTools.policy(for: conversation.id).enabled.contains(.computer)
+        return MacAccessSetupModel.shared.sessionAccess.sessionNotice(computerUse: computerUse)
     }
 }
