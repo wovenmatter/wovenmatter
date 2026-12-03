@@ -28,8 +28,12 @@ final class MachinesStore {
 
     /// This machine first, then the others by name, each with its connection state.
     var machines: [Machine] {
-        statuses.map(machine).sorted { ($0.isThisMachine ? 0 : 1, $0.name.localizedLowercase, $0.id)
-            < ($1.isThisMachine ? 0 : 1, $1.name.localizedLowercase, $1.id) }
+        statuses.map(machine).sorted(by: Self.listsBefore)
+    }
+
+    /// The order `machines` lists them in.
+    private static func listsBefore(_ lhs: Machine, _ rhs: Machine) -> Bool {
+        (lhs.isThisMachine ? 0 : 1, lhs.name.localizedLowercase, lhs.id) < (rhs.isThisMachine ? 0 : 1, rhs.name.localizedLowercase, rhs.id)
     }
 
     /// One machine as the views show it.
@@ -255,12 +259,14 @@ final class MachinesStore {
 
     // MARK: Machines
 
-    /// Looked up without listing every machine: chats ask for it on every pass.
-    var thisMachine: Machine? { statuses.first(where: \.isThisMachine).map(machine) }
+    /// The first of `machines` that is this one, found without listing every
+    /// machine: chats ask for it on every pass.
+    var thisMachine: Machine? { statuses.filter(\.isThisMachine).map(machine).min(by: Self.listsBefore) }
     var otherMachines: [Machine] { machines.filter { !$0.isThisMachine } }
     var onlineMachines: [Machine] { machines.filter(\.isOnline) }
 
-    func machine(id: String) -> Machine? { statuses.first { $0.machine.id == id }.map(machine) }
+    /// The first of `machines` with that id, found without listing every machine.
+    func machine(id: String) -> Machine? { statuses.filter { $0.machine.id == id }.map(machine).min(by: Self.listsBefore) }
 
     /// Whether a session with this runtime can start on that machine now.
     func isRuntimeReady(_ runtime: AgentRuntimeKind, on machineID: String) -> Bool {
