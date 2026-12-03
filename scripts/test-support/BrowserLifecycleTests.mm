@@ -1,16 +1,25 @@
 // Exercise the actual adapter's ownership/termination state without loading
 // Chromium. In particular, these tests cannot touch Chromium Safe Storage.
-#define CefInitialize TestCefInitialize
 #define CefShutdown TestCefShutdown
 #define CefDoMessageLoopWork TestCefDoMessageLoopWork
+#import <Foundation/Foundation.h>
+#include "include/cef_app.h"
+#define WOVEN_BROWSER_STATE_TESTING
+static int initializations = 0;
+// Runs inside the replaced CefInitialize, as a nested run loop could.
+static void (^duringInitialize)(void) = nil;
+static bool initializeSucceeds = false;
+static bool InitializeCef(NSString *, CefRefPtr<CefApp>, NSString **) {
+  ++initializations;
+  if (duringInitialize) duringInitialize();
+  return initializeSucceeds; // No real Chromium starts in this fixture.
+}
 #include "../../app/Browser/WMBrowserBridge.mm"
 #include <cstdio>
+#include <mach-o/fat.h>
 #include <cstdlib>
 
 static int shutdowns = 0;
-bool TestCefInitialize(const CefMainArgs&, const CefSettings&, CefRefPtr<CefApp>, void*) {
-  std::abort(); // Initialization is forbidden in this state-machine fixture.
-}
 void TestCefShutdown() { ++shutdowns; }
 void TestCefDoMessageLoopWork() {}
 
@@ -59,6 +68,14 @@ static void DrainUntil(BOOL (^finished)()) {
 - (NSString *)browserPage:(WMBrowserPage *)page saveUsername:(NSString *)username password:(NSString *)password origin:(NSString *)origin { return nil; }
 @end
 
+@interface WMBrowserRuntime (Testing)
+- (void)useLoadedFramework;
+@end
+@implementation WMBrowserRuntime (Testing)
+// Nothing is loaded; the start goes straight to CefInitialize.
+- (void)useLoadedFramework { loader_ = std::make_unique<CefScopedLibraryLoader>(); }
+@end
+
 static WMBrowserRuntime *Runtime(BOOL running) {
   WMBrowserRuntime *runtime = [WMBrowserRuntime new];
   runtime.pages = [NSMutableSet new];
@@ -86,35 +103,114 @@ int main() {
     [cold cancelPreparedTermination];
     Check(!cold.stopping);
 
-    // A tab opens while Chromium starts: it keeps the latest address and has
-    // no browser yet. Quit closes it at once and the start never initializes.
-    WMBrowserRuntime *starting = Runtime(NO);
-    starting.starting = YES;
+    // The framework check reads only a thin 64-bit Mach-O whose fields fit the
+    // file, such as this fixture; anything else skips the check.
+    auto signatureOf = ^BOOL(NSData *data) {
+      NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+      [data writeToFile:path atomically:NO];
+      int file = open(path.fileSystemRepresentation, O_RDONLY);
+      fsignatures_t signature;
+      BOOL found = CodeSignature(file, (off_t)data.length, &signature);
+      close(file);
+      [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+      return found;
+    };
+    NSData *own = [NSData dataWithContentsOfFile:NSBundle.mainBundle.executablePath];
+    Check(signatureOf(own));
+    Check(!signatureOf([own subdataWithRange:NSMakeRange(0, 40)]));
+    Check(!signatureOf([own subdataWithRange:NSMakeRange(0, own.length / 2)])); // Blob past the end.
+    uint32_t fat[] = {OSSwapHostToBigInt32(FAT_MAGIC)};
+    Check(!signatureOf([NSData dataWithBytes:fat length:sizeof fat]));
+    NSMutableData *misaligned = [own mutableCopy];
+    ((load_command *)((uint8_t *)misaligned.mutableBytes + sizeof(mach_header_64)))->cmdsize = 3;
+    Check(!signatureOf(misaligned));
+
+    // Starts run the real asynchronous path: check, load, initialize.
+    WMBrowserApplication *application = [WMBrowserApplication sharedApplication];
+    [application setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    SecKeychainSetUserInteractionAllowed(false); // The policy only; no Keychain access.
+    NSString *framework = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent
+      stringByAppendingPathComponent:@"../Frameworks/Chromium Embedded Framework.framework"];
+    Check(![NSFileManager.defaultManager fileExistsAtPath:framework]); // So the load fails.
+
+    // A framework that cannot load closes every waiting tab with the reason.
+    WMBrowserRuntime *unloadable = Runtime(NO);
+    PageProbe *failed = [PageProbe new];
+    NSError *error = nil;
+    Check([unloadable startWithProfilePath:nil error:&error] && unloadable.starting);
+    WMBrowserPage *first = [unloadable createPage], *second = [unloadable createPage];
+    first.delegate = failed; second.delegate = failed;
+    [first loadURL:@"https://example.com/"];
+    DrainUntil(^BOOL { return !unloadable.starting; });
+    Check(first.closed && second.closed && unloadable.pages.count == 0 && failed.closes == 2);
+    Check([first.failureReason isEqualToString:@"The bundled Chromium framework could not be loaded."]);
+    Check(failed.messages.count == 2 && initializations == 0);
+    // That failure is not final, and a start with no tab left wanting it stops.
+    Check([unloadable startWithProfilePath:nil error:&error]);
+    DrainUntil(^BOOL { return !unloadable.starting; });
+    Check(!unloadable.running && initializations == 0);
+
+    // A tab keeps the latest address entered while Chromium starts and shows
+    // it loading; Stop leaves it blank. Quit or an update closes it at once,
+    // and a start with no tab left never initializes, even when cancelled.
+    WMBrowserRuntime *interrupted = Runtime(NO);
+    [interrupted useLoadedFramework];
+    Check([interrupted startWithProfilePath:nil error:&error]);
     PageProbe *waitingDelegate = [PageProbe new];
-    WMBrowserPage *waiting = [starting createPage];
-    Check(waiting != nil && !waiting.ready);
+    WMBrowserPage *waiting = [interrupted createPage];
     waiting.delegate = waitingDelegate;
     [waiting loadURL:@"about:blank"];
-    [waiting loadURL:@"https://example.com/"];
-    Check(!waiting.started && [waiting.pendingURL isEqualToString:@"https://example.com/"]);
+    Check(!waiting.loading);
+    [waiting loadURL:@"https://example.com/a"];
+    [waiting loadURL:@"https://example.com/b"];
+    Check(!waiting.ready && waiting.loading && [waiting.pendingURL isEqualToString:@"https://example.com/b"]);
     Check(waiting.passwordUsernames.count == 0); // The pane reads this; it needs no Chromium.
-    __block BOOL quitAllowed = NO;
-    [starting shutdownWithCompletion:^(BOOL allowed) { quitAllowed = allowed; }];
-    Check(quitAllowed && waiting.closed && waitingDelegate.closes == 1 && waitingDelegate.messages.count == 0);
-    [starting finishStartWithProfilePath:nil loaded:YES]; // CefInitialize would abort.
-    Check(!starting.starting && !starting.running && [starting createPage] == nil);
+    [waiting stop];
+    Check(!waiting.loading && [waiting.url isEqualToString:@"about:blank"] && [waiting.pendingURL isEqualToString:@"about:blank"]);
+    __block BOOL interruptAllowed = NO;
+    [interrupted prepareForTerminationWithCompletion:^(BOOL allowed) { interruptAllowed = allowed; }];
+    Check(interruptAllowed && waiting.closed && !waiting.failureReason && waitingDelegate.closes == 1);
+    Check(interrupted.pages.count == 0 && waitingDelegate.messages.count == 0);
+    [interrupted cancelPreparedTermination];
+    DrainUntil(^BOOL { return !interrupted.starting; });
+    Check(!interrupted.running && initializations == 0);
 
-    // A start that cannot load Chromium closes its waiting tabs with the reason.
-    WMBrowserRuntime *failing = Runtime(NO);
-    failing.starting = YES;
-    PageProbe *failed = [PageProbe new];
-    WMBrowserPage *first = [failing createPage], *second = [failing createPage];
-    first.delegate = failed; second.delegate = failed;
-    [first loadURL:@"about:blank"];
-    [failing finishStartWithProfilePath:nil loaded:NO];
-    Check(first.closed && second.closed && failed.closes == 2 && failed.messages.count == 2);
-    Check([failed.messages.firstObject isEqualToString:@"The bundled Chromium framework could not be loaded."]);
-    Check(!failing.starting && !failing.running && [failing createPage] == nil);
+    // A failed CefInitialize is final: tabs close saying to restart, and no
+    // later start initializes again.
+    WMBrowserRuntime *unstartable = Runtime(NO);
+    [unstartable useLoadedFramework];
+    Check([unstartable startWithProfilePath:nil error:&error]);
+    PageProbe *refused = [PageProbe new];
+    WMBrowserPage *refusedPage = [unstartable createPage];
+    refusedPage.delegate = refused;
+    [refusedPage loadURL:@"about:blank"];
+    DrainUntil(^BOOL { return !unstartable.starting; });
+    NSString *restart = @"Chromium could not start. Restart Woven Matter to use the browser.";
+    Check(initializations == 1 && refusedPage.closed && [refusedPage.failureReason isEqualToString:restart]);
+    Check(unstartable.pages.count == 0 && !unstartable.running);
+    error = nil;
+    Check(![unstartable startWithProfilePath:nil error:&error] && [error.localizedDescription isEqualToString:restart]);
+    Check([unstartable createPage] == nil && initializations == 1);
+
+    // Quit admitted inside CefInitialize answers only once it has returned,
+    // then shuts the started Chromium down once.
+    WMBrowserRuntime *quitting = Runtime(NO);
+    [quitting useLoadedFramework];
+    Check([quitting startWithProfilePath:nil error:&error]);
+    WMBrowserPage *quitPage = [quitting createPage];
+    [quitPage loadURL:@"about:blank"];
+    __block int quitAnswers = 0;
+    __block BOOL answeredInside = NO;
+    duringInitialize = ^{
+      [quitting shutdownWithCompletion:^(BOOL allowed) { Check(allowed); ++quitAnswers; }];
+      answeredInside = quitAnswers > 0;
+    };
+    initializeSucceeds = true;
+    DrainUntil(^BOOL { return quitAnswers == 1; });
+    duringInitialize = nil; initializeSucceeds = false;
+    Check(!answeredInside && quitPage.closed && initializations == 2);
+    Check(shutdowns == 1 && !quitting.running && !quitting.starting && quitting.pages.count == 0);
+    shutdowns = 0;
 
     WMBrowserRuntime *runtime = Runtime(YES);
     __weak WMBrowserPage *retainedPage;
@@ -171,8 +267,6 @@ int main() {
     // A Cmd-Q delivered from inside CEF must return before AppKit begins its
     // asynchronous termination barrier. Repeated requests coalesce, and a
     // cancelled quit does not leave a queued request that quits again later.
-    WMBrowserApplication *application = [WMBrowserApplication sharedApplication];
-    [application setActivationPolicy:NSApplicationActivationPolicyProhibited];
     QuitProbe *probe = [QuitProbe new];
     application.delegate = probe;
     WMBrowserRuntime *shared = [WMBrowserRuntime sharedRuntime];
@@ -187,6 +281,6 @@ int main() {
     Check(probe.requests == 1 && !application.terminationScheduled);
     [application terminate:nil];
     Check(probe.requests == 2);
-    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts. No Chromium or Keychain access.");
+    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts, failed and abandoned starts, quit inside CefInitialize, the framework check reading only well-formed files. No Chromium or Keychain access.");
   }
 }
