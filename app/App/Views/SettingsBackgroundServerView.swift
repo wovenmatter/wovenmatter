@@ -87,32 +87,27 @@ struct SettingsBackgroundServerView: View {
     }
 }
 
-/// Screen-sleep protection, as one choice.
+/// Keeping the Mac awake for agent work, as one choice beside its heading.
 private struct SettingsKeepWorkingSection: View {
     @Bindable var model: MachinesStore
 
     private enum PowerChoice: CaseIterable, Hashable {
-        case never, externalPower, battery, always
+        case never, pluggedIn, always
 
         init(_ policy: IdleSleepPolicy) {
-            switch (policy.externalPower, policy.batteryPower) {
-            case (false, false): self = .never
-            case (true, false): self = .externalPower
-            case (false, true): self = .battery
-            case (true, true): self = .always
-            }
+            if policy.keepsAwake(onBattery: true) { self = .always }
+            else if policy.keepsAwake(onBattery: false) { self = .pluggedIn }
+            else { self = .never }
         }
 
         var policy: IdleSleepPolicy {
-            IdleSleepPolicy(externalPower: self == .externalPower || self == .always,
-                            batteryPower: self == .battery || self == .always)
+            IdleSleepPolicy(externalPower: self != .never, batteryPower: self == .always)
         }
 
         var title: String {
             switch self {
             case .never: "Never"
-            case .externalPower: "On power"
-            case .battery: "On battery"
+            case .pluggedIn: "Only when plugged in"
             case .always: "Always"
             }
         }
@@ -120,14 +115,13 @@ private struct SettingsKeepWorkingSection: View {
 
     var body: some View {
         SettingsSection(title: "Keep working", detail: "Keep this Mac awake only while agent work is running.") {
-            SettingsRow(title: "When the screen sleeps") {
-                SettingsPicker("Keep working when the screen sleeps", selection: Binding(
-                    get: { PowerChoice(model.idleSleepPolicy) },
-                    set: { choice in Task { await model.setIdleSleepPolicy(choice.policy) } }
-                ), options: PowerChoice.allCases, popoverWidth: 160) { $0.title }
-                .disabled(model.isChangingIdleSleepPolicy)
-            }
             if let message = model.idleSleepError { SettingsError(message) }
+        } accessory: {
+            SettingsPicker("Keep working", selection: Binding(
+                get: { PowerChoice(model.idleSleepPolicy) },
+                set: { choice in Task { await model.setIdleSleepPolicy(choice.policy) } }
+            ), options: PowerChoice.allCases, popoverWidth: 200) { $0.title }
+            .disabled(model.isChangingIdleSleepPolicy)
         }
         .task { await model.loadIdleSleepPolicy() }
     }
