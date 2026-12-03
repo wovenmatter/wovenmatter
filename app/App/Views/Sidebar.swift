@@ -155,7 +155,6 @@ struct SidebarRail: View {
             onCollapse: { actions.onCollapse(side) },
             onBack: style == .split ? nil : actions.onShowNavigation,
             onMove: style == .single ? actions.onMoveSingleRail : nil,
-            showsQuickActions: !adaptiveExpanded,
             actions: actions
         )
     }
@@ -1420,7 +1419,7 @@ struct SidebarWorkspacePage: View {
         VStack(spacing: 0) {
             railHeader
             if showsQuickActions {
-                SidebarQuickActions(actions: actions)
+                quickActions
             }
             VStack(spacing: 8) {
                 modePicker
@@ -1614,6 +1613,23 @@ struct SidebarWorkspacePage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var quickActions: some View {
+        VStack(spacing: 1) {
+            RailRow(
+                icon: .squarePen,
+                title: "New chat",
+                hoverID: "folder-action:new-chat",
+                action: actions.onCreateConversation
+            )
+            NewArtifactButton(
+                hoverID: "folder-action:new-note",
+                action: actions.onCreateNote
+            )
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 10)
     }
 
     private var modePicker: some View {
@@ -2106,27 +2122,5 @@ struct SidebarPageTitle: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .lineLimit(1)
         }
-    }
-}
-
-/// New chat and New Artifact, on a page that hides the navigation rail.
-struct SidebarQuickActions: View {
-    let actions: SidebarActions
-
-    var body: some View {
-        VStack(spacing: 1) {
-            RailRow(
-                icon: .squarePen,
-                title: "New chat",
-                hoverID: "folder-action:new-chat",
-                action: actions.onCreateConversation
-            )
-            NewArtifactButton(
-                hoverID: "folder-action:new-note",
-                action: actions.onCreateNote
-            )
-        }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
     }
 }

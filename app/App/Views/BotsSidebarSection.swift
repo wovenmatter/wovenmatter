@@ -27,7 +27,6 @@ struct SidebarBotsPage: View {
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let onMove: (() -> Void)?
-    let showsQuickActions: Bool
     let actions: SidebarActions
 
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
@@ -37,9 +36,6 @@ struct SidebarBotsPage: View {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
                 SidebarPageTitle(title: "Bots", subtitle: subtitle)
                     .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
-            }
-            if showsQuickActions {
-                SidebarQuickActions(actions: actions)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
