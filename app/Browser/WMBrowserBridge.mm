@@ -145,6 +145,8 @@ class AutomationObserver;
 // addresses stay pending, as before the browser existed.
 @property(nonatomic) BOOL firstLoadQueued;
 @property(nonatomic) BOOL pendingTakesFocus;
+// What had the keyboard when the pending address was submitted.
+@property(nonatomic, weak) NSResponder *pendingFocusOwner;
 @property(nonatomic, weak) WMBrowserRuntime *runtime;
 @property(nonatomic) NSAlert *activeDialog;
 @property(nonatomic, readwrite) NSString *passwordOfferTitle;
@@ -199,7 +201,9 @@ class AutomationObserver;
   // Chromium can dispatch Cmd-Q while CefDoMessageLoopWork is on the stack.
   // AppKit's deferred-quit loop would then prevent that pump from returning,
   // while browser cleanup waits for it. Leave the pump before starting quit.
-  if ([WMBrowserRuntime sharedRuntime].pumping) {
+  // CefInitialize can run a nested loop too, and a quit answered later would
+  // wait for it while it waits for AppKit's termination loop.
+  if ([WMBrowserRuntime sharedRuntime].pumping || [WMBrowserRuntime sharedRuntime].initializing) {
     _terminationScheduled = YES;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.01 repeats:NO block:^(NSTimer *) {
       self.terminationScheduled = NO;
@@ -331,6 +335,9 @@ class BrowserClient final : public CefClient,
     passwords_->AddHandler(this, false);
     WMBrowserPage *page = page_;
     if (!page) { browser->GetHost()->CloseBrowser(true); return; }
+    // Before anything hears of the browser, so no delegate sees the page ready
+    // while its first address is still to load.
+    if (page.pendingURL && !page.closing) page.firstLoadQueued = YES;
     page->browser_ = browser;
     NSView *native = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
     native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -339,7 +346,9 @@ class BrowserClient final : public CefClient,
     if (page.closing) { browser->GetHost()->CloseBrowser(false); return; }
     // The browser is created without an address, so the latest one entered
     // while Chromium started or created it is the only one it loads.
-    if (page.pendingURL) { page.firstLoadQueued = YES; CefPostTask(TID_UI, new PendingLoadTask(page)); }
+    // If CEF refuses the task, load it here instead (CEF then defers it, as
+    // before), so the tab still opens and becomes ready.
+    if (page.firstLoadQueued && !CefPostTask(TID_UI, new PendingLoadTask(page))) [page loadPendingURL];
   }
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
     CEF_REQUIRE_UI_THREAD();
@@ -626,6 +635,7 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   // still be starting, or creating this browser. It shows as loading.
   _pendingURL = [url copy];
   _pendingTakesFocus = browser_ != nullptr; // Asked for once the browser exists.
+  _pendingFocusOwner = _view.window.firstResponder;
   _loading = ![url isEqualToString:@"about:blank"];
   [self changed];
   if (!_started && _runtime.running) [self createBrowser];
@@ -635,7 +645,9 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   NSString *url = _pendingURL;
   _pendingURL = nil;
   if (!browser_ || _closing || !url) return;
-  _navigationTakesFocus = _pendingTakesFocus;
+  // Only if the keyboard has not moved on since the address was submitted.
+  _navigationTakesFocus = _pendingTakesFocus && _view.window.firstResponder == _pendingFocusOwner;
+  _pendingTakesFocus = NO;
   browser_->GetMainFrame()->LoadURL(Cef(url));
   _navigationTakesFocus = NO;
   [self changed];
@@ -668,7 +680,7 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   if (browser_ && !_firstLoadQueued) { browser_->StopLoad(); return; }
   if (!_loading) return;
   // An address still waiting for Chromium: the tab stays blank.
-  _pendingURL = @"about:blank"; _url = @"about:blank"; _loading = NO;
+  _pendingURL = @"about:blank"; _url = @"about:blank"; _loading = NO; _pendingTakesFocus = NO;
   [self changed];
 }
 - (void)find:(NSString *)text forward:(BOOL)forward next:(BOOL)next {

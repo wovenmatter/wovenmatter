@@ -45,11 +45,13 @@ static void DrainUntil(BOOL (^finished)()) {
 
 @interface QuitProbe : NSObject <NSApplicationDelegate>
 @property(nonatomic) NSUInteger requests;
+@property(nonatomic, copy) void (^onTerminate)(void);
 @end
 @implementation QuitProbe
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
   Check(![WMBrowserRuntime sharedRuntime].pumping);
   ++_requests;
+  if (_onTerminate) _onTerminate();
   return NSTerminateCancel; // Keep the fixture process alive after inspecting quit.
 }
 @end
@@ -115,14 +117,20 @@ int main() {
       [NSFileManager.defaultManager removeItemAtPath:path error:nil];
       return found;
     };
-    NSData *own = [NSData dataWithContentsOfFile:NSBundle.mainBundle.executablePath];
-    Check(signatureOf(own));
-    Check(!signatureOf([own subdataWithRange:NSMakeRange(0, 40)]));
-    Check(!signatureOf([own subdataWithRange:NSMakeRange(0, own.length / 2)])); // Blob past the end.
+    struct { mach_header_64 header; linkedit_data_command code; uint8_t blob[16]; } image = {};
+    image.header = {.magic = MH_MAGIC_64, .cputype = CPU_TYPE_ARM64, .filetype = MH_DYLIB, .ncmds = 1,
+                    .sizeofcmds = sizeof image.code};
+    image.code = {.cmd = LC_CODE_SIGNATURE, .cmdsize = sizeof image.code,
+                  .dataoff = offsetof(decltype(image), blob), .datasize = sizeof image.blob};
+    NSData *signed_ = [NSData dataWithBytes:&image length:sizeof image];
+    Check(signatureOf(signed_));
+    Check(!signatureOf([signed_ subdataWithRange:NSMakeRange(0, 20)]));
+    Check(!signatureOf([signed_ subdataWithRange:NSMakeRange(0, sizeof image - 1)])); // Blob past the end.
     uint32_t fat[] = {OSSwapHostToBigInt32(FAT_MAGIC)};
     Check(!signatureOf([NSData dataWithBytes:fat length:sizeof fat]));
-    NSMutableData *misaligned = [own mutableCopy];
-    ((load_command *)((uint8_t *)misaligned.mutableBytes + sizeof(mach_header_64)))->cmdsize = 3;
+    NSMutableData *misaligned = [signed_ mutableCopy];
+    ((mach_header_64 *)misaligned.mutableBytes)->sizeofcmds = sizeof image.code + 8;
+    ((linkedit_data_command *)((uint8_t *)misaligned.mutableBytes + sizeof(mach_header_64)))->cmdsize = 3;
     Check(!signatureOf(misaligned));
 
     // Starts run the real asynchronous path: check, load, initialize.
@@ -281,6 +289,32 @@ int main() {
     Check(probe.requests == 1 && !application.terminationScheduled);
     [application terminate:nil];
     Check(probe.requests == 2);
-    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts, failed and abandoned starts, quit inside CefInitialize, the framework check reading only well-formed files. No Chromium or Keychain access.");
+
+    // Cmd-Q inside CefInitialize reaches the app only after it has returned,
+    // once; that quit then shuts the started Chromium down once.
+    shutdowns = 0;
+    probe.requests = 0;
+    __block int cmdQAnswers = 0;
+    probe.onTerminate = ^{
+      Check(!shared.initializing && shared.running);
+      [shared shutdownWithCompletion:^(BOOL allowed) { Check(allowed); ++cmdQAnswers; }];
+    };
+    [shared useLoadedFramework];
+    Check([shared startWithProfilePath:nil error:&error]);
+    WMBrowserPage *cmdQPage = [shared createPage];
+    [cmdQPage loadURL:@"about:blank"];
+    __block NSUInteger askedInside = 0;
+    duringInitialize = ^{
+      [application terminate:nil];
+      [application terminate:nil];
+      askedInside = probe.requests;
+      [cmdQPage close]; // No real browser can be created after this fake start.
+    };
+    initializeSucceeds = true;
+    DrainUntil(^BOOL { return cmdQAnswers == 1; });
+    duringInitialize = nil; initializeSucceeds = false;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, false);
+    Check(askedInside == 0 && probe.requests == 1 && shutdowns == 1 && !shared.running);
+    std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts, failed and abandoned starts, quit and Cmd-Q inside CefInitialize, the framework check reading only in-bounds signatures. No Chromium or Keychain access.");
   }
 }
