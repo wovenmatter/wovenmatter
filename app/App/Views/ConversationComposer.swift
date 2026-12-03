@@ -89,6 +89,8 @@ struct ConversationComposer: View {
     /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
     var toolsDisabled = false
     let sessionID: String?
+    /// A new chat's tools, chosen here until its first message starts it with them.
+    var newChatTools: NewChatTools? = nil
     let supportsGoals: Bool
     let showsSessionControls: Bool
     let showsPermissionControl: Bool
@@ -506,7 +508,7 @@ struct ConversationComposer: View {
     @ViewBuilder
     private var toolsControl: some View {
         if let agentTools {
-            let unavailable = toolsDisabled || sessionControlsPending || sessionID == nil
+            let unavailable = toolsDisabled || sessionControlsPending || (sessionID == nil && newChatTools == nil)
             Button {
                 guard !unavailable else { return }
                 onActivate()
@@ -522,9 +524,10 @@ struct ConversationComposer: View {
             .disabled(unavailable)
             .accessibilityLabel("Session tools")
             .accessibilityValue(openMenu == .tools ? "Expanded" : "Collapsed")
-            .popover(isPresented: Binding(get: { openMenu == .tools && sessionID != nil },
+            .popover(isPresented: Binding(get: { openMenu == .tools && (sessionID != nil || newChatTools != nil) },
                                           set: { if !$0, openMenu == .tools { openMenu = nil } })) {
                 if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
+                else if let newChatTools { NewChatToolsMenu(tools: newChatTools) }
             }
             .debugRequest("tools-menu") { if !unavailable { openMenu = .tools } }
         }

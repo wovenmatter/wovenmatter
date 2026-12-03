@@ -121,7 +121,9 @@ final class WorkspaceStore {
     /// The connection to the server that owns the session, connected or not;
     /// nil while the session's owner is not known or has no address yet.
     func ownerConnection(ofSession sessionID: String, ownerID: String? = nil) -> ServerConnection? {
-        guard let machineID = ownerID ?? conversation(id: sessionID)?.machineID else { return nil }
+        // A new chat's session is not listed while its first message goes, but is served.
+        guard let machineID = ownerID ?? conversation(id: sessionID)?.machineID
+            ?? sendingFirstMessage[sessionID]?.machineID else { return nil }
         return machines?.connections?.connection(for: machineID)
     }
 
@@ -174,8 +176,9 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let folders = try await listedFolders
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces.
-            let sessions = listed.filter { $0.runtime != .bots }
+            // Bot chats and Forum rooms show only in the bots' own surfaces;
+            // a new chat shows once its first message has gone.
+            let sessions = listed.filter { $0.runtime != .bots && sendingFirstMessage[$0.id] == nil }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
             guard number > shownRefresh else { return }
@@ -243,18 +246,48 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
+    /// Sessions started for a new chat's first message, not shown until it has gone.
+    @ObservationIgnored private var sendingFirstMessage: [String: Session] = [:]
+
     /// Starts a session with any runtime the machine's server offers, in
-    /// `folderID` (which must belong to that machine), and returns its id.
-    /// A new chat calls this when its first message is sent. It shows at
-    /// once, from the owner's reply, and the overview is read again meanwhile.
+    /// `folderID` (which must belong to that machine), for a new chat's
+    /// first message, and returns its id. It is not shown until
+    /// `showNewSession`, once the message has gone.
     func startSession(runtime: RuntimeKind, on machineID: String, folderID: String?) async throws -> String {
         let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: "New Chat", folderID: folderID))
+        sendingFirstMessage[session.id] = session
+        return session.id
+    }
+
+    /// Shows a new chat whose first message has gone at once, from its
+    /// owner's reply, and reads the overview again meanwhile.
+    func showNewSession(_ sessionID: String) {
+        guard let session = sendingFirstMessage.removeValue(forKey: sessionID) else { return }
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)
         }
         Task { await refresh() }
-        return session.id
+    }
+
+    /// A session started for a new chat whose first message failed: its
+    /// owner deletes it, unless it holds something of it, when the message
+    /// went after all and it is shown. Returns whether it is kept. One whose
+    /// owner can't be asked is shown as it is.
+    func discardNewSession(_ sessionID: String, on machineID: String) async -> Bool {
+        guard let owner = try? server(for: machineID),
+              let items = try? await owner.call(SessionItems(sessionID: sessionID, limit: 1)) else {
+            showNewSession(sessionID)
+            return false
+        }
+        if !items.isEmpty {
+            showNewSession(sessionID)
+            return true
+        }
+        _ = try? await owner.call(DeleteSession(sessionID: sessionID))
+        sendingFirstMessage[sessionID] = nil
+        await refresh()
+        return false
     }
 
     /// Sessions sync newest-wins, so this Mac's server writes these whichever

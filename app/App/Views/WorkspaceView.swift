@@ -168,6 +168,11 @@ struct WorkspaceView: View {
             showInConversation(item)
         }
         .debugCommand("new:", startDebugChat)
+        // `new-folder:NAME` adds a folder on this Mac, as the sidebar's New folder does.
+        .debugCommand("new-folder:") { name in
+            guard let here = model.machines.thisMachine?.id else { return }
+            Task { _ = await model.workspace.createFolder(name: name, machineID: here, externalRoot: nil) }
+        }
         // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots.
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
@@ -1080,10 +1085,11 @@ struct WorkspaceView: View {
                                  agent: model.workspace.agent(id: conversation.agentID), folderID: conversation.folderID))
     }
 
-    /// A new chat's first message: its session is started with what the
-    /// chat was opened with and the choices made in it, and the message is
-    /// sent to it. The chat shows as the session from then on. If the start
-    /// fails, the new chat stays as it was, with its draft.
+    /// A new chat's first message: its session is started in the folder,
+    /// with the tools and choices made in the chat, and the message is sent
+    /// to it. The chat shows as the session once the message has gone. If
+    /// any of it fails, the session is deleted and the chat stays new, with
+    /// its draft: a chat is kept only with its first message.
     private func sendFirstMessage(_ newChatID: String, from panelID: ChatPanelID) {
         guard var chat = startingChats[newChatID], !chat.isStarting else { return }
         let content = draftsByConversationID[newChatID, default: ""]
@@ -1091,6 +1097,7 @@ struct WorkspaceView: View {
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         chat.isStarting = true
         startingChats[newChatID] = chat
+        let input = AgentMessageInput(text: content, attachments: attachments, visibleWorkspace: visibleWorkspace(for: panelID))
         // A chosen model goes with the thinking level the chat showed with
         // it, when the model is known to offer that level.
         var choices = chat.choices
@@ -1107,23 +1114,36 @@ struct WorkspaceView: View {
                 conversationID = try await model.workspace.startSession(runtime: chat.runtime, on: chat.machineID,
                                                                         folderID: chat.folderID)
             } catch {
-                startingChats[newChatID]?.isStarting = false
-                // Left while it was starting, it goes now.
-                dropLeftNewChats(shown: Set(chatPanels.panels.compactMap(\.conversationID)))
-                if chatPanels.activeConversationID == newChatID {
-                    showNotice("The chat could not be started. \(error.localizedDescription) Your draft is preserved.")
-                }
+                firstMessageFailed(newChatID, error)
                 return
             }
-            // The draft, and what is typed meanwhile, go with it; so does
-            // an attachment begun before the send that arrives after it.
+            do {
+                if let tools = chat.tools {
+                    try await model.agentTools.setTools(tools, ofNewSession: conversationID, on: chat.machineID)
+                }
+                // `SessionStore.send` waits for the choices, and goes only if they were taken.
+                let session = model.sessions.session(for: conversationID)
+                if choices != SessionSettingsChange() { session.requestSettings(choices) }
+                try await session.send(input)
+            } catch {
+                // A reply lost on the way back can follow a message that went.
+                guard await model.workspace.discardNewSession(conversationID, on: chat.machineID) else {
+                    firstMessageFailed(newChatID, error)
+                    return
+                }
+            }
+            model.workspace.showNewSession(conversationID)
+            // What is typed and attached meanwhile goes with it; so does an
+            // attachment begun before the send that arrives after it.
             startedNewChats[newChatID] = conversationID
-            draftsByConversationID[conversationID] = draftsByConversationID.removeValue(forKey: newChatID)
-            attachmentDraftsByConversation[conversationID] = attachmentDraftsByConversation.removeValue(forKey: newChatID)
+            let typed = draftsByConversationID.removeValue(forKey: newChatID) ?? ""
+            draftsByConversationID[conversationID] = typed == content ? "" : typed
+            let sentIDs = Set(attachments.map(\.id))
+            let unsent = (attachmentDraftsByConversation.removeValue(forKey: newChatID) ?? []).filter { !sentIDs.contains($0.id) }
+            if !unsent.isEmpty { attachmentDraftsByConversation[conversationID] = unsent }
             startingChats.removeValue(forKey: newChatID)
             // Whichever panel still shows the new chat shows the session, as
-            // the new chat until its first view arrives. Its send is in
-            // progress from here as any chat's is (`submittingConversationIDs`).
+            // the new chat until its first view arrives.
             if let panel = chatPanels.panels.first(where: { $0.conversationID == newChatID }) {
                 var started = chat
                 started.isStarting = false
@@ -1131,12 +1151,23 @@ struct WorkspaceView: View {
                 _ = chatPanels.setConversation(conversationID, in: panel.id)
                 if panel.id == chatPanels.activePanelID { selectedAgentID = chat.agent?.id }
             }
-            // The choices made before the first message apply to it: `SessionStore.send` waits for them.
-            if choices != SessionSettingsChange() {
-                model.sessions.session(for: conversationID).requestSettings(choices)
-            }
-            send(conversationID, from: panelID)
         }
+    }
+
+    /// A new chat whose first message did not go stays new, with its draft;
+    /// left meanwhile, it is gone.
+    private func firstMessageFailed(_ newChatID: String, _ error: any Error) {
+        startingChats[newChatID]?.isStarting = false
+        let shown = Set(chatPanels.panels.compactMap(\.conversationID))
+        dropLeftNewChats(shown: shown)
+        showNotice(shown.contains(newChatID)
+            ? "The message could not be sent. \(error.localizedDescription) Your draft is preserved."
+            : "A new chat's first message could not be sent. \(error.localizedDescription)")
+    }
+
+    /// What the primary panel shows beside the chat, which a message sent from it carries.
+    private func visibleWorkspace(for panelID: ChatPanelID) -> WorkspaceVisibleContext? {
+        panelID == .primary ? assets.snapshot(notes: overview?.notes ?? [], title: \.title) : nil
     }
 
     private func closeNewChatChooser() {
@@ -1238,9 +1269,7 @@ struct WorkspaceView: View {
         }
         let content = draftsByConversationID[conversationID, default: ""]
         let submittedAttachments = attachmentDraftsByConversation[conversationID] ?? []
-        let capturedWorkspace = panelID == .primary
-            ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
-            : nil
+        let capturedWorkspace = visibleWorkspace(for: panelID)
         let session = model.sessions.session(for: conversationID)
         Task { @MainActor in
             var sendError: String?
@@ -1377,9 +1406,12 @@ struct StartingChat {
     let machineID: String
     /// The agent it shows as; nil for a runtime the UI does not offer (debug `new:`).
     let agent: WorkspaceAgent?
-    let folderID: String?
+    /// The folder of its machine it is started in, which can be changed until then.
+    var folderID: String?
     /// The model, thinking level and permission mode chosen before the first message.
     var choices = SessionSettingsChange()
+    /// The tools chosen before the first message; nil: its runtime's defaults for new chats.
+    var tools: Set<ToolGroup>?
     /// Its first message has been sent and its session is being started.
     var isStarting = false
 }
@@ -1611,11 +1643,11 @@ struct WorkspaceSurface: View {
                 agent: agent(for: conversation) ?? startingAgent,
                 conversation: conversation,
                 startingAgent: startingAgent,
-                startingFolderID: starting?.folderID,
-                startingChoices: starting?.choices ?? SessionSettingsChange(),
-                onChooseStarting: { change in
-                    guard let chosenID, startingChats[chosenID]?.isStarting == false else { return }
-                    startingChats[chosenID]?.choices.merge(change)
+                newChat: starting,
+                onChangeNewChat: { change in
+                    guard let chosenID, var chat = startingChats[chosenID], !chat.isStarting else { return }
+                    change(&chat)
+                    startingChats[chosenID] = chat
                 },
                 attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
                     ? workspaceContextLabel : nil,

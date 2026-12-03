@@ -74,8 +74,16 @@ final class AgentToolsStore {
         return defaults(runtime: session.runtime, machineID: session.machineID)
     }
 
+    /// Gives a session just started the tools chosen in its chat before its
+    /// first message, through its owner, which holds it already.
+    func setTools(_ groups: Set<ToolGroup>, ofNewSession sessionID: String, on machineID: String) async throws {
+        guard let workspace else { throw ClientError.notConnected }
+        let updated = try await workspace.server(for: machineID).call(UpdateSession(sessionID: sessionID, tools: groups))
+        sessions[updated.id] = updated
+    }
+
     /// The tools a new chat with `runtime` on `machineID` may use.
-    private func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
+    func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
         let values = settingsStore?.values ?? [:]
         let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
             ?? values[RuntimeChoices.defaultsSetting(runtime)]

@@ -17,12 +17,11 @@ struct CloudConversation: View {
     let conversation: WorkspaceConversationRecord?
     /// The agent of a chat being started: it shows as a new chat until its first view arrives.
     var startingAgent: WorkspaceAgent? = nil
-    /// The folder a chat being started is started in, which its composer shows until it exists.
-    var startingFolderID: String? = nil
-    /// What was chosen in a new chat before its first message, which starts it with them.
-    var startingChoices = SessionSettingsChange()
-    /// Chooses a model, thinking level or permission mode for a new chat before its first message.
-    var onChooseStarting: (SessionSettingsChange) -> Void = { _ in }
+    /// A new chat: the folder, tools and choices its first message starts it
+    /// with, which its composer shows and changes until it exists.
+    var newChat: StartingChat? = nil
+    /// Changes what a new chat is started with, until its first message is sent.
+    var onChangeNewChat: (_ change: (inout StartingChat) -> Void) -> Void = { _ in }
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -239,6 +238,27 @@ struct CloudConversation: View {
                         await Task.yield()
                         guard isActivePanel, conversation?.id == target else { return }
                         sendFromComposer()
+                    }
+                }
+                // `choose:folder=ID` (empty: All workspaces), `choose:tool=GROUP:on|off`,
+                // `choose:model=ID` and `choose:permission=ID` choose as the composer's menus do.
+                .debugCommand("choose:") { request in
+                    guard isActivePanel else { return }
+                    let parts = request.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                    guard parts.count == 2 else { return }
+                    switch parts[0] {
+                    case "folder": selectFolder(parts[1].isEmpty ? nil : parts[1])
+                    case "model": updateSettings(SessionSettingsChange(model: parts[1]))
+                    case "permission": updateSettings(SessionSettingsChange(permission: parts[1]))
+                    case "tool":
+                        let tool = parts[1].split(separator: ":").map(String.init)
+                        if tool.count == 2, let group = ToolGroup(rawValue: tool[0]) {
+                            if isNewChat { setNewChatTool(group, enabled: tool[1] == "on") }
+                            else if let id = conversation?.id {
+                                Task { try? await model.agentTools.setEnabledFromUI(group, enabled: tool[1] == "on", sessionID: id) }
+                            }
+                        }
+                    default: break
                     }
                 }
                 // `stop` stops this chat's running turn, as the composer's stop button does.
@@ -525,9 +545,11 @@ struct CloudConversation: View {
         // A new chat shows its controls from the start, with what its owner
         // will start it with and what is chosen in it, until it exists.
         let starting = conversation == nil ? startingAgent : nil
+        let newChat = starting == nil ? nil : self.newChat
         let hasRuntime = conversation.map { !$0.isArchived && $0.runtimeKind != nil } ?? (starting != nil)
         let settings = session?.settings ?? starting.flatMap {
-            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID, chosen: startingChoices)
+            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID,
+                                              chosen: newChat?.choices ?? SessionSettingsChange())
         }
         let arriving = model.workspace.isArriving(conversation?.id)
         return ConversationComposer(
@@ -537,8 +559,11 @@ struct CloudConversation: View {
             attachments: attachments,
             agentTools: hasRuntime ? model.agentTools : nil,
             // A chat whose own tool choice this Mac has not read yet has none to change.
-            toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
+            toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? (newChat == nil),
             sessionID: conversation?.id,
+            newChatTools: newChat.map { chat in
+                NewChatTools(enabled: newChatToolGroups(chat)) { group, enabled in setNewChatTool(group, enabled: enabled) }
+            },
             supportsGoals: WorkspaceGoal.supports(conversation?.runtimeKind ?? starting?.runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime,
@@ -572,23 +597,15 @@ struct CloudConversation: View {
             },
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
-            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
-            availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
-            selectedFolderID: conversation?.folderID,
-            folderMachineID: conversation?.machineID,
-            // This Mac's server moves it, once its library holds the chat.
-            folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
-                || arriving,
-            onSelectFolder: { folderID in
-                guard let session, !isReadOnly, !choosingFolder else { return }
-                choosingFolder = true
-                folderSelectionError = nil
-                Task {
-                    do { try await session.chooseFolder(folderID) }
-                    catch { folderSelectionError = error.localizedDescription }
-                    choosingFolder = false
-                }
-            }
+            } ?? newChat.map { model.workspace.folder(id: $0.folderID)?.name ?? "All workspaces" },
+            availableFolders: (conversation?.machineID ?? newChat?.machineID).map { model.workspace.folders(on: $0) } ?? [],
+            selectedFolderID: conversation?.folderID ?? newChat?.folderID,
+            folderMachineID: conversation?.machineID ?? newChat?.machineID,
+            // A new chat's is its own until its first message; then this
+            // Mac's server moves it, once its library holds the chat.
+            folderSelectionDisabled: newChat != nil ? sendInProgress
+                : isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false || arriving,
+            onSelectFolder: { folderID in selectFolder(folderID) }
         )
         .disabled(conversation?.isArchived == true)
         .alert("Folder could not be changed", isPresented: Binding(
@@ -605,13 +622,45 @@ struct CloudConversation: View {
         conversation?.isArchived == false && session?.isNativeSessionGone != true && session?.canChangeChoices == true
     }
 
+    /// A new chat not yet started, whose choices are its own.
+    private var isNewChat: Bool { conversation == nil && newChat != nil }
+
     private func updateSettings(_ change: SessionSettingsChange) {
-        if conversation == nil, startingAgent != nil {
-            onChooseStarting(change)
+        if isNewChat {
+            onChangeNewChat { $0.choices.merge(change) }
             return
         }
         guard let session, canChangeChoices else { return }
         Task { await session.updateSettings(change) }
+    }
+
+    private func selectFolder(_ folderID: String?) {
+        if isNewChat {
+            onChangeNewChat { $0.folderID = folderID }
+            return
+        }
+        guard let session, !isReadOnly, !choosingFolder else { return }
+        choosingFolder = true
+        folderSelectionError = nil
+        Task {
+            do { try await session.chooseFolder(folderID) }
+            catch { folderSelectionError = error.localizedDescription }
+            choosingFolder = false
+        }
+    }
+
+    /// The tools a new chat starts with: those chosen in it, else its runtime's defaults for new chats.
+    private func newChatToolGroups(_ chat: StartingChat) -> Set<ToolGroup> {
+        chat.tools ?? model.agentTools.defaults(runtime: chat.runtime, machineID: chat.machineID).enabled
+    }
+
+    private func setNewChatTool(_ group: ToolGroup, enabled: Bool) {
+        guard isNewChat else { return }
+        onChangeNewChat { chat in
+            var groups = newChatToolGroups(chat)
+            if enabled { groups.insert(group) } else { groups.remove(group) }
+            chat.tools = groups
+        }
     }
 
     private func openAttachment(_ attachment: SessionMessageAttachment) {
