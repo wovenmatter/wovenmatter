@@ -212,14 +212,13 @@ struct SettingsBotsView: View {
 
 // MARK: - One machine
 
-/// The bots' host: status and maintenance. Its profiles, bots and teams, resources, and
-/// sign-ins are on the main Bots page.
+/// The bots' host: status and its container engine. Its profiles, bots and teams, resources,
+/// and sign-ins are on the main Bots page; the bots themselves update from Settings → Updates.
 struct SettingsBotsMachineView: View {
     @Bindable var bots: BotsStore
     let machineID: String
     var reservesRailControlSpace = false
     let onBack: () -> Void
-    @State private var confirmingImageMove = false
     /// The password sheet, while sudo there asks for one.
     @State private var enginePassword: BotsEnginePasswordRequest?
     /// Install or Update was chosen and the server has not said it is under way yet.
@@ -242,14 +241,6 @@ struct SettingsBotsMachineView: View {
             }
         }
         .task { await bots.refresh() }
-        .confirmationDialog("Move bots to the new container image?", isPresented: $confirmingImageMove,
-                            titleVisibility: .visible) {
-            Button("Update bots") { Task { await bots.updateBots() }; confirmingImageMove = false }
-            Button("Cancel", role: .cancel) { confirmingImageMove = false }
-        } message: {
-            let count = bots.botsOnOlderImage
-            Text("\(count == 1 ? "1 bot moves" : "\(count) bots move") to a new container image with new tools. Their files, home folders, browser sign-ins, and the packages they installed come along, and each bot gets a report of anything that didn't. Each bot is snapshotted first and rolled back if the update fails.")
-        }
         .sheet(item: $enginePassword) { request in
             BotsEnginePasswordSheet(request: request, perform: { password in
                 try await bots.setUpEngine(request.action, password: password, on: request.machineID)
@@ -295,19 +286,6 @@ struct SettingsBotsMachineView: View {
                             .disabled(startingEngine)
                     }
                 }
-                if bots.isConnected {
-                    Menu("Manage") {
-                        Button(bots.updating ? "Updating bots…" : "Update bots") {
-                            // Moving bots to a new image replaces their containers: ask first.
-                            if bots.botsOnOlderImage > 0 { confirmingImageMove = true }
-                            else { Task { await bots.updateBots() } }
-                        }
-                        .disabled(bots.updating)
-                    }
-                    .menuStyle(.button)
-                    .fixedSize()
-                    .buttonStyle(SettingsQuietButtonStyle())
-                }
             }
             if let setup { SettingsNote(BotMachineText.engine(setup)) }
             // The engine's note says what a missing or changing engine means.
@@ -318,9 +296,6 @@ struct SettingsBotsMachineView: View {
             if let progress = bots.progress {
                 let bot = progress.botID.flatMap { id in bots.bots.first { $0.id == id }?.name }
                 SettingsNote([bot, progress.text].compactMap { $0 }.joined(separator: ": "))
-            }
-            if bots.isConnected {
-                SettingsNote("Update bots stops running work, snapshots each bot, moves it to the current container image if it is on an older one, updates it, and rolls back on failure.")
             }
         }
     }

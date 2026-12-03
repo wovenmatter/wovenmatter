@@ -256,6 +256,8 @@ public enum BotsWire {
     public struct Image: Decodable, Sendable, Hashable {
       /// Bots an update moves to a new base image.
       public var staleBots: Int
+      /// Bots an update changes at all: those, and the ones on an older toolchain or helper.
+      public var outdatedBots: Int
     }
     public var image: Image?
   }

@@ -290,6 +290,15 @@ final class BotsStore {
     private(set) var progress: BotsUpdateProgress?
     /// Bots still on an older container image; Update bots moves them.
     private(set) var botsOnOlderImage = 0
+    /// Bots an update would change: those, and the ones on an older toolchain or helper. Nil
+    /// until `runtime.status` is read, and where the bots have no containers to update.
+    private(set) var botsToUpdate: Int?
+    /// Whether `runtime.status` has been read since the runtime was last reached.
+    private(set) var updateStatusRead = false
+    /// What went wrong in the last bots update, one line each.
+    private(set) var updateFailures: [String] = []
+    /// A bot has a chat or Forum turn running, which an update stops.
+    var hasRunningWork: Bool { !runs.isEmpty || !forumRuns.isEmpty }
     private(set) var loadError: String?
     /// Bumped when profiles, roles or bots change, so settings pages read again.
     private(set) var settingsRevision = 0
@@ -342,6 +351,13 @@ final class BotsStore {
         // A runtime that stopped or cannot be reached runs nothing that shows.
         if !live, !runs.isEmpty { runs = [:] }
         if !live, !forumRuns.isEmpty { forumRuns = [] }
+        // Nor does it say how its update went: what it reports once reached again counts.
+        if !live {
+            updating = false
+            botsOnOlderImage = 0
+            botsToUpdate = nil
+            updateStatusRead = false
+        }
         if changed {
             for chat in chats.values { chat.reopen() }
             for room in rooms.values { room.reopen() }
@@ -363,14 +379,20 @@ final class BotsStore {
         switch message {
         case .botsChanged:
             settingsRevision += 1
-            Task { await loadBots() }
+            Task {
+                await loadBots()
+                if !updating { await loadRuntimeStatus() }
+            }
         case .groupsChanged: Task { await loadGroups() }
         case .threadsChanged(let botID):
             if loadedThreads.contains(botID) { Task { await loadThreads(botID: botID) } }
         case .memoryChanged: memoryRevision += 1
         case .forumChanged: Task { await loadForum() }
         case .userChanged: Task { await loadUserName() }
-        case .environmentChanged: environmentRevision += 1
+        case .environmentChanged:
+            environmentRevision += 1
+            // A rebuilt or recreated container can change what an update would do.
+            if !updating { Task { await loadRuntimeStatus() } }
         case .runsChanged(let botID, let main, let threads):
             for id in runsPushedWhileListing.keys { runsPushedWhileListing[id]?.insert(botID) }
             if main || !threads.isEmpty {
@@ -383,7 +405,18 @@ final class BotsStore {
             forumRuns = Set(roomIDs)
         case .runtimeUpdate(let botID, let phase, let error):
             // The run's last word stays on screen; a later run replaces it.
-            progress = BotsUpdateProgress(botID: botID, phase: phase, error: error)
+            let update = BotsUpdateProgress(botID: botID, phase: phase, error: error)
+            progress = update
+            // An update another window or Mac started shows here too, and a new run starts afresh.
+            if phase != "done", !updating {
+                updating = true
+                updateFailures = []
+            }
+            // What failed stays after the run's last word, until the next run.
+            if update.failed {
+                let bot = botID.flatMap { id in bots.first { $0.id == id }?.name }
+                updateFailures.append([bot, update.text].compactMap { $0 }.joined(separator: ": "))
+            }
             if phase == "done" {
                 updating = false
                 Task { await loadRuntimeStatus(); await loadBots() }
@@ -455,7 +488,10 @@ final class BotsStore {
 
     private func loadRuntimeStatus() async {
         await load { [self] in
-            botsOnOlderImage = try await call("runtime.status", as: BotsWire.RuntimeStatus.self).image?.staleBots ?? 0
+            let image = try await call("runtime.status", as: BotsWire.RuntimeStatus.self).image
+            botsOnOlderImage = image?.staleBots ?? 0
+            botsToUpdate = image?.outdatedBots
+            updateStatusRead = true
         }
     }
 
@@ -800,18 +836,25 @@ final class BotsStore {
 
     // MARK: Updates
 
+    /// Reads again which bots an update would change, for Check for updates.
+    func refreshUpdateStatus() async {
+        guard isConnected, !updating else { return }
+        await loadRuntimeStatus()
+    }
+
     /// Stops running work, snapshots each bot, moves it to the current image, and rolls back on
-    /// failure. Progress arrives as `runtime.update` pushes.
+    /// failure. Progress arrives as `runtime.update` pushes. Settings → Updates starts it.
     func updateBots() async {
         guard !updating else { return }
         updating = true
+        updateFailures = []
         progress = BotsUpdateProgress(botID: nil, phase: "stopping", error: nil)
         do {
             _ = try await call("runtime.update")
         } catch {
             updating = false
             progress = nil
-            notice = error.localizedDescription
+            updateFailures = [error.localizedDescription]
         }
     }
 

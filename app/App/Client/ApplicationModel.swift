@@ -95,7 +95,7 @@ final class ApplicationModel {
         machines.attach(machineConnections)
         usage.attach(server, machines: machines)
         workspace.attach(server, machines: machines)
-        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines)
+        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
