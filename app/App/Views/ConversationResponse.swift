@@ -549,6 +549,12 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         let width = max(1, width)
         guard let textContainer else { return }
         if width != layoutWidth {
+            // The sizes measured on the displayed text were for the width it
+            // was placed at, and the new placed width is measured on it from
+            // now on: every size kept is a detached copy's, or the displayed
+            // text's at the width it is placed at now.
+            measuredSizes.forget(layoutWidth)
+            measuredSizes.forget(width)
             layoutWidth = width
             followWidth()
         }
@@ -1962,6 +1968,11 @@ private struct MeasuredSizes {
         if sizes.updateValue(size, forKey: width) != nil { return }
         if widths.count >= Self.limit { sizes[widths.removeFirst()] = nil }
         widths.append(width)
+    }
+
+    mutating func forget(_ width: CGFloat) {
+        guard sizes.removeValue(forKey: width) != nil else { return }
+        widths.removeAll { $0 == width }
     }
 
     mutating func removeAll() {
