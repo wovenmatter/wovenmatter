@@ -8,6 +8,16 @@ struct SubscriberTooSlow: Error, CustomStringConvertible {
   var description: String { "This subscriber fell too far behind. Subscribe again." }
 }
 
+/// Why a session `SessionManager.start` created took no first message:
+/// `reason`, as the caller reads it; `refused`, a choice was what failed.
+/// `kept`: the session's id when a message reached it meanwhile, so it was
+/// kept; nil when it was removed.
+struct SessionNotStarted: Error {
+  let reason: String
+  let refused: Bool
+  let kept: String?
+}
+
 /// What this machine's sessions are doing, for lists: every session that is
 /// not idle, and the subscribers that hear each change.
 final class RunBoard: Sendable {
@@ -47,7 +57,7 @@ final class RunBoard: Sendable {
 /// what it last reported on this machine, kept on disk, else what it last
 /// reported on any machine (`RuntimeOptions`, a synced setting, read again
 /// when a view asks). It writes that setting when this machine's own lists
-/// change, and the choices each runtime was last used with
+/// or slash commands change, and the choices each runtime was last used with
 /// (`RuntimeChoices.lastUsedSetting`).
 final class RuntimeConfigurations: Sendable {
   private let known: Mutex<[RuntimeKind: SessionConfiguration]>
@@ -80,6 +90,7 @@ final class RuntimeConfigurations: Sendable {
     let all = known.withLock { known -> [RuntimeKind: SessionConfiguration]? in
       guard known[kind] != configuration else { return nil }
       listsChanged = known[kind]?.models != configuration.models || known[kind]?.permissionModes != configuration.permissionModes
+        || known[kind]?.commands != configuration.commands
       known[kind] = configuration
       return known
     }
@@ -107,7 +118,8 @@ final class RuntimeConfigurations: Sendable {
   func configuration(_ kind: RuntimeKind) -> SessionConfiguration? {
     if let own = known.withLock({ $0[kind] }) { return own }
     return shared.withLock { $0[kind] }.map {
-      SessionConfiguration(models: $0.models, thinkingLevels: $0.thinkingLevels, permissionModes: $0.permissionModes)
+      SessionConfiguration(models: $0.models, thinkingLevels: $0.thinkingLevels, permissionModes: $0.permissionModes,
+                           commands: $0.commands)
     }
   }
 
@@ -181,9 +193,10 @@ final class RuntimeConfigurations: Sendable {
   }
 
   /// Adds this machine's report to what every machine offers before the
-  /// runtime runs there: its lists, which an empty one does not replace, and
-  /// each model's own thinking levels, the reported model's newest, beside
-  /// those other machines reported. `onlyIfMissing`: only where none are.
+  /// runtime runs there: its lists and slash commands, which an empty one
+  /// does not replace, and each model's own thinking levels, the reported
+  /// model's newest, beside those other machines reported. `onlyIfMissing`:
+  /// only where none are.
   private func publish(_ kind: RuntimeKind, _ configuration: SessionConfiguration, onlyIfMissing: Bool) {
     let ownLevels = levels.withLock { $0[kind] ?? [:] }
     enqueue { library in
@@ -194,6 +207,7 @@ final class RuntimeConfigurations: Sendable {
       var options = current ?? RuntimeOptions()
       if !configuration.models.isEmpty { options.models = configuration.models }
       if !configuration.permissionModes.isEmpty { options.permissionModes = configuration.permissionModes }
+      if !configuration.commands.isEmpty { options.commands = configuration.commands }
       options.thinkingLevels = configuration.thinkingLevels
       for (model, levels) in ownLevels where options.modelThinkingLevels[model] == nil {
         options.modelThinkingLevels[model] = levels
@@ -288,13 +302,16 @@ actor SessionManager {
   /// (`newChoices`) in the same write, and replies. Its runtime starts
   /// meanwhile, with those, so it is ready when the person sends; until
   /// then the chat shows them, with the options the runtime last reported.
-  /// `byPerson`: the person started it, so what it starts with is what the
-  /// runtime was last used with, written before the reply. `asked`: choices
-  /// another session or a bot made, over those, which change nothing the
-  /// person's next new session starts with; an asked model's level is what
-  /// a new chat with that model would start with.
+  /// `byPerson`: the person started it, so what it would start with unasked
+  /// is what the runtime was last used with, written before the reply.
+  /// `asked`: choices over those, which change nothing the person's next new
+  /// session starts with until the person's own take (`chosenByPerson`); an
+  /// asked model's level is what a new chat with that model would start with.
+  /// `tools`: the groups of Woven tools it may use, saved in the same write;
+  /// nil follows the defaults for new chats.
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
-              byPerson: Bool = false, asked: SessionChoices = SessionChoices()) async throws -> Session {
+              byPerson: Bool = false, asked: SessionChoices = SessionChoices(),
+              tools: Set<ToolGroup>? = nil) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -319,10 +336,11 @@ actor SessionManager {
     if let thinking = asked.thinking { choices.thinking = thinking }
     if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
-                                                  model: choices.model, thinking: choices.thinking, permission: choices.permission)
+                                                  model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                                  tools: tools)
     if byPerson {
       createdByPerson.insert(id)
-      await configurations.record(kind, used)
+      await configurations.record(kind, asked.model == nil ? used : await newChoices(kind).used)
     }
     // Started without waiting for it: the session's lane is free while its
     // runtime opens, and whatever needs the runtime meanwhile waits for this
@@ -330,6 +348,49 @@ actor SessionManager {
     // to send to later.
     if let host = try? await host(for: id) { Task { _ = try? await host.configure(SessionChoices()) } }
     return try await library.session(id) ?? session
+  }
+
+  /// Creates a session on this machine as `create` does, with `given` asked
+  /// as `named` names them and checked once its runtime is open (`choose`),
+  /// and `tools`, the groups of Woven tools it may use (nil follows the
+  /// defaults for new chats); then `first` says its first message. A level
+  /// left to the defaults is the one a new chat with the model it runs would
+  /// take. `byPerson`: the person started it, so the choices of theirs that
+  /// took are what the runtime was last used with, once the message went.
+  /// A refused choice or a failed `first` throws `SessionNotStarted`, after
+  /// removing the session while nothing was said in it. Returns it with what
+  /// it runs with, as its runtime said; nil while the runtime cannot start.
+  nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
+                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false,
+                         first: @Sendable (SessionHost) async throws -> Void) async throws
+    -> (session: Session, shown: SessionConfiguration?) {
+    let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
+    let session = try await create(runtime: kind, title: title, folderID: folderID, byPerson: byPerson, asked: asked,
+                                   tools: tools)
+    var shown: SessionConfiguration?
+    var refused = false
+    do {
+      let host = try await host(for: session.id)
+      if given.isEmpty {
+        // A runtime that cannot start yet still leaves a session to send to later.
+        shown = try? await host.configure(SessionChoices())
+      } else {
+        refused = true
+        shown = try await choose(given, kind: kind, host: host,
+                                 inheriting: given.thinking != nil ? nil : newChatLevel(kind)).shown
+        refused = false
+      }
+      try await first(host)
+      // A runtime that opened only for the first message says now what it runs with.
+      if shown == nil { shown = try? await host.configure(SessionChoices()) }
+      if byPerson, let shown, !given.isEmpty { await host.chosenByPerson(asked, as: shown) }
+    } catch {
+      // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
+      let removed = try await library.deleteSessionIfEmpty(session.id)
+      if removed { await close(session.id) }
+      throw SessionNotStarted(reason: describe(error), refused: refused, kept: removed ? nil : session.id)
+    }
+    return (try await library.session(session.id) ?? session, shown)
   }
 
   /// What a new session with `kind` starts with when nothing is asked for.
@@ -438,7 +499,7 @@ actor SessionHost {
   /// Goal turns in a row that do nothing before the goal stops continuing.
   static let idleGoalTurnLimit = 3
 
-  private let sessionID: String
+  let sessionID: String
   private let library: Library
   private let runtime: any Runtime
   private let board: RunBoard

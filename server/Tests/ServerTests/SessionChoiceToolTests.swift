@@ -8,8 +8,8 @@ import WovenProtocol
 private let low = SessionOption(id: "low", name: "Low")
 private let high = SessionOption(id: "high", name: "High")
 
-/// A runtime with four models, each with thinking levels of its own or none, and
-/// two permission modes. As ACP runtimes do, it opens with each saved choice
+/// A runtime with four models, each with thinking levels of its own or none,
+/// two permission modes and a slash command. As ACP runtimes do, it opens with each saved choice
 /// it can take and leaves the others, and refuses a choice it lacks when
 /// asked. Each turn waits for `release`.
 private final class ChooserRuntime: Runtime {
@@ -19,6 +19,7 @@ private final class ChooserRuntime: Runtime {
   static let levels = ["small": [low, high], "large": [low, high, SessionOption(id: "xhigh", name: "Xhigh")], "tiny": [low],
                        "plain": []]
   static let modes = [SessionOption(id: "ask", name: "Ask"), SessionOption(id: "auto", name: "Auto")]
+  static let commands = [SessionCommand(name: "review", detail: "Review the changes")]
   var kind: RuntimeKind { Self.kind }
   let release = StandInRuntime.Gate()
 
@@ -47,7 +48,7 @@ private final class ChooserSession: RuntimeSession {
     let choices = state.withLock { $0 }
     return SessionConfiguration(model: choices.model, thinking: choices.thinking, permission: choices.permission,
                                 models: ChooserRuntime.models, thinkingLevels: ChooserRuntime.levels[choices.model ?? ""] ?? [],
-                                permissionModes: ChooserRuntime.modes)
+                                permissionModes: ChooserRuntime.modes, commands: ChooserRuntime.commands)
   }
 
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
@@ -377,4 +378,101 @@ func aModelNamedBeforeItsRuntimeRanTakesTheLevelItsIdWould() async throws {
                            as: ToolCaller(machineID: server.machineID))
   #expect(started.structuredContent?["model"] == .string("large") && started.structuredContent?["thinking"] == .string("high"),
           "\(text(started))")
+}
+
+private func userMessages(_ client: Client, _ sessionID: String) async throws -> [String] {
+  try await client.call(SessionItems(sessionID: sessionID)).compactMap {
+    if case .userMessage(let text, _) = $0.content { text } else { nil }
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func theAppStartsAChatWithItsChoicesToolsAndFirstMessageInOneRequest() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+
+  let session = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", model: "large", thinking: "xhigh",
+                                                   permission: "auto", tools: [.sessions], text: "Build it.",
+                                                   context: "Open beside the chat: a note."))
+  #expect(session.tools == [.sessions])
+  // Saved once the runtime's reports of its opening are.
+  #expect(try await eventually {
+    let saved = try await server.library.session(session.id)
+    return saved?.model == "large" && saved?.thinking == "xhigh" && saved?.permission == "auto"
+  })
+  #expect(await (try #require(await server.bots.toolsForTests)).enabledGroups(sessionID: session.id) == [.sessions])
+  // The text alone is saved; the context reached only the runtime.
+  #expect(try await userMessages(client, session.id) == ["Build it."])
+  // The person's choices are what the runtime was last used with.
+  #expect(await lastUsed(server) == RuntimeChoices(model: "large", thinking: "xhigh", permission: "auto"))
+
+  // Choices left out are what a new chat takes, and tools left out follow the defaults.
+  let plain = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", text: "Again."))
+  #expect(plain.tools == nil)
+  #expect(try await eventually {
+    let saved = try await server.library.session(plain.id)
+    return saved?.model == "large" && saved?.thinking == "xhigh" && saved?.permission == "auto"
+  })
+  #expect(try await userMessages(client, plain.id) == ["Again."])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aFirstMessageThatCannotGoLeavesNoChat() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  func count() async throws -> Int { try await server.library.sessions(machineID: nil, includeArchived: true).count }
+
+  // An attachment whose content is not here.
+  let missing = Attachment(name: "plan.pdf", mimeType: "application/pdf", digest: String(repeating: "0", count: 64), size: 3)
+  await #expect { _ = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", text: "Read this.",
+                                                         attachments: [missing])) } throws: { error in
+    let message = (error as? ProtocolError)?.message ?? ""
+    return message.contains("The chat was not started.") && message.contains("plan.pdf is not on this machine")
+  }
+  #expect(try await count() == 0)
+
+  // A choice the runtime does not offer.
+  await #expect { _ = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", model: "huge",
+                                                         text: "Go.")) } throws: { error in
+    let message = (error as? ProtocolError)?.message ?? ""
+    return message.contains("The chat was not started.") && message.contains("There is no chooser model “huge”")
+  }
+  // A context longer than a message may carry starts nothing.
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", text: "Go.",
+                                           context: String(repeating: "x", count: SendTurn.maximumContextLength + 1)))
+  }
+  #expect(try await count() == 0)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aFirstMessageThatSetsAGoalStartsTheChatTowardIt() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+
+  let session = try await client.call(StartSession(runtime: ChooserRuntime.kind, title: "New chat", text: "  /Goal Ship the release "))
+  #expect(session.goal == "Ship the release")
+  // The goal's own turns follow the person's message.
+  #expect(try await userMessages(client, session.id).first == "Ship the release")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aRuntimesSlashCommandsReachWhatItOffersBeforeAChatStarts() async throws {
+  let runtime = ChooserRuntime()
+  await runtime.release.open()
+  let (server, client) = try await startMachine(runtime)
+  defer { server.stopLater() }
+  _ = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Chat"))
+
+  let key = RuntimeOptions.setting(ChooserRuntime.kind)
+  #expect(try await eventually {
+    ((try? await server.library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }?.commands == ChooserRuntime.commands
+  })
+  #expect(try await client.call(GetRuntimeConfiguration(runtime: ChooserRuntime.kind))?.commands == ChooserRuntime.commands)
 }

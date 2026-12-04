@@ -23,6 +23,14 @@ struct PanelControlButton: View {
 }
 
 /// Someone a draft can "@": a name, and a word on what naming them does.
+/// One workspace's folders in a composer's folder picker.
+struct ComposerFolderGroup: Identifiable {
+    /// The workspace's machine.
+    let id: String
+    let title: String
+    let folders: [WorkspaceFolderRecord]
+}
+
 struct ComposerMention: Equatable {
     let name: String
     var detail: String?
@@ -115,11 +123,17 @@ struct ConversationComposer: View {
     let onSend: () -> Void
     var onStop: (() -> Void)? = nil
     var folderLabel: String? = nil
-    var availableFolders: [WorkspaceFolderRecord] = []
+    /// The folders it can move to, by workspace, in the sidebar's order.
+    var folderGroups: [ComposerFolderGroup] = []
     var selectedFolderID: String? = nil
-    var folderMachineID: String? = nil
+    var folderSelectionHelp = "Choose a folder"
     var folderSelectionDisabled = true
     var onSelectFolder: ((String?) -> Void)? = nil
+    /// The harnesses of the chat's machine, under its models.
+    var harnesses: [ComposerHarness] = []
+    var onSelectHarness: ((ComposerHarness) -> Void)? = nil
+    /// The Tools popover of a new chat, before it has a session.
+    var newChatTools: NewChatTools? = nil
     /// When set, the add button goes straight to the upload action under this label.
     var directAttachmentLabel: String? = nil
     /// Offered Escape first, after slash commands. Returns whether it handled the key.
@@ -154,10 +168,13 @@ struct ConversationComposer: View {
                     Menu {
                         Button("All workspaces") { onSelectFolder?(nil) }
                             .disabled(selectedFolderID == nil)
-                        ForEach(availableFolders) { folder in
-                            Button(folder.name) { onSelectFolder?(folder.id) }
-                                .disabled(selectedFolderID == folder.id
-                                    || folder.machineID != folderMachineID)
+                        ForEach(folderGroups) { group in
+                            Section(group.title) {
+                                ForEach(group.folders) { folder in
+                                    Button(folder.name) { onSelectFolder?(folder.id) }
+                                        .disabled(selectedFolderID == folder.id)
+                                }
+                            }
                         }
                     } label: {
                         Label(folderLabel, systemImage: "folder")
@@ -168,7 +185,7 @@ struct ConversationComposer: View {
                     .menuIndicator(folderSelectionDisabled || onSelectFolder == nil ? .hidden : .visible)
                     .fixedSize(horizontal: false, vertical: true)
                     .disabled(folderSelectionDisabled || onSelectFolder == nil)
-                    .help(folderSelectionDisabled ? "The folder is fixed after the first message." : "Choose a folder in this agent's workspace")
+                    .help(folderSelectionDisabled ? "The folder is fixed after the first message." : folderSelectionHelp)
                     .accessibilityLabel("Chat folder: \(folderLabel)")
                     Spacer(minLength: 0)
                 }
@@ -507,7 +524,7 @@ struct ConversationComposer: View {
     @ViewBuilder
     private var toolsControl: some View {
         if let agentTools {
-            let unavailable = toolsDisabled || sessionControlsPending || sessionID == nil
+            let unavailable = newChatTools == nil && (toolsDisabled || sessionControlsPending || sessionID == nil)
             Button {
                 guard !unavailable else { return }
                 onActivate()
@@ -523,9 +540,10 @@ struct ConversationComposer: View {
             .disabled(unavailable)
             .accessibilityLabel("Session tools")
             .accessibilityValue(openMenu == .tools ? "Expanded" : "Collapsed")
-            .popover(isPresented: Binding(get: { openMenu == .tools && sessionID != nil },
+            .popover(isPresented: Binding(get: { openMenu == .tools && (sessionID != nil || newChatTools != nil) },
                                           set: { if !$0, openMenu == .tools { openMenu = nil } })) {
-                if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
+                if let newChatTools { NewChatToolsMenu(tools: newChatTools) }
+                else if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
             }
             .debugRequest("tools-menu") { if !unavailable { openMenu = .tools } }
         }
@@ -778,6 +796,8 @@ struct ConversationComposer: View {
         if sessionControlsDisabled { return true }
         // Keep unsupported permission controls discoverable without inventing choices.
         if kind == .permission { return sessionMetadataLoading }
+        // Its harnesses can be chosen while the harness has reported no models.
+        if kind == .model, onSelectHarness != nil, harnesses.count > 1 { return false }
         return options.isEmpty || action == nil
     }
 
@@ -916,13 +936,20 @@ struct ConversationComposer: View {
                     showsDescriptions: kind == .permission,
                     emptyMessage: kind == .permission
                         ? "This harness has not reported native permission choices."
-                        : nil
+                        : kind == .model ? "This harness lists its models once it has run." : nil,
+                    harnesses: kind == .model ? harnesses : [],
+                    onSelectHarness: { harness in
+                        if case .available = harness.state {} else { openMenu = nil }
+                        onSelectHarness?(harness)
+                    }
                 ) { option in
                     openMenu = nil
                     action?(option)
                 }
             }
             .zIndex(openMenu == kind ? 3 : 0)
+            // `model-menu` opens the model menu, with its harnesses.
+            .debugRequest(kind == .model ? "model-menu" : "") { openMenu = kind }
     }
 }
 
@@ -1265,6 +1292,9 @@ struct ComposerOptionMenu: View {
     var optionMetadata: [String: SessionOptionMetadata] = [:]
     var showsDescriptions = false
     var emptyMessage: String? = nil
+    /// The chat machine's harnesses, under the models.
+    var harnesses: [ComposerHarness] = []
+    var onSelectHarness: (ComposerHarness) -> Void = { _ in }
     let onSelect: (String) -> Void
 
     var body: some View {
@@ -1330,6 +1360,10 @@ struct ComposerOptionMenu: View {
                 .scrollIndicators(.never)
                 .frame(height: min(options.reduce(CGFloat(0)) { $0 + rowHeight($1) + 2 }, 248))
             }
+            if !harnesses.isEmpty {
+                Divider().padding(.horizontal, 4).padding(.vertical, 4)
+                ComposerHarnessRow(harnesses: harnesses, onSelect: onSelectHarness)
+            }
         }
         .padding(6)
         .frame(width: showsDescriptions ? 320 : (isModelMenu ? 360 : 288))
@@ -1377,6 +1411,63 @@ struct ComposerOptionMenu: View {
     private func rowHeight(_ option: String) -> CGFloat {
         let base: CGFloat = needsDisambiguation(option) ? 52 : 38
         return base + (showsDescriptions && optionDescription(option) != nil ? 48 : 0)
+    }
+}
+
+/// A model menu's harnesses: each one's logo and name, its state under a
+/// harness that is not ready, dimmed when it cannot be chosen.
+struct ComposerHarnessRow: View {
+    let harnesses: [ComposerHarness]
+    let onSelect: (ComposerHarness) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(harnesses) { harness in
+                ComposerPopoverRow(action: { onSelect(harness) }) {
+                    VStack(spacing: 3) {
+                        HarnessLogoIcon(logo: HarnessLogo(runtimeKind: harness.runtimeKind), size: 18)
+                            .frame(height: 20)
+                        Text(harness.runtimeKind.displayName)
+                            .font(.system(size: 10.5, weight: harness.state == .selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if case .unavailable(let reason) = harness.state {
+                            Text(reason)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(WovenPalette.foreground)
+                    .opacity(opacity(harness.state))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.horizontal, 2)
+                    .background(
+                        harness.state == .selected ? WovenPalette.muted.opacity(0.55) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                }
+                .disabled(harness.state == .locked)
+                .help(harness.state.isUnavailable ? help(harness) : "")
+                .accessibilityLabel(help(harness))
+                .accessibilityValue(harness.state == .selected ? "Selected" : "")
+            }
+        }
+    }
+
+    private func opacity(_ state: ComposerHarness.State) -> Double {
+        switch state {
+        case .selected, .available: 1
+        case .unavailable: 0.5
+        case .locked: 0.35
+        }
+    }
+
+    private func help(_ harness: ComposerHarness) -> String {
+        switch harness.state {
+        case .unavailable(let reason): "\(harness.runtimeKind.displayName): \(reason). Open its settings."
+        default: harness.runtimeKind.displayName
+        }
     }
 }
 

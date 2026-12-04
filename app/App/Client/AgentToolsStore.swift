@@ -75,7 +75,7 @@ final class AgentToolsStore {
     }
 
     /// The tools a new chat with `runtime` on `machineID` may use.
-    private func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
+    func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
         let values = settingsStore?.values ?? [:]
         let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
             ?? values[RuntimeChoices.defaultsSetting(runtime)]

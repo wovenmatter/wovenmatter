@@ -65,6 +65,7 @@ struct WorkspaceView: View {
     @AppStorage("wovenmatter.layout.chat-width-percent") private var chatWidthPercent = 58.0
     @AppStorage("wovenmatter.layout.note-on-left") private var noteOnLeft = false
     @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
+    @AppStorage(RemoteWorkspaceSidebarStore.orderKey) private var remoteWorkspaceOrderRaw = ""
     @State private var selectedAgentID: String?
     /// Chats being started, by the id their panel holds, with the agent and
     /// folder each is started with, so a new chat shows at once instead of
@@ -92,7 +93,9 @@ struct WorkspaceView: View {
     @State private var attachmentTargetConversationID: String?
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
-    @State private var showsNewChatChooser = false
+    /// Each panel's new chat, shown while the panel has no chat. One no
+    /// panel has changed yet is made as it is shown (`newChatDraft(in:)`).
+    @State private var newChatDrafts: [ChatPanelID: NewChatDraft] = [:]
     @State private var showsNewNoteChooser = false
     @State private var newlyCreatedNoteID: String?
 
@@ -177,6 +180,8 @@ struct WorkspaceView: View {
             showInConversation(item)
         }
         .debugCommand("new:", startDebugChat)
+        // `new-chat` does what New chat does.
+        .debugRequest("new-chat") { createConversation() }
         // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots;
         // `bots` the bot list in the sidebar; `folder:ID` a folder (`folder:` All workspaces).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
@@ -222,25 +227,13 @@ struct WorkspaceView: View {
                     Button("OK") { model.sessions.defaultAgentFallbackNotice = nil }
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
 
-                if showsNewChatChooser || showsNewNoteChooser {
+                if showsNewNoteChooser {
                     Color.black.opacity(0.20)
                         .ignoresSafeArea()
-                        .onTapGesture {
-                            closeNewChatChooser()
-                            closeNewNoteChooser()
-                        }
+                        .onTapGesture { closeNewNoteChooser() }
                         .transition(.opacity)
                 }
-                if showsNewChatChooser {
-                    NewChatDrawer(
-                        model: model,
-                        folderMachineID: model.workspace.folder(id: selectedFolderID)?.machineID,
-                        onClose: closeNewChatChooser,
-                        onSelect: { startChat(with: $0) }
-                    )
-                    .frame(width: min(440, max(360, geometry.size.width - 32)))
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if showsNewNoteChooser {
+                if showsNewNoteChooser {
                     NewNoteDrawer(
                         onClose: closeNewNoteChooser,
                         onSelect: createNote
@@ -249,10 +242,6 @@ struct WorkspaceView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(
-                reduceMotion ? nil : .snappy(duration: 0.3),
-                value: showsNewChatChooser
-            )
             .animation(
                 reduceMotion ? nil : .snappy(duration: 0.3),
                 value: showsNewNoteChooser
@@ -640,6 +629,7 @@ struct WorkspaceView: View {
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
                         startingChats: $startingChats,
+                        newChat: newChatPresentation(in:),
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
                         },
@@ -733,19 +723,8 @@ struct WorkspaceView: View {
         .clipped()
     }
 
-    private var selectedAgent: WorkspaceAgent? {
-        allAgents.first { $0.id == selectedAgentID }
-    }
-
     private var selectedConversation: WorkspaceConversationRecord? {
         overview?.conversations.first { $0.id == selectedConversationID }
-    }
-
-    private var conversationsForSelectedAgent: [WorkspaceConversationRecord] {
-        guard let agent = selectedAgent else { return [] }
-        return listedConversations.filter { conversation in
-            return conversation.agentID == agent.id
-        }
     }
 
     private func selectDefaults() {
@@ -758,26 +737,7 @@ struct WorkspaceView: View {
             selectedAgentID = model.workspace.agent(id: selectedConversation.agentID)?.id
             return
         }
-        if selectedConversation == nil,
-           chatPanels.activePanelID != .primary || chatPanels.hasAuxiliaryPanels {
-            return
-        }
-        if selectedAgent == nil {
-            selectedAgentID = allAgents.first?.id
-        }
-        if selectedConversation == nil { selectConversationForCurrentAgent() }
-    }
-
-    private func selectConversationForCurrentAgent() {
-        if selectedAgent == nil, selectedConversation != nil {
-            return
-        }
-        if let selectedConversation, conversationsForSelectedAgent.contains(where: { $0.id == selectedConversation.id }) {
-            return
-        }
-        _ = chatPanels.replaceActiveConversation(
-            with: conversationsForSelectedAgent.first?.id
-        )
+        // A panel without a chat shows its new chat.
     }
 
     /// Opens the chat, bot chat or Forum room a Library item was sent in, at
@@ -980,8 +940,7 @@ struct WorkspaceView: View {
 
     private func createChatInFolder(_ id: String?) {
         selectFolder(id)
-        showsNewNoteChooser = false
-        showsNewChatChooser = true
+        openNewChat(folderID: id)
     }
 
     private func handleConversationAction(_ conversation: WorkspaceConversationRecord, action: ConversationMenuAction) {
@@ -1045,16 +1004,139 @@ struct WorkspaceView: View {
 
     private func openNewBrowserTab() {
         guard assets.openBrowser() != nil else { return }
-        closeNewChatChooser()
         closeNewNoteChooser()
         destination = .workspace
         compactWorkspacePane = .note
         chatPanels.presentAsset()
     }
 
+    /// New chat: the active panel shows its new chat, in the folder the
+    /// sidebar shows.
     private func createConversation() {
-        showsNewNoteChooser = false
-        showsNewChatChooser = true
+        openNewChat(folderID: selectedFolderID)
+    }
+
+    /// Shows the active panel's new chat, moved to `folderID` (on its
+    /// machine), else to this Mac without a folder. Its text stays.
+    private func openNewChat(folderID: String?) {
+        closeNewNoteChooser()
+        let panelID = chatPanels.activePanelID
+        _ = chatPanels.setConversation(nil, in: panelID)
+        updateNewChat(in: panelID) { $0.move(to: model.workspace.folder(id: folderID), thisMachineID: thisMachineID, harness: harness) }
+        selectedAgentID = nil
+        destination = .workspace
+        compactWorkspacePane = .chat
+        chatPanels.focusComposer(in: panelID)
+    }
+
+    private var thisMachineID: String { model.machines.thisMachine?.id ?? "" }
+
+    /// The harness for a new chat on `machineID`: `preferred` when it is
+    /// ready there, else the one last started there or anywhere, else the first ready.
+    private func harness(on machineID: String, preferred: RuntimeKind? = nil) -> RuntimeKind {
+        NewChatHarnessMemory.pick(among: model.workspace.agents(on: machineID), preferred: preferred,
+                                  lastHere: NewChatHarnessMemory.last(on: machineID),
+                                  lastAnywhere: NewChatHarnessMemory.last(on: nil))
+    }
+
+    /// A panel's new chat: the one it has, else one in the folder the sidebar shows.
+    private func newChatDraft(in panelID: ChatPanelID) -> NewChatDraft {
+        newChatDrafts[panelID] ?? NewChatDraft(folder: model.workspace.folder(id: selectedFolderID),
+                                               thisMachineID: thisMachineID, harness: { harness(on: $0) })
+    }
+
+    private func updateNewChat(in panelID: ChatPanelID, _ change: (inout NewChatDraft) -> Void) {
+        var draft = newChatDraft(in: panelID)
+        change(&draft)
+        newChatDrafts[panelID] = draft
+    }
+
+    /// What a panel's new chat shows, and what changing it does.
+    private func newChatPresentation(in panelID: ChatPanelID) -> NewChatPresentation {
+        let draft = newChatDraft(in: panelID)
+        let runtimeKind = AgentRuntimeKind(runtime: draft.runtime)
+        let defaultTools = model.agentTools.defaults(runtime: draft.runtime, machineID: draft.machineID).enabled
+        return NewChatPresentation(
+            draft: draft,
+            runtimeKind: runtimeKind,
+            harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
+            settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
+            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime, locked: false),
+            folderName: model.workspace.folder(id: draft.folderID)?.name,
+            folderGroups: newChatFolderGroups,
+            tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
+                updateNewChat(in: panelID) { draft in
+                    var groups = draft.tools ?? defaultTools
+                    if enabled { groups.insert(group) } else { groups.remove(group) }
+                    draft.tools = groups
+                }
+            },
+            onSelectFolder: { folderID in
+                updateNewChat(in: panelID) {
+                    $0.move(to: model.workspace.folder(id: folderID), thisMachineID: thisMachineID, harness: harness)
+                }
+            },
+            onSelectHarness: { choice in
+                switch choice.state {
+                case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
+                case .unavailable: openHarnessSettings(choice.runtimeKind, on: draft.machineID)
+                case .selected, .locked: break
+                }
+            },
+            onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }
+        )
+    }
+
+    /// Every workspace's folders, this Mac's first, then the remote
+    /// workspaces' in the order the sidebar lists them.
+    private var newChatFolderGroups: [ComposerFolderGroup] {
+        let machines = model.machines.machines
+        let ordered = machines.filter(\.isThisMachine) + RemoteWorkspaceSidebarStore.ordered(
+            machines.filter { !$0.isThisMachine },
+            in: remoteWorkspaceOrderRaw)
+        return ordered.compactMap { machine in
+            let sections = FolderSections(folders: model.workspace.folders(on: machine.id))
+            let folders = sections.pinned + sections.unpinned
+            guard !folders.isEmpty else { return nil }
+            return ComposerFolderGroup(id: machine.id, title: model.settings.sidebarName(of: machine), folders: folders)
+        }
+    }
+
+    /// Opens a harness's page in Settings, for the machine a new chat is on.
+    private func openHarnessSettings(_ runtimeKind: AgentRuntimeKind, on machineID: String) {
+        model.navigation.pendingConnectionsScope = SettingsHarnessScope(runtimeKind: runtimeKind, machineID: machineID).scope
+    }
+
+    /// Starts a panel's new chat with its first message, then shows it there.
+    /// One that cannot start keeps its text and attachments.
+    private func sendNewChat(from panelID: ChatPanelID) {
+        let key = NewChatDraft.draftKey(panelID)
+        guard submittingConversationIDs.insert(key).inserted else { return }
+        let draft = newChatDraft(in: panelID)
+        let content = draftsByConversationID[key, default: ""]
+        let submittedAttachments = attachmentDraftsByConversation[key] ?? []
+        let capturedWorkspace = panelID == .primary
+            ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
+            : nil
+        Task { @MainActor in
+            do {
+                let conversationID = try await model.workspace.startChat(draft, input: AgentMessageInput(
+                    text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
+                NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
+                if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }
+                let submittedIDs = Set(submittedAttachments.map(\.id))
+                attachmentDraftsByConversation[key, default: []].removeAll { submittedIDs.contains($0.id) }
+                // The next new chat starts from what this one started with.
+                newChatDrafts[panelID] = nil
+                if chatPanels.panel(id: panelID)?.conversationID == nil, chatPanels.panel(id: panelID)?.botTarget == nil {
+                    _ = chatPanels.setConversation(conversationID, in: panelID)
+                    if chatPanels.activePanelID == panelID { synchronizeSelectionToActivePanel() }
+                }
+            } catch {
+                showNotice("The message was not sent: \(error.localizedDescription) Your draft is preserved.")
+            }
+            submittingConversationIDs.remove(key)
+        }
     }
 
     private func presentCreatedConversation(_ id: String) {
@@ -1077,7 +1159,6 @@ struct WorkspaceView: View {
         selectedAgentID = agentID
         startingChats[selection.conversationID] = agentID.flatMap { id in model.workspace.agents.first { $0.id == id } }
             .map { StartingChat(agent: $0, folderID: folderID) }
-        closeNewChatChooser()
         presentCreatedConversation(selection.conversationID)
         return selection
     }
@@ -1115,37 +1196,17 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Starts a chat with `agent` on the machine that runs it, in the selected
-    /// folder. The new chat is shown at once and replaced if the start fails.
-    private func startChat(with agent: WorkspaceAgent) {
-        let requestedFolderID = selectedFolderID
-        let selection = beginChatCreation(agentID: agent.id, folderID: requestedFolderID)
-        Task {
-            do {
-                let conversationID = try await model.workspace.startSession(agent: agent, folderID: requestedFolderID)
-                finishChatCreation(selection, conversationID: conversationID)
-            } catch {
-                finishChatCreation(selection, conversationID: nil)
-                showNotice(error.localizedDescription)
-            }
-        }
-    }
-
-    /// `RUNTIME@MACHINE` starts one with any runtime that machine's server
-    /// offers (a dev instance's stand-in, say) through the usual start path.
+    /// `RUNTIME` opens a new chat with that runtime on this Mac, `RUNTIME@MACHINE`
+    /// on that machine, with any runtime its server offers (a dev instance's
+    /// stand-in, say); its first Send starts it as any new chat's does.
     private func startDebugChat(_ runtime: String) {
         let parts = runtime.split(separator: "@", maxSplits: 1).map(String.init)
-        if parts.count == 2 {
-            let selection = beginChatCreation(agentID: nil, folderID: nil)
-            Task {
-                let id = try? await model.workspace.startSession(runtime: RuntimeKind(rawValue: parts[0]), on: parts[1], folderID: nil)
-                finishChatCreation(selection, conversationID: id)
-            }
-            return
+        let machineID = parts.count == 2 ? parts[1] : thisMachineID
+        openNewChat(folderID: nil)
+        updateNewChat(in: chatPanels.activePanelID) { draft in
+            draft.move(to: nil, thisMachineID: machineID) { _, preferred in preferred }
+            draft.choose(RuntimeKind(rawValue: parts[0]))
         }
-        let here = model.machines.thisMachine?.id
-        guard let agent = model.workspace.agents.first(where: { $0.runtimeKind.rawValue == runtime && $0.machineID == here }) else { return }
-        startChat(with: agent)
     }
 
     /// Starts a chat with the same runtime, machine and folder as one whose
@@ -1164,12 +1225,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func closeNewChatChooser() {
-        showsNewChatChooser = false
-    }
-
     private func openNewNoteChooser() {
-        showsNewChatChooser = false
         showsNewNoteChooser = true
     }
 
@@ -1276,8 +1332,8 @@ struct WorkspaceView: View {
                 }
             }
             return
-        } else {
-            showNotice("Choose a conversation before sending. Your draft is preserved.")
+        } else if chatPanels.panel(id: panelID)?.botTarget == nil {
+            sendNewChat(from: panelID)
         }
     }
 
@@ -1285,12 +1341,8 @@ struct WorkspaceView: View {
         from panelID: ChatPanelID,
         _ action: ComposerAttachmentAction
     ) {
-        guard chatPanels.panel(id: panelID)?.conversationID != nil else {
-            showNotice("Choose a conversation before attaching something.")
-            return
-        }
         activatePanel(panelID)
-        attachmentTargetConversationID = chatPanels.panel(id: panelID)?.conversationID
+        attachmentTargetConversationID = draftKey(in: panelID)
         switch action {
         case .upload: showsAttachmentImporter = true
         case .note: attachmentPicker = .note
@@ -1303,8 +1355,12 @@ struct WorkspaceView: View {
         _ urls: [URL],
         to panelID: ChatPanelID
     ) -> Bool {
-        guard let conversationID = chatPanels.panel(id: panelID)?.conversationID else { return false }
-        return attachFiles(urls, conversationID: conversationID)
+        attachFiles(urls, conversationID: draftKey(in: panelID))
+    }
+
+    /// Where a panel's text and attachments are kept: under its chat, else its new chat.
+    private func draftKey(in panelID: ChatPanelID) -> String {
+        chatPanels.panel(id: panelID)?.conversationID ?? NewChatDraft.draftKey(panelID)
     }
 
     @discardableResult
@@ -1365,8 +1421,7 @@ struct WorkspaceView: View {
         _ id: String,
         from panelID: ChatPanelID
     ) {
-        guard let conversationID = chatPanels.panel(id: panelID)?.conversationID else { return }
-        attachmentDraftsByConversation[conversationID, default: []]
+        attachmentDraftsByConversation[draftKey(in: panelID), default: []]
             .removeAll { $0.id == id }
     }
 
@@ -1427,6 +1482,8 @@ struct WorkspaceSurface: View {
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
+    /// A panel's new chat, shown while it has no chat.
+    let newChat: (ChatPanelID) -> NewChatPresentation
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
     let onOpenBotSettings: () -> Void
@@ -1605,9 +1662,8 @@ struct WorkspaceSurface: View {
         let conversation = startingAgent == nil
             ? conversation(for: panelID)
             : conversations.first { $0.id == chosenID }
-        let attachments = conversation.flatMap {
-            attachmentDraftsByConversation[$0.id]
-        } ?? []
+        let draftKey = conversation?.id ?? NewChatDraft.draftKey(panelID)
+        let attachments = attachmentDraftsByConversation[draftKey] ?? []
         return ZStack(alignment: .topTrailing) {
             CloudConversation(
                 model: model,
@@ -1615,13 +1671,12 @@ struct WorkspaceSurface: View {
                 conversation: conversation,
                 startingAgent: startingAgent,
                 startingFolderID: starting?.folderID,
+                newChat: conversation == nil && startingAgent == nil ? newChat(panelID) : nil,
                 attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
                     ? workspaceContextLabel : nil,
-                draft: draftBinding(for: conversation?.id),
+                draft: draftBinding(for: draftKey),
                 attachments: attachments,
-                sendInProgress: conversation.map {
-                    submittingConversationIDs.contains($0.id)
-                } ?? false,
+                sendInProgress: submittingConversationIDs.contains(draftKey),
                 startsComposerCollapsed: panelID != .primary,
                 showsClosePanel: chatPanels.canClosePanel(panelID),
                 showsAddPanel: chatPanels.canAddPanel(from: panelID),
@@ -1681,9 +1736,8 @@ struct WorkspaceSurface: View {
         return agents.first { $0.id == agentID }
     }
 
-    private func draftBinding(for conversationID: String?) -> Binding<String> {
-        let conversationID = conversationID ?? ""
-        return Binding(
+    private func draftBinding(for conversationID: String) -> Binding<String> {
+        Binding(
             get: { draftsByConversationID[conversationID, default: ""] },
             set: { draftsByConversationID[conversationID] = $0 }
         )

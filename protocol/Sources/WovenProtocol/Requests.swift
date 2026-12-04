@@ -82,6 +82,49 @@ public struct CreateSession: Request {
   }
 }
 
+/// Starts a chat the person wrote in the app, with its first message, on the
+/// machine of the server asked: the session is saved with its choices and
+/// tools in one write, each choice checked against what the runtime offers once it is
+/// open, and the message goes as `SendTurn` sends one; `/goal OBJECTIVE`
+/// without attachments sets its goal as `SetGoal` does instead. A choice or
+/// tools left nil is what a new chat takes. Replies once the message is saved
+/// and the runtime took it. If a choice is refused or the message cannot go,
+/// the session is removed while nothing was said in it, and the error says
+/// why. Each attachment's content is already in the server's content store.
+public struct StartSession: Request {
+  public static let method = "sessions.start"
+  public typealias Reply = Session
+  public var runtime: RuntimeKind
+  public var title: String
+  public var folderID: String?
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
+  /// The groups of Woven tools it may use.
+  public var tools: Set<ToolGroup>?
+  public var text: String
+  public var attachments: [Attachment]
+  /// What the person had open beside the chat, as `SendTurn.context`.
+  public var context: String?
+  /// The machine whose app the person sent it from, as `SendTurn.fromMachine`.
+  public var fromMachine: String?
+  public init(runtime: RuntimeKind, title: String, folderID: String? = nil, model: String? = nil, thinking: String? = nil,
+              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
+              context: String? = nil, fromMachine: String? = nil) {
+    self.runtime = runtime
+    self.title = title
+    self.folderID = folderID
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
+    self.tools = tools
+    self.text = text
+    self.attachments = attachments
+    self.context = context
+    self.fromMachine = fromMachine
+  }
+}
+
 /// Changes a session's title, folder, archived or pinned flag, or whether the
 /// person has read it. Fields left nil stay.
 public struct UpdateSession: Request {

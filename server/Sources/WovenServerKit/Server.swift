@@ -446,6 +446,28 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
   }
+  router.on(StartSession.self) { request, _ in
+    let delivered = try deliveredText(request.text, context: request.context)
+    // `/goal OBJECTIVE` sets the session's goal, as the app does in a chat already started.
+    let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let goal = request.attachments.isEmpty && text.lowercased().hasPrefix("/goal ") ? String(text.dropFirst(6)) : nil
+    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    do {
+      return try await sessions.start(runtime: request.runtime, title: request.title, folderID: request.folderID, given: given,
+                                      tools: request.tools, byPerson: true) { host in
+        if let goal {
+          _ = try await Goals.set(host.sessionID, goal: goal, sessions: sessions, library: library)
+        } else {
+          try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine)
+        }
+      }.session
+    } catch let failure as SessionNotStarted {
+      if failure.kept != nil {
+        throw ProtocolError(.failed, "The chat was kept, since a message reached it. \(failure.reason)")
+      }
+      throw ProtocolError(.failed, "The chat was not started. \(failure.reason)")
+    }
+  }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
@@ -474,13 +496,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     return (current, changes.throwing)
   }
   router.on(SendTurn.self) { request, _ in
-    // The person's open artifacts and tabs reach the runtime only; the text alone is saved.
-    let context = request.context.flatMap { $0.isEmpty ? nil : $0 }
-    if let context, context.utf16.count > SendTurn.maximumContextLength {
-      throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
-    }
-    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments,
-                                                         delivered: context.map { "\($0)\n\n\(request.text)" },
+    let delivered = try deliveredText(request.text, context: request.context)
+    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments, delivered: delivered,
                                                          fromMachine: request.fromMachine)
     return Done()
   }
@@ -558,6 +575,17 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     throw ProtocolError(.notFound, "No content \(request.digest).")
   }
   return router
+}
+
+/// What the runtime is given for a message the person sent with `context`,
+/// what they had open beside the chat, such as artifacts and tabs; the text
+/// alone is saved. Nil without one.
+private func deliveredText(_ text: String, context: String?) throws -> String? {
+  guard let context, !context.isEmpty else { return nil }
+  guard context.utf16.count <= SendTurn.maximumContextLength else {
+    throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
+  }
+  return "\(context)\n\n\(text)"
 }
 
 /// Hands a library event to a subscriber that holds only the newest one. An

@@ -64,21 +64,26 @@ extension Library {
   // MARK: Sessions
 
   /// A new session on this machine. `directory` is where its runtime works.
-  /// Creates a session with the model, thinking level and permission mode
-  /// it starts with, in one write, so no reader sees it without them.
+  /// Creates a session with the model, thinking level, permission mode and
+  /// Woven tools (nil: the defaults for new chats) it starts with, in one
+  /// write, so no reader sees it without them.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
-                            thinking: String? = nil, permission: String? = nil) async throws -> Session {
+                            thinking: String? = nil, permission: String? = nil,
+                            tools: Set<ToolGroup>? = nil) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission,
-                          archived: false, goal: nil, createdAt: Self.now())
+                          archived: false, goal: nil, createdAt: Self.now(), tools: tools)
+    let toolsValue: SQLValue = try tools.map {
+      .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
+    } ?? .null
     _ = try await write { writer in
       try writer.put("sessions", id: session.id, [
         "machine_id": .text(session.machineID), "runtime": .text(runtime.rawValue), "title": .text(title),
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
-        "permission": permission.map(SQLValue.text) ?? .null,
+        "permission": permission.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ])
     }
     return session
