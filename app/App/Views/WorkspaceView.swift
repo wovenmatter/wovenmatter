@@ -1555,6 +1555,8 @@ struct WorkspaceSurface: View {
     let preparedConversationID: String?
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
+    /// One for the surface's life.
+    @State private var linkActions = ChatPanelLinkActions()
     let onOpenBotSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
     /// The chat each panel showed last. Not observed: recording what was just
@@ -1654,7 +1656,7 @@ struct WorkspaceSurface: View {
                 conversationPanel(panelID, showNoteButton: showNoteButton)
             }
         }
-        .environment(\.openURL, OpenURLAction { onOpenLink($0, panelID) })
+        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID) })
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.

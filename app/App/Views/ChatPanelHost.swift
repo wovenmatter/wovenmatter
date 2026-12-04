@@ -79,6 +79,26 @@ extension ChatPanelDirection {
     }
 }
 
+/// Where each panel opens a link clicked in it: one action for each panel's
+/// life that calls the newest pass's. The environment a panel is in reaches
+/// every hierarchy it holds, kept ones too, each time it changes, and an
+/// action made on every pass is a change on every pass.
+@MainActor final class ChatPanelLinkActions {
+    private var open: [ChatPanelID: (URL) -> OpenURLAction.Result] = [:]
+    private var actions: [ChatPanelID: OpenURLAction] = [:]
+
+    func action(for panelID: ChatPanelID, _ open: @escaping (URL) -> OpenURLAction.Result) -> OpenURLAction {
+        self.open[panelID] = open
+        if let action = actions[panelID] { return action }
+        // SwiftUI calls it on the main thread.
+        let action = OpenURLAction { [weak self] url in
+            MainActor.assumeIsolated { self?.open[panelID]?(url) ?? .systemAction }
+        }
+        actions[panelID] = action
+        return action
+    }
+}
+
 /// A chat panel in a SwiftUI hierarchy of its own, in a hosting view of its
 /// own. A window holds up to five long transcripts; in one hierarchy, each
 /// scrolled frame lays out and hit-tests all of them. Here, scrolling a panel
@@ -408,8 +428,10 @@ final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
 }
 
 /// A panel's hierarchy: the panel, with what the window's hierarchy gives
-/// everything inside it set again here, since nothing crosses a hosting view
-/// on its own. Values set inside the panel stay inside it.
+/// everything inside it set again here, since those values do not cross a
+/// hosting view on their own. Each change to the environment around the
+/// panel still reaches every hierarchy it holds (`ChatPanelLinkActions`).
+/// Values set inside the panel stay inside it.
 struct ChatPanelRoot<Content: View>: View {
     let content: Content
     let theme: WovenTheme
