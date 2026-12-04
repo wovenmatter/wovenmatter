@@ -10,6 +10,8 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   rapid   clicking down the sidebar every 120 ms
   scroll1 trackpad scrolling one long chat paged back to 300 messages
   scroll5 the same with five long chats side by side
+  steady  scrolling one long chat up a page at a time, before and after the
+          window narrows: how far what shows moves beyond each page
   load    the main thread and switching while ten chats stream turns
 
 It prints each measure beside its budget and exits 1 when one is over.
@@ -45,6 +47,8 @@ BUDGETS = {
     "scroll1.hitches": 3,
     "scroll5.work.p95": 8,
     "scroll5.hitches": 3,
+    "steady.maxMovePt": 1,
+    "steady.resized.maxMovePt": 1,
     "load.idle.longestStallMs": 50,
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
@@ -253,6 +257,10 @@ def summarize(results):
             flat[f"{name}.paging.seconds"] = paging.get("seconds")
             flat[f"{name}.paging.pages"] = paging.get("pages")
             flat[f"{name}.paging.longestStallMs"] = paging.get("longestStallMs")
+    for name, label in (("steady", "steady"), ("steadyResized", "steady.resized")):
+        if name in results:
+            flat[f"{label}.maxMovePt"] = results[name]["maxMove"]
+            flat[f"{label}.steps"] = results[name]["steps"]
     if "load" in results:
         load = results["load"]
         flat["load.idle.longestStallMs"] = load["idle"]["longestStallMs"]
@@ -286,7 +294,7 @@ def main():
     parser.add_argument("--instance", default="bench")
     parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
-    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,load")
+    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
@@ -348,6 +356,9 @@ def main():
             results["scroll1"] = measure("scroll1", lambda: app.bench("scroll", longs[0], "300", timeout=900))
         if "scroll5" in only and len(longs) >= 5:
             results["scroll5"] = measure("scroll5", lambda: app.bench("scroll", ",".join(longs[:5]), "300", timeout=1800))
+        if "steady" in only and longs:
+            results["steady"] = measure("steady", lambda: app.bench("steady", longs[0], "300", timeout=600))
+            results["steadyResized"] = measure("steady", lambda: app.bench("steady", longs[0], "300", "resize", timeout=600))
         if "load" in only and len(shorts) >= 34:
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
             results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))

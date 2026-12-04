@@ -96,6 +96,8 @@ final class DebugBenchmark {
             case "rapid": result = await rapid(ids(arguments.first), interval: Double(arguments.dropFirst().first ?? "") ?? 0.12)
             case "scroll": result = await scrolling(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 0)
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
+            case "steady": result = await steadiness(arguments.first ?? "", messages: Int(arguments.dropFirst().first ?? "") ?? 300,
+                                                     resize: arguments.dropFirst(2).first == "resize")
             default: result = ["error": "unknown benchmark \(name)"]
             }
             // Whether the window was in front: a covered one gets no frames to draw.
@@ -366,6 +368,65 @@ final class DebugBenchmark {
                 "events": feed.count, "posted": posted,
                 "nsviews": viewsBefore, "nsviewsAfter": Self.count(window.contentView),
                 "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0]
+    }
+
+    /// Brings one chat to at least `messages` messages, scrolls halfway up,
+    /// narrows the window when `resize`, then scrolls up a step at a time as
+    /// Page Up does: how far what shows moved beyond each step. Rows standing
+    /// in at heights from another width would move it as they are drawn.
+    private func steadiness(_ chat: String, messages: Int, resize: Bool) async -> [String: Any] {
+        guard let workspace else { return ["error": "no workspace"] }
+        workspace.showPanels([chat])
+        _ = await waitUntilDrawn(chat, timeout: 15)
+        guard let session = workspace.model.sessions.conversationState(for: chat) else { return ["error": "no chat"] }
+        for _ in 0..<1_500 where !session.hasLoaded { try? await Task.sleep(for: .milliseconds(10)) }
+        var rounds = 0
+        while session.messages.count < messages, session.hasOlderMessages, rounds < 200 {
+            _ = await session.loadOlderMessages()
+            rounds += 1
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        NotificationCenter.default.post(name: Self.drawAllRows, object: nil)
+        try? await Task.sleep(for: .seconds(2))
+        guard let scrollView = scrollViews[chat]?.view, let window = scrollView.window,
+              let document = scrollView.documentView, scrollView.contentView.isFlipped else { return ["error": "no transcript"] }
+        let clip = scrollView.contentView
+        func scroll(to y: CGFloat) {
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, y)))
+            scrollView.reflectScrolledClipView(clip)
+        }
+        scroll(to: document.frame.height / 2)
+        for _ in 0..<10 { _ = await nextFrame() }
+        let frame = window.frame
+        if resize {
+            window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - 360, height: frame.height), display: true)
+            for _ in 0..<20 { _ = await nextFrame() }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let step: CGFloat = 240
+        var moves: [Double] = []
+        for _ in 0..<60 where clip.bounds.minY > 0 {
+            // A reply whose text shows, followed across the step.
+            guard let reference = Self.replies(in: document).first(where: {
+                let top = $0.convert($0.bounds, to: clip).minY
+                return top >= clip.bounds.minY && top < clip.bounds.maxY - step
+            }) else { break }
+            let before = reference.convert(reference.bounds, to: clip).minY - clip.bounds.minY
+            let scrolled = min(step, clip.bounds.minY)
+            scroll(to: clip.bounds.minY - step)
+            for _ in 0..<3 { _ = await nextFrame() }
+            guard reference.window != nil else { continue }
+            let after = reference.convert(reference.bounds, to: clip).minY - clip.bounds.minY
+            moves.append(Double(abs(after - (before + scrolled))))
+        }
+        if resize { window.setFrame(frame, display: true) }
+        return ["steps": moves.count, "maxMove": moves.max() ?? 0, "moved": moves.filter { $0 > 1 }.count,
+                "moves": moves.map { ($0 * 10).rounded() / 10 }, "messages": session.messages.count]
+    }
+
+    private static func replies(in view: NSView) -> [NSView] {
+        if view is ConversationResponseViewport { return [view] }
+        return view.subviews.flatMap { replies(in: $0) }
     }
 
     private static let pagingLimit: CFTimeInterval = 180
