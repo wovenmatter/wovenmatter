@@ -97,6 +97,9 @@ extension ChatPanelDirection {
         actions[panelID] = action
         return action
     }
+
+    /// Lets go of the closures, which hold the surface that holds this box.
+    func forget() { open = [:] }
 }
 
 /// A chat panel in a SwiftUI hierarchy of its own, in a hosting view of its

@@ -77,6 +77,7 @@ struct ComposerTextEditor: NSViewRepresentable {
         if context.coordinator.undoIdentity != dictationIdentity {
             context.coordinator.undoIdentity = dictationIdentity
             context.coordinator.undo.removeAllActions()
+            textView.breakUndoCoalescing()
         }
         textView.placeholderString = placeholder
         textView.setAccessibilityLabel(placeholder)

@@ -1604,8 +1604,11 @@ struct WorkspaceSurface: View {
         }
         .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down,
                     action: panelKeys.navigationKeyAction(navigating: navigatePanels))
-        // The box holds this surface's navigation, and so the surface, which holds the box: let go when it leaves.
-        .onDisappear { panelKeys.navigate = { _ in false } }
+        // The boxes hold this surface's navigation and links, and so the surface, which holds them: let go when it leaves.
+        .onDisappear {
+            panelKeys.navigate = { _ in false }
+            linkActions.forget()
+        }
     }
 
     private func assetPane(compact: Bool = false) -> some View {
