@@ -63,6 +63,26 @@ final class ConversationRowBand {
     /// `drawn` moves with it, so rows laid out or measured above it (older
     /// rows paged in, a resize) never leave what shows standing in.
     @ObservationIgnored private var anchor: (id: String, top: CGFloat)?
+    /// The rows drawn wherever they were in the last pass. One that no longer
+    /// is (its turn ended) is drawn one pass more, so it stands in at the
+    /// height of what it settled to, not of what it was.
+    @ObservationIgnored private var drewAnyway: Set<String> = []
+    @ObservationIgnored private var voiceOver: NSKeyValueObservation?
+
+    init() {
+        // VoiceOver coming on reaches the rows standing in at once, not at the next scroll.
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.voiceOverChanged() }
+        }
+    }
+
+    private func voiceOverChanged() {
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            if drawn != nil { drawn = nil }
+        } else if let shown {
+            shows(shown)
+        }
+    }
 
     /// Past what shows, on each side, at least this much is drawn.
     private static let leastMargin: CGFloat = 800
@@ -132,7 +152,7 @@ final class ConversationRowBand {
 
     private func widen() {
         wideningQueued = false
-        guard let shown, unmeasured.isEmpty else { return }
+        guard !NSWorkspace.shared.isVoiceOverEnabled, let shown, unmeasured.isEmpty else { return }
         if topsAreStale { layOut() }
         let margin = Self.margin(around: shown)
         draw((shown.lowerBound - margin)...(shown.upperBound + margin))
@@ -180,6 +200,7 @@ final class ConversationRowBand {
         topsAreStale = false
         heights = [:]
         kept = []
+        drewAnyway = []
         interactions = [:]
         visualReplies = [:]
     }
@@ -192,6 +213,10 @@ final class ConversationRowBand {
         order = rows.enumerated().map { index, row in (row.id, index > 0 ? gap(row) : 0) }
         unmeasured = Set(rows.lazy.map(\.id).filter { self.heights[$0] == nil })
         layOut()
+        var anyway = Set<String>()
+        for row in rows where kept.contains(row.id) || drawsAnyway(row) { anyway.insert(row.id) }
+        let settling = drewAnyway.subtracting(anyway)
+        drewAnyway = anyway
         guard let drawn = drawn.map(moved) else { return rows.map { .row($0) } }
         var pieces: [Piece<Row>] = []
         /// The height of the rows standing in since the last one drawn.
@@ -201,7 +226,8 @@ final class ConversationRowBand {
             // Not measured yet: drawn, and measured in its first layout.
             if let height = heights[row.id] {
                 let rowTop = tops[index].top
-                if rowTop + height < drawn.lowerBound || rowTop > drawn.upperBound, !kept.contains(row.id), !drawsAnyway(row) {
+                if rowTop + height < drawn.lowerBound || rowTop > drawn.upperBound,
+                   !anyway.contains(row.id), !settling.contains(row.id) {
                     standing = (standing ?? 0) + rowGap + height
                     continue
                 }
