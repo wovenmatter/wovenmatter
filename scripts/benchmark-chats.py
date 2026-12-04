@@ -13,6 +13,8 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   steady  scrolling one long chat up a trackpad step at a time, before and
           after the window narrows: how far what shows moves beyond each step
   load    the main thread and switching while ten chats stream turns
+  stress  clicking down the sidebar every 100 ms, then flicking the last
+          chat up hard, twelve times: the main thread must keep answering
 
 It prints each measure beside its budget and exits 1 when one is over.
 `--profile NAME` records a Time Profiler trace while benchmark NAME runs and
@@ -52,6 +54,8 @@ BUDGETS = {
     "load.idle.longestStallMs": 50,
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
+    "stress.hung": 0,
+    "stress.refusedWriteBacks": 0,
 }
 
 
@@ -267,6 +271,14 @@ def summarize(results):
         flat["load.idle.lateness.p99"] = load["idle"]["lateness"].get("p99")
         flat["load.idle.busyFraction"] = load["idle"]["busyFraction"]
         flat["load.switch.frameMs.p95"] = pct([r["frameMs"] for r in load["switch"]["runs"]], 0.95)
+    if "stress" in results:
+        stress = results["stress"]
+        flat["stress.hung"] = int(bool(stress.get("hung")))
+        guards = stress.get("scrollGuards", {})
+        flat["stress.refusedWriteBacks"] = guards.get("refused")
+        flat["stress.mostWriteBacksInTurn"] = guards.get("mostWriteBacksInTurn")
+        flat["stress.longestStallMs"] = stress.get("longestStallMs")
+        flat["stress.lateness.p95"] = stress.get("lateness", {}).get("p95")
     return flat
 
 
@@ -294,7 +306,7 @@ def main():
     parser.add_argument("--instance", default="bench")
     parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
-    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load")
+    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,steady,load,stress")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
@@ -362,8 +374,19 @@ def main():
         if "load" in only and len(shorts) >= 34:
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
             results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))
+        if "stress" in only and longs:
+            results["stress"] = measure("stress", lambda: app.bench(
+                "stress", ",".join(longs + prose + shorts[:16]), "12", "0.1", timeout=900))
+            if results["stress"].get("hung") and "rounds" not in results["stress"]:
+                # Only the watchdog wrote: the main thread stopped answering, and the app will not quit.
+                print(f"The app stopped answering during stress ({results['stress'].get('step')}).", flush=True)
     finally:
-        app.stop()
+        # An app that stopped answering would refuse to quit: it is left
+        # for the person, and the measures are reported first.
+        stress = results.get("stress", {})
+        hung = bool(stress.get("hung")) and "rounds" not in stress
+        if not hung:
+            app.stop()
     flat = summarize(results)
     # Other work on the Mac slows every measure: the load is kept beside them.
     flat["machine.load1"] = round(os.getloadavg()[0], 1)
@@ -371,6 +394,8 @@ def main():
     failed = report(flat, earlier)
     if args.json:
         Path(args.json).write_text(json.dumps({"summary": flat, "results": results, "budgets": BUDGETS}, indent=2))
+    if hung:
+        print(f"\nThe app stopped answering and is still open: {app.executable}")
     if failed:
         print(f"\nOver budget: {', '.join(failed)}")
         sys.exit(1)

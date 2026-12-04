@@ -103,6 +103,8 @@ final class DebugBenchmark {
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
             case "steady": result = await steadiness(arguments.first ?? "", messages: Int(arguments.dropFirst().first ?? "") ?? 300,
                                                      resize: arguments.dropFirst(2).first == "resize")
+            case "stress": result = await stress(ids(arguments.first), rounds: Int(arguments.dropFirst().first ?? "") ?? 12,
+                                                 interval: Double(arguments.dropFirst(2).first ?? "") ?? 0.1, path: path)
             default: result = ["error": "unknown benchmark \(name)"]
             }
             // Whether the window was in front: a covered one gets no frames to draw.
@@ -436,6 +438,80 @@ final class DebugBenchmark {
                 "messages": session.messages.count]
     }
 
+    /// Clicks down the sidebar quickly, each chat pressed and let go, then
+    /// flicks the last one's transcript up hard with a trackpad's momentum,
+    /// as a reader hunting for an older message does, `rounds` times with
+    /// the chats in a new order each time: the main thread's longest stall,
+    /// and whether it stopped answering. A watchdog off the main thread
+    /// writes the result itself if it never answers again.
+    private func stress(_ chats: [String], rounds: Int, interval: Double, path: String) async -> [String: Any] {
+        guard let workspace, chats.count > 1 else { return ["error": "no workspace or chats"] }
+        let watchdog = MainThreadWatchdog(path: path)
+        let meter = MainThreadMeter()
+        let lateness = LatenessProbe()
+        let guardsBefore = scrollGuards
+        scrollGuards.mostInTurn = 0
+        watchdog.start()
+        meter.start()
+        lateness.start()
+        var generator = SystemRandomNumberGenerator()
+        var flicks = 0
+        var flicked: [[String: Any]] = []
+        for round in 0..<max(1, rounds) {
+            watchdog.note("round \(round)")
+            let order = chats.shuffled(using: &generator)
+            for chat in order {
+                workspace.prepare(chat)
+                try? await Task.sleep(for: .seconds(interval * 0.4))
+                workspace.select(chat)
+                try? await Task.sleep(for: .seconds(interval * 0.6))
+            }
+            guard let last = order.last else { continue }
+            // Flicked as soon as it shows, while it may still be laying out and paging.
+            _ = await waitUntilDrawn(last, timeout: 3)
+            guard let scrollView = scrollViews[last]?.view, scrollView.window != nil else { continue }
+            watchdog.note("round \(round) flick \(last)")
+            let top = scrollView.contentView.bounds.minY
+            // Flicks of every strength and length, so where each stops falls
+            // anywhere across the steps that draw older rows; some from the
+            // latest reply, where the transcript follows it.
+            for flick in 0..<Int.random(in: 2...5, using: &generator) {
+                if flick > 0, Bool.random(using: &generator) {
+                    NotificationCenter.default.post(name: DebugNavigationSignal.name, object: "scroll-end")
+                    try? await Task.sleep(for: .milliseconds(Int.random(in: 60...400, using: &generator)))
+                }
+                let feed = WheelFeed(scrollView: scrollView,
+                                     gestures: [(Int32.random(in: 30...120, using: &generator), Int.random(in: 3...8, using: &generator))],
+                                     momentum: Int.random(in: 20...90, using: &generator))
+                _ = await feed.run(until: CACurrentMediaTime() + 4) { await self.nextFrame() }
+                flicks += 1
+                try? await Task.sleep(for: .milliseconds(Int.random(in: 0...250, using: &generator)))
+            }
+            // How far the flicks took it up, and how tall the transcript is then.
+            flicked.append(["chat": last, "moved": Double(top - scrollView.contentView.bounds.minY),
+                            "height": Double(scrollView.documentView?.frame.height ?? 0)])
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+        watchdog.note("settling")
+        try? await Task.sleep(for: .seconds(2))
+        meter.stop()
+        lateness.stop()
+        watchdog.stop()
+        return ["rounds": rounds, "flicks": flicks, "flicked": flicked, "longestStallMs": meter.longest * 1000,
+                "busyFraction": meter.busyFraction, "lateness": lateness.summary,
+                "watchdog": watchdog.summary, "hung": watchdog.hung,
+                "scrollGuards": ["refused": scrollGuards.refused - guardsBefore.refused,
+                                 "mostWriteBacksInTurn": scrollGuards.mostInTurn]]
+    }
+
+    /// How often transcripts refused a scroll view's write-back past the
+    /// most one turn of the main run loop takes, and the most write-backs
+    /// that changed a position in one turn.
+    private var scrollGuards = (refused: 0, mostInTurn: 0)
+
+    func scrollWriteRefused() { scrollGuards.refused += 1 }
+    func scrollWritesInTurn(_ count: Int) { scrollGuards.mostInTurn = max(scrollGuards.mostInTurn, count) }
+
     private static func replies(in view: NSView) -> [NSView] {
         if view is ConversationResponseViewport { return [view] }
         return view.subviews.flatMap { replies(in: $0) }
@@ -476,7 +552,7 @@ final class DebugBenchmark {
         return ["running": running.count, "idle": idle, "switch": switched]
     }
 
-    static func write(_ value: [String: Any], to path: String) {
+    nonisolated static func write(_ value: [String: Any], to path: String) {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
     }
@@ -559,6 +635,61 @@ private final class LatenessProbe {
     func stop() { running = false }
 
     var summary: [String: Double] { Percentiles.of(samples) }
+}
+
+/// Asks the main thread to answer every 20 ms from a thread of its own: the
+/// longest it took, and whether it stopped answering for `hangSeconds`. A
+/// main thread that never answers again cannot write the result, so the
+/// watchdog writes it to `path` itself, with the last step noted.
+private final class MainThreadWatchdog: Sendable {
+    private static let hangSeconds: Double = 3
+    private let path: String
+    private let state = Mutex<(answered: Int, running: Bool, longest: Double, hung: Bool, step: String)>(
+        (0, false, 0, false, ""))
+
+    init(path: String) { self.path = path }
+
+    var hung: Bool { state.withLock { $0.hung } }
+    var summary: [String: Any] { state.withLock { ["longestAnswerMs": $0.longest * 1000, "hung": $0.hung] } }
+
+    func note(_ step: String) { state.withLock { $0.step = step } }
+
+    func start() {
+        state.withLock { $0.running = true }
+        let thread = Thread { [self] in watch() }
+        thread.name = "Benchmark watchdog"
+        thread.start()
+    }
+
+    func stop() { state.withLock { $0.running = false } }
+
+    private func watch() {
+        var asked = 0
+        while state.withLock({ $0.running }) {
+            asked += 1
+            let target = asked
+            let sent = CACurrentMediaTime()
+            DispatchQueue.main.async { [self] in state.withLock { $0.answered = target } }
+            var reported = false
+            while true {
+                let (answered, running) = state.withLock { ($0.answered, $0.running) }
+                if answered >= target || !running { break }
+                usleep(2_000)
+                let waited = CACurrentMediaTime() - sent
+                if waited > Self.hangSeconds, !reported {
+                    reported = true
+                    let step = state.withLock { state in
+                        state.hung = true
+                        return state.step
+                    }
+                    DebugBenchmark.write(["hung": true, "step": step, "stalledSeconds": waited], to: path)
+                }
+            }
+            let waited = CACurrentMediaTime() - sent
+            state.withLock { $0.longest = max($0.longest, waited) }
+            usleep(20_000)
+        }
+    }
 }
 
 enum Percentiles {
@@ -677,10 +808,12 @@ private final class WheelFeed {
     private let point: CGPoint
     private let local: CGPoint
     private let windowNumber: Int
-    private let schedule: [(scroll: Int64, delta: Int32)]
+    private let schedule: [(scroll: Int64, momentum: Int64, delta: Int32)]
 
-    /// `gestures`: each a delta per event (positive scrolls up) and how many events.
-    init(scrollView: NSScrollView, gestures: [(Int32, Int)]) {
+    /// `gestures`: each a delta per event (positive scrolls up) and how many
+    /// events. With `momentum`, each gesture lets go into up to that many
+    /// momentum events, slowing as a trackpad's flick does.
+    init(scrollView: NSScrollView, gestures: [(Int32, Int)], momentum: Int = 0) {
         let window = scrollView.window
         let inWindow = scrollView.convert(NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)
         let onScreen = window?.convertPoint(toScreen: inWindow) ?? .zero
@@ -688,11 +821,19 @@ private final class WheelFeed {
         point = CGPoint(x: onScreen.x, y: height - onScreen.y)
         local = CGPoint(x: inWindow.x, y: (window?.contentView?.frame.height ?? 0) - inWindow.y)
         windowNumber = window?.windowNumber ?? 0
-        var schedule: [(Int64, Int32)] = []
+        var schedule: [(Int64, Int64, Int32)] = []
         for (delta, count) in gestures {
-            schedule.append((1, 0))
-            for _ in 0..<count { schedule.append((2, delta)) }
-            schedule.append((4, 0))
+            schedule.append((1, 0, 0))
+            for _ in 0..<count { schedule.append((2, 0, delta)) }
+            schedule.append((4, 0, 0))
+            guard momentum > 0 else { continue }
+            var speed = Double(delta)
+            schedule.append((0, 1, delta))
+            for _ in 0..<momentum where abs(speed) >= 1 {
+                speed *= 0.95
+                schedule.append((0, 2, Int32(speed.rounded())))
+            }
+            schedule.append((0, 3, 0))
         }
         self.schedule = schedule
     }
@@ -703,7 +844,7 @@ private final class WheelFeed {
     /// busy app coalesced rather than queued behind its work, until
     /// `deadline`; then ends the gesture. How many events it posted.
     @MainActor func run(until deadline: CFTimeInterval, nextFrame: () async -> CFTimeInterval) async -> Int {
-        let events = schedule.compactMap { make(scroll: $0.scroll, delta: $0.delta) }
+        let events = schedule.compactMap { make(scroll: $0.scroll, momentum: $0.momentum, delta: $0.delta) }
         var posted = 0
         for event in events {
             guard CACurrentMediaTime() < deadline else {
@@ -722,13 +863,13 @@ private final class WheelFeed {
     private static let setWindowLocation: SetWindowLocation? =
         dlsym(dlopen(nil, RTLD_NOW), "CGEventSetWindowLocation").map { unsafeBitCast($0, to: SetWindowLocation.self) }
 
-    private func make(scroll: Int64, delta: Int32) -> NSEvent? {
+    private func make(scroll: Int64, momentum: Int64, delta: Int32) -> NSEvent? {
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                   wheel1: delta, wheel2: 0, wheel3: 0) else { return nil }
         event.location = point
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scroll)
-        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
         event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
         event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowNumber))
