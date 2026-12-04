@@ -99,8 +99,8 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     let inputs: Inputs
     /// What the panel's hierarchy is kept for; nil keeps none.
     var keptAs: AnyHashable? = nil
-    /// What the panel is about to show, made ready hidden and kept as it is
-    /// kept, so showing it next is showing a kept hierarchy.
+    /// What the panel is about to show, made ready below what shows and kept
+    /// as it is kept, so showing it next is showing a kept hierarchy.
     var prepared: (key: AnyHashable, inputs: Inputs)? = nil
     /// Makes an action box, once for each hierarchy.
     let makeActions: () -> Actions
@@ -157,6 +157,8 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
             }) { actions, presence in
                 root(prepared.inputs, actions, presence: presence, window: window)
             }
+        } else {
+            container.endPreparing()
         }
     }
 
@@ -185,7 +187,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
 final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>: NSView {
     private struct Hosted {
         let key: AnyHashable?
-        let host: NSHostingView<Root>
+        let host: ChatPanelHostingView<Root>
         let actions: Actions
         let presence: ChatPanelPresence
         var shown: Shown
@@ -194,6 +196,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
     private var current: Hosted?
     /// Those kept, the one shown most recently first.
     private var keptHosts: [Hosted] = []
+    /// The kept one being made ready to show: in the window but transparent,
+    /// so the window lays it out and draws it, as it does what shows.
+    private var preparedKey: AnyHashable?
 
     override var isFlipped: Bool { true }
 
@@ -245,7 +250,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             next.host.frame = bounds
             next.host.autoresizingMask = [.width, .height]
             next.host.isHidden = false
+            next.host.alphaValue = 1
             next.presence.isShown = true
+            if preparedKey == key { preparedKey = nil }
         } else {
             let actions = makeActions()
             updateActions(actions)
@@ -262,24 +269,58 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         #endif
     }
 
-    /// Makes what `key` names, from `shown`, hidden and kept as a hierarchy
-    /// shown before is, unless it shows or is kept already: the window lays
-    /// it out while it is hidden, so showing it is showing a kept hierarchy.
+    /// Makes what `key` names ready to show, from `shown`, unless it shows:
+    /// its kept hierarchy, or a new one kept as one. Until it shows it is in
+    /// the window, transparent and below what shows: a hidden hierarchy is
+    /// neither laid out nor drawn, and showing it would do both at once.
     func prepare(_ key: AnyHashable, _ shown: Shown, makeActions: () -> Actions,
                  root: (Actions, ChatPanelPresence) -> Root) {
-        guard current?.key != key, !keptHosts.contains(where: { $0.key == key }) else { return }
+        guard current?.key != key else { return }
+        if preparedKey != key {
+            endPreparing()
+            preparedKey = key
+        }
+        if let index = keptHosts.firstIndex(where: { $0.key == key }) {
+            if keptHosts[index].shown != shown {
+                keptHosts[index].host.rootView = root(keptHosts[index].actions, keptHosts[index].presence)
+                keptHosts[index].shown = shown
+            }
+            let host = keptHosts[index].host
+            guard host.isHidden else { return }
+            host.alphaValue = 0
+            host.frame = bounds
+            host.autoresizingMask = [.width, .height]
+            host.isHidden = false
+            return
+        }
         let actions = makeActions()
         let presence = ChatPanelPresence()
         presence.isShown = false
         let host = makeHost(root(actions, presence))
-        host.isHidden = true
+        host.alphaValue = 0
+        host.autoresizingMask = [.width, .height]
         addSubview(host, positioned: .below, relativeTo: current?.host)
         keptHosts.insert(Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown), at: 0)
         ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.letGo(key) }
     }
 
-    private func makeHost(_ root: Root) -> NSHostingView<Root> {
-        let host = NSHostingView(rootView: root)
+    /// Nothing is made ready any more: what was is kept hidden as any other,
+    /// unless it shows by the end of this turn of the run loop (letting go of
+    /// a row ends its press just before its chat is chosen).
+    func endPreparing() {
+        guard let key = preparedKey else { return }
+        preparedKey = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, preparedKey != key, current?.key != key,
+                  let host = keptHosts.first(where: { $0.key == key })?.host else { return }
+            host.isHidden = true
+            host.alphaValue = 1
+            host.autoresizingMask = []
+        }
+    }
+
+    private func makeHost(_ root: Root) -> ChatPanelHostingView<Root> {
+        let host = ChatPanelHostingView(rootView: root)
         // The window's layout sizes the panel; its content never sizes the window's layout.
         host.sizingOptions = []
         // The window's layout has already placed the panel within the safe area.
@@ -312,6 +353,14 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             if let text = editableText(in: subview) { return text }
         }
         return nil
+    }
+}
+
+/// A panel's hosting view. Transparent, while it is made ready below what
+/// shows, it takes no clicks: they go to what shows.
+final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        alphaValue == 0 ? nil : super.hitTest(point)
     }
 }
 
