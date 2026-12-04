@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Measures how fast chats open, switch and scroll, against budgets.
+
+Builds an optimized development instance (`bench` by default), seeds it once
+with stand-in chats through the server's real write path (`bench` turns), and
+runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
+
+  switch  choosing chats one after another: first open, then again
+  rapid   clicking down the sidebar every 120 ms
+  scroll1 trackpad scrolling one long chat paged back to 300 messages
+  scroll5 the same with five long chats side by side
+  load    the main thread and switching while ten chats stream turns
+
+It prints each measure beside its budget and exits 1 when one is over.
+`--json FILE` keeps the numbers; `--compare FILE` prints them beside an
+earlier run's. Run it on a Mac with the display awake and nothing else busy;
+the window must stay in front while it scrolls.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+# The budgets: each measure's highest acceptable value. A frame at 120 Hz is
+# 8.3 ms; a click shows its chat in the frame after it when the chat was open
+# before, and within 100 ms the first time.
+BUDGETS = {
+    "switch.warm.frameMs.p95": 17,
+    "switch.cold.frameMs.p95": 100,
+    "switch.cold.bytes.p95": 262_144,
+    "rapid.lastFrameMs": 100,
+    "rapid.lateness.p95": 17,
+    "scroll1.work.p95": 8,
+    "scroll1.hitches": 3,
+    "scroll5.work.p95": 8,
+    "scroll5.hitches": 3,
+    "load.idle.longestStallMs": 50,
+    "load.idle.lateness.p99": 17,
+    "load.switch.frameMs.p95": 100,
+}
+
+
+def profile(instance):
+    out = subprocess.run([sys.executable, str(REPO / "scripts/dev-build.py"), "--instance", instance],
+                         check=True, capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+class App:
+    def __init__(self, instance):
+        self.profile = profile(instance)
+        product = self.profile["product"]
+        cache = Path(os.environ.get("WOVENMATTER_DEV_CACHE_DIR", Path.home() / "Library/Developer/Woven Matter Dev"))
+        self.app = cache / instance / "DerivedData/Build/Products/Debug" / f"{product}.app"
+        self.executable = self.app / "Contents/MacOS" / product
+        self.folder = Path(tempfile.mkdtemp(prefix="woven-bench-"))
+        self.requests = self.folder / "request"
+        self.pid = None
+
+    def launch(self):
+        self.requests.write_text("")
+        subprocess.run(["/usr/bin/open", "-n", str(self.app), "--args", "--debug-open", str(self.requests)], check=True)
+        for _ in range(300):
+            found = subprocess.run(["pgrep", "-f", str(self.executable)], capture_output=True, text=True).stdout.split()
+            if found:
+                self.pid = int(found[0])
+                return
+            time.sleep(0.1)
+        raise SystemExit("The app did not start.")
+
+    def send(self, request):
+        self.requests.write_text(request)
+        os.kill(self.pid, 31)  # SIGUSR2
+        time.sleep(0.2)
+
+    def bench(self, name, *arguments, timeout=600):
+        out = self.folder / f"{name}-{time.time_ns()}.json"
+        self.send("|".join([f"bench:{name}", str(out), *arguments]))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if out.exists() and out.stat().st_size > 0:
+                time.sleep(0.05)
+                return json.loads(out.read_text())
+            time.sleep(0.1)
+        raise SystemExit(f"bench:{name} did not finish in {timeout} s.")
+
+    def stop(self):
+        subprocess.run(["swift", str(REPO / "scripts/stop-development.swift"), str(self.executable)], check=False)
+
+
+def pct(values, p):
+    values = sorted(v for v in values if v is not None and v >= 0)
+    if not values:
+        return None
+    return values[min(len(values) - 1, int((len(values) - 1) * p))]
+
+
+def summarize(results):
+    flat = {}
+    if "switch" in results:
+        runs = results["switch"]["runs"]
+        for label, number in (("cold", 0), ("warm", 1)):
+            chosen = [r for r in runs if r["pass"] == number]
+            flat[f"switch.{label}.frameMs.p50"] = pct([r["frameMs"] for r in chosen], 0.5)
+            flat[f"switch.{label}.frameMs.p95"] = pct([r["frameMs"] for r in chosen], 0.95)
+            flat[f"switch.{label}.bytes.p95"] = pct([r["bytes"] for r in chosen], 0.95)
+            flat[f"switch.{label}.longestStallMs"] = max([r["longestStallMs"] for r in chosen] or [0])
+        flat["switch.failed"] = len([r for r in runs if r["frameMs"] < 0])
+    if "rapid" in results:
+        rapid = results["rapid"]
+        flat["rapid.lastFrameMs"] = rapid["lastFrameMs"]
+        flat["rapid.lateness.p95"] = rapid["lateness"].get("p95")
+        flat["rapid.longestStallMs"] = rapid["longestStallMs"]
+        flat["rapid.busyFraction"] = rapid["busyFraction"]
+    for name in ("scroll1", "scroll5"):
+        if name in results:
+            frames = results[name]["frames"]
+            flat[f"{name}.work.p50"] = frames["work"].get("p50")
+            flat[f"{name}.work.p95"] = frames["work"].get("p95")
+            flat[f"{name}.interval.p95"] = frames["interval"].get("p95")
+            flat[f"{name}.hitches"] = frames["hitches"]
+            flat[f"{name}.frames"] = frames["frames"]
+            flat[f"{name}.nsviews"] = results[name]["nsviews"]
+            flat[f"{name}.messages"] = results[name]["messages"]
+    if "load" in results:
+        load = results["load"]
+        flat["load.idle.longestStallMs"] = load["idle"]["longestStallMs"]
+        flat["load.idle.lateness.p99"] = load["idle"]["lateness"].get("p99")
+        flat["load.idle.busyFraction"] = load["idle"]["busyFraction"]
+        flat["load.switch.frameMs.p95"] = pct([r["frameMs"] for r in load["switch"]["runs"]], 0.95)
+    return flat
+
+
+def report(flat, earlier=None):
+    failed = []
+    width = max(len(k) for k in flat) + 2
+    print(f"{'measure':<{width}}{'value':>12}{'budget':>12}" + (f"{'before':>12}" if earlier else ""))
+    for key in sorted(flat):
+        value = flat[key]
+        budget = BUDGETS.get(key)
+        over = budget is not None and (value is None or value > budget)
+        if over:
+            failed.append(key)
+        shown = "-" if value is None else (f"{value:.1f}" if isinstance(value, float) else str(value))
+        line = f"{key:<{width}}{shown:>12}{'' if budget is None else str(budget):>12}"
+        if earlier:
+            before = earlier.get(key)
+            line += f"{'-' if before is None else (f'{before:.1f}' if isinstance(before, float) else str(before)):>12}"
+        print(line + ("  OVER" if over else ""))
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--instance", default="bench")
+    parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
+    parser.add_argument("--seed", default="standard", choices=["standard", "small"])
+    parser.add_argument("--only", default="switch,rapid,scroll1,scroll5,load")
+    parser.add_argument("--json", help="write the raw results and the summary here")
+    parser.add_argument("--compare", help="an earlier --json file to print beside")
+    args = parser.parse_args()
+
+    if not args.no_build:
+        subprocess.run([str(REPO / "scripts/build_and_run.sh"), "build", "--instance", args.instance, "--optimized"],
+                       check=True)
+    app = App(args.instance)
+    app.stop()
+    app.launch()
+    results = {}
+    try:
+        ready = app.bench("ready", timeout=120)
+        app.send("window:2400x1400")
+        titles = {c["title"] for c in ready.get("chats", [])}
+        if not {"Bench long 6", "Bench short 40"} <= titles and args.seed == "standard" or not titles:
+            print("Seeding chats (once per instance; this takes a few minutes)…", flush=True)
+            print(app.bench("seed", args.seed, timeout=3600), flush=True)
+            ready = app.bench("ready", timeout=120)
+        chats = {c["title"]: c["id"] for c in ready["chats"]}
+        longs = [chats[t] for t in sorted(chats) if t.startswith("Bench long")]
+        prose = [chats[t] for t in sorted(chats) if t.startswith("Bench prose")]
+        shorts = [chats[t] for t in sorted(chats, key=lambda t: int(t.split()[-1]) if t.split()[-1].isdigit() else 0)
+                  if t.startswith("Bench short")]
+        only = set(args.only.split(","))
+        if "switch" in only:
+            order = (longs[:2] + prose[:1] + shorts[:6] + longs[2:3])
+            results["switch"] = app.bench("switch", ",".join(order), "2", timeout=600)
+        if "rapid" in only:
+            results["rapid"] = app.bench("rapid", ",".join(shorts[6:22] + longs[3:5]), "0.12", timeout=600)
+        if "scroll1" in only and longs:
+            results["scroll1"] = app.bench("scroll", longs[0], "300", timeout=900)
+        if "scroll5" in only and len(longs) >= 5:
+            results["scroll5"] = app.bench("scroll", ",".join(longs[:5]), "300", timeout=1800)
+        if "load" in only and len(shorts) >= 34:
+            app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
+            results["load"] = app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900)
+    finally:
+        app.stop()
+    flat = summarize(results)
+    earlier = json.loads(Path(args.compare).read_text())["summary"] if args.compare else None
+    failed = report(flat, earlier)
+    if args.json:
+        Path(args.json).write_text(json.dumps({"summary": flat, "results": results, "budgets": BUDGETS}, indent=2))
+    if failed:
+        print(f"\nOver budget: {', '.join(failed)}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

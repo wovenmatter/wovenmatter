@@ -171,6 +171,14 @@ struct WorkspaceView: View {
         .debugRequest("browser") { openNewBrowserTab() }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
+        // `bench:NAME|PATH|…` runs a chat benchmark (`DebugBenchmark`).
+        .debugCommand("bench:") { request in
+            #if DEBUG
+            DebugBenchmark.shared.workspace = DebugBenchmark.Workspace(
+                model: model, select: { selectConversation($0) }, showPanels: { showBenchmarkPanels($0) })
+            DebugBenchmark.shared.handle(request)
+            #endif
+        }
         // `source:CHAT` shows the oldest loaded Library item of CHAT in its chat, as the Library does.
         .debugCommand("source:") { conversationID in
             guard let item = model.library.items.last(where: { $0.conversationID == conversationID }) else { return }
@@ -876,6 +884,24 @@ struct WorkspaceView: View {
         destination = .workspace
         compactWorkspacePane = .chat
     }
+
+    #if DEBUG
+    /// One panel per chat, the first in the primary panel (`bench:scroll`).
+    private func showBenchmarkPanels(_ chats: [String]) {
+        var state = ChatPanelState(primaryConversationID: chats.first)
+        var added: [ChatPanelID] = []
+        for chat in chats.dropFirst() {
+            let id = ChatPanelID(rawValue: UUID().uuidString.lowercased())
+            guard let from = ([ChatPanelID.primary] + added).first(where: { state.canAddPanel(from: $0) }),
+                  state.addPanel(from: from, newPanelID: id, conversationID: chat) else { break }
+            added.append(id)
+        }
+        state.activatePanel(.primary)
+        chatPanels = state
+        destination = .workspace
+        compactWorkspacePane = .chat
+    }
+    #endif
 
     private func selectNote(_ id: String) {
         assets.openNote(id)

@@ -181,6 +181,13 @@ struct CloudConversation: View {
                             .background(ConversationScrollViewReader { measured.scrollView = $0 })
                             .id(chatEndID)
                     }
+                    #if DEBUG
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                        DebugBenchmark.shared.transcriptDrew(chatID: conversation?.id, loaded: session?.hasLoaded == true,
+                                                             rows: rows.count)
+                        DebugBenchmark.shared.transcriptScrollView(chatID: conversation?.id, measured.scrollView)
+                    }
+                    #endif
                     .coordinateSpace(.named(Self.contentSpace))
                     .frame(maxWidth: ConversationMetrics.column)
                     .frame(maxWidth: .infinity)

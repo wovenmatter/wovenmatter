@@ -1,0 +1,594 @@
+#if DEBUG
+import AppKit
+import QuartzCore
+import Synchronization
+import WovenProtocol
+
+/// Debug builds only: the chat benchmarks `scripts/benchmark-chats.py` runs,
+/// as debug requests (`bench:NAME|PATH|ARGUMENTS`) in a development instance,
+/// whose server offers the stand-in runtime. Each writes what it measured to
+/// PATH as JSON. Chats are seeded through the stand-in's `bench` turns, so
+/// they are saved by the same path as a real runtime's.
+@MainActor
+final class DebugBenchmark {
+    static let shared = DebugBenchmark()
+
+    /// What the workspace lets a benchmark do.
+    struct Workspace {
+        let model: ApplicationModel
+        /// Shows a chat in the active panel, as choosing it in the sidebar does.
+        let select: (String) -> Void
+        /// Lays out one panel per chat, the first in the primary panel.
+        let showPanels: ([String]) -> Void
+    }
+
+    var workspace: Workspace?
+
+    /// What each chat's transcript last drew: whether its first view had
+    /// arrived and how many rows it laid out.
+    private var drawn: [String: (loaded: Bool, rows: Int)] = [:]
+    private weak var scrollViewsOwner: NSWindow?
+    private var scrollViews: [String: WeakScrollView] = [:]
+    private struct WeakScrollView { weak var view: NSScrollView? }
+
+    /// A transcript reports what it laid out for `chatID`.
+    func transcriptDrew(chatID: String?, loaded: Bool, rows: Int) {
+        guard let chatID else { return }
+        drawn[chatID] = (loaded, rows)
+    }
+
+    /// A transcript reports its scroll view.
+    func transcriptScrollView(chatID: String?, _ view: NSScrollView?) {
+        guard let chatID else { return }
+        scrollViews[chatID] = WeakScrollView(view: view)
+    }
+
+    func handle(_ request: String) {
+        let parts = request.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard let name = parts.first, parts.count >= 2 else { return }
+        let path = parts[1]
+        let arguments = Array(parts.dropFirst(2))
+        Task { @MainActor in
+            let result: [String: Any]
+            switch name {
+            case "ready": result = await ready()
+            case "seed": result = await seed(arguments.first ?? "standard")
+            case "switch": result = await switching(ids(arguments.first), passes: Int(arguments.dropFirst().first ?? "") ?? 2)
+            case "rapid": result = await rapid(ids(arguments.first), interval: Double(arguments.dropFirst().first ?? "") ?? 0.12)
+            case "scroll": result = await scrolling(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 0)
+            case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
+            default: result = ["error": "unknown benchmark \(name)"]
+            }
+            Self.write(result, to: path)
+        }
+    }
+
+    private func ids(_ list: String?) -> [String] {
+        (list ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
+    }
+
+    // MARK: Chats
+
+    /// The seeded chats, by title, once the sidebar lists them.
+    private func ready() async -> [String: Any] {
+        guard let workspace else { return ["error": "no workspace"] }
+        for _ in 0..<600 where workspace.model.workspace.workspaceOverview == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let chats = (workspace.model.workspace.workspaceOverview?.conversations ?? [])
+            .filter { $0.title.hasPrefix("Bench ") }
+            .map { ["id": $0.id, "title": $0.title] }
+        return ["ready": workspace.model.workspace.workspaceOverview != nil, "chats": chats,
+                "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0,
+                "scale": NSScreen.main?.backingScaleFactor ?? 0]
+    }
+
+    /// The chats the benchmarks read, by shape. `standard`: 40 short chats in
+    /// one folder, as a busy folder has, 6 long tool-heavy chats and 2 long
+    /// chats of long Markdown replies.
+    private static func shapes(_ name: String) -> [(title: String, turns: Int, turn: String)] {
+        var shapes: [(String, Int, String)] = []
+        for index in 1...6 {
+            shapes.append(("Bench long \(index)", 150, "bench calls=24 thoughts=3 words=320 output=2400 seed=\(index)"))
+        }
+        for index in 1...2 {
+            shapes.append(("Bench prose \(index)", 100, "bench calls=3 thoughts=1 words=900 output=800 seed=\(100 + index)"))
+        }
+        for index in 1...40 {
+            shapes.append(("Bench short \(index)", 3, "bench calls=6 thoughts=2 words=160 output=1200 seed=\(200 + index)"))
+        }
+        guard name == "small" else { return shapes }
+        // A quick set for trying the benchmarks out.
+        return shapes.prefix(2).map { ($0.0, 20, $0.2) } + shapes.filter { $0.0.hasPrefix("Bench short") }.prefix(8)
+    }
+
+    /// Creates the chats of `shape` that are missing, in a folder of their
+    /// own on this Mac, each with its turns played by the stand-in.
+    private func seed(_ shape: String) async -> [String: Any] {
+        guard let workspace, let thisMachine = workspace.model.machines.thisMachine?.id,
+              let server = try? workspace.model.workspace.server(for: nil) else { return ["error": "not connected"] }
+        let started = Date()
+        let folders = (try? await server.call(ListFolders())) ?? []
+        let folderID: String
+        if let folder = folders.first(where: { $0.name == "Bench" && $0.machineID == thisMachine }) {
+            folderID = folder.id
+        } else {
+            guard let id = await workspace.model.workspace.createFolder(name: "Bench", machineID: thisMachine, externalRoot: nil) else {
+                return ["error": "could not create the folder"]
+            }
+            folderID = id
+        }
+        let existing = Set(((try? await server.call(ListSessions())) ?? []).map(\.title))
+        let missing = Self.shapes(shape).filter { !existing.contains($0.title) }
+        // Four lanes of chats at a time, each turn after the one before has ended.
+        let lanes = (0..<4).map { lane in missing.enumerated().filter { $0.offset % 4 == lane }.map(\.element) }
+        let tasks = lanes.map { lane in
+            Task { @MainActor in
+                var made = 0
+                for shape in lane where await Self.play(shape, server: server, folderID: folderID) { made += 1 }
+                return made
+            }
+        }
+        var made = 0
+        for task in tasks { made += await task.value }
+        await workspace.model.workspace.refresh()
+        return ["seeded": made, "missing": missing.count, "seconds": Date().timeIntervalSince(started)]
+    }
+
+    /// Creates one chat and plays its turns; whether all were played.
+    private static func play(_ shape: (title: String, turns: Int, turn: String), server: ServerConnection,
+                             folderID: String) async -> Bool {
+        guard let session = try? await server.call(CreateSession(runtime: StandInRuntimeKind.kind, title: shape.title,
+                                                                 folderID: folderID)) else { return false }
+        for turn in 0..<shape.turns {
+            let ended = await turnEnds(server, sessionID: session.id)
+            guard (try? await server.call(SendTurn(sessionID: session.id, text: shape.turn + " n=\(turn)"))) != nil else { return false }
+            await waitForTurnEnd(server, sessionID: session.id, after: ended)
+        }
+        return true
+    }
+
+    private static func turnEnds(_ server: ServerConnection, sessionID: String) async -> Int {
+        let items = (try? await server.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: 1))) ?? []
+        return items.last?.sequence ?? 0
+    }
+
+    /// Waits until the session's newest saved item is a turn's end after `sequence`.
+    private static func waitForTurnEnd(_ server: ServerConnection, sessionID: String, after sequence: Int) async {
+        for _ in 0..<12_000 {
+            let items = (try? await server.call(SessionItems(sessionID: sessionID, beforeSequence: .max, limit: 1))) ?? []
+            if let last = items.last, last.sequence > sequence, case .notice(let notice) = last.content, notice.kind == .turnEnded {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    // MARK: Switching
+
+    /// Shows each chat in turn in the active panel, `passes` times through
+    /// the list: the time from the choice to the first frame after its
+    /// transcript laid out its rows, and what arrived from the servers meanwhile.
+    private func switching(_ chats: [String], passes: Int) async -> [String: Any] {
+        guard let workspace else { return ["error": "no workspace"] }
+        var runs: [[String: Any]] = []
+        for pass in 0..<max(1, passes) {
+            for chat in chats {
+                try? await Task.sleep(for: .milliseconds(400))
+                let bytes = SocketTransport.receivedBytes.load(ordering: .relaxed)
+                let meter = MainThreadMeter()
+                meter.start()
+                let start = CACurrentMediaTime()
+                drawn[chat] = nil
+                workspace.select(chat)
+                let laidOut = await waitUntilDrawn(chat, timeout: 10)
+                let frame = await nextFrame()
+                meter.stop()
+                runs.append(["pass": pass, "chat": chat, "laidOutMs": laidOut.map { ($0 - start) * 1000 } ?? -1,
+                             "frameMs": laidOut == nil ? -1 : (frame - start) * 1000,
+                             "rows": drawn[chat]?.rows ?? 0,
+                             "bytes": SocketTransport.receivedBytes.load(ordering: .relaxed) - bytes,
+                             "longestStallMs": meter.longest * 1000])
+            }
+        }
+        return ["runs": runs]
+    }
+
+    /// Chooses each chat `interval` seconds after the one before, as a person
+    /// clicking down the sidebar does, then waits for the last: how long each
+    /// took to show (or that the next click came first), and how the main
+    /// thread kept up.
+    private func rapid(_ chats: [String], interval: Double) async -> [String: Any] {
+        guard let workspace else { return ["error": "no workspace"] }
+        try? await Task.sleep(for: .milliseconds(500))
+        let meter = MainThreadMeter()
+        let lateness = LatenessProbe()
+        meter.start()
+        lateness.start()
+        var starts: [String: CFTimeInterval] = [:]
+        var shownAt: [String: CFTimeInterval] = [:]
+        for chat in chats { drawn[chat] = nil }
+        let begin = CACurrentMediaTime()
+        for (index, chat) in chats.enumerated() {
+            let due = begin + Double(index) * interval
+            while CACurrentMediaTime() < due {
+                for (id, start) in starts where shownAt[id] == nil && (drawn[id]?.loaded == true && drawn[id]?.rows ?? 0 > 0) {
+                    shownAt[id] = CACurrentMediaTime()
+                    _ = start
+                }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            starts[chat] = CACurrentMediaTime()
+            workspace.select(chat)
+        }
+        let last = chats.last ?? ""
+        let lastShown = await waitUntilDrawn(last, timeout: 10)
+        let frame = await nextFrame()
+        meter.stop()
+        lateness.stop()
+        let clicks: [[String: Any]] = chats.map { chat in
+            ["chat": chat, "shownMs": shownAt[chat].map { ($0 - starts[chat]!) * 1000 } ?? -1]
+        }
+        return ["clicks": clicks, "lastFrameMs": lastShown == nil ? -1 : (frame - starts[last]!) * 1000,
+                "totalSeconds": CACurrentMediaTime() - begin, "busyFraction": meter.busyFraction,
+                "longestStallMs": meter.longest * 1000, "lateness": lateness.summary]
+    }
+
+    private func waitUntilDrawn(_ chat: String, timeout: Double) async -> CFTimeInterval? {
+        let deadline = CACurrentMediaTime() + timeout
+        while CACurrentMediaTime() < deadline {
+            if let shown = drawn[chat], shown.loaded, shown.rows > 0 { return CACurrentMediaTime() }
+            await Task.yield()
+            try? await Task.sleep(for: .microseconds(500))
+        }
+        return nil
+    }
+
+    /// The time of the next display frame.
+    private func nextFrame() async -> CFTimeInterval {
+        await withCheckedContinuation { continuation in
+            FrameWaiter.wait(on: Self.window?.contentView) { continuation.resume(returning: $0) }
+        }
+    }
+
+    private static var window: NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+    }
+
+    // MARK: Scrolling
+
+    /// Lays out a panel per chat, brings each to at least `messages`
+    /// messages by paging back, then scrolls the first panel's transcript up
+    /// and down with trackpad events: each frame's interval and the main
+    /// thread's work in it.
+    private func scrolling(_ chats: [String], messages: Int) async -> [String: Any] {
+        guard let workspace, let target = chats.first else { return ["error": "no workspace"] }
+        workspace.showPanels(chats)
+        for chat in chats { _ = await waitUntilDrawn(chat, timeout: 15) }
+        if messages > 0 {
+            for chat in chats {
+                guard let session = workspace.model.sessions.conversationState(for: chat) else { continue }
+                var rounds = 0
+                while session.messages.count < messages, session.hasOlderMessages, rounds < 200 {
+                    _ = await session.loadOlderMessages()
+                    rounds += 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+        }
+        try? await Task.sleep(for: .seconds(2))
+        guard let scrollView = scrollViews[target]?.view, let window = scrollView.window else { return ["error": "no transcript"] }
+        let counted = workspace.model.sessions.conversationState(for: target)?.messages.count ?? 0
+        let viewsBefore = Self.count(window.contentView)
+        let recorder = FrameRecorder(view: scrollView)
+        let feed = WheelFeed(scrollView: scrollView, gestures: [(+18, 150), (-18, 150), (+30, 90), (-30, 90)])
+        recorder.start()
+        await feed.run(rate: Double(NSScreen.main?.maximumFramesPerSecond ?? 60))
+        try? await Task.sleep(for: .milliseconds(300))
+        recorder.stop()
+        return ["frames": recorder.summary, "messages": counted, "panels": chats.count,
+                "nsviews": viewsBefore, "nsviewsAfter": Self.count(window.contentView),
+                "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0]
+    }
+
+    private static func count(_ view: NSView?) -> Int {
+        guard let view else { return 0 }
+        return 1 + view.subviews.reduce(0) { $0 + count($1) }
+    }
+
+    // MARK: Load
+
+    /// Starts a long, slow `bench` turn in each of `running` (chats not on
+    /// screen), and while they run: how late the main thread answers, its
+    /// longest stall, and how long switching between `switching` takes.
+    private func load(_ running: [String], switching chats: [String]) async -> [String: Any] {
+        guard let workspace, let server = try? workspace.model.workspace.server(for: nil) else { return ["error": "not connected"] }
+        for chat in running {
+            _ = try? await server.call(SendTurn(sessionID: chat, text: "bench calls=600 thoughts=60 words=200 output=1500 pace=60"))
+        }
+        try? await Task.sleep(for: .seconds(3))
+        let meter = MainThreadMeter()
+        let lateness = LatenessProbe()
+        meter.start()
+        lateness.start()
+        try? await Task.sleep(for: .seconds(15))
+        meter.stop()
+        lateness.stop()
+        let idle: [String: Any] = ["busyFraction": meter.busyFraction, "longestStallMs": meter.longest * 1000,
+                                   "lateness": lateness.summary]
+        let switched = await switching(chats, passes: 2)
+        for chat in running { _ = try? await server.call(InterruptTurn(sessionID: chat)) }
+        return ["running": running.count, "idle": idle, "switch": switched]
+    }
+
+    static func write(_ value: [String: Any], to path: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+
+/// The stand-in runtime's kind, as the dev server names it.
+private enum StandInRuntimeKind {
+    static let kind = RuntimeKind(rawValue: "standIn")
+}
+
+// MARK: Measuring
+
+/// How much of the time the main thread is busy, and its longest busy stretch.
+@MainActor
+private final class MainThreadMeter {
+    private var observer: CFRunLoopObserver?
+    private var busySince: CFTimeInterval?
+    private var started: CFTimeInterval = 0
+    private var ended: CFTimeInterval = 0
+    private var busy: CFTimeInterval = 0
+    private(set) var longest: CFTimeInterval = 0
+
+    var busyFraction: Double { ended > started ? busy / (ended - started) : 0 }
+
+    func start() {
+        started = CACurrentMediaTime()
+        busySince = started
+        let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+        ) { [weak self] _, activity in
+            MainActor.assumeIsolated { self?.note(activity) }
+        }
+        self.observer = observer
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    private func note(_ activity: CFRunLoopActivity) {
+        let now = CACurrentMediaTime()
+        if activity == .afterWaiting {
+            busySince = now
+        } else if let since = busySince {
+            busy += now - since
+            longest = max(longest, now - since)
+            busySince = nil
+        }
+    }
+
+    func stop() {
+        if let since = busySince { note(.beforeWaiting); _ = since }
+        ended = CACurrentMediaTime()
+        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        observer = nil
+    }
+}
+
+/// How late the main thread runs work asked for every 10 ms: what a click
+/// or a keystroke waits.
+@MainActor
+private final class LatenessProbe {
+    private var samples: [Double] = []
+    private var running = false
+
+    func start() {
+        running = true
+        schedule()
+    }
+
+    private func schedule() {
+        guard running else { return }
+        let due = CACurrentMediaTime() + 0.01
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.running else { return }
+                self.samples.append(max(0, CACurrentMediaTime() - due) * 1000)
+                self.schedule()
+            }
+        }
+    }
+
+    func stop() { running = false }
+
+    var summary: [String: Double] { Percentiles.of(samples) }
+}
+
+enum Percentiles {
+    static func of(_ values: [Double]) -> [String: Double] {
+        guard !values.isEmpty else { return [:] }
+        let sorted = values.sorted()
+        func at(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))] }
+        return ["p50": at(0.5), "p95": at(0.95), "p99": at(0.99), "max": sorted.last ?? 0, "count": Double(sorted.count)]
+    }
+}
+
+/// Each display frame's interval and the main thread's busy time within it.
+@MainActor
+private final class FrameRecorder: NSObject {
+    private weak var view: NSView?
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval?
+    private var intervals: [Double] = []
+    private var work: [Double] = []
+    private let meter = BusyAccumulator()
+
+    init(view: NSView) { self.view = view }
+
+    func start() {
+        meter.start()
+        link = view?.displayLink(target: self, selector: #selector(tick(_:)))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        if let last { intervals.append((now - last) * 1000) }
+        last = now
+        work.append(meter.take() * 1000)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        meter.stop()
+    }
+
+    var summary: [String: Any] {
+        let nominal = 1000.0 / Double(NSScreen.main?.maximumFramesPerSecond ?? 60)
+        return ["interval": Percentiles.of(intervals), "work": Percentiles.of(Array(work.dropFirst())),
+                "hitches": intervals.filter { $0 > nominal * 1.5 }.count, "frames": intervals.count,
+                "nominalMs": nominal]
+    }
+}
+
+/// Busy time on the main thread since it was last taken.
+@MainActor
+private final class BusyAccumulator {
+    private var observer: CFRunLoopObserver?
+    private var busySince: CFTimeInterval?
+    private var busy: CFTimeInterval = 0
+
+    func start() {
+        busySince = CACurrentMediaTime()
+        let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+        ) { [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                if activity == .afterWaiting { self.busySince = now }
+                else if let since = self.busySince { self.busy += now - since; self.busySince = nil }
+            }
+        }
+        self.observer = observer
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    func take() -> CFTimeInterval {
+        let now = CACurrentMediaTime()
+        if let since = busySince { busy += now - since; busySince = now }
+        defer { busy = 0 }
+        return busy
+    }
+
+    func stop() {
+        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        observer = nil
+    }
+}
+
+/// Calls back once, at the next display frame of a view.
+@MainActor
+private final class FrameWaiter: NSObject {
+    private static var waiting: Set<FrameWaiter> = []
+    private var link: CADisplayLink?
+    private var done: ((CFTimeInterval) -> Void)?
+
+    static func wait(on view: NSView?, _ done: @escaping (CFTimeInterval) -> Void) {
+        guard let view else { return done(CACurrentMediaTime()) }
+        let waiter = FrameWaiter()
+        waiter.done = done
+        waiter.link = view.displayLink(target: waiter, selector: #selector(tick(_:)))
+        waiter.link?.add(to: .main, forMode: .common)
+        waiting.insert(waiter)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        link.invalidate()
+        done?(CACurrentMediaTime())
+        done = nil
+        Self.waiting.remove(self)
+    }
+}
+
+/// Trackpad scroll gestures, posted to the app's own event queue from a
+/// timer off the main thread at the display's rate, so they queue as real
+/// input does while the main thread is busy.
+@MainActor
+private final class WheelFeed {
+    private let point: CGPoint
+    private let local: CGPoint
+    private let windowNumber: Int
+    private let schedule: [(scroll: Int64, delta: Int32)]
+
+    /// `gestures`: each a delta per event (positive scrolls up) and how many events.
+    init(scrollView: NSScrollView, gestures: [(Int32, Int)]) {
+        let window = scrollView.window
+        let inWindow = scrollView.convert(NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)
+        let onScreen = window?.convertPoint(toScreen: inWindow) ?? .zero
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        point = CGPoint(x: onScreen.x, y: height - onScreen.y)
+        local = CGPoint(x: inWindow.x, y: (window?.contentView?.frame.height ?? 0) - inWindow.y)
+        windowNumber = window?.windowNumber ?? 0
+        var schedule: [(Int64, Int32)] = []
+        for (delta, count) in gestures {
+            schedule.append((1, 0))
+            for _ in 0..<count { schedule.append((2, delta)) }
+            schedule.append((4, 0))
+        }
+        self.schedule = schedule
+    }
+
+    func run(rate: Double) async {
+        let events = schedule.compactMap { make(scroll: $0.scroll, delta: $0.delta) }.map(UncheckedEvent.init)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let queue = DispatchQueue(label: "wovenmatter.debug.wheel", qos: .userInteractive)
+            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+            let position = Mutex(0)
+            typealias Post = @convention(c) (AnyObject, Selector, NSEvent, Bool) -> Void
+            let selector = NSSelectorFromString("postEvent:atStart:")
+            let post = unsafeBitCast(class_getMethodImplementation(NSApplication.self, selector), to: Post.self)
+            let app = UncheckedObject(object: NSApplication.shared)
+            timer.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(200))
+            timer.setEventHandler {
+                let index = position.withLock { value in defer { value += 1 }; return value }
+                guard index < events.count else {
+                    timer.cancel()
+                    continuation.resume()
+                    return
+                }
+                post(app.object, selector, events[index].event, false)
+            }
+            timer.resume()
+        }
+    }
+
+    private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
+    private static let setWindowLocation: SetWindowLocation? =
+        dlsym(dlopen(nil, RTLD_NOW), "CGEventSetWindowLocation").map { unsafeBitCast($0, to: SetWindowLocation.self) }
+
+    private func make(scroll: Int64, delta: Int32) -> NSEvent? {
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: delta, wheel2: 0, wheel3: 0) else { return nil }
+        event.location = point
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scroll)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowNumber))
+        event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowNumber))
+        // The field NSEvent takes its window from.
+        if let field = CGEventField(rawValue: 51) { event.setIntegerValueField(field, value: Int64(windowNumber)) }
+        // Where in the window, as the window server sets it.
+        Self.setWindowLocation?(event, local)
+        return NSEvent(cgEvent: event)
+    }
+
+    private struct UncheckedEvent: @unchecked Sendable { let event: NSEvent }
+    private struct UncheckedObject: @unchecked Sendable { let object: AnyObject }
+}
+#endif
