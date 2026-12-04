@@ -433,7 +433,7 @@ public struct Notice: Codable, Sendable, Hashable {
 }
 
 /// A visual reply: self-contained HTML an agent published in the chat with
-/// `render_html`. It is not a Page artifact. Its HTML is stored once, in the
+/// `render_html`. It is not an app. Its HTML is stored once, in the
 /// content store by digest; another machine fetches it when it is opened.
 public struct VisualReply: Codable, Sendable, Hashable {
   public var title: String

@@ -44,7 +44,7 @@ the reply stays.
 ## Woven tools
 
 Every agent reaches Woven Matter through the Woven MCP. With it, agents can
-read notes, pages, sheets and apps and edit all but sheets, query and write databases, search the
+read and edit notes and apps, query and write databases, search the
 Library, start or message other sessions on any of your machines and choose
 or change the model, reasoning level and permission mode they run with, talk to
 your bots, schedule tasks and timers, and use your browser in the Woven Matter
@@ -67,7 +67,7 @@ text, stays when the work above it folds, and is there when you reopen the
 chat, on any of your machines. Use the buttons beside its title to zoom or
 expand it. A visual reply runs on its own, with no access to Woven Matter, your
 files or the chat; a link in it asks before it opens in your browser. It lives only in
-the chat: it is not a Page and is not in the Library. For something to keep and
+the chat: it is not an app and is not in the Library. For something to keep and
 change later, ask for an app instead.
 
 ## Files from your agents

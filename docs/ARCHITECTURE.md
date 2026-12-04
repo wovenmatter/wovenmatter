@@ -213,7 +213,7 @@ fetched by digest when needed.
   Only the owning machine writes its `schedules` and `usage_hours` rows; a
   request about another machine's schedule entry is refused with the owner's
   name, so the caller can send it there.
-- **Newest write wins, loser kept**: notes, pages, sheets and apps. Each write records
+- **Newest write wins, loser kept**: notes and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
   becomes current and the other is saved in that artifact's version history.
@@ -289,7 +289,7 @@ behind one adapter interface in the server and are treated alike:
   512,000 characters, given as its text or as an HTML file the agent wrote on
   the machine the session runs on (never from a bot), with its absolute local
   image paths embedded (each a real image of at most 10 MiB, the whole at most
-  25 MiB) on that machine. A visual reply is not a Page: it belongs to its chat only, is not in
+  25 MiB) on that machine. A visual reply is not an app: it belongs to its chat only, is not in
   the Library and is never edited. Its HTML is stored once, in the content
   store; the session gets one small item, `visualReply` (title, starting
   height, the width it asked for if any, digest, and whether the page starts
@@ -482,7 +482,7 @@ release run stay in a local table. Only a release server sends. See
 
 The Library page is one stream of the links, images and files the person and
 their agents sent each other, in every chat, bot chat and the Forum. Notes,
-pages, sheets, apps and visual replies are not in it.
+apps and visual replies are not in it.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -520,18 +520,18 @@ was stopped, or was cut short because its server stopped. Nothing in between
 moves a chat: its notes, tool calls and approvals do not. Several chats can run
 at once and keep their places until one is sent a message or finishes.
 
-## Notes, pages, sheets and apps
+## Notes and apps
 
 These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases.
+of the app's document, and it can read from databases. The sidebar lists notes,
+by folder; apps are not filed in folders and are all on the Apps page.
 
 ## Databases
 
-A database is a named SQLite file that notes, pages, sheets and apps link to
-for live data. It is separate from the library.
+A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
 
 - It lives on one owning machine. That machine's server is its only writer.
 - Any machine can write to it: the write goes to the owner's server through the

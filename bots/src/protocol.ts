@@ -780,7 +780,7 @@ export type MirrorConversation = {
   createdAt: string;
 };
 
-/** A visual reply a bot published with `render_html` (not a Page artifact); its HTML is in the server's content store. */
+/** A visual reply a bot published with `render_html` (not a note or app); its HTML is in the server's content store. */
 export type VisualReply = { title: string; height: number; width?: number; digest: string; size: number };
 
 export type MirrorItem = {

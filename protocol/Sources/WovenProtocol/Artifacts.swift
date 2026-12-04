@@ -1,10 +1,10 @@
 import Foundation
 
-// Notes, pages, sheets and apps: documents in the library that any machine
-// edits through its own server. The newest write wins and the write that lost
+// Notes and apps: documents in the library that any machine edits through its
+// own server. The newest write wins and the write that lost
 // is kept in the artifact's version history.
 
-/// A note, page, sheet or app as lists show it, without its document.
+/// A note or app as lists show it, without its document.
 public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var kind: NoteArtifactKind
@@ -18,8 +18,7 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var updatedAt: Date
   /// This write. A later write names it as what it was based on.
   public var stamp: String
-  /// One line under the title: the start of a note's text, a sheet's size, a
-  /// page's component count.
+  /// One line under the title: the start of a note's text.
   public var preview: String
 
   public init(id: String, kind: NoteArtifactKind, title: String, folderID: String?, pinned: Bool, trashed: Bool,
@@ -230,19 +229,5 @@ public struct EditAppState: Request {
   public init(artifactID: String, edits: [ArtifactStateEdit]) {
     self.artifactID = artifactID
     self.edits = edits
-  }
-}
-
-/// Carries out what a page task's assignees now say: starts a session on this
-/// machine for each one being sent, and stops each one being stopped. The page
-/// records the session that runs each assignee.
-public struct DispatchPageTask: Request {
-  public static let method = "pages.dispatch"
-  public typealias Reply = Done
-  public var artifactID: String
-  public var taskID: String
-  public init(artifactID: String, taskID: String) {
-    self.artifactID = artifactID
-    self.taskID = taskID
   }
 }

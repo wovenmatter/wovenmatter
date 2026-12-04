@@ -44,6 +44,7 @@ struct LucideGlyph: Hashable, Sendable {
     static let compass = Self("compass")
     static let panelTop = Self("panel-top")
     static let panelsTopLeft = Self("panels-top-left")
+    static let appWindow = Self("app-window")
     static let container = Self("container")
     static let flame = Self("flame")
     static let rocket = Self("rocket")

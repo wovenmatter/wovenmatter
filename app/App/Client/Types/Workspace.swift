@@ -61,7 +61,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
 }
 
-/// A note, page or app as the sidebar lists it. The document itself is opened
+/// A note or app as the sidebar and the Apps page list it. The document itself is opened
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String
@@ -71,8 +71,8 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     var isPinned: Bool
     var createdAt: Date?
     var updatedAt: Date?
-    /// One line the sidebar shows under the title: the start of a note's text,
-    /// a sheet's size, a page's component count. The server derives it.
+    /// One line the sidebar shows under the title: the start of a note's text.
+    /// The server derives it.
     var preview: String = ""
 
     /// The title, or what an untitled one of its kind is called.
@@ -80,7 +80,7 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
 }
 
 extension NoteArtifactKind {
-    /// "Untitled note", "Untitled page", "Untitled sheet" or "Untitled app".
+    /// "Untitled note" or "Untitled app".
     var untitledTitle: String { "Untitled \(displayName.lowercased())" }
 }
 

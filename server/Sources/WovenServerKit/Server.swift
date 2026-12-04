@@ -146,7 +146,7 @@ public final class WovenServer: Sendable {
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
-    registerArtifacts(&routes, library: library, sessions: sessions)
+    registerArtifacts(&routes, library: library)
     registerLibraryItems(&routes, library: library)
     registerSchedules(&routes, library: library, sessions: sessions)
     registerGoals(&routes, library: library, sessions: sessions)

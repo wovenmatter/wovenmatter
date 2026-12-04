@@ -37,10 +37,10 @@ Woven Matter account and no hosted service in between.
   With it, agents start, message, and check on sessions on any of your
   machines, and work with your notes, history, library, scheduled tasks,
   timers, databases, and browser.
-- **Keep your work beside the chat.** Open Notes, Pages, Sheets, Apps,
-  browser tabs, and document previews next to a conversation and work on them
-  with the agent. Pages are flowing documents you and your agents edit
-  together. Notes keep a version history you can restore from.
+- **Keep your work beside the chat.** Open notes, apps, browser tabs, and
+  document previews next to a conversation and work on them with the agent.
+  Agents build apps on your live data. Notes keep a version history you can
+  restore from.
 - **Give agents a browser and your desktop.** Browser Use drives a built-in
   Chromium browser. Computer Use operates Mac apps after you grant access in
   Settings.
@@ -86,11 +86,11 @@ the rest keep working.
 
 ### Library
 
-- Every machine keeps a full copy of the library in SQLite: notes, pages, sheets,
-  apps, conversations, schedules, settings, and files.
+- Every machine keeps a full copy of the library in SQLite: notes, apps,
+  conversations, schedules, settings, and files.
 - Sync runs between every online machine, and a machine catches up when it comes
-  back online. When two machines edit the same note, page, sheet, or app apart, the
-  newer edit wins and the other is kept in its version history.
+  back online. When two machines edit the same note or app apart, the newer
+  edit wins and the other is kept in its version history.
 - Machines sync only when they run the same release. Settings → Updates shows
   which machine needs updating.
 

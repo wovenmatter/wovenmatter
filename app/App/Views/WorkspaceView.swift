@@ -93,7 +93,6 @@ struct WorkspaceView: View {
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
     @State private var showsNewChatChooser = false
-    @State private var showsNewNoteChooser = false
     @State private var newlyCreatedNoteID: String?
 
     private var theme: WovenTheme {
@@ -112,6 +111,11 @@ struct WorkspaceView: View {
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
         (overview?.conversations ?? []).filter(\.hasMessages)
+    }
+
+    /// The notes the sidebar lists. Apps are on the Apps page.
+    private var listedNotes: [WorkspaceNoteRecord] {
+        (overview?.notes ?? []).filter { $0.kind == .note }
     }
 
     private var selectedConversationID: String? {
@@ -144,7 +148,7 @@ struct WorkspaceView: View {
         workspaceWithAttachments
         .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
             newChat: createConversation,
-            newNote: openNewNoteChooser,
+            newNote: { createNote() },
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
         ))
@@ -222,13 +226,10 @@ struct WorkspaceView: View {
                     Button("OK") { model.sessions.defaultAgentFallbackNotice = nil }
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
 
-                if showsNewChatChooser || showsNewNoteChooser {
+                if showsNewChatChooser {
                     Color.black.opacity(0.20)
                         .ignoresSafeArea()
-                        .onTapGesture {
-                            closeNewChatChooser()
-                            closeNewNoteChooser()
-                        }
+                        .onTapGesture { closeNewChatChooser() }
                         .transition(.opacity)
                 }
                 if showsNewChatChooser {
@@ -240,22 +241,11 @@ struct WorkspaceView: View {
                     )
                     .frame(width: min(440, max(360, geometry.size.width - 32)))
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if showsNewNoteChooser {
-                    NewNoteDrawer(
-                        onClose: closeNewNoteChooser,
-                        onSelect: createNote
-                    )
-                    .frame(width: min(440, max(360, geometry.size.width - 32)))
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(
                 reduceMotion ? nil : .snappy(duration: 0.3),
                 value: showsNewChatChooser
-            )
-            .animation(
-                reduceMotion ? nil : .snappy(duration: 0.3),
-                value: showsNewNoteChooser
             )
         }
         .environment(\.wovenTheme, theme)
@@ -364,7 +354,7 @@ struct WorkspaceView: View {
             }
         }
         .sheet(item: $noteToRename) { note in
-            RenameSheet(heading: "Rename artifact", placeholder: "Artifact name", initialTitle: note.title) { title in
+            RenameSheet(heading: "Rename \(note.kind.displayName.lowercased())", placeholder: "\(note.kind.displayName) name", initialTitle: note.title) { title in
                 try await model.workspace.mutateNote(id: note.id, mutation: .rename(title))
             }
         }
@@ -512,7 +502,7 @@ struct WorkspaceView: View {
             machines: model.machines.machines,
             folders: overview?.folders ?? [],
             conversations: listedConversations,
-            notes: overview?.notes ?? [],
+            notes: listedNotes,
             runningConversationIDs: model.workspace.runningConversationIDs,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
@@ -535,7 +525,7 @@ struct WorkspaceView: View {
                     openUtility(.settings)
                 },
                 onCreateConversation: createConversation,
-                onCreateNote: openNewNoteChooser,
+                onCreateNote: { createNote() },
                 onCreateFolder: createFolder,
                 onRenameFolder: renameFolder,
                 onRenameWorkspace: renameWorkspace,
@@ -630,10 +620,6 @@ struct WorkspaceView: View {
                         onAddPanel: addPanel,
                         onClosePanel: closePanel,
                         onNavigatePanel: navigatePanel,
-                        onOpenBoardSession: { id in
-                            // A Page task's bot thread opens beside the chats.
-                            if let bot = BotTarget(pageTaskLink: id) { selectBot(bot) } else { selectConversation(id) }
-                        },
                         onSend: send,
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
@@ -657,6 +643,9 @@ struct WorkspaceView: View {
                 case .library:
                     LibrarySurface(library: model.library, thisMachineID: model.machines.thisMachine?.id,
                                    onShowInConversation: showInConversation)
+                case .apps:
+                    AppsView(model: model, onOpen: selectNote, onCreate: { createNote(kind: .html) },
+                             onAction: handleNoteAction)
                 case .databases:
                     DatabasesView(model: model)
                 case .usage:
@@ -698,8 +687,8 @@ struct WorkspaceView: View {
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help(assets.tabs.selected == nil ? "Open browser" : "Show artifacts")
-                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show artifacts")
+                    .help(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
+                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
                 }
                 if showRightRailButton {
                     RevealRailButton(side: .right,
@@ -885,6 +874,7 @@ struct WorkspaceView: View {
         compactWorkspacePane = .note
     }
 
+    /// A new note goes in the selected folder; a new app is found on the Apps page.
     private func createNote(kind: NoteArtifactKind = .note) {
         guard assets.tabs.noteIDs.count < WorkspaceAssetTabs.maximumNotes else {
             showNotice(WorkspaceAssetTabs.Capacity.notes.localizedDescription)
@@ -893,7 +883,7 @@ struct WorkspaceView: View {
         model.workspace.clearNoteMutationError()
         Task {
             guard let noteID = await model.workspace.createNote(
-                folderID: selectedFolderID,
+                folderID: kind == .note ? selectedFolderID : nil,
                 kind: kind
             ) else {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")
@@ -980,7 +970,6 @@ struct WorkspaceView: View {
 
     private func createChatInFolder(_ id: String?) {
         selectFolder(id)
-        showsNewNoteChooser = false
         showsNewChatChooser = true
     }
 
@@ -1046,14 +1035,12 @@ struct WorkspaceView: View {
     private func openNewBrowserTab() {
         guard assets.openBrowser() != nil else { return }
         closeNewChatChooser()
-        closeNewNoteChooser()
         destination = .workspace
         compactWorkspacePane = .note
         chatPanels.presentAsset()
     }
 
     private func createConversation() {
-        showsNewNoteChooser = false
         showsNewChatChooser = true
     }
 
@@ -1166,15 +1153,6 @@ struct WorkspaceView: View {
 
     private func closeNewChatChooser() {
         showsNewChatChooser = false
-    }
-
-    private func openNewNoteChooser() {
-        showsNewChatChooser = false
-        showsNewNoteChooser = true
-    }
-
-    private func closeNewNoteChooser() {
-        showsNewNoteChooser = false
     }
 
     private func openUtility(_ next: WindowDestination) {
@@ -1391,6 +1369,7 @@ enum WindowDestination: String, Equatable {
     case workspace
     case scheduledTasks
     case library
+    case apps
     case databases
     case usage
     case settings
@@ -1417,7 +1396,6 @@ struct WorkspaceSurface: View {
     let onAddPanel: (ChatPanelID) -> Void
     let onClosePanel: (ChatPanelID) -> Void
     let onNavigatePanel: (ChatPanelDirection) -> Bool
-    let onOpenBoardSession: (String) -> Void
     /// Sends from a panel, naming the chat it shows.
     let onSend: (ChatPanelID, String?) -> Void
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
@@ -1490,7 +1468,7 @@ struct WorkspaceSurface: View {
             reservesLeadingRailControlSpace: reservesLeadingRailControlSpace,
             reservesTrailingRailControlSpace: reservesTrailingRailControlSpace,
             newlyCreatedNoteID: newlyCreatedNoteID, onNewNoteFocusHandled: onNewNoteFocusHandled,
-            onBack: { compactPane = .chat }, onOpenSession: onOpenBoardSession
+            onBack: { compactPane = .chat }
         )
     }
 
@@ -1506,7 +1484,7 @@ struct WorkspaceSurface: View {
         _ = assets.pageRevision
         var labels: [String] = []
         let count = assets.tabs.noteIDs.count
-        if count > 0 { labels.append("\(count) open artifact\(count == 1 ? "" : "s")") }
+        if count > 0 { labels.append("\(count) open \(count == 1 ? "note or app" : "notes and apps")") }
         let pageCount = assets.tabs.browserIDs.compactMap { assets.pages[$0] }
             .filter { $0.url.hasPrefix("https://") || $0.url.hasPrefix("http://") }.count
         if pageCount > 0 { labels.append("\(pageCount) browser URL\(pageCount == 1 ? "" : "s")") }
@@ -1584,7 +1562,7 @@ struct WorkspaceSurface: View {
         Button {
             compactPane = .note
         } label: {
-            Label("Artifacts", systemImage: "rectangle.on.rectangle")
+            Label("Tabs", systemImage: "rectangle.on.rectangle")
                 .font(.system(size: 12, weight: .medium))
                 .padding(.horizontal, 10)
                 .frame(height: 32)

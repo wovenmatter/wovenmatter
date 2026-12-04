@@ -32,11 +32,11 @@ let usage = """
     task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
                                      schedule a task on this machine, by default in 5 seconds
     schedule-delete ID
-    artifacts                        notes, pages, sheets and apps, with their stamps
+    artifacts                        notes and apps, with their stamps
     artifact ID                      print an artifact's document
     artifact-create KIND TITLE [FILE]
     artifact-delete ID
-                                     create one (note, canvas, spreadsheet, html), FILE its document
+                                     create one (note, html), FILE its document
     artifact-write ID FILE [--based-on STAMP]
                                      write a document, by default based on an old stamp so it conflicts
     versions ID                      an artifact's version history

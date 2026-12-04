@@ -212,7 +212,7 @@ struct FolderNamePopover: View {
     }
 }
 
-struct NewArtifactButton: View {
+struct NewNoteButton: View {
     @Environment(\.wovenTheme) private var theme
     @State private var hovered = false
     var hoverID = "action:new-note"
@@ -224,7 +224,7 @@ struct NewArtifactButton: View {
                 LucideIcon(glyph: .fileText, size: 13)
                     .foregroundStyle(WovenPalette.foreground)
                     .frame(width: 15, height: 15)
-                Text("New artifact")
+                Text("New note")
                     .lineLimit(1)
                 Spacer()
             }
@@ -728,11 +728,6 @@ struct NoteRow: View {
                     switch presentation.kind {
                     case .note:
                         LucideIcon(glyph: .fileText, size: 18)
-                    case .spreadsheet:
-                        Image(systemName: "tablecells")
-                            .font(.system(size: 15, weight: .medium))
-                    case .canvas:
-                        LucideIcon(glyph: .panelsTopLeft, size: 18)
                     case .html:
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 14, weight: .medium))
