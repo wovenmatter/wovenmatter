@@ -70,6 +70,9 @@ struct WorkspaceView: View {
     /// folder each is started with, so a new chat shows at once instead of
     /// after its start.
     @State private var startingChats: [String: StartingChat] = [:]
+    /// Chats this Mac started for a new chat that have no messages yet. One
+    /// no panel shows any more is deleted (`discardUnsentChats`).
+    @State private var unsentChatIDs: Set<String> = []
     @State private var chatPanels = ChatPanelState()
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
@@ -103,6 +106,12 @@ struct WorkspaceView: View {
 
     private var overview: WorkspaceOverview? {
         model.workspace.workspaceOverview
+    }
+
+    /// The chats the sidebar and chat lists show: each that has a message.
+    /// An open panel still finds its chat in `overview`.
+    private var listedConversations: [WorkspaceConversationRecord] {
+        (overview?.conversations ?? []).filter(\.hasMessages)
     }
 
     private var selectedConversationID: String? {
@@ -294,6 +303,8 @@ struct WorkspaceView: View {
         .onChange(of: workspaceConversationIDs) { oldIDs, ids in
             reconcileConversations(oldIDs: oldIDs, ids: ids)
         }
+        .onChange(of: chatPanels.panels.compactMap(\.conversationID)) { _, _ in discardUnsentChats() }
+        .onChange(of: submittingConversationIDs) { _, _ in discardUnsentChats() }
         .onChange(of: workspaceNoteIDs) { oldIDs, ids in
             reconcileNotes(oldIDs: oldIDs, ids: ids)
         }
@@ -386,7 +397,7 @@ struct WorkspaceView: View {
             AttachmentPicker(
                 kind: kind,
                 notes: overview?.notes ?? [],
-                conversations: (overview?.conversations ?? []).filter {
+                conversations: listedConversations.filter {
                     $0.id != attachmentTargetConversationID
                 },
                 onSelectNote: { note in
@@ -499,7 +510,7 @@ struct WorkspaceView: View {
             agents: allAgents,
             machines: model.machines.machines,
             folders: overview?.folders ?? [],
-            conversations: overview?.conversations ?? [],
+            conversations: listedConversations,
             notes: overview?.notes ?? [],
             runningConversationIDs: model.workspace.runningConversationIDs,
             selectedFolderID: selectedFolderID,
@@ -731,7 +742,7 @@ struct WorkspaceView: View {
 
     private var conversationsForSelectedAgent: [WorkspaceConversationRecord] {
         guard let agent = selectedAgent else { return [] }
-        return (overview?.conversations ?? []).filter { conversation in
+        return listedConversations.filter { conversation in
             return conversation.agentID == agent.id
         }
     }
@@ -1065,8 +1076,12 @@ struct WorkspaceView: View {
 
     private func finishChatCreation(_ selection: ChatCreationSelection, conversationID: String?) {
         let starting = startingChats.removeValue(forKey: selection.conversationID)
+        if let conversationID { unsentChatIDs.insert(conversationID) }
         // A late setup response must not take focus from a newer navigation action.
-        guard selectedConversationID == selection.conversationID else { return }
+        guard selectedConversationID == selection.conversationID else {
+            discardUnsentChats()
+            return
+        }
         if let conversationID {
             startingChats[conversationID] = starting
             presentCreatedConversation(conversationID)
@@ -1074,6 +1089,21 @@ struct WorkspaceView: View {
         else {
             _ = chatPanels.replaceActiveConversation(with: selection.previousConversationID)
             selectedAgentID = selection.previousAgentID
+        }
+    }
+
+    /// Deletes each chat this Mac started for a new chat that no panel shows
+    /// and that has no messages, unless its first message is being sent.
+    /// Its owner's server is asked first, so one a message reached is kept.
+    private func discardUnsentChats() {
+        let shown = Set(chatPanels.panels.compactMap(\.conversationID))
+        for id in unsentChatIDs where !shown.contains(id) && !submittingConversationIDs.contains(id) {
+            unsentChatIDs.remove(id)
+            guard model.workspace.conversation(id: id)?.hasMessages == false else { continue }
+            Task {
+                // One it could not ask about or delete is tried again on the next change.
+                if (try? await model.workspace.deleteIfUnused(id: id)) == nil { unsentChatIDs.insert(id) }
+            }
         }
     }
 
@@ -1168,7 +1198,7 @@ struct WorkspaceView: View {
         let openConversationIDs = Set(chatPanels.panels.compactMap(\.conversationID))
         let conversationID = ConversationSelection
             .mostRecentAvailableConversationID(
-                in: overview?.conversations ?? [],
+                in: listedConversations,
                 excluding: openConversationIDs
             )
         guard chatPanels.addPanel(

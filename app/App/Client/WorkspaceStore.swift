@@ -230,7 +230,10 @@ final class WorkspaceStore {
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
             isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
-            model: session.model, thinking: session.thinking, permission: session.permission)
+            model: session.model, thinking: session.thinking, permission: session.permission,
+            // A message moves its last activity on from its creation; one of
+            // files alone has no preview.
+            hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the
@@ -280,6 +283,15 @@ final class WorkspaceStore {
         case .delete: _ = try await server.call(DeleteSession(sessionID: id))
         }
         await refresh()
+    }
+
+    /// Deletes a chat its owner's server holds no items for, and says
+    /// whether it did, so a message that has arrived is never thrown away.
+    func deleteIfUnused(id: String) async throws -> Bool {
+        guard let machineID = conversation(id: id)?.machineID else { return false }
+        guard try await server(for: machineID).call(SessionItems(sessionID: id, limit: 1)).isEmpty else { return false }
+        try await mutateConversation(id: id, mutation: .delete)
+        return true
     }
 
     /// Records that the person has seen everything in the session so far,
