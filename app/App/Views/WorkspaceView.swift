@@ -1522,6 +1522,8 @@ struct WorkspaceSurface: View {
     let onOpenBotSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
     @State private var shownConversationIDs: [ChatPanelID: String?] = [:]
+    /// Command and an arrow key between the panels, one action for the surface's life.
+    @State private var panelKeys = ChatPanelWindowActions()
 
     var body: some View {
         GeometryReader { geometry in
@@ -1559,18 +1561,8 @@ struct WorkspaceSurface: View {
                 }
             }
         }
-        .onKeyPress(.leftArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .left)
-        }
-        .onKeyPress(.rightArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .right)
-        }
-        .onKeyPress(.upArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .up)
-        }
-        .onKeyPress(.downArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .down)
-        }
+        .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down,
+                    action: panelKeys.navigationKeyAction(navigating: navigatePanels))
     }
 
     private func assetPane(compact: Bool = false) -> some View {
@@ -1830,14 +1822,6 @@ struct WorkspaceSurface: View {
             get: { draftsByConversationID[conversationID, default: ""] },
             set: { draftsByConversationID[conversationID] = $0 }
         )
-    }
-
-    private func handleNavigationKey(
-        _ press: KeyPress,
-        direction: ChatPanelDirection
-    ) -> KeyPress.Result {
-        guard press.modifiers == .command, navigatePanels(direction) else { return .ignored }
-        return .handled
     }
 
     /// Moves the active panel; false when there is nowhere to move between panels.

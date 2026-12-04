@@ -28,6 +28,35 @@ extension EnvironmentValues {
     private(set) lazy var forwardedOpenWorkspaceConversation: (String) -> Void = { [weak self] id in
         MainActor.assumeIsolated { self?.openWorkspaceConversation(id) }
     }
+    /// One action for the panel's life for Command and an arrow key: key
+    /// handlers are part of the environment of what is inside them.
+    private(set) lazy var navigationKeyAction: (KeyPress) -> KeyPress.Result = { [weak self] press in
+        MainActor.assumeIsolated { ChatPanelDirection.handle(press) { self?.navigate($0) ?? false } }
+    }
+
+    /// `navigationKeyAction`, after making `navigate` the one it calls.
+    func navigationKeyAction(navigating navigate: @escaping (ChatPanelDirection) -> Bool) -> (KeyPress) -> KeyPress.Result {
+        self.navigate = navigate
+        return navigationKeyAction
+    }
+}
+
+extension ChatPanelDirection {
+    /// The keys that, with Command, move between panels.
+    static let arrowKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .upArrow, .downArrow]
+
+    /// Command and an arrow key move between panels, where `navigate` can.
+    @MainActor static func handle(_ press: KeyPress, navigate: (ChatPanelDirection) -> Bool) -> KeyPress.Result {
+        let direction: ChatPanelDirection? = switch press.key {
+        case .leftArrow: .left
+        case .rightArrow: .right
+        case .upArrow: .up
+        case .downArrow: .down
+        default: nil
+        }
+        guard press.modifiers == .command, let direction, navigate(direction) else { return .ignored }
+        return .handled
+    }
 }
 
 /// A chat panel in a SwiftUI hierarchy of its own, in a hosting view of its
@@ -256,10 +285,7 @@ struct ChatPanelRoot<Content: View>: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Command and an arrow key move between panels from inside one, as from the window.
-            .onKeyPress(.leftArrow, phases: .down) { navigate($0, .left) }
-            .onKeyPress(.rightArrow, phases: .down) { navigate($0, .right) }
-            .onKeyPress(.upArrow, phases: .down) { navigate($0, .up) }
-            .onKeyPress(.downArrow, phases: .down) { navigate($0, .down) }
+            .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down, action: window.navigationKeyAction)
             .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
             .environment(\.workspaceApplicationModel, model)
@@ -270,11 +296,6 @@ struct ChatPanelRoot<Content: View>: View {
             .toggleStyle(CompactSwitchToggleStyle())
             .tint(WovenPalette.primary)
             .foregroundStyle(WovenPalette.foreground)
-    }
-
-    private func navigate(_ press: KeyPress, _ direction: ChatPanelDirection) -> KeyPress.Result {
-        guard press.modifiers == .command, window.navigate(direction) else { return .ignored }
-        return .handled
     }
 }
 
