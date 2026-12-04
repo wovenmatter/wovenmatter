@@ -167,15 +167,16 @@ final class SessionStore {
         } else {
             resume()
         }
-        defer { isResuming = false }
+        // A value set again unchanged would draw again every view that reads it.
+        defer { if isResuming { isResuming = false } }
         while !Task.isCancelled {
             guard let owner = ownerConnection() else {
-                self.owner = nil
+                if self.owner != nil { self.owner = nil }
                 await showSaved()
                 try? await Task.sleep(for: .milliseconds(500))
                 continue
             }
-            self.owner = owner
+            if self.owner !== owner { self.owner = owner }
             let live = Task { [weak self, sessionID] in
                 await owner.follow(
                     SubscribeSession(sessionID: sessionID),
@@ -201,14 +202,14 @@ final class SessionStore {
             }
             live.cancel()
         }
-        isFollowing = false
+        if isFollowing { isFollowing = false }
     }
 
     /// Shows a chat kept from before as it was, while its live view comes
     /// back. A turn the lists no longer show running has ended meanwhile:
     /// what was in progress is let go, and the live view brings what it saved.
     private func resume() {
-        isResuming = true
+        if !isResuming { isResuming = true }
         guard run == .running, let shown = workspace?.conversation(id: sessionID), shown.activity != .working else { return }
         run = .idle
         inProgress = []
@@ -650,9 +651,10 @@ final class SessionStore {
     // MARK: The live view
 
     private func apply(_ snapshot: SessionSnapshot) {
-        isFollowing = true
-        isResuming = false
-        error = nil
+        // Each set only when it changes: a chat kept from before comes back as it was.
+        if !isFollowing { isFollowing = true }
+        if isResuming { isResuming = false }
+        if error != nil { error = nil }
         // Older pages the reader brought in stay above the snapshot's newest items.
         held = held.joined(withNewer: snapshot.page)
         inProgress = snapshot.inProgress
@@ -660,11 +662,11 @@ final class SessionStore {
         prompts = snapshot.prompts
         runtime = snapshot.session.runtime
         if namedOwnerID == nil { ownerID = snapshot.session.machineID }
-        run = snapshot.run
+        if run != snapshot.run { run = snapshot.run }
         applyGoal(snapshot.session.goal)
         apply(snapshot.configuration)
         project()
-        hasLoaded = true
+        if !hasLoaded { hasLoaded = true }
     }
 
     private func apply(_ event: SessionEvent) {
@@ -878,8 +880,10 @@ final class SessionStore {
         // A runtime opening for the first time on its machine has no options
         // to show yet: they load, rather than read as none, beside the choices
         // already saved.
-        awaitingOptions = configuration.awaitingOptions == true
-        reported = SessionSettings(configuration)
+        let awaiting = configuration.awaitingOptions == true
+        if awaiting != awaitingOptions { awaitingOptions = awaiting }
+        let settings = SessionSettings(configuration)
+        if settings != reported { reported = settings }
     }
 
     /// Rebuilds what the transcript draws: each user message starts a run, and
@@ -1108,17 +1112,24 @@ final class SessionStore {
         if goneNotice != goneNoticeID { goneNoticeID = goneNotice }
         let older = !noOlderItems && !held.isEmpty && held.start > 1
         if older != hasOlderMessages { hasOlderMessages = older }
-        self.messages = messages
-        self.runs = runs
-        runActivities = activities
-        activitiesByRunID = Dictionary(grouping: activities, by: \.runID)
-        runsByAssistantMessageID = runs.reduce(into: [:]) {
-            if let assistantMessageID = $1.assistantMessageID { $0[assistantMessageID] = $1 }
+        // Set only what changed: a live view that brings nothing new, such as
+        // a kept chat's coming back, draws nothing again.
+        if messages != self.messages { self.messages = messages }
+        if runs != self.runs {
+            self.runs = runs
+            runsByAssistantMessageID = runs.reduce(into: [:]) {
+                if let assistantMessageID = $1.assistantMessageID { $0[assistantMessageID] = $1 }
+            }
+        }
+        if activities != runActivities {
+            runActivities = activities
+            activitiesByRunID = Dictionary(grouping: activities, by: \.runID)
         }
         // The running turn's latest checklist, from its plan tool calls.
         let progress = run == .running ? runs.last.flatMap { ConversationTaskProgress.latest(in: activities, activeRunID: $0.id) } : nil
         if progress != taskProgress { taskProgress = progress }
-        interactions = prompts.map(interaction)
+        let asked = prompts.map(interaction)
+        if asked != interactions { interactions = asked }
     }
 }
 
