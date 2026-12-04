@@ -126,9 +126,10 @@ when an intentional design change is accepted.
   show only a "Versions don't match" link here.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
-  there. Then Appearance and Conversation titles. Other
-  settings live on the page for what they affect. Summary rows whose value would be
-  unclear before opening (Sidebar sections, Agent icons) show a one-line description
+  there. Then Appearance, Conversation titles, and Open Links. Open Links defaults
+  to the in-app browser. Other settings live on the page for what they affect.
+  Summary rows whose value would be unclear before opening (Sidebar sections,
+  Agent icons) show a one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
 - **Analytics and Privacy:** the last Settings page. It is the app part of the
   privacy policy at wovenmatter.com/privacy in the policy's own words, without

@@ -54,7 +54,6 @@ struct BotConversationSurface: View {
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
     let onRoute: (BotTarget) -> Void
-    let onOpenLink: (URL) -> Void
     let onOpenSettings: () -> Void
     var onOpenConnections: () -> Void = {}
     /// This machine's Profiles page, where a bot's model changes; Bot settings when unset.
@@ -102,8 +101,7 @@ struct BotConversationSurface: View {
                     onActivate: onActivate,
                     onClosePanel: onClosePanel,
                     onAddPanel: onAddPanel,
-                    onRoute: onRoute,
-                    onOpenLink: onOpenLink
+                    onRoute: onRoute
                 )
             } else if bots.hasLoadedBots {
                 ZStack {
@@ -131,8 +129,7 @@ struct BotConversationSurface: View {
                 onActivate: onActivate,
                 onClosePanel: onClosePanel,
                 onAddPanel: onAddPanel,
-                onRoute: onRoute,
-                onOpenLink: onOpenLink
+                onRoute: onRoute
             )
     }
 
@@ -240,7 +237,6 @@ private struct BotConversationWorkspace: View {
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
     let onRoute: (BotTarget) -> Void
-    let onOpenLink: (URL) -> Void
     @State private var threadWidth: CGFloat = 440
 
     var body: some View {
@@ -281,8 +277,7 @@ private struct BotConversationWorkspace: View {
             onActivate: onActivate,
             onClosePanel: onClosePanel,
             onAddPanel: onAddPanel,
-            onOpenThread: { onRoute(BotTarget(machineID: target.machineID, botID: bot.id, conversationID: $0, showsThreadBesideMain: true)) },
-            onOpenLink: onOpenLink
+            onOpenThread: { onRoute(BotTarget(machineID: target.machineID, botID: bot.id, conversationID: $0, showsThreadBesideMain: true)) }
         )
         .id(BotConversationKey(machineID: target.machineID, botID: bot.id, conversationID: conversationID))
     }
@@ -335,7 +330,6 @@ private struct BotConversationPane: View {
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
     let onOpenThread: (Int) -> Void
-    let onOpenLink: (URL) -> Void
 
     @Environment(\.wovenTheme) private var theme
     @State private var copyScope = UUID()
@@ -389,7 +383,6 @@ private struct BotConversationPane: View {
             }
         }
         .background(theme.palette.workspace)
-        .environment(\.conversationLinkHandler, onOpenLink)
         .onAppear {
             guard attached == nil else { return }
             controller.attach()

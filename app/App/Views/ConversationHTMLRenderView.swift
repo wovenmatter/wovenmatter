@@ -16,7 +16,7 @@ struct ConversationHTMLRenderView: View {
     @State private var height: CGFloat
     @State private var expanded = false
     @State private var zoom = 1.0
-    @State private var pendingLink: URL?
+    @Environment(\.openURL) private var openURL
     @State private var hovering = false
     /// The reveal backstop for the page now loaded; any other load's is cancelled.
     @State private var revealTimer: Task<Void, Never>?
@@ -120,15 +120,6 @@ struct ConversationHTMLRenderView: View {
             .frame(minWidth: expandedMinimumWidth, minHeight: 440)
             .environment(\.wovenTheme, theme)
         }
-        .alert("Open external link?", isPresented: Binding(
-            get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }
-        ), presenting: pendingLink) { url in
-            Button("Cancel", role: .cancel) { pendingLink = nil }
-            Button("Open") {
-                pendingLink = nil
-                NSWorkspace.shared.open(url)
-            }
-        } message: { Text($0.absoluteString) }
     }
 
     private var frame: some View {
@@ -252,7 +243,7 @@ struct ConversationHTMLRenderView: View {
                     try? await Task.sleep(for: .seconds(1))
                     if !Task.isCancelled, self.reply != nil { reveal(reported: false) }
                 }
-            }, onLink: { pendingLink = $0 }, onFailure: { error in
+            }, onLink: { openURL($0) }, onFailure: { error in
                 if fitsHeight { revealTimer?.cancel() }
                 failure = error.localizedDescription; self.reply = nil; measured = false
             })
@@ -428,6 +419,23 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
 @MainActor final class ConversationHTMLWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var html: String?
     private var themeJSON: String?
+
+    // Only a trusted click in the reply frame can ask the app to open a link.
+    // Page scripts cannot call message handlers in this isolated content world.
+    private static let linkWorld = WKContentWorld.world(name: "Visual Reply Links")
+    private static let linkScript = """
+    if (window.parent === window.top && location.href === "about:srcdoc") {
+        document.addEventListener("click", event => {
+            if (!event.isTrusted) return;
+            const link = event.composedPath().find(node => node?.matches?.("a[href]"));
+            if (!link) return;
+            const url = new URL(link.href, document.baseURI);
+            if (url.protocol !== "http:" && url.protocol !== "https:") return;
+            event.preventDefault();
+            window.webkit.messageHandlers.wovenVisualLink.postMessage(url.href);
+        }, true);
+    }
+    """
     var onHeight: (CGFloat) -> Void = { _ in }
     /// The page's leading heading or caption, empty when it starts otherwise.
     var onLead: (String) -> Void = { _ in }
@@ -448,6 +456,10 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(self, name: "wovenHTML")
+        configuration.userContentController.add(self, contentWorld: Self.linkWorld, name: "wovenVisualLink")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld
+        ))
         let view = ConversationHTMLNativeWebView(frame: .zero, configuration: configuration)
         view.forwardsConversationScroll = forwardsConversationScroll
         view.navigationDelegate = self
@@ -516,6 +528,7 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
         answerAllText(); unregisterText()
         view.stopLoading(); view.navigationDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "wovenHTML")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "wovenVisualLink", contentWorld: Self.linkWorld)
         onHeight = { _ in }; onLead = { _ in }; onLink = { _ in }; onReady = {}; onLoaded = {}; onFailure = { _ in }
         html = nil; themeJSON = nil; consoleMessages.removeAll(); consoleBytes = 0
     }
@@ -526,6 +539,12 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "wovenVisualLink" {
+            if let raw = message.body as? String, let url = URL(string: raw), WebLinkDestination.accepts(url) {
+                onLink(url)
+            }
+            return
+        }
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
         case "ready":
@@ -539,8 +558,6 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
             if let request = (body["id"] as? NSNumber)?.intValue {
                 answerText((body["text"] as? String).map { String($0.prefix(200_000)) }, request: request)
             }
-        case "link":
-            if let raw = body["url"] as? String, let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { onLink(url) }
         case "console":
             if consoleMessages.count < 100, let text = body["text"] as? String {
                 let value = String(text.prefix(2000))

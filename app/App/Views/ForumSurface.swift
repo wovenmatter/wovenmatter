@@ -18,7 +18,6 @@ struct ForumWorkspace: View {
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
     let onRoute: (BotTarget) -> Void
-    let onOpenLink: (URL) -> Void
     @State private var threadWidth: CGFloat = 440
 
     var body: some View {
@@ -58,8 +57,7 @@ struct ForumWorkspace: View {
             onActivate: onActivate,
             onClosePanel: onClosePanel,
             onAddPanel: onAddPanel,
-            onOpenThread: { onRoute(.forum(machineID: target.machineID, roomID: $0, showsThreadBesideMain: true)) },
-            onOpenLink: onOpenLink
+            onOpenThread: { onRoute(.forum(machineID: target.machineID, roomID: $0, showsThreadBesideMain: true)) }
         )
         .id(BotConversationKey(machineID: target.machineID, botID: BotTarget.forumBotID, conversationID: roomID))
     }
@@ -101,7 +99,6 @@ private struct ForumPane: View {
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
     let onOpenThread: (Int) -> Void
-    let onOpenLink: (URL) -> Void
 
     @Environment(\.wovenTheme) private var theme
     @State private var attached: ForumRoomStore?
@@ -170,7 +167,6 @@ private struct ForumPane: View {
             }
         }
         .background(theme.palette.workspace)
-        .environment(\.conversationLinkHandler, onOpenLink)
         .onAppear {
             guard attached == nil else { return }
             controller.attach()

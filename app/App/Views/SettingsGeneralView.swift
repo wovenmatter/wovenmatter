@@ -14,6 +14,8 @@ struct SettingsGeneralView: View {
     @AppStorage(WorkspaceSidebarVisibility.localWorkspace.storageKey) private var showsLocalWorkspace = true
     @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey) private var showsRemoteWorkspaces = true
 
+    @AppStorage(WebLinkDestination.storageKey) private var webLinkDestination = WebLinkDestination.defaultChoice
+
     private var themeBinding: Binding<WovenTheme> {
         Binding(
             get: { WovenTheme(rawValue: storedTheme) ?? .green },
@@ -40,6 +42,11 @@ struct SettingsGeneralView: View {
             versionSection
             appearanceSection
             SettingsConversationTitlesSection(model: model, onOpenCodex: onOpenCodex)
+            SettingsSection(title: "Open Links", detail: "Choose where you want to open links by default.") {
+                EmptyView()
+            } accessory: {
+                SettingsPicker("Open Links", selection: $webLinkDestination, options: WebLinkDestination.allCases) { $0.title }
+            }
         }
         .onChange(of: storedTheme) { _, _ in
             model.settings.persistMacSurfaceProfileFromUserDefaults()
