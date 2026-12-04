@@ -441,7 +441,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
 
   router.on(ListSessions.self) { request, _ in
-    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived)
+    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids)
   }
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
@@ -527,8 +527,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       var last = first
       for await changed in changes {
         let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
+        let named = tables.contains("sessions") || tables.contains("session_items")
+          ? try? await library.sessionsChanged(after: last, limit: LibraryEvent.fewSessions) : []
         last = changed
-        deliver(LibraryEvent(changed: changed, tables: tables), to: continuation)
+        deliver(LibraryEvent(changed: changed, tables: tables, sessions: named), to: continuation)
       }
       continuation.finish()
     }
@@ -567,5 +569,9 @@ func deliver(_ event: LibraryEvent, to continuation: AsyncStream<LibraryEvent>.C
   guard case .dropped(let replaced) = continuation.yield(event), replaced != event else { return }
   var merged = event
   merged.tables = Array(Set(replaced.tables).union(event.tables)).sorted()
+  // Both events' sessions, unless either named none in particular or together they are many.
+  merged.sessions = replaced.sessions.flatMap { earlier in
+    event.sessions.map { Array(Set(earlier).union($0)).sorted() }
+  }.flatMap { $0.count > LibraryEvent.fewSessions ? nil : $0 }
   continuation.yield(merged)
 }

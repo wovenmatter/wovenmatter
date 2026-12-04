@@ -107,16 +107,23 @@ extension Library {
     }
   }
 
-  /// Sessions, most recently active first (`Session.lastActivityAt`).
-  public func sessions(machineID: String? = nil, includeArchived: Bool = false) async throws -> [Session] {
-    try await read { db in
+  /// Sessions, most recently active first (`Session.lastActivityAt`). With
+  /// `ids`, only those, archived or not.
+  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil) async throws -> [Session] {
+    let list = try ids.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+    return try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
       var values: [SQLValue] = []
       if let machineID {
         sql += " AND s.machine_id = ?"
         values.append(.text(machineID))
       }
-      if !includeArchived { sql += " AND s.archived = 0" }
+      if let list {
+        sql += " AND s.id IN (SELECT value FROM json_each(?))"
+        values.append(.text(list))
+      } else if !includeArchived {
+        sql += " AND s.archived = 0"
+      }
       return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
     }
   }

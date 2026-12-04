@@ -1036,10 +1036,18 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
   /// The synced tables written since the previous event; every table in the
   /// subscription's first reply.
   public var tables: [String]
+  /// The sessions whose rows or items were written since the previous
+  /// event, when they are few (`fewSessions`), so a list reads only those
+  /// again; nil when they are many, and in the subscription's first reply.
+  public var sessions: [String]?
 
-  public init(changed: Int64, tables: [String]) {
+  /// The most sessions an event names.
+  public static let fewSessions = 32
+
+  public init(changed: Int64, tables: [String], sessions: [String]? = nil) {
     self.changed = changed
     self.tables = tables
+    self.sessions = sessions
   }
 }
 
