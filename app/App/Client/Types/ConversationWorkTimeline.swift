@@ -417,6 +417,8 @@ public enum ConversationToolAction: Hashable, Sendable {
   case browser
   case computer
   case delegate
+  /// The runtime compacted the conversation's context to free room.
+  case compaction
   /// The model's question tool: it asked the person something.
   case question
   case other
@@ -437,6 +439,8 @@ public enum ConversationToolAction: Hashable, Sendable {
       self = .code
     } else if activity.questions != nil {
       self = .question
+    } else if activity.workTimelineIsCompaction {
+      self = .compaction
     } else if activity.workTimelineIsDelegation {
       self = .delegate
     } else if let operation = activity.workTimelineOperation {
@@ -551,6 +555,7 @@ public enum ConversationToolAction: Hashable, Sendable {
     case .browser: plural ? "browser steps" : "browser step"
     case .computer: plural ? "computer steps" : "computer step"
     case .delegate: plural ? "tasks" : "task"
+    case .compaction: plural ? "compactions" : "compaction"
     case .question: plural ? "questions" : "question"
     case .other: plural ? "tools" : "tool"
     }
@@ -592,6 +597,7 @@ public enum ConversationToolAction: Hashable, Sendable {
     case .browser: plural ? "Took \(count) browser steps" : "Used the browser"
     case .computer: plural ? "Took \(count) computer steps" : "Used the computer"
     case .delegate: "Delegated \(count) \(plural ? "tasks" : "task")"
+    case .compaction: plural ? "Compacted the conversation \(count) times" : "Compacted the conversation"
     case .question: plural ? "Asked questions \(count) times" : "Asked questions"
     case .other: "Used \(count) \(plural ? "tools" : "tool")"
     }
@@ -637,6 +643,7 @@ public enum ConversationToolAction: Hashable, Sendable {
     case .browser: "\(count) browser \(plural ? "steps" : "step")"
     case .computer: "\(count) computer \(plural ? "steps" : "step")"
     case .delegate: "\(count) \(plural ? "tasks" : "task")"
+    case .compaction: "\(count) \(plural ? "compactions" : "compaction")"
     case .question: plural ? "\(count)× questions" : "questions"
     case .other: "\(count) \(plural ? "tools" : "tool")"
     }
@@ -659,6 +666,7 @@ public enum ConversationToolAction: Hashable, Sendable {
     case .browser: active ? "Using the browser" : "Used the browser"
     case .computer: active ? "Using the computer" : "Used the computer"
     case .delegate: active ? "Delegating a task" : "Delegated a task"
+    case .compaction: active ? "Compacting the conversation" : "Compacted the conversation"
     case .question: active ? "Asking a question" : "Asked a question"
     case .other: active ? "Using a tool" : "Used a tool"
     }
@@ -685,6 +693,15 @@ public extension AgentRunActivity {
   /// where that is known (`delegates`).
   var workTimelineIsDelegation: Bool {
     kind == .tool && delegates == true
+  }
+
+  /// The name a context compaction's call goes by (`SessionStore` names it).
+  static let compactionToolName = "compact"
+
+  /// The runtime compacting the conversation's context: a step of its own,
+  /// not a task it delegated or a tool it used.
+  var workTimelineIsCompaction: Bool {
+    kind == .tool && toolName == Self.compactionToolName
   }
 
   /// The name of the task it delegated, once known: its input's
@@ -1029,6 +1046,7 @@ public extension AgentRunActivity {
     if let text = workTimelineCommandText(root: root) { return text }
     if let helper = workTimelineHelper { return helper.label(active: active, failed: failed) }
     if workTimelineIsUncheckedSearch { return failed ? "Failed to search files" : active ? "Searching files" : "Searched files" }
+    if action == .compaction { return failed ? "Compaction didn\u{2019}t finish" : action.liveLabel(active: active) }
     if workTimelineIsDelegation {
       let verb = failed ? "Failed to delegate" : active ? "Delegating" : "Delegated"
       return verb + (workTimelineDelegatedTask.map { " \u{201C}\($0)\u{201D}" } ?? " a task")

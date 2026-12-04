@@ -253,7 +253,12 @@ behind one adapter interface in the server and are treated alike:
   runtime that gives none, after a few seconds without output. Should an
   end report never come, it ends after two minutes without output with no
   tool call open and no question waiting. A goal does not count such a turn
-  or continue after it.
+  or continue after it. Claude Code's adapter starts one to compact a
+  session left idle for most of its prompt cache's hour: ACP runtimes are
+  asked for ACP's own compaction updates, a compaction shows as a step of
+  its own, and a turn that a compaction ends finishes a few seconds after it.
+  A report about a tool call or compaction that already ended neither opens
+  it again nor starts a turn.
 - When an item finishes (a user message, an assistant message, a tool call with
   its result) the server writes it once to `session_items`, in the same step as
   it announces it. Partial text is never written while it streams. When a

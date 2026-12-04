@@ -702,12 +702,17 @@ final class SessionStore {
         // rest, the prompt last; and any call with a prompt and a
         // description. Another runtime's tool of that name is its own, so
         // only a Claude Code call's input is read.
-        let delegation = claudeCode && {
+        // A context compaction is neither: ACP's own report of one, or, saved
+        // before Woven took those, the adapter's stand-in call of kind `think`
+        // titled "Compact conversation", with no input.
+        let compaction = call.kind == .compaction
+            || claudeCode && call.name == "think" && call.title == "Compact conversation" && call.input.isEmpty
+        let delegation = claudeCode && !compaction && {
             let input = (try? JSONSerialization.jsonObject(with: Data(call.input.utf8))) as? [String: Any]
             return call.name == "think" && (input?.isEmpty ?? call.input.isEmpty || input?["description"] is String)
                 || input?["prompt"] is String && input?["description"] is String
         }()
-        let thought = call.kind == .thinking && !delegation
+        let thought = call.kind == .thinking && !delegation && !compaction
         return AgentRunActivity(
             id: id, kind: thought ? .thought : call.kind == .plan ? .plan : .tool,
             title: script ? (live ? "Running code" : call.failed ? "Code failed" : "Ran code")
@@ -723,7 +728,8 @@ final class SessionStore {
                 return names.isEmpty ? nil : names.joined(separator: ", ")
             },
             status: live ? "running" : call.failed ? "failed" : "completed",
-            toolName: call.name, content: thought ? call.output : nil, position: position,
+            toolName: compaction ? AgentRunActivity.compactionToolName : call.name,
+            content: thought ? call.output : nil, position: position,
             planEntries: (call.plan ?? []).map { AgentRunPlanEntry(content: $0.text, status: $0.status.rawValue) },
             rawInputJSON: call.input, rawOutputJSON: call.output,
             subagents: call.kind == .task ? [child(call, id: id, live: live)] : nil,

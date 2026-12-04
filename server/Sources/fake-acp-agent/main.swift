@@ -6,13 +6,17 @@ import Foundation
 // "pid <process> turn <n>: <text>" and makes one tool call; a turn whose text
 // contains "permission" first asks for permission and says which option was
 // chosen; one containing "question" asks a one-field form and says the answer;
-// one containing "thinks" first thinks without text, as Claude Code reports it.
+// one containing "thinks" first thinks without text, as Claude Code reports it;
+// after one containing "idle compaction" the agent compacts by itself a moment
+// later, as Claude Code's adapter does a session left idle (see `compactByItself`).
 
 let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FAKE_ACP_STORE"] ?? NSTemporaryDirectory())
 let pid = ProcessInfo.processInfo.processIdentifier
 var nextRequest = 1000
 var waiting: [Int: @MainActor ([String: Any]) -> Void] = [:]
 var turns: [String: Int] = [:]
+/// Whether the client takes ACP's `compaction_update`s (`session.compaction`).
+var compactionUpdates = false
 
 func send(_ message: [String: Any]) {
   var object = message
@@ -47,6 +51,7 @@ func file(_ session: String) -> URL { store.appendingPathComponent(session) }
     update(session, ["sessionUpdate": "tool_call_update", "toolCallId": "call-\(number)", "status": "completed",
                      "content": [["type": "content", "content": ["type": "text", "text": "a.txt"]]]])
     send(["id": id, "result": ["stopReason": "end_turn", "usage": ["inputTokens": 3, "outputTokens": 2]]])
+    if text.contains("idle compaction") { compactByItself(session, number, updates: compactionUpdates) }
   }
   if text.contains("thinks") {
     for tokens in [40, 90] {
@@ -80,6 +85,33 @@ func file(_ session: String) -> URL { store.appendingPathComponent(session) }
   ]])
 }
 
+/// A turn the agent starts by itself, half a second after the prompt's: it
+/// compacts the conversation, as Claude Code's adapter reports it. With
+/// `updates`, as ACP compaction updates; else as its stand-in "Compact
+/// conversation" call of kind `think`. Either way its token counts come
+/// after the compaction completed, and nothing else ends the turn but, for
+/// the stand-in, the cost of the cycle.
+func compactByItself(_ session: String, _ number: Int, updates: Bool) {
+  DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+    let id = "compaction-\(number)"
+    let facts: [String: Any] = ["preTokens": 294_964, "postTokens": 15_000, "trigger": "idle"]
+    if updates {
+      update(session, ["sessionUpdate": "compaction_update", "compactionId": id, "status": "in_progress"])
+      update(session, ["sessionUpdate": "compaction_summary_chunk", "compactionId": id,
+                       "content": ["type": "text", "text": "The person asked for \(number) things."]])
+      update(session, ["sessionUpdate": "compaction_update", "compactionId": id, "status": "completed"])
+      update(session, ["sessionUpdate": "compaction_update", "compactionId": id, "status": "completed", "_meta": facts])
+    } else {
+      update(session, ["sessionUpdate": "tool_call", "toolCallId": id, "title": "Compact conversation", "kind": "think",
+                       "status": "in_progress", "_meta": ["claudeCode": ["toolName": "compact"]]])
+      update(session, ["sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"])
+      update(session, ["sessionUpdate": "tool_call_update", "toolCallId": id, "rawOutput": facts])
+      update(session, ["sessionUpdate": "usage_update", "used": 15_000, "size": 1_000_000,
+                       "cost": ["amount": 0.5, "currency": "USD"]])
+    }
+  }
+}
+
 while let line = readLine() {
   guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { continue }
   let params = message["params"] as? [String: Any] ?? [:]
@@ -90,6 +122,8 @@ while let line = readLine() {
   let id = message["id"]
   switch method {
   case "initialize":
+    let capabilities = params["clientCapabilities"] as? [String: Any]
+    compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
     send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
   case "session/new":
     let session = UUID().uuidString.lowercased()
