@@ -189,6 +189,10 @@ def pct(values, p):
 
 def summarize(results):
     flat = {}
+    # A covered window draws no frames and its app may nap: those measures mean little.
+    hidden = [name for name, result in results.items()
+              if not all(result.get("window", {}).get(key, True) for key in ("visibleBefore", "visibleAfter"))]
+    flat["window.hidden"] = ",".join(hidden) or "none"
     for name, result in results.items():
         if "error" in result:
             print(f"{name}: {result['error']}")

@@ -47,13 +47,23 @@ final class DebugBenchmark {
         scrollViews[chatID] = WeakScrollView(view: view)
     }
 
+    private var activity: NSObjectProtocol?
+
     func handle(_ request: String) {
         let parts = request.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard let name = parts.first, parts.count >= 2 else { return }
         let path = parts[1]
         let arguments = Array(parts.dropFirst(2))
+        // App Nap would delay the app's timers while its window is covered,
+        // and every measure with them: kept off while the benchmarks run.
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                             reason: "Chat benchmarks")
+        }
         Task { @MainActor in
-            let result: [String: Any]
+            var result: [String: Any]
+            let window = Self.window
+            let shown = (active: NSApp.isActive, visible: window?.occlusionState.contains(.visible) == true)
             switch name {
             case "ready": result = await ready()
             case "seed": result = await seed(arguments.first ?? "standard")
@@ -63,6 +73,9 @@ final class DebugBenchmark {
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
             default: result = ["error": "unknown benchmark \(name)"]
             }
+            // Whether the window was in front: a covered one gets no frames to draw.
+            result["window"] = ["activeBefore": shown.active, "visibleBefore": shown.visible, "activeAfter": NSApp.isActive,
+                                "visibleAfter": window?.occlusionState.contains(.visible) == true]
             Self.write(result, to: path)
         }
     }
@@ -278,6 +291,12 @@ final class DebugBenchmark {
         guard let workspace, let target = chats.first else { return ["error": "no workspace"] }
         workspace.showPanels(chats)
         for chat in chats { _ = await waitUntilDrawn(chat, timeout: 15) }
+        // Each with its first view, so it is known whether it has older messages.
+        for chat in chats {
+            for _ in 0..<1_500 where workspace.model.sessions.conversationState(for: chat)?.hasLoaded != true {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         // Paging back is measured too, and stops after a few minutes: what
         // had arrived by then is scrolled.
         let pagingStarted = CACurrentMediaTime()
