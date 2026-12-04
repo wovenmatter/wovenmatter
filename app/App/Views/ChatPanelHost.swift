@@ -23,9 +23,20 @@ extension EnvironmentValues {
 @MainActor final class ChatPanelWindowActions {
     var openDocumentPreview: (@MainActor (URL, String?) -> Void)?
     var openWorkspaceConversation: (String) -> Void = { _ in }
+    /// Where the window opens a link clicked in the panel.
+    var openURL: OpenURLAction?
     /// Moves the active panel with Command and an arrow key; false when there is nowhere to move.
     var navigate: (ChatPanelDirection) -> Bool = { _ in false }
 
+    /// One action for the panel's life that opens a link as the window's
+    /// newest `openURL` does. SwiftUI calls it on the main thread.
+    private(set) lazy var forwardedOpenURL = OpenURLAction { [weak self] url in
+        MainActor.assumeIsolated {
+            guard let openURL = self?.openURL else { return .systemAction }
+            openURL(url)
+            return .handled
+        }
+    }
     /// One closure for the panel's life that calls the newest
     /// `openDocumentPreview`, for the panel's environment: one made on each
     /// pass would change the environment of everything in the panel.
@@ -102,6 +113,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openDocumentPreview) private var openDocumentPreview
     @Environment(\.openWorkspaceConversation) private var openWorkspaceConversation
+    @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
 
     /// What the panel is made from: a change in any of it makes the panel again.
@@ -130,6 +142,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         let window = context.coordinator.window
         window.openDocumentPreview = openDocumentPreview
         window.openWorkspaceConversation = openWorkspaceConversation
+        window.openURL = openURL
         window.navigate = navigate
         container.show(keptAs, shown, makeActions: makeActions,
                        updateActions: { updateActions($0, inputs) }) { actions, presence in
@@ -341,7 +354,11 @@ struct ChatPanelRoot<Content: View>: View {
             .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down, action: window.navigationKeyAction)
             .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
+            // Links open where the window opens them, beside the panel they came from.
+            .environment(\.openURL, window.forwardedOpenURL)
             .environment(\.workspaceApplicationModel, model)
+            // The synced settings, such as which logo an agent shows.
+            .environment(model?.settings)
             .environment(\.chatPanelWindowActions, window)
             .environment(\.chatPanelPresence, presence)
             .environment(\.wovenTheme, theme)
