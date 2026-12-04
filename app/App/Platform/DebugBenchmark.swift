@@ -274,17 +274,28 @@ final class DebugBenchmark {
         guard let workspace, let target = chats.first else { return ["error": "no workspace"] }
         workspace.showPanels(chats)
         for chat in chats { _ = await waitUntilDrawn(chat, timeout: 15) }
+        // Paging back is measured too, and stops after a few minutes: what
+        // had arrived by then is scrolled.
+        let pagingStarted = CACurrentMediaTime()
+        let pagingMeter = MainThreadMeter()
+        pagingMeter.start()
+        var pages = 0
         if messages > 0 {
             for chat in chats {
                 guard let session = workspace.model.sessions.conversationState(for: chat) else { continue }
                 var rounds = 0
-                while session.messages.count < messages, session.hasOlderMessages, rounds < 200 {
+                while session.messages.count < messages, session.hasOlderMessages, rounds < 200,
+                      CACurrentMediaTime() - pagingStarted < Self.pagingLimit {
                     _ = await session.loadOlderMessages()
                     rounds += 1
+                    pages += 1
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
         }
+        pagingMeter.stop()
+        let paging: [String: Any] = ["seconds": CACurrentMediaTime() - pagingStarted, "pages": pages,
+                                     "longestStallMs": pagingMeter.longest * 1000]
         try? await Task.sleep(for: .seconds(2))
         guard let scrollView = scrollViews[target]?.view, let window = scrollView.window else { return ["error": "no transcript"] }
         let counted = workspace.model.sessions.conversationState(for: target)?.messages.count ?? 0
@@ -295,10 +306,12 @@ final class DebugBenchmark {
         await feed.run(rate: Double(NSScreen.main?.maximumFramesPerSecond ?? 60))
         try? await Task.sleep(for: .milliseconds(300))
         recorder.stop()
-        return ["frames": recorder.summary, "messages": counted, "panels": chats.count,
+        return ["frames": recorder.summary, "messages": counted, "panels": chats.count, "paging": paging,
                 "nsviews": viewsBefore, "nsviewsAfter": Self.count(window.contentView),
                 "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0]
     }
+
+    private static let pagingLimit: CFTimeInterval = 180
 
     private static func count(_ view: NSView?) -> Int {
         guard let view else { return 0 }

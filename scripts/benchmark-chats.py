@@ -12,17 +12,21 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   load    the main thread and switching while ten chats stream turns
 
 It prints each measure beside its budget and exits 1 when one is over.
+`--profile NAME` records a Time Profiler trace while benchmark NAME runs and
+prints where the app's main thread spent its time.
 `--json FILE` keeps the numbers; `--compare FILE` prints them beside an
 earlier run's. Run it on a Mac with the display awake and nothing else busy;
 the window must stay in front while it scrolls.
 """
 import argparse
+import collections
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -105,6 +109,67 @@ class App:
         subprocess.run(["swift", str(REPO / "scripts/stop-development.swift"), str(self.executable)], check=False)
 
 
+class Profile:
+    """A Time Profiler recording of the app, and its main thread's time by function."""
+
+    def __init__(self, pid, name):
+        self.trace = Path(tempfile.mkdtemp(prefix="woven-profile-")) / f"{name}.trace"
+        self.process = subprocess.Popen(
+            ["xcrun", "xctrace", "record", "--template", "Time Profiler", "--attach", str(pid),
+             "--output", str(self.trace), "--no-prompt"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(3)  # the recording starts a moment after it is asked for
+
+    def stop(self, top=40):
+        self.process.send_signal(2)  # SIGINT ends a recording and saves it
+        self.process.wait(timeout=300)
+        out = subprocess.run(["xcrun", "xctrace", "export", "--input", str(self.trace), "--xpath",
+                              '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'],
+                             capture_output=True, text=True).stdout
+        inclusive, leaf = collections.Counter(), collections.Counter()
+        total = 0
+        known = {}
+
+        def resolve(element):
+            ref = element.get("ref")
+            if ref is not None:
+                return known.get(ref, element)
+            if element.get("id") is not None:
+                known[element.get("id")] = element
+            for child in element:
+                resolve(child)
+            return element
+
+        root = ElementTree.fromstring(out) if out.strip() else None
+        for row in ([] if root is None else root.iter("row")):
+            resolve(row)
+            fields = {child.tag: known.get(child.get("ref"), child) if child.get("ref") else child for child in row}
+            thread = fields.get("thread")
+            if thread is None or "Main Thread" not in (thread.get("fmt") or ""):
+                continue
+            weight = int(fields["weight"].text or 0) if "weight" in fields else 1
+            backtrace = fields.get("backtrace")
+            if backtrace is None:
+                continue
+            names = []
+            for frame in backtrace:
+                frame = known.get(frame.get("ref"), frame) if frame.get("ref") else frame
+                names.append(frame.get("name") or frame.get("addr") or "?")
+            if not names:
+                continue
+            total += weight
+            leaf[names[0]] += weight
+            for name in set(names):
+                inclusive[name] += weight
+        print(f"\nMain thread: {total / 1e6:.0f} ms sampled ({self.trace})")
+        print("Inclusive:")
+        for name, weight in inclusive.most_common(top):
+            print(f"  {weight / 1e6:8.1f} ms  {name[:150]}")
+        print("Self:")
+        for name, weight in leaf.most_common(top // 2):
+            print(f"  {weight / 1e6:8.1f} ms  {name[:150]}")
+
+
 def pct(values, p):
     values = sorted(v for v in values if v is not None and v >= 0)
     if not values:
@@ -131,7 +196,9 @@ def summarize(results):
         flat["rapid.longestStallMs"] = rapid["longestStallMs"]
         flat["rapid.busyFraction"] = rapid["busyFraction"]
     for name in ("scroll1", "scroll5"):
-        if name in results:
+        if name in results and "frames" not in results[name]:
+            print(f"{name}: {results[name].get('error', 'no frames')}")
+        elif name in results:
             frames = results[name]["frames"]
             flat[f"{name}.work.p50"] = frames["work"].get("p50")
             flat[f"{name}.work.p95"] = frames["work"].get("p95")
@@ -140,6 +207,10 @@ def summarize(results):
             flat[f"{name}.frames"] = frames["frames"]
             flat[f"{name}.nsviews"] = results[name]["nsviews"]
             flat[f"{name}.messages"] = results[name]["messages"]
+            paging = results[name].get("paging", {})
+            flat[f"{name}.paging.seconds"] = paging.get("seconds")
+            flat[f"{name}.paging.pages"] = paging.get("pages")
+            flat[f"{name}.paging.longestStallMs"] = paging.get("longestStallMs")
     if "load" in results:
         load = results["load"]
         flat["load.idle.longestStallMs"] = load["idle"]["longestStallMs"]
@@ -176,6 +247,7 @@ def main():
     parser.add_argument("--only", default="switch,rapid,scroll1,scroll5,load")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
+    parser.add_argument("--profile", help="record the main thread while this benchmark runs")
     args = parser.parse_args()
 
     if not args.no_build:
@@ -199,18 +271,27 @@ def main():
         shorts = [chats[t] for t in sorted(chats, key=lambda t: int(t.split()[-1]) if t.split()[-1].isdigit() else 0)
                   if t.startswith("Bench short")]
         only = set(args.only.split(","))
+
+        def measure(name, run):
+            profile = Profile(app.pid, name) if args.profile == name else None
+            try:
+                return run()
+            finally:
+                if profile:
+                    profile.stop()
+
         if "switch" in only:
             order = (longs[:2] + prose[:1] + shorts[:6] + longs[2:3])
-            results["switch"] = app.bench("switch", ",".join(order), "2", timeout=600)
+            results["switch"] = measure("switch", lambda: app.bench("switch", ",".join(order), "2", timeout=600))
         if "rapid" in only:
-            results["rapid"] = app.bench("rapid", ",".join(shorts[6:22] + longs[3:5]), "0.12", timeout=600)
+            results["rapid"] = measure("rapid", lambda: app.bench("rapid", ",".join(shorts[6:22] + longs[3:5]), "0.12", timeout=600))
         if "scroll1" in only and longs:
-            results["scroll1"] = app.bench("scroll", longs[0], "300", timeout=900)
+            results["scroll1"] = measure("scroll1", lambda: app.bench("scroll", longs[0], "300", timeout=900))
         if "scroll5" in only and len(longs) >= 5:
-            results["scroll5"] = app.bench("scroll", ",".join(longs[:5]), "300", timeout=1800)
+            results["scroll5"] = measure("scroll5", lambda: app.bench("scroll", ",".join(longs[:5]), "300", timeout=1800))
         if "load" in only and len(shorts) >= 34:
             app.bench("scroll", shorts[0], "0", timeout=120)  # back to one panel
-            results["load"] = app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900)
+            results["load"] = measure("load", lambda: app.bench("load", ",".join(shorts[24:34]), ",".join(shorts[34:38]), timeout=900))
     finally:
         app.stop()
     flat = summarize(results)
