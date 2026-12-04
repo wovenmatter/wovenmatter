@@ -10,8 +10,8 @@ runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
   rapid   clicking down the sidebar every 120 ms
   scroll1 trackpad scrolling one long chat paged back to 300 messages
   scroll5 the same with five long chats side by side
-  steady  scrolling one long chat up a page at a time, before and after the
-          window narrows: how far what shows moves beyond each page
+  steady  scrolling one long chat up a trackpad step at a time, before and
+          after the window narrows: how far what shows moves beyond each step
   load    the main thread and switching while ten chats stream turns
 
 It prints each measure beside its budget and exits 1 when one is over.

@@ -370,10 +370,10 @@ final class DebugBenchmark {
                 "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0]
     }
 
-    /// Brings one chat to at least `messages` messages, scrolls halfway up,
-    /// narrows the window when `resize`, then scrolls up a step at a time as
-    /// Page Up does: how far what shows moved beyond each step. Rows standing
-    /// in at heights from another width would move it as they are drawn.
+    /// Brings one chat to at least `messages` messages, narrows the window
+    /// when `resize`, then scrolls up from where it is a trackpad step at a
+    /// time: how far what shows moved beyond each step. Rows standing in at
+    /// heights from another width would move it as they are drawn.
     private func steadiness(_ chat: String, messages: Int, resize: Bool) async -> [String: Any] {
         guard let workspace else { return ["error": "no workspace"] }
         workspace.showPanels([chat])
@@ -391,11 +391,7 @@ final class DebugBenchmark {
         guard let scrollView = scrollViews[chat]?.view, let window = scrollView.window,
               let document = scrollView.documentView, scrollView.contentView.isFlipped else { return ["error": "no transcript"] }
         let clip = scrollView.contentView
-        func scroll(to y: CGFloat) {
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, y)))
-            scrollView.reflectScrolledClipView(clip)
-        }
-        scroll(to: document.frame.height / 2)
+        // From the end, where a chat opens: everything above stands in.
         for _ in 0..<10 { _ = await nextFrame() }
         let frame = window.frame
         if resize {
@@ -405,23 +401,33 @@ final class DebugBenchmark {
         }
         let step: CGFloat = 240
         var moves: [Double] = []
+        /// How far the scroll view moved for each step, beside it.
+        var scrolls: [Double] = []
         for _ in 0..<60 where clip.bounds.minY > 0 {
-            // A reply whose text shows, followed across the step.
+            // A reply that shows, followed across the step: it stays drawn,
+            // since what is drawn reaches well past what shows. A long reply
+            // can be taller than what shows, its top above it.
             guard let reference = Self.replies(in: document).first(where: {
-                let top = $0.convert($0.bounds, to: clip).minY
-                return top >= clip.bounds.minY && top < clip.bounds.maxY - step
+                let frame = $0.convert($0.bounds, to: clip)
+                return frame.maxY > clip.bounds.minY && frame.minY < clip.bounds.maxY
             }) else { break }
             let before = reference.convert(reference.bounds, to: clip).minY - clip.bounds.minY
             let scrolled = min(step, clip.bounds.minY)
-            scroll(to: clip.bounds.minY - step)
+            let offset = clip.bounds.minY
+            // A trackpad's step up, as a reader scrolls: the scroll view
+            // takes it as its own, where a move set on it directly is undone.
+            let feed = WheelFeed(scrollView: scrollView, gestures: [(20, Int(step / 20))])
+            _ = await feed.run(until: CACurrentMediaTime() + 5) { await self.nextFrame() }
             for _ in 0..<3 { _ = await nextFrame() }
             guard reference.window != nil else { continue }
             let after = reference.convert(reference.bounds, to: clip).minY - clip.bounds.minY
             moves.append(Double(abs(after - (before + scrolled))))
+            scrolls.append(Double(offset - clip.bounds.minY))
         }
         if resize { window.setFrame(frame, display: true) }
         return ["steps": moves.count, "maxMove": moves.max() ?? 0, "moved": moves.filter { $0 > 1 }.count,
-                "moves": moves.map { ($0 * 10).rounded() / 10 }, "messages": session.messages.count]
+                "moves": moves.map { ($0 * 10).rounded() / 10 }, "scrolls": scrolls.map { ($0 * 10).rounded() / 10 },
+                "messages": session.messages.count]
     }
 
     private static func replies(in view: NSView) -> [NSView] {
