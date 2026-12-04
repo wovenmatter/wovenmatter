@@ -130,10 +130,14 @@ class Profile:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(3)  # the recording starts a moment after it is asked for
 
-    def stop(self, top=40):
+    def stop(self):
         self.process.send_signal(2)  # SIGINT ends a recording and saves it
         self.process.wait(timeout=300)
-        out = subprocess.run(["xcrun", "xctrace", "export", "--input", str(self.trace), "--xpath",
+        Profile.report(self.trace)
+
+    @staticmethod
+    def report(trace, top=40):
+        out = subprocess.run(["xcrun", "xctrace", "export", "--input", str(trace), "--xpath",
                               '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]'],
                              capture_output=True, text=True).stdout
         inclusive, leaf = collections.Counter(), collections.Counter()
@@ -158,7 +162,7 @@ class Profile:
             if thread is None or "Main Thread" not in (thread.get("fmt") or ""):
                 continue
             weight = int(fields["weight"].text or 0) if "weight" in fields else 1
-            backtrace = fields.get("backtrace")
+            backtrace = fields.get("backtrace", fields.get("tagged-backtrace"))
             if backtrace is None:
                 continue
             names = []
@@ -171,7 +175,7 @@ class Profile:
             leaf[names[0]] += weight
             for name in set(names):
                 inclusive[name] += weight
-        print(f"\nMain thread: {total / 1e6:.0f} ms sampled ({self.trace})")
+        print(f"\nMain thread: {total / 1e6:.0f} ms sampled ({trace})")
         print("Inclusive:")
         for name, weight in inclusive.most_common(top):
             print(f"  {weight / 1e6:8.1f} ms  {name[:150]}")
@@ -208,6 +212,7 @@ def summarize(results):
             flat[f"switch.{label}.bytes.p95"] = pct([r["bytes"] for r in chosen], 0.95)
             flat[f"switch.{label}.longestStallMs"] = max([r["longestStallMs"] for r in chosen] or [0])
         flat["switch.failed"] = len([r for r in runs if r["frameMs"] < 0])
+        flat["switch.appeared"] = f"{results['switch'].get('appeared')}/{results['switch'].get('disappeared')}"
     if "rapid" in results:
         rapid = results["rapid"]
         flat["rapid.lastFrameMs"] = rapid["lastFrameMs"]
@@ -266,7 +271,11 @@ def main():
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
+    parser.add_argument("--report", help="print where the main thread spent its time in this recording, and stop")
     args = parser.parse_args()
+    if args.report:
+        Profile.report(args.report)
+        return
 
     if not args.no_build:
         subprocess.run([str(REPO / "scripts/build_and_run.sh"), "build", "--instance", args.instance, "--optimized"],

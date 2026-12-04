@@ -39,7 +39,24 @@ final class DebugBenchmark {
     func transcriptDrew(chatID: String?, loaded: Bool, rows: Int) {
         guard let chatID else { return }
         drawn[chatID] = (loaded, rows)
+        if loaded { rowsDrawn[chatID] = rows }
     }
+
+    /// A panel put back the transcript it kept for a chat, drawn as it was.
+    func panelShownAgain(_ key: AnyHashable) {
+        guard let chatID = key as? String else { return }
+        drawn[chatID] = (true, rowsDrawn[chatID] ?? 1)
+    }
+
+    /// The rows each chat's transcript last drew once loaded.
+    private var rowsDrawn: [String: Int] = [:]
+
+    /// A transcript appeared, or disappeared: kept ones must do both alike.
+    func transcriptAppeared(_ appeared: Bool) {
+        if appeared { appearances.appeared += 1 } else { appearances.disappeared += 1 }
+    }
+
+    private var appearances = (appeared: 0, disappeared: 0)
 
     /// A transcript reports its scroll view.
     func transcriptScrollView(chatID: String?, _ view: NSScrollView?) {
@@ -213,7 +230,7 @@ final class DebugBenchmark {
                              "longestStallMs": meter.longest * 1000])
             }
         }
-        return ["runs": runs]
+        return ["runs": runs, "appeared": appearances.appeared, "disappeared": appearances.disappeared]
     }
 
     /// Chooses each chat `interval` seconds after the one before, as a person
