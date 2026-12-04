@@ -37,8 +37,6 @@ struct CloudConversation: View {
     let onRemoveAttachment: (String) -> Void
     let onDropFiles: ([URL]) -> Bool
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
-    /// Starts a new chat in this one's place, when its native session is gone.
-    var onNewSession: (() -> Void)? = nil
     @State private var scrollState = ConversationScrollState()
     @State private var transcriptOwnsScroll = false
     /// Older rows are being paged in, or are settling under the held row.
@@ -373,7 +371,8 @@ struct CloudConversation: View {
             run: run.flatMap { $0.status == .queued ? nil : $0 },
             activities: run.map { activities[$0.id] ?? [] } ?? [],
             layout: fragment.layout,
-            offersNewSession: message.id == session?.goneNoticeID && conversation?.isArchived == false && onNewSession != nil,
+            offersContinue: message.id == session?.goneNoticeID && session?.isNativeSessionGone == true
+                && session?.isOwnerReachable == true && conversation?.isArchived == false,
             actions: actions
         )
         .equatable()
@@ -390,7 +389,7 @@ struct CloudConversation: View {
         // machine its session ran on, so it opens only from a session on this Mac.
         let isOnThisMac = conversation.map { $0.machineID == model.machines.thisMachine?.id } ?? false
         actions.resolveFile = { _, source in try ConversationFileRow.localFile(source, isOnThisMac: isOnThisMac) }
-        actions.newSession = { onNewSession?() }
+        actions.continueSession = { Task { await session?.continueSession() } }
         actions.transcriptInteraction = {
             transcriptOwnsScroll = true
             // Pin where the reader is now, so what they opened or chose
@@ -982,7 +981,7 @@ final class ConversationRowActions {
     var openAttachment: (SessionMessageAttachment) -> Void = { _ in }
     /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
-    var newSession: () -> Void = {}
+    var continueSession: () -> Void = {}
     var transcriptInteraction: @MainActor () -> Void = {}
     var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
     /// The view is not shown: its actions are let go, and none are set until it shows again.
@@ -991,7 +990,7 @@ final class ConversationRowActions {
     func retire() {
         isRetired = true
         openAttachment = { _ in }
-        newSession = {}
+        continueSession = {}
         transcriptInteraction = {}
         activityDetails = { _, _ in nil }
     }
@@ -1020,8 +1019,8 @@ struct MessageRow: View, Equatable {
     let run: WorkspaceRunRecord?
     let activities: [WorkspaceRunActivityRecord]
     let layout: ConversationMessageLayout.Row
-    /// The notice that the chat's native session is gone offers a new chat.
-    let offersNewSession: Bool
+    /// The notice that the chat's native session is gone offers to continue it.
+    let offersContinue: Bool
     let actions: ConversationRowActions
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
@@ -1030,7 +1029,7 @@ struct MessageRow: View, Equatable {
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.message == rhs.message && lhs.run == rhs.run && lhs.activities == rhs.activities && lhs.layout == rhs.layout
-            && lhs.offersNewSession == rhs.offersNewSession && lhs.actions === rhs.actions
+            && lhs.offersContinue == rhs.offersContinue && lhs.actions === rhs.actions
     }
 
     private var isStreaming: Bool {
@@ -1052,8 +1051,8 @@ struct MessageRow: View, Equatable {
                 Image(systemName: "info.circle")
                 Text(message.content)
                     .lineLimit(1)
-                if offersNewSession {
-                    ConversationTextButton("New Chat") { actions.newSession() }
+                if offersContinue {
+                    ConversationTextButton("Continue") { actions.continueSession() }
                 }
             }
             .font(.system(size: 12))

@@ -146,6 +146,10 @@ final class WovenTools: Sendable {
   /// defaults for new chats on this machine or every machine, else the
   /// defaults for every new chat.
   func enabledGroups(sessionID: String) async -> Set<ToolGroup> {
+    await Self.enabledGroups(sessionID: sessionID, in: library)
+  }
+
+  static func enabledGroups(sessionID: String, in library: Library) async -> Set<ToolGroup> {
     guard let session = try? await library.session(sessionID) else { return [] }
     if let tools = session.tools { return tools }
     let runtime = session.runtime.rawValue

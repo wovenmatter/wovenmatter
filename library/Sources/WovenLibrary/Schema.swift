@@ -359,10 +359,21 @@ public enum Schema {
       .text("handle", ""),
       // The runtime said the native session no longer exists.
       .integer("gone", 0),
+      // The person continued the chat after its native session was lost: the
+      // next one opened is new, and its first turn is told where the
+      // conversation so far is saved.
+      .integer("continued", 0),
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
+    // Native sessions a session had before the runtime lost them and the
+    // chat continued in a new one, so their usage stays filed under it.
+    Table("earlier_native_sessions", .local, [
+      .text("session_id", ""),
+      .text("runtime", ""),
+      .text("handle", ""),
+    ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
     // for a bot's conversations, "forum" for the Forum. Kept by the library,
     // not the bots' folder, so bots moved to another machine save their
