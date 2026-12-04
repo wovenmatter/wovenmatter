@@ -398,9 +398,32 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
 
 /// A panel's hosting view. Transparent, while it is made ready below what
 /// shows, it takes no clicks: they go to what shows.
+///
+/// Hidden, it is not laid out: the window would otherwise lay out every
+/// kept hierarchy each time something they all read changes, such as the
+/// chat chosen. What changed meanwhile is laid out once, when it shows again.
 final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
+    /// A layout was asked for while it was hidden.
+    private var owesLayout = false
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         alphaValue == 0 ? nil : super.hitTest(point)
+    }
+
+    override func layout() {
+        guard isHidden else { return super.layout() }
+        owesLayout = true
+        #if DEBUG
+        DebugBenchmark.shared.hiddenPanelLayoutPassed()
+        #endif
+    }
+
+    /// Shown again: laid out now if it was asked to be while hidden.
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        guard owesLayout else { return }
+        owesLayout = false
+        needsLayout = true
     }
 }
 

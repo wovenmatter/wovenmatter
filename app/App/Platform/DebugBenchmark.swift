@@ -63,6 +63,11 @@ final class DebugBenchmark {
     /// A panel made a kept hierarchy again on showing it, since what it is made from changed.
     func panelMadeAgain() { madeAgain += 1 }
 
+    /// The window asked a hidden panel to lay out, and it waited until it shows.
+    func hiddenPanelLayoutPassed() { hiddenLayoutsPassed += 1 }
+
+    private var hiddenLayoutsPassed = 0
+
     private var madeAgain = 0
 
     /// A transcript reports its scroll view.
@@ -221,6 +226,7 @@ final class DebugBenchmark {
     /// go `press` seconds later; the time is from letting go.
     private func switching(_ chats: [String], passes: Int, press: Double? = nil) async -> [String: Any] {
         guard let workspace else { return ["error": "no workspace"] }
+        let passedStart = hiddenLayoutsPassed
         var runs: [[String: Any]] = []
         for pass in 0..<max(1, passes) {
             for chat in chats {
@@ -247,7 +253,7 @@ final class DebugBenchmark {
             }
         }
         return ["runs": runs, "appeared": appearances.appeared, "disappeared": appearances.disappeared,
-                "madeAgain": madeAgain]
+                "madeAgain": madeAgain, "hiddenLayoutsPassed": hiddenLayoutsPassed - passedStart]
     }
 
     /// Chooses each chat `interval` seconds after the one before, as a person
@@ -457,13 +463,14 @@ final class DebugBenchmark {
         try? await Task.sleep(for: .seconds(3))
         let meter = MainThreadMeter()
         let lateness = LatenessProbe()
+        let passedStart = hiddenLayoutsPassed
         meter.start()
         lateness.start()
         try? await Task.sleep(for: .seconds(15))
         meter.stop()
         lateness.stop()
         let idle: [String: Any] = ["busyFraction": meter.busyFraction, "longestStallMs": meter.longest * 1000,
-                                   "lateness": lateness.summary]
+                                   "lateness": lateness.summary, "hiddenLayoutsPassed": hiddenLayoutsPassed - passedStart]
         let switched = await switching(chats, passes: 2)
         for chat in running { _ = try? await server.call(InterruptTurn(sessionID: chat)) }
         return ["running": running.count, "idle": idle, "switch": switched]
