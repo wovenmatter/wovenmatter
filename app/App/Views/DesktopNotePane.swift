@@ -599,18 +599,37 @@ private struct ArtifactTitleField: NSViewRepresentable {
         field.font = .systemFont(ofSize: 20, weight: .semibold)
         field.textColor = WovenColors.foreground
         field.delegate = context.coordinator
+        context.coordinator.field = field
         return field
     }
 
     func updateNSView(_ field: TitleTextField, context: Context) {
-        context.coordinator.parent = self
-        if field.stringValue != text { field.stringValue = text }
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        // Only a title changed elsewhere replaces what the field shows; a value
+        // this field published, or one it has since undone, is left alone.
+        if text != coordinator.syncedText {
+            let editor = field.currentEditor() as? NSTextView
+            if editor?.hasMarkedText() != true {
+                let selection = editor?.selectedRange()
+                field.stringValue = text
+                if let editor, let selection {
+                    let length = (text as NSString).length
+                    let location = min(selection.location, length)
+                    editor.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
+                }
+                coordinator.syncedText = text
+            }
+        }
         field.placeholderString = placeholder
         field.setAccessibilityLabel(accessibilityLabel)
-        field.isEnabled = context.environment.isEnabled
         field.onFocusChange = { focused in
             if isFocused != focused { isFocused = focused }
         }
+        field.onEndEditing = { [weak coordinator] value in coordinator?.publish(value) }
+        field.isEnabled = context.environment.isEnabled
+        // Disabling ends editing without the usual notice.
+        if !field.isEnabled, isFocused { DispatchQueue.main.async { isFocused = false } }
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
             field.requestFocus()
@@ -627,12 +646,38 @@ private struct ArtifactTitleField: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: ArtifactTitleField
         var focusRequest = 0
+        /// The title as both the field and the binding last agreed on it.
+        var syncedText: String
+        weak var field: TitleTextField?
+        private var undoObservers: [NSObjectProtocol] = []
 
-        init(parent: ArtifactTitleField) { self.parent = parent }
+        init(parent: ArtifactTitleField) {
+            self.parent = parent
+            syncedText = parent.text
+            super.init()
+            // Undo and redo in the field change its text without a change notice.
+            for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let editor = self.field?.currentEditor() else { return }
+                        self.publish(editor.string)
+                    }
+                })
+            }
+        }
+
+        isolated deinit {
+            for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        func publish(_ value: String) {
+            syncedText = value
+            if parent.text != value { parent.text = value }
+        }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            parent.text = field.stringValue
+            publish(field.stringValue)
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -644,6 +689,8 @@ private struct ArtifactTitleField: NSViewRepresentable {
 
     final class TitleTextField: NSTextField {
         var onFocusChange: ((Bool) -> Void)?
+        /// The final text, which an undo in the field may have changed unannounced.
+        var onEndEditing: ((String) -> Void)?
         private var wantsFocus = false
 
         override func becomeFirstResponder() -> Bool {
@@ -654,6 +701,7 @@ private struct ArtifactTitleField: NSViewRepresentable {
 
         override func textDidEndEditing(_ notification: Notification) {
             super.textDidEndEditing(notification)
+            onEndEditing?(stringValue)
             onFocusChange?(false)
         }
 

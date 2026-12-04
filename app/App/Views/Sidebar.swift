@@ -1978,7 +1978,7 @@ struct RightRailContent: Equatable, Sendable {
         for note in notes {
             if Task.isCancelled { break }
             guard query.isEmpty
-                    || note.title.localizedCaseInsensitiveContains(query)
+                    || note.displayTitle.localizedCaseInsensitiveContains(query)
                     || note.preview.localizedCaseInsensitiveContains(query)
             else { continue }
             let presentation = presentationCache.presentation(for: note)

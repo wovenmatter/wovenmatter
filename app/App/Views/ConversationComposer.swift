@@ -1224,7 +1224,7 @@ struct AttachmentPicker: View {
     private var filteredNotes: [WorkspaceNoteRecord] {
         guard !query.isEmpty else { return notes }
         return notes.filter {
-            $0.title.localizedCaseInsensitiveContains(query)
+            $0.displayTitle.localizedCaseInsensitiveContains(query)
 
         }
     }
