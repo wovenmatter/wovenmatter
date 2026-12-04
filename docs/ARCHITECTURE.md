@@ -334,7 +334,8 @@ behind one adapter interface in the server and are treated alike:
   blocks' ranges whole, and its abridged calls by id, from the same place.
   The UI draws only the rows near what shows, and keeps the chats it opened
   or read ahead lately, so opening one again shows it at once while its
-  live view resumes.
+  live view resumes. A chat whose row is pressed is read and made ready
+  while the press lasts, so letting go shows it the same way.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
