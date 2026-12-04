@@ -12,7 +12,8 @@ struct DesktopNotePane: View {
     var onOpenSession: ((String) -> Void)?
     var embedded = false
     var onEditorFocus: ((NoteEditorController) -> Void)?
-    @FocusState private var titleFocused: Bool
+    @State private var titleFocused = false
+    @State private var titleFocusRequest = 0
     @State private var editorController = NoteEditorController()
     @State private var activePageEditor: NoteEditorController?
     @State private var dictationEditor = DictationEditor()
@@ -185,18 +186,18 @@ struct DesktopNotePane: View {
         VStack(spacing: 0) {
             if !embedded {
             HStack(spacing: 8) {
-                TextField(
-                    currentDocument.kind == .note
+                ArtifactTitleField(
+                    placeholder: currentDocument.kind == .note
                         ? "Untitled Note"
                         : "Untitled \(currentDocument.kind.displayName)",
-                    text: title
+                    text: title,
+                    isFocused: $titleFocused,
+                    focusRequest: titleFocusRequest,
+                    accessibilityLabel: "\(currentDocument.kind.displayName) title",
+                    // Return in a Note's title goes on to its first line.
+                    onSubmit: currentDocument.kind == .note && documentIsEditable
+                        ? { editorController.focusStart() } : nil
                 )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .semibold))
-                    .tracking(-0.3)
-                    .lineLimit(1)
-                    .focused($titleFocused)
-                    .accessibilityLabel("\(currentDocument.kind.displayName) title")
                     .frame(minWidth: currentDocument.kind == .canvas ? 100 : nil)
                     .layoutPriority(1)
                 Spacer()
@@ -403,7 +404,7 @@ struct DesktopNotePane: View {
         .onAppear {
             model.documents.open(note)
             if focusesTitleOnAppear {
-                titleFocused = true
+                titleFocusRequest += 1
                 onInitialFocusHandled()
             }
         }
@@ -560,6 +561,107 @@ struct DesktopNotePane: View {
         "This note changed while data was loading. Your edits were kept. Refresh again."
     }
 
+}
+
+/// The artifact's title, drawn by AppKit at the height its text needs, so the
+/// text stays where it is when a click starts editing it. When there is an
+/// `onSubmit`, Return calls it rather than selecting the title.
+private struct ArtifactTitleField: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    /// Whether the title is being edited, as AppKit reports it.
+    @Binding var isFocused: Bool
+    /// Each change puts the cursor in the title.
+    let focusRequest: Int
+    let accessibilityLabel: String
+    let onSubmit: (() -> Void)?
+
+    func makeNSView(context: Context) -> TitleTextField {
+        let field = TitleTextField(string: text)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 20, weight: .semibold)
+        field.textColor = WovenColors.foreground
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: TitleTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(accessibilityLabel)
+        field.isEnabled = context.environment.isEnabled
+        field.onFocusChange = { focused in
+            if isFocused != focused { isFocused = focused }
+        }
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            field.requestFocus()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: TitleTextField, context: Context) -> CGSize? {
+        let fitting = field.cell?.cellSize ?? field.intrinsicContentSize
+        return CGSize(width: proposal.width ?? fitting.width, height: ceil(fitting.height))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ArtifactTitleField
+        var focusRequest = 0
+
+        init(parent: ArtifactTitleField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit = parent.onSubmit else { return false }
+            onSubmit()
+            return true
+        }
+    }
+
+    final class TitleTextField: NSTextField {
+        var onFocusChange: ((Bool) -> Void)?
+        private var wantsFocus = false
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became { onFocusChange?(true) }
+            return became
+        }
+
+        override func textDidEndEditing(_ notification: Notification) {
+            super.textDidEndEditing(notification)
+            onFocusChange?(false)
+        }
+
+        /// Focuses after the current SwiftUI update, which then hears of it.
+        func requestFocus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard let window = self.window else { self.wantsFocus = true; return }
+                window.makeFirstResponder(self)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard wantsFocus, let window else { return }
+            wantsFocus = false
+            window.makeFirstResponder(self)
+        }
+    }
 }
 
 private enum InlineDatabaseValueError: LocalizedError {

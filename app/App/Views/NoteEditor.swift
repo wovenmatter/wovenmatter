@@ -186,6 +186,14 @@ final class NoteEditorController {
         if atEnd { textView.setSelectedRange(NSRange(location: max(0, textView.string.utf16.count - 1), length: 0)) }
     }
 
+    /// Puts the cursor at the start of the note's first line, as Return in the title does.
+    func focusStart() {
+        guard let textView else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
     func setFontFamily(_ family: String) {
         applyFont { font in
             NSFontManager.shared.convert(font, toFamily: family)
