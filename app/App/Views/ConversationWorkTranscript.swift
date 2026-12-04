@@ -2410,12 +2410,17 @@ func formattedRunDuration(_ interval: TimeInterval) -> String {
         let tenths = (milliseconds / 100).rounded() / 10
         return tenths >= 10 ? "10s" : String(format: "%.1fs", tenths)
     }
-    if milliseconds < 60_000 {
-        return "\(Int((milliseconds / 1_000).rounded()))s"
+    var seconds = Int((milliseconds / 1_000).rounded())
+    if seconds < 60 {
+        return "\(seconds)s"
     }
-    let minutes = Int(milliseconds / 60_000)
-    let seconds = Int(((milliseconds.truncatingRemainder(dividingBy: 60_000)) / 1_000).rounded())
-    if seconds == 0 { return "\(minutes)m" }
-    if seconds == 60 { return "\(minutes + 1)m" }
-    return "\(minutes)m \(seconds)s"
+    var parts: [String] = []
+    for (size, suffix) in [(86_400, "d"), (3_600, "h"), (60, "m"), (1, "s")] {
+        let (value, remainder) = seconds.quotientAndRemainder(dividingBy: size)
+        if value > 0 {
+            parts.append("\(value)\(suffix)")
+        }
+        seconds = remainder
+    }
+    return parts.joined(separator: " ")
 }

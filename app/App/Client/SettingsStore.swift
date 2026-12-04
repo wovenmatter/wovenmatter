@@ -64,6 +64,16 @@ final class SettingsStore {
         if case .string(let value) = values[key] { value } else { nil }
     }
 
+    // MARK: Agent logos
+
+    func logoStyle<Style: AgentLogoStyle>(_ style: Style.Type) -> Style {
+        string(Style.settingKey).flatMap(Style.init(rawValue:)) ?? Style.defaultStyle
+    }
+
+    func setLogoStyle<Style: AgentLogoStyle>(_ style: Style) async throws {
+        try await set(Style.settingKey, to: .string(style.rawValue))
+    }
+
     // MARK: Workspace names
 
     static let maximumWorkspaceNameLength = 100

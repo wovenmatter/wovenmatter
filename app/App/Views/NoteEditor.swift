@@ -680,6 +680,7 @@ final class NoteEditorController {
 }
 
 struct NoteEditor: NSViewRepresentable {
+    @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
     @Binding var document: NoteDocument
@@ -805,6 +806,13 @@ struct NoteEditor: NSViewRepresentable {
 
         isolated deinit {
             if let editObserver { NotificationCenter.default.removeObserver(editObserver) }
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            guard let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:)),
+                  WebLinkDestination.accepts(url) else { return false }
+            parent.openURL(url)
+            return true
         }
 
         func bind(_ textView: NSTextView) {

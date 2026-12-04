@@ -239,8 +239,6 @@ public enum ConversationHTMLDocument {
       addEventListener('resize',schedule,true);
       addEventListener('DOMContentLoaded',()=>{const o=new ResizeObserver(schedule);o.observe(document.documentElement);o.observe(document.body);schedule();});
       addEventListener('load',()=>{schedule();parent.postMessage({kind:'ready'},'*');});
-      document.addEventListener('click',e=>{const a=e.composedPath().find(x=>x?.matches?.('a[href]'));if(!a||!e.isTrusted)return;
-        const u=new URL(a.href,document.baseURI);if(/^https?:$/.test(u.protocol)){e.preventDefault();parent.postMessage({kind:'link',url:u.href},'*');}},true);
       for(const level of ['log','info','warn','error']){const old=console[level];console[level]=(...args)=>{old.apply(console,args);parent.postMessage({kind:'console',level,text:args.map(String).join(' ').slice(0,2000)},'*');};}
       addEventListener('error',e=>parent.postMessage({kind:'console',level:'error',text:String(e.message).slice(0,2000)},'*'));
     })();
@@ -268,7 +266,7 @@ public enum ConversationHTMLDocument {
     window.wovenReadText=id=>frame.contentWindow.postMessage({kind:'text',id},'*');
     addEventListener('message',e=>{if(e.source!==frame.contentWindow||!e.data)return;
       if(e.data.kind==='ready'&&theme)wovenSetTheme(theme);
-      if(['size','link','console','ready','text'].includes(e.data.kind))window.webkit?.messageHandlers.wovenHTML.postMessage(e.data);
+      if(['size','console','ready','text'].includes(e.data.kind))window.webkit?.messageHandlers.wovenHTML.postMessage(e.data);
     });
     frame.srcdoc=new TextDecoder().decode(Uint8Array.from(atob('\#(encoded)'),c=>c.charCodeAt(0)));
     </script></body></html>

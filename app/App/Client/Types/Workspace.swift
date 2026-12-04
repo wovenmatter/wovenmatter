@@ -56,6 +56,9 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var model: String? = nil
     var thinking: String? = nil
     var permission: String? = nil
+    /// Someone or something has sent it a message. The sidebar and chat
+    /// lists leave out a chat with none yet.
+    var hasMessages = true
 }
 
 /// A note, page or app as the sidebar lists it. The document itself is opened

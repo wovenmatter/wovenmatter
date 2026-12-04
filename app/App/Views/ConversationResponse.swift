@@ -5,11 +5,6 @@ import SwiftUI
 import WovenProtocol
 
 /// One selectable text surface and one copy action for the complete response.
-extension EnvironmentValues {
-    /// When set, links in a response go here instead of asking to open them externally.
-    @Entry var conversationLinkHandler: ((URL) -> Void)?
-}
-
 struct ConversationResponse: View {
     enum Style: Equatable {
         case reply
@@ -57,8 +52,7 @@ struct ConversationResponse: View {
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
     var trailingAccessoryWidth: CGFloat = 10
-    @Environment(\.conversationLinkHandler) private var linkHandler
-    @State private var pendingExternalURL: URL?
+    @Environment(\.openURL) private var openURL
     /// The last file a link in the text asked to open.
     @State private var fileOpenRequest: ConversationFileOpenRequest?
     /// The text as placed, measured once at its placed width, for the accessory.
@@ -81,8 +75,7 @@ struct ConversationResponse: View {
                                      onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
                                      openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
                                      onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
-                // Page links only work where a handler routes them (bot chats).
-                if let linkHandler { linkHandler(url) } else if WovenAppLink(url) == nil { pendingExternalURL = url }
+                openURL(url)
             }
             .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
             // An accessory on a line of its own below the text gets room for
@@ -132,18 +125,6 @@ struct ConversationResponse: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .alert("Open external link?", isPresented: Binding(
-            get: { pendingExternalURL != nil },
-            set: { if !$0 { pendingExternalURL = nil } }
-        ), presenting: pendingExternalURL) { url in
-            Button("Cancel", role: .cancel) { pendingExternalURL = nil }
-            Button("Open") {
-                pendingExternalURL = nil
-                NSWorkspace.shared.open(url)
-            }
-        } message: { url in
-            Text(url.absoluteString)
-        }
     }
 
     /// The trailing accessory's frame in the text: right after the last line
@@ -864,7 +845,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         }
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
         if let url, ConversationMarkdownDocument.isLiveLink(url) { onOpenLink?(url) }
-        // Always consume the click; opening still requires the existing confirmation.
+        // The app routes the click. AppKit handles explicit Open With choices directly.
         return true
     }
 }
