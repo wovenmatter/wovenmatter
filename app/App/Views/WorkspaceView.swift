@@ -1690,7 +1690,9 @@ struct WorkspaceSurface: View {
         )
         let model = self.model
         return ZStack(alignment: .topTrailing) {
-            ChatPanelHost(inputs: inputs, makeActions: ConversationPanelActions.init, updateActions: { actions in
+            // Each chat's hierarchy is kept a while, so going back to it shows it at once.
+            ChatPanelHost(inputs: inputs, keptAs: conversation?.id, makeActions: ConversationPanelActions.init,
+                          updateActions: { actions in
                 actions.draft = draftBinding(for: conversation?.id)
                 actions.activate = { onActivatePanel(panelID) }
                 actions.close = { onClosePanel(panelID) }

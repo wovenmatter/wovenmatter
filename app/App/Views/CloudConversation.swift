@@ -383,8 +383,16 @@ struct CloudConversation: View {
         .onAppear {
             rowActions.reinstate()
             _ = refreshedRowActions()
+            #if DEBUG
+            DebugBenchmark.shared.transcriptAppeared(true)
+            #endif
         }
-        .onDisappear { rowActions.retire() }
+        .onDisappear {
+            rowActions.retire()
+            #if DEBUG
+            DebugBenchmark.shared.transcriptAppeared(false)
+            #endif
+        }
         .environment(\.conversationCopyScope, copyScope)
         .environment(\.conversationTranscriptState, session?.transcriptState)
         .environment(\.conversationFolder, sessionFolder)

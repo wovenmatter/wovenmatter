@@ -24,15 +24,24 @@ extension EnvironmentValues {
 /// updates that panel's hierarchy only.
 ///
 /// The panel is made again only when `inputs` change. Everything else it
-/// needs reaches it through `actions`, a box made once for the panel and given
-/// the newest closures on every pass, so a closure never acts on a past pass:
-/// the content must take its values from `inputs` and its closures from
-/// `actions`, nothing else. Its size comes from the window's layout only.
+/// needs reaches it through `actions`, a box made once for the panel's
+/// hierarchy and given the newest closures on every pass while it shows, so a
+/// closure never acts on a past pass: the content must take its values from
+/// `inputs` and its closures from `actions`, nothing else. Its size comes
+/// from the window's layout only.
+///
+/// When what it shows changes (`keptAs`, such as the chat), the hierarchy of
+/// what it showed is kept, out of the window, for the few shown last, with
+/// its own action box still acting for what it showed: showing one of them
+/// again puts it back as it was, already made and laid out, instead of
+/// making it again.
 struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSViewRepresentable {
     let inputs: Inputs
-    /// Makes the panel's action box, once.
+    /// What the panel's hierarchy is kept for; nil keeps none.
+    var keptAs: AnyHashable? = nil
+    /// Makes an action box, once for each hierarchy.
     let makeActions: () -> Actions
-    /// Gives the box this pass's closures.
+    /// Gives the shown hierarchy's box this pass's closures.
     let updateActions: (Actions) -> Void
     let navigate: (ChatPanelDirection) -> Bool
     @ViewBuilder let content: (Inputs, Actions) -> Content
@@ -51,34 +60,31 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         let isEnabled: Bool
     }
 
+    typealias Container = ChatPanelContainer<ChatPanelRoot<Content>, Shown, Actions>
+
     @MainActor final class Coordinator {
-        let actions: Actions
         let window = ChatPanelWindowActions()
-        var shown: Shown?
-        init(actions: Actions) { self.actions = actions }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(actions: makeActions()) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeNSView(context: Context) -> NSHostingView<ChatPanelRoot<Content>> {
-        refresh(context.coordinator)
-        let host = NSHostingView(rootView: root(context.coordinator))
-        // The window's layout sizes the panel; its content never sizes the window's layout.
-        host.sizingOptions = []
-        // The window's layout has already placed the panel within the safe area.
-        host.safeAreaRegions = []
-        return host
+    func makeNSView(context: Context) -> Container {
+        let container = Container()
+        updateNSView(container, context: context)
+        return container
     }
 
-    func updateNSView(_ host: NSHostingView<ChatPanelRoot<Content>>, context: Context) {
-        refresh(context.coordinator)
-        if context.coordinator.shown != shown {
-            host.rootView = root(context.coordinator)
+    func updateNSView(_ container: Container, context: Context) {
+        let window = context.coordinator.window
+        window.openDocumentPreview = openDocumentPreview
+        window.openWorkspaceConversation = openWorkspaceConversation
+        window.navigate = navigate
+        container.show(keptAs, shown, makeActions: makeActions, updateActions: updateActions) { actions in
+            root(actions, window: window)
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<ChatPanelRoot<Content>>,
-                      context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Container, context: Context) -> CGSize? {
         // Whatever it is offered, never what its content would like.
         CGSize(width: proposal.width ?? 10, height: proposal.height ?? 10)
     }
@@ -87,19 +93,102 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil, isEnabled: isEnabled)
     }
 
-    private func refresh(_ coordinator: Coordinator) {
-        updateActions(coordinator.actions)
-        coordinator.window.openDocumentPreview = openDocumentPreview
-        coordinator.window.openWorkspaceConversation = openWorkspaceConversation
-        coordinator.window.navigate = navigate
+    private func root(_ actions: Actions, window: ChatPanelWindowActions) -> ChatPanelRoot<Content> {
+        let shown = self.shown
+        return ChatPanelRoot(content: content(inputs, actions), theme: shown.theme, model: model,
+                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled, window: window)
+    }
+}
+
+/// A panel's hosting view, and those of what it showed last, kept out of the
+/// window until shown again.
+final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>: NSView {
+    private struct Hosted {
+        let key: AnyHashable?
+        let host: NSHostingView<Root>
+        let actions: Actions
+        var shown: Shown
     }
 
-    private func root(_ coordinator: Coordinator) -> ChatPanelRoot<Content> {
-        let shown = self.shown
-        coordinator.shown = shown
-        return ChatPanelRoot(content: content(inputs, coordinator.actions), theme: shown.theme, model: model,
-                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled,
-                             window: coordinator.window)
+    /// How many hierarchies a panel keeps beside the one it shows.
+    private static var kept: Int { 6 }
+    private var current: Hosted?
+    /// Those kept, the one shown most recently first.
+    private var keptHosts: [Hosted] = []
+
+    override var isFlipped: Bool { true }
+
+    /// Shows what `key` names, made from `shown`: its kept hierarchy, made
+    /// again only when `shown` changed, or a new one. Only the shown
+    /// hierarchy's action box is given this pass's closures.
+    func show(_ key: AnyHashable?, _ shown: Shown, makeActions: () -> Actions, updateActions: (Actions) -> Void,
+              root: (Actions) -> Root) {
+        if var current, current.key == key {
+            updateActions(current.actions)
+            if current.shown != shown {
+                current.host.rootView = root(current.actions)
+                current.shown = shown
+                self.current = current
+            }
+            return
+        }
+        // The keyboard stays in the panel: the editable text of what shows next takes it.
+        let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
+        if let current {
+            current.host.removeFromSuperview()
+            if current.key != nil {
+                keptHosts.insert(current, at: 0)
+                if keptHosts.count > Self.kept { keptHosts.removeLast() }
+            }
+        }
+        var next: Hosted
+        let keptIndex = key.flatMap { key in keptHosts.firstIndex { $0.key == key } }
+        if let index = keptIndex {
+            next = keptHosts.remove(at: index)
+            updateActions(next.actions)
+            if next.shown != shown {
+                next.host.rootView = root(next.actions)
+                next.shown = shown
+            }
+        } else {
+            let actions = makeActions()
+            updateActions(actions)
+            let host = NSHostingView(rootView: root(actions))
+            // The window's layout sizes the panel; its content never sizes the window's layout.
+            host.sizingOptions = []
+            // The window's layout has already placed the panel within the safe area.
+            host.safeAreaRegions = []
+            host.autoresizingMask = [.width, .height]
+            next = Hosted(key: key, host: host, actions: actions, shown: shown)
+        }
+        next.host.frame = bounds
+        addSubview(next.host)
+        current = next
+        if hadKeyboard { giveKeyboard(to: next.host) }
+        #if DEBUG
+        if keptIndex != nil, let key, next.host.window != nil { DebugBenchmark.shared.panelShownAgain(key) }
+        #endif
+    }
+
+    private func holdsKeyboard(_ host: NSView) -> Bool {
+        (window?.firstResponder as? NSView)?.isDescendant(of: host) == true
+    }
+
+    /// Gives the keyboard to the first editable text in `host`, once it is laid out.
+    private func giveKeyboard(to host: NSView) {
+        DispatchQueue.main.async { [weak self, weak host] in
+            guard let self, let host, host.superview === self, let window = host.window,
+                  let text = Self.editableText(in: host) else { return }
+            window.makeFirstResponder(text)
+        }
+    }
+
+    private static func editableText(in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView, text.isEditable { return text }
+        for subview in view.subviews {
+            if let text = editableText(in: subview) { return text }
+        }
+        return nil
     }
 }
 
