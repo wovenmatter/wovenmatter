@@ -259,6 +259,17 @@ public struct StopSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
+/// Continues a chat whose native session the runtime lost: the same session
+/// goes on in a new native session, whose first turn is told where the
+/// conversation so far is saved. A chat that has not lost its native
+/// session is left as it is.
+public struct ContinueSession: Request {
+  public static let method = "session.continue"
+  public typealias Reply = Done
+  public var sessionID: String
+  public init(sessionID: String) { self.sessionID = sessionID }
+}
+
 // MARK: Folders
 
 public struct ListFolders: Request {

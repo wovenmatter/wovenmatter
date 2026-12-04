@@ -487,14 +487,19 @@ extension Library {
   // MARK: Native sessions (this machine only)
 
   public struct NativeSession: Sendable, Equatable {
+    /// Empty while the chat waits for a new native session after its last
+    /// one was lost.
     public var handle: String
     public var gone: Bool
+    /// The chat continued after its native session was lost, and the new
+    /// one has not yet been told where the conversation so far is saved.
+    public var continued: Bool
   }
 
   public func nativeSession(for sessionID: String) async throws -> NativeSession? {
     try await read { db in
-      try db.query("SELECT handle, gone FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
-        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"))
+      try db.query("SELECT handle, gone, continued FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
+        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"))
       }
     }
   }
@@ -520,7 +525,7 @@ extension Library {
         """, [.text(sessionID), .text(runtime.rawValue), .text(handle), .integer(Writer.now())])
       guard before?.text("runtime") != runtime.rawValue || before?.text("handle") != handle else { return }
       try Self.publishSession(runtime: runtime, nativeSession: handle, writer)
-      if let before {
+      if let before, before.text("handle")?.isEmpty == false {
         try Self.publishSession(runtime: RuntimeKind(rawValue: before.text("runtime") ?? ""),
                                 nativeSession: before.text("handle") ?? "", writer)
       }
@@ -553,6 +558,35 @@ extension Library {
   public func markNativeSessionGone(_ sessionID: String) async throws {
     try await write { writer in
       try writer.db.run("UPDATE native_sessions SET gone = 1, updated_at = ? WHERE session_id = ?",
+                        [.integer(Writer.now()), .text(sessionID)])
+    }
+  }
+
+  /// The person continues a chat whose native session was lost: the lost
+  /// one is kept among the session's earlier ones, so its usage stays filed
+  /// under it, and the next one the runtime opens is new and is told where
+  /// the conversation so far is saved (`NativeSession.continued`).
+  public func continueNativeSession(_ sessionID: String) async throws {
+    try await write { writer in
+      guard let row = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?",
+                                          [.text(sessionID)]).first else { return }
+      let runtime = row.text("runtime") ?? "", handle = row.text("handle") ?? ""
+      let kept = try !writer.db.query("SELECT 1 AS kept FROM earlier_native_sessions WHERE runtime = ? AND handle = ? AND session_id = ?",
+                                      [.text(runtime), .text(handle), .text(sessionID)]).isEmpty
+      if !handle.isEmpty, !kept {
+        try writer.db.run("INSERT INTO earlier_native_sessions (session_id, runtime, handle) VALUES (?, ?, ?)",
+                          [.text(sessionID), .text(runtime), .text(handle)])
+      }
+      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, updated_at = ? WHERE session_id = ?",
+                        [.integer(Writer.now()), .text(sessionID)])
+    }
+  }
+
+  /// The new native session of a continued chat has been told where the
+  /// conversation so far is saved.
+  public func pointedToSavedConversation(_ sessionID: String) async throws {
+    try await write { writer in
+      try writer.db.run("UPDATE native_sessions SET continued = 0, updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
     }
   }

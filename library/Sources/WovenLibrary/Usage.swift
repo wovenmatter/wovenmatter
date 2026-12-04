@@ -311,12 +311,16 @@ extension Library {
   /// bot's chat is `<bot>/<conversation>` and a Forum room `forum/<room>`,
   /// as the bots' store names them, among this machine's chats; any other
   /// harness session is the one
-  /// `native_sessions` names. Several sessions can name one harness
+  /// `native_sessions` names, or names among a session's earlier ones
+  /// (`earlier_native_sessions`). Several sessions can name one harness
   /// session; the first by identifier is it.
   private static func wovenSession(runtime: String, nativeSession: String, machine: String, _ db: Connection) throws -> String? {
     guard runtime == RuntimeKind.bots.rawValue else {
-      return try db.query("SELECT MIN(session_id) AS id FROM native_sessions WHERE runtime = ? AND handle = ?",
-                          [.text(runtime), .text(nativeSession)]).first?.text("id")
+      return try db.query("""
+        SELECT MIN(session_id) AS id FROM (
+          SELECT session_id FROM native_sessions WHERE runtime = ? AND handle = ?
+          UNION ALL SELECT session_id FROM earlier_native_sessions WHERE runtime = ? AND handle = ?)
+        """, [.text(runtime), .text(nativeSession), .text(runtime), .text(nativeSession)]).first?.text("id")
     }
     let parts = nativeSession.split(separator: "/", maxSplits: 1).map(String.init)
     guard parts.count == 2, let conversation = Int64(parts[1]) else { return nil }

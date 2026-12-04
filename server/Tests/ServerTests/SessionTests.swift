@@ -585,3 +585,79 @@ func lostNativeSessionGivesANoticeAndNeverAFreshSession() async throws {
   let snapshot = try await again.subscribe(SubscribeSession(sessionID: session.id)).reply
   #expect(snapshot.run == .nativeSessionGone)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func continuingALostChatGoesOnInANewNativeSessionPointedToTheSavedConversation() async throws {
+  let store = StandInRuntime.NativeStore()
+  let first = try await TestServer.start(runtime: StandInRuntime(store: store))
+  let client = try await first.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+  await first.server.stop()
+  store.forgetAll()
+
+  let second = try await TestServer.start(folder: first.folder, runtime: StandInRuntime(store: store))
+  let again = try await second.connect()
+  _ = await #expect(throws: ProtocolError.self) {
+    _ = try await again.call(SendTurn(sessionID: session.id, text: "two"))
+  }
+  _ = try await again.call(ContinueSession(sessionID: session.id))
+  // Once only: a chat that has not lost its native session is left as it is.
+  _ = try await again.call(ContinueSession(sessionID: session.id))
+  var items = try await again.call(SessionItems(sessionID: session.id))
+  #expect(items.count == 6)
+  guard case .notice(let notice) = items.last?.content else {
+    Issue.record("The last item is not a notice")
+    return
+  }
+  #expect(notice.kind == .nativeSessionContinued)
+  #expect(try await again.subscribe(SubscribeSession(sessionID: session.id)).reply.run == .idle)
+  #expect(try await second.server.library.nativeSession(for: session.id)?.continued == true)
+  await second.server.stop()
+
+  // A restart before the next message still points the new one to the saved conversation.
+  let third = try await TestServer.start(folder: first.folder, runtime: StandInRuntime(store: store))
+  defer { third.server.stopLater() }
+  let last = try await third.connect()
+  try await turn(last, session.id, "two")
+  try await turn(last, session.id, "three")
+  items = try await last.call(SessionItems(sessionID: session.id))
+  let replies = assistantTexts(items)
+  #expect(replies.count == 3)
+  #expect(replies[0] == "Turn 1: apples")
+  // The new native session's first turn is told where the conversation is
+  // saved, by its session id, and never given the conversation itself.
+  #expect(replies[1].hasPrefix("Turn 1: Your earlier session for this chat was lost"))
+  #expect(replies[1].contains("session \(session.id)") && replies[1].contains("read_session"))
+  #expect(replies[1].hasSuffix("\n\ntwo") && !replies[1].contains("apples"))
+  #expect(replies[2] == "Turn 2: three")
+  // Only what the person wrote is saved, in the same chat.
+  let sent = items.compactMap { item -> String? in
+    if case .userMessage(let text, _) = item.content { text } else { nil }
+  }
+  #expect(sent == ["apples", "two", "three"])
+  #expect(store.started == 2)
+  let native = try await third.server.library.nativeSession(for: session.id)
+  #expect(native?.continued == false && native?.gone == false && native?.handle.isEmpty == false)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aContinuedChatWithoutHistoryToolsIsToldItCannotReadTheSavedConversation() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  _ = try await client.call(SetSetting(key: ToolGroup.defaultsSetting, value: .array([.string(ToolGroup.notes.rawValue)])))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "one")
+  _ = try await client.call(StopSession(sessionID: session.id))
+  store.forgetAll()
+  _ = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SendTurn(sessionID: session.id, text: "two"))
+  }
+  _ = try await client.call(ContinueSession(sessionID: session.id))
+  try await turn(client, session.id, "two")
+  let reply = assistantTexts(try await client.call(SessionItems(sessionID: session.id))).last ?? ""
+  #expect(reply.contains("session \(session.id)") && reply.contains("turned off") && !reply.contains("read_session"))
+  #expect(reply.hasSuffix("\n\ntwo"))
+}
