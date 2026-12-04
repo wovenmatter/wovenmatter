@@ -63,6 +63,11 @@ struct CloudConversation: View {
     @State private var visibleLoaderID: String?
     /// Counts chat changes, so a page-in begun in one chat never acts in another.
     @State private var historyGeneration = 0
+    /// The first row drawn, and the chat it is in: rows above it are held but
+    /// not drawn until the reader scrolls up to them. Until it is set, the
+    /// newest few rows are drawn (`firstRows`), so opening a chat draws what
+    /// fills the window and not every row it holds.
+    @State private var firstDrawn: (chatID: String, rowID: String)?
     @State private var scrollPosition = ScrollPosition(idType: String.self)
     /// The scroll view `scrollPosition` was set for.
     @State private var scrollPositionOwner: TranscriptIdentity?
@@ -99,8 +104,6 @@ struct CloudConversation: View {
         conversation.map { model.sessions.session(for: $0.id) }
     }
 
-    private var messages: [WorkspaceMessageRecord] { session?.messages ?? [] }
-
     /// Archived, or its owner is unreachable: saved items show, controls are off.
     private var isReadOnly: Bool {
         conversation?.isArchived != false || session?.isOwnerReachable != true || session?.isNativeSessionGone == true
@@ -113,6 +116,9 @@ struct CloudConversation: View {
 
     @ViewBuilder var body: some View {
         let actions = refreshedRowActions()
+        let held = heldRows
+        let rows = drawnRows(of: held)
+        let hasRowsAbove = rows.count < held.count
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -134,7 +140,7 @@ struct CloudConversation: View {
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
                             Color.clear.frame(height: 1)
-                        } else if !hasVisibleMessages {
+                        } else if held.isEmpty {
                             if let runtimeKind = conversation?.runtimeKind {
                                 newChatEmptyState(runtimeKind: runtimeKind)
                             } else {
@@ -145,9 +151,9 @@ struct CloudConversation: View {
                                 )
                             }
                         } else {
-                            if session?.hasOlderMessages == true,
-                               let oldestMessageID = messages.first?.id {
-                                let loaderID = historyLoaderID(oldestMessageID: oldestMessageID)
+                            if session?.hasOlderMessages == true || hasRowsAbove,
+                               let oldestRowID = rows.first?.id {
+                                let loaderID = historyLoaderID(oldestRowID: oldestRowID)
                                 Color.clear
                                     .frame(height: 1)
                                     .padding(.bottom, ConversationMetrics.turnGap)
@@ -163,12 +169,13 @@ struct CloudConversation: View {
                                         }
                                     }
                             }
-                            if let session {
+                            if let session, let firstRowID = rows.first?.id {
                                 // The rows, drawn again only when what they show changes: a
                                 // keystroke in the composer, another panel becoming active or
                                 // the window's passes leave them as they are.
                                 ConversationTranscriptRows(
                                     session: session,
+                                    firstRowID: firstRowID,
                                     offersNewSession: conversation?.isArchived == false && onNewSession != nil,
                                     heldRowID: heldRowID,
                                     highlightedRowID: libraryHighlightID,
@@ -334,6 +341,18 @@ struct CloudConversation: View {
                     conversationChanged(to: conversationID)
                 }
                 .onChange(of: transcriptIdentity, initial: true) { _, identity in measured.shown = identity }
+                // Once the newest rows are drawn, the first of them stays the
+                // first drawn as rows arrive below it.
+                .task(id: [transcriptIdentity.conversationID, rows.first?.id]) {
+                    guard let chatID = conversation?.id, let first = rows.first?.id,
+                          firstDrawn?.chatID != chatID || !held.contains(where: { $0.id == firstDrawn?.rowID }) else { return }
+                    firstDrawn = (chatID, first)
+                }
+                #if DEBUG
+                .onReceive(NotificationCenter.default.publisher(for: DebugBenchmark.drawAllRows)) { _ in
+                    if let chatID = conversation?.id, let first = held.first?.id { firstDrawn = (chatID, first) }
+                }
+                #endif
                 .conversationEdges(stackHeight: bottomStackHeight,
                                    jumpLabel: !scrollState.isNearBottom && hasContentBelow && conversation != nil
                                        ? "Latest reply" : nil) {
@@ -706,36 +725,60 @@ struct CloudConversation: View {
         CGFloat(ConversationBottomOverlayLayout.scrollClearance(stackHeight: Double(bottomStackHeight)))
     }
 
-    private var runsByAssistantMessageID: [String: WorkspaceRunRecord] {
-        session?.runsByAssistantMessageID ?? [:]
+    /// The rows of the messages the chat holds, in order.
+    private var heldRows: [ConversationMessageRow] {
+        session.map(ConversationTranscriptRows.rows(of:)) ?? []
     }
 
-    private var activitiesByRunID: [String: [WorkspaceRunActivityRecord]] {
-        session?.activitiesByRunID ?? [:]
+    private func historyLoaderID(oldestRowID: String) -> String {
+        "chat-history:\(conversation?.id ?? "none"):\(oldestRowID)"
     }
 
-    /// An empty reply to a run that has not started yet is not shown.
-    private func visibleMessages(runs: [String: WorkspaceRunRecord]) -> [WorkspaceMessageRecord] {
-        messages.filter { ConversationTranscriptRows.shows($0, runs: runs) }
-    }
-
-    /// Whether any message shows, found without listing them all.
-    private var hasVisibleMessages: Bool {
-        let runs = runsByAssistantMessageID
-        return messages.contains { ConversationTranscriptRows.shows($0, runs: runs) }
-    }
-
-    private func historyLoaderID(oldestMessageID: String) -> String {
-        "chat-history:\(conversation?.id ?? "none"):\(oldestMessageID)"
-    }
-
-    /// The loader the transcript draws now, if it has older rows to page in.
+    /// The loader the transcript draws now, if it has older rows to draw or page in.
     private var currentLoaderID: String? {
-        guard session?.hasOlderMessages == true, let oldest = messages.first?.id else { return nil }
-        return historyLoaderID(oldestMessageID: oldest)
+        let held = heldRows
+        let drawn = drawnRows(of: held)
+        guard session?.hasOlderMessages == true || drawn.count < held.count, let oldest = drawn.first?.id else { return nil }
+        return historyLoaderID(oldestRowID: oldest)
     }
 
-    static let contentSpace = "conversation-content"
+    /// The rows drawn: from the first drawn row on, or the newest few
+    /// before one is set (or when it is gone).
+    private func drawnRows(of rows: [ConversationMessageRow]) -> [ConversationMessageRow] {
+        if let firstDrawn, firstDrawn.chatID == conversation?.id,
+           let index = rows.firstIndex(where: { $0.id == firstDrawn.rowID }) {
+            return Array(rows[index...])
+        }
+        return Array(rows.suffix(Self.firstRows))
+    }
+
+    /// The rows opening a chat draws: more than fill a tall window, as replies run.
+    fileprivate static let firstRows = 12
+    /// The rows each step up draws above the first drawn.
+    private static let rowsPerStep = 12
+
+    /// Draws more of the held rows above the first drawn; false when all are drawn.
+    private func drawRowsAbove() -> Bool {
+        guard let chatID = conversation?.id else { return false }
+        let held = heldRows
+        let drawn = drawnRows(of: held)
+        guard drawn.count < held.count, let first = drawn.first,
+              let index = held.firstIndex(where: { $0.id == first.id }) else { return false }
+        firstDrawn = (chatID, held[max(0, index - Self.rowsPerStep)].id)
+        return true
+    }
+
+    /// Draws the held rows from the one showing `messageID` on, if it is above the first drawn.
+    private func drawRows(from messageID: String) {
+        guard let chatID = conversation?.id else { return }
+        let held = heldRows
+        guard let target = held.firstIndex(where: { $0.message.id == messageID }),
+              let first = drawnRows(of: held).first, let index = held.firstIndex(where: { $0.id == first.id }),
+              target < index else { return }
+        firstDrawn = (chatID, held[target].id)
+    }
+
+    nonisolated static let contentSpace = "conversation-content"
 
     /// A harness chat with no messages: its logo, and whom a message goes to.
     private func newChatEmptyState(runtimeKind: AgentRuntimeKind) -> some View {
@@ -882,11 +925,11 @@ struct CloudConversation: View {
     /// Holds the topmost row whose identity survives older rows arriving: a
     /// reply's first part can join a turn that starts above it.
     private func holdTopRow() {
-        let shown = visibleMessages(runs: runsByAssistantMessageID)
-        let message = shown.first { $0.role != .assistant } ?? shown.first
+        let drawn = drawnRows(of: heldRows)
+        let row = drawn.first { $0.message.role != .assistant } ?? drawn.first
         hold.top = nil
         hold.screenTop = nil
-        heldRowID = message.flatMap { ConversationMessageLayout.rows(messageID: $0.id, role: $0.role).first?.id }
+        heldRowID = row?.id
     }
 
     private func releaseHeldRow() {
@@ -911,6 +954,8 @@ struct CloudConversation: View {
             guard await session.loadOlderMessages() else { break }
         }
         guard !Task.isCancelled, conversation?.id == item.conversationID else { return }
+        // Its row is drawn, with those below it, before it is scrolled to.
+        if let shown = session.messages.first(where: { $0.shows(item.messageID) }) { drawRows(from: shown.id) }
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(100))
         // Anything the reader or the app did meanwhile wins over this jump.
@@ -955,8 +1000,13 @@ struct CloudConversation: View {
                 waited += 1
             }
             guard generation == historyGeneration else { return }
-            guard await session.loadOlderMessages() else { break }
-            try? await Task.sleep(for: .milliseconds(300))
+            // Rows already held are drawn first; only once all are does a page come.
+            if drawRowsAbove() {
+                try? await Task.sleep(for: .milliseconds(50))
+            } else {
+                guard await session.loadOlderMessages() else { break }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
             guard generation == historyGeneration else { return }
         } while visibleLoaderID != nil && visibleLoaderID == currentLoaderID
         if generation == historyGeneration { isPrependingHistory = false }
@@ -1019,14 +1069,15 @@ final class ConversationRowActions {
         }
 }
 
-/// A chat's rows: every message shown in the paged window, laid out eagerly.
-/// Its own view, equal while the chat, the held and highlighted rows and the
+/// A chat's rows from the first drawn on, laid out eagerly. Its own view,
+/// equal while the chat, the first drawn, held and highlighted rows and the
 /// row actions are the same, so a pass of the chat for anything else (a
-/// keystroke in the composer, another panel becoming active) does not list
-/// and compare the rows again. What the rows show it reads from the session
+/// keystroke in the composer, another panel becoming active) does not
+/// compare the rows again. What the rows show it reads from the session
 /// itself, so a change to the chat draws them again.
 private struct ConversationTranscriptRows: View, Equatable {
     let session: SessionStore
+    let firstRowID: String
     /// The notice that the chat's native session is gone may offer a new chat.
     let offersNewSession: Bool
     let heldRowID: String?
@@ -1035,23 +1086,30 @@ private struct ConversationTranscriptRows: View, Equatable {
     let actions: ConversationRowActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.session === rhs.session && lhs.offersNewSession == rhs.offersNewSession && lhs.heldRowID == rhs.heldRowID
-            && lhs.highlightedRowID == rhs.highlightedRowID && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions
+        lhs.session === rhs.session && lhs.firstRowID == rhs.firstRowID && lhs.offersNewSession == rhs.offersNewSession
+            && lhs.heldRowID == rhs.heldRowID && lhs.highlightedRowID == rhs.highlightedRowID
+            && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions
     }
 
-    /// An empty reply to a run that has not started yet is not shown.
-    static func shows(_ message: WorkspaceMessageRecord, runs: [String: WorkspaceRunRecord]) -> Bool {
-        message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
+    /// The rows of the messages `session` holds, in order. An empty reply to
+    /// a run that has not started yet is not shown.
+    static func rows(of session: SessionStore) -> [ConversationMessageRow] {
+        let runs = session.runsByAssistantMessageID
+        return session.messages.flatMap { message in
+            message.role != .assistant || !message.content.isEmpty || runs[message.id]?.status != .queued
+                ? ConversationMessageLayout.rows(messageID: message.id, role: message.role)
+                    .map { ConversationMessageRow(message: message, layout: $0) }
+                : []
+        }
     }
 
     var body: some View {
         let runs = session.runsByAssistantMessageID
         let activities = session.activitiesByRunID
         let goneNoticeID = session.goneNoticeID
-        let rows = session.messages.filter { Self.shows($0, runs: runs) }.flatMap { message in
-            ConversationMessageLayout.rows(messageID: message.id, role: message.role)
-                .map { ConversationMessageRow(message: message, layout: $0) }
-        }
+        let held = Self.rows(of: session)
+        let rows = held.firstIndex { $0.id == firstRowID }.map { Array(held[$0...]) }
+            ?? Array(held.suffix(CloudConversation.firstRows))
         ForEach(rows) { row in
             VStack(spacing: 0) {
                 let message = row.message

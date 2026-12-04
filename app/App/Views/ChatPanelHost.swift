@@ -219,9 +219,10 @@ struct ConversationPanelInputs: Equatable {
 @MainActor final class ConversationPanelActions {
     var draft: Binding<String> = .constant("")
     /// One binding for the panel's life that reads and writes the newest `draft`.
+    /// SwiftUI reads and writes a binding on the main thread.
     private(set) lazy var forwardedDraft = Binding<String>(
-        get: { [unowned self] in self.draft.wrappedValue },
-        set: { [unowned self] in self.draft.wrappedValue = $0 })
+        get: { [unowned self] in MainActor.assumeIsolated { self.draft.wrappedValue } },
+        set: { [unowned self] text in MainActor.assumeIsolated { self.draft.wrappedValue = text } })
     var activate: () -> Void = {}
     var close: () -> Void = {}
     var add: () -> Void = {}
