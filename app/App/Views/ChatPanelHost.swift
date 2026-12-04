@@ -110,8 +110,6 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         var shown: Shown
     }
 
-    /// How many hierarchies a panel keeps beside the one it shows.
-    private static var kept: Int { 6 }
     private var current: Hosted?
     /// Those kept, the one shown most recently first.
     private var keptHosts: [Hosted] = []
@@ -136,14 +134,15 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
         if let current {
             current.host.removeFromSuperview()
-            if current.key != nil {
+            if let key = current.key {
                 keptHosts.insert(current, at: 0)
-                if keptHosts.count > Self.kept { keptHosts.removeLast() }
+                ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.keptHosts.removeAll { $0.key == key } }
             }
         }
         var next: Hosted
         let keptIndex = key.flatMap { key in keptHosts.firstIndex { $0.key == key } }
-        if let index = keptIndex {
+        if let index = keptIndex, let key {
+            ChatPanelKeeping.taken(key, by: self)
             next = keptHosts.remove(at: index)
             updateActions(next.actions)
             if next.shown != shown {
@@ -189,6 +188,22 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             if let text = editableText(in: subview) { return text }
         }
         return nil
+    }
+}
+
+/// The hierarchies every panel keeps, the one kept longest ago first: past
+/// the limit, the oldest is let go, whichever panel kept it.
+@MainActor enum ChatPanelKeeping {
+    private static let limit = 16
+    private static var kept: [(owner: ObjectIdentifier, key: AnyHashable, letGo: () -> Void)] = []
+
+    static func kept(_ key: AnyHashable, by owner: AnyObject, letGo: @escaping () -> Void) {
+        kept.append((ObjectIdentifier(owner), key, letGo))
+        while kept.count > limit { kept.removeFirst().letGo() }
+    }
+
+    static func taken(_ key: AnyHashable, by owner: AnyObject) {
+        kept.removeAll { $0.owner == ObjectIdentifier(owner) && $0.key == key }
     }
 }
 
