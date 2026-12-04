@@ -213,6 +213,7 @@ def summarize(results):
             flat[f"switch.{label}.longestStallMs"] = max([r["longestStallMs"] for r in chosen] or [0])
         flat["switch.failed"] = len([r for r in runs if r["frameMs"] < 0])
         flat["switch.appeared"] = f"{results['switch'].get('appeared')}/{results['switch'].get('disappeared')}"
+        flat["switch.madeAgain"] = results['switch'].get('madeAgain', 0)
     if "rapid" in results:
         rapid = results["rapid"]
         flat["rapid.lastFrameMs"] = rapid["lastFrameMs"]

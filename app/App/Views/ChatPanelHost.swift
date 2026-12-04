@@ -31,10 +31,9 @@ extension EnvironmentValues {
 /// from the window's layout only.
 ///
 /// When what it shows changes (`keptAs`, such as the chat), the hierarchy of
-/// what it showed is kept, out of the window, for the few shown last, with
-/// its own action box still acting for what it showed: showing one of them
-/// again puts it back as it was, already made and laid out, instead of
-/// making it again.
+/// what it showed is kept, hidden, for the few shown last, with its own
+/// action box still acting for what it showed: showing one of them again
+/// shows it as it was, already made and laid out, instead of making it again.
 struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSViewRepresentable {
     let inputs: Inputs
     /// What the panel's hierarchy is kept for; nil keeps none.
@@ -100,8 +99,8 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     }
 }
 
-/// A panel's hosting view, and those of what it showed last, kept out of the
-/// window until shown again.
+/// A panel's hosting view, and those of what it showed last, kept hidden
+/// until shown again.
 final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>: NSView {
     private struct Hosted {
         let key: AnyHashable?
@@ -133,10 +132,15 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         // The keyboard stays in the panel: the editable text of what shows next takes it.
         let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
         if let current {
-            current.host.removeFromSuperview()
             if let key = current.key {
+                // Hidden, not taken out of the window: putting it back in the window would cost more than a frame.
+                current.host.isHidden = true
+                // A hidden panel keeps the size it had until it shows again.
+                current.host.autoresizingMask = []
                 keptHosts.insert(current, at: 0)
-                ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.keptHosts.removeAll { $0.key == key } }
+                ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.letGo(key) }
+            } else {
+                current.host.removeFromSuperview()
             }
         }
         var next: Hosted
@@ -148,7 +152,13 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             if next.shown != shown {
                 next.host.rootView = root(next.actions)
                 next.shown = shown
+                #if DEBUG
+                DebugBenchmark.shared.panelMadeAgain()
+                #endif
             }
+            next.host.frame = bounds
+            next.host.autoresizingMask = [.width, .height]
+            next.host.isHidden = false
         } else {
             let actions = makeActions()
             updateActions(actions)
@@ -158,15 +168,20 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             // The window's layout has already placed the panel within the safe area.
             host.safeAreaRegions = []
             host.autoresizingMask = [.width, .height]
+            host.frame = bounds
+            addSubview(host)
             next = Hosted(key: key, host: host, actions: actions, shown: shown)
         }
-        next.host.frame = bounds
-        addSubview(next.host)
         current = next
         if hadKeyboard { giveKeyboard(to: next.host) }
         #if DEBUG
         if keptIndex != nil, let key, next.host.window != nil { DebugBenchmark.shared.panelShownAgain(key) }
         #endif
+    }
+
+    private func letGo(_ key: AnyHashable) {
+        guard let index = keptHosts.firstIndex(where: { $0.key == key }) else { return }
+        keptHosts.remove(at: index).host.removeFromSuperview()
     }
 
     private func holdsKeyboard(_ host: NSView) -> Bool {
@@ -195,15 +210,22 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
 /// the limit, the oldest is let go, whichever panel kept it.
 @MainActor enum ChatPanelKeeping {
     private static let limit = 16
-    private static var kept: [(owner: ObjectIdentifier, key: AnyHashable, letGo: () -> Void)] = []
+    private struct Kept {
+        /// A closed panel's hierarchies went with it.
+        weak var owner: AnyObject?
+        let key: AnyHashable
+        let letGo: () -> Void
+    }
+    private static var kept: [Kept] = []
 
     static func kept(_ key: AnyHashable, by owner: AnyObject, letGo: @escaping () -> Void) {
-        kept.append((ObjectIdentifier(owner), key, letGo))
+        kept.removeAll { $0.owner == nil }
+        kept.append(Kept(owner: owner, key: key, letGo: letGo))
         while kept.count > limit { kept.removeFirst().letGo() }
     }
 
     static func taken(_ key: AnyHashable, by owner: AnyObject) {
-        kept.removeAll { $0.owner == ObjectIdentifier(owner) && $0.key == key }
+        kept.removeAll { $0.owner === owner && $0.key == key }
     }
 }
 

@@ -58,6 +58,11 @@ final class DebugBenchmark {
 
     private var appearances = (appeared: 0, disappeared: 0)
 
+    /// A panel made a kept hierarchy again on showing it, since what it is made from changed.
+    func panelMadeAgain() { madeAgain += 1 }
+
+    private var madeAgain = 0
+
     /// A transcript reports its scroll view.
     func transcriptScrollView(chatID: String?, _ view: NSScrollView?) {
         guard let chatID, let view else { return }
@@ -230,7 +235,8 @@ final class DebugBenchmark {
                              "longestStallMs": meter.longest * 1000])
             }
         }
-        return ["runs": runs, "appeared": appearances.appeared, "disappeared": appearances.disappeared]
+        return ["runs": runs, "appeared": appearances.appeared, "disappeared": appearances.disappeared,
+                "madeAgain": madeAgain]
     }
 
     /// Chooses each chat `interval` seconds after the one before, as a person
