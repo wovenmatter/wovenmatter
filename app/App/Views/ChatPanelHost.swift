@@ -186,12 +186,17 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
 /// until shown again.
 final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>: NSView {
     private struct Hosted {
-        let key: AnyHashable?
+        var key: AnyHashable?
         let host: ChatPanelHostingView<Root>
         let actions: Actions
         let presence: ChatPanelPresence
         var shown: Shown
+        /// When it last began to show.
+        var since: CFTimeInterval = 0
     }
+
+    /// A chat shown for less than this was passed on the way to another.
+    private static var glance: CFTimeInterval { 0.3 }
 
     private var current: Hosted?
     /// Those kept, the one shown most recently first.
@@ -221,6 +226,20 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         let keptIndex = key.flatMap { key in keptHosts.firstIndex { $0.key == key } }
         let taken = keptIndex.map { keptHosts.remove(at: $0) }
         if taken != nil, let key { ChatPanelKeeping.taken(key, by: self) }
+        // A chat shown only a moment, clicked through on the way to another,
+        // is not kept: what shows next takes over its hierarchy, so clicking
+        // down a list changes what one hierarchy shows, as a chat changing in
+        // place does, instead of making a whole panel for each chat.
+        if taken == nil, key != nil, var passed = current, passed.key != nil,
+           CACurrentMediaTime() - passed.since < Self.glance {
+            passed.key = key
+            updateActions(passed.actions)
+            passed.host.rootView = root(passed.actions, passed.presence)
+            passed.shown = shown
+            passed.since = CACurrentMediaTime()
+            current = passed
+            return
+        }
         // The keyboard stays in the panel: the editable text of what shows next takes it.
         let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
         if let current {
@@ -262,6 +281,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             addSubview(host)
             next = Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown)
         }
+        next.since = CACurrentMediaTime()
         current = next
         if hadKeyboard { giveKeyboard(to: next.host) }
         #if DEBUG
