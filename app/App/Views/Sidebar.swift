@@ -35,6 +35,9 @@ struct SidebarActions {
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
     let onSelectConversation: (String) -> Void
+    /// A chat's row is pressed: the chat is made ready to show when it is let
+    /// go. Nil when the row is let go.
+    let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
     let onCreateConversation: () -> Void
@@ -71,6 +74,7 @@ final class SidebarActionsForwarder {
         onUtility: { [weak self] in self?.current?.onUtility($0) },
         onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
         onSelectConversation: { [weak self] in self?.current?.onSelectConversation($0) },
+        onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
         onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
         onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
         onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
@@ -781,7 +785,8 @@ struct SidebarNavigationPage: View {
                                     selected: selected,
                                     isRunningConversation: runningConversationIDs.contains(conversation.id),
                                     conversationID: conversation.id,
-                                    isUnread: conversation.unread
+                                    isUnread: conversation.unread,
+                                    onPress: { actions.onPrepareConversation($0 ? conversation.id : nil) }
                                 ) {
                                     actions.onSelectConversation(conversation.id)
                                 }
@@ -1752,7 +1757,8 @@ struct SidebarWorkspacePage: View {
                 isRunning: runningConversationIDs.contains(presentation.id),
                 detailCardState: $conversationDetailCardState,
                 folders: folders,
-                onConversationAction: actions.onConversationAction
+                onConversationAction: actions.onConversationAction,
+                onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
             ) {
                 actions.onSelectConversation(presentation.id)
             }

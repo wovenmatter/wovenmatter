@@ -84,6 +84,14 @@ final class SessionsStore {
     }
     @ObservationIgnored private var prefetching: Set<String> = []
 
+    /// Reads a chat ahead once the pointer has rested on its row a moment:
+    /// one passing over is not. Cancelled when the pointer leaves.
+    func readAheadAfterHover(_ sessionID: String) async {
+        try? await Task.sleep(for: .milliseconds(60))
+        guard !Task.isCancelled else { return }
+        prefetch(sessionID)
+    }
+
     /// The store of a chat that has been opened, if any.
     func conversationState(for sessionID: String) -> SessionStore? {
         stores[sessionID]

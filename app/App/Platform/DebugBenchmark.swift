@@ -22,6 +22,8 @@ final class DebugBenchmark {
         let model: ApplicationModel
         /// Shows a chat in the active panel, as choosing it in the sidebar does.
         let select: (String) -> Void
+        /// Makes a chat ready, as pressing its row in the sidebar does.
+        let prepare: (String) -> Void
         /// Lays out one panel per chat, the first in the primary panel.
         let showPanels: ([String]) -> Void
     }
@@ -89,7 +91,8 @@ final class DebugBenchmark {
             switch name {
             case "ready": result = await ready()
             case "seed": result = await seed(arguments.first ?? "standard")
-            case "switch": result = await switching(ids(arguments.first), passes: Int(arguments.dropFirst().first ?? "") ?? 2)
+            case "switch": result = await switching(ids(arguments.first), passes: Int(arguments.dropFirst().first ?? "") ?? 2,
+                                                    press: Double(arguments.dropFirst(2).first ?? ""))
             case "rapid": result = await rapid(ids(arguments.first), interval: Double(arguments.dropFirst().first ?? "") ?? 0.12)
             case "scroll": result = await scrolling(ids(arguments.first), messages: Int(arguments.dropFirst().first ?? "") ?? 0)
             case "load": result = await load(ids(arguments.first), switching: ids(arguments.dropFirst().first))
@@ -212,12 +215,18 @@ final class DebugBenchmark {
     /// Shows each chat in turn in the active panel, `passes` times through
     /// the list: the time from the choice to the first frame after its
     /// transcript laid out its rows, and what arrived from the servers meanwhile.
-    private func switching(_ chats: [String], passes: Int) async -> [String: Any] {
+    /// With `press`, each is chosen as a click does: its row pressed, and let
+    /// go `press` seconds later; the time is from letting go.
+    private func switching(_ chats: [String], passes: Int, press: Double? = nil) async -> [String: Any] {
         guard let workspace else { return ["error": "no workspace"] }
         var runs: [[String: Any]] = []
         for pass in 0..<max(1, passes) {
             for chat in chats {
                 try? await Task.sleep(for: .milliseconds(400))
+                if let press {
+                    workspace.prepare(chat)
+                    try? await Task.sleep(for: .seconds(press))
+                }
                 let bytes = SocketTransport.receivedBytes.load(ordering: .relaxed)
                 let meter = MainThreadMeter()
                 meter.start()

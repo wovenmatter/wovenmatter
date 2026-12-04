@@ -961,9 +961,11 @@ struct ComposerClickAwayMonitor: NSViewRepresentable {
             if isActive, eventMonitor == nil {
                 eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
                     [weak self] event in
+                    // A composer kept hidden with its chat is not clicked away from.
                     guard let self,
                           let view = self.view,
-                          event.window === view.window
+                          event.window === view.window,
+                          !view.isHiddenOrHasHiddenAncestor
                     else { return event }
 
                     let point = view.convert(event.locationInWindow, from: nil)

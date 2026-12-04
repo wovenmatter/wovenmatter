@@ -22,6 +22,7 @@ struct CloudConversation: View {
     /// Not the preview closure itself: a view that reads a closure from its
     /// environment is drawn again on every pass of its panel, as if it changed.
     @Environment(\.chatPanelWindowActions) private var panelWindow
+    @Environment(\.chatPanelPresence) private var panelPresence
     @Environment(\.wovenTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: ApplicationModel
@@ -361,6 +362,8 @@ struct CloudConversation: View {
                 }
                 #if DEBUG
                 .onReceive(NotificationCenter.default.publisher(for: DebugBenchmark.drawAllRows)) { _ in
+                    // Only the chats that show: a hidden one drawing every row would be measured too.
+                    guard panelPresence?.isShown != false else { return }
                     if let chatID = conversation?.id, let first = held.first?.id { firstDrawn = (chatID, first) }
                 }
                 #endif

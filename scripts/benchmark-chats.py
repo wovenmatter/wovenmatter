@@ -6,6 +6,7 @@ with stand-in chats through the server's real write path (`bench` turns), and
 runs the app's chat benchmarks through debug requests (`DebugBenchmark`):
 
   switch  choosing chats one after another: first open, then again
+  press   choosing chats never opened as a click does, pressed 80 ms first
   rapid   clicking down the sidebar every 120 ms
   scroll1 trackpad scrolling one long chat paged back to 300 messages
   scroll5 the same with five long chats side by side
@@ -48,6 +49,18 @@ BUDGETS = {
     "load.idle.lateness.p99": 17,
     "load.switch.frameMs.p95": 100,
 }
+
+
+def display_asleep():
+    """Whether the main display sleeps: it then draws no frames, and every
+    measure waiting for one would wait until it wakes."""
+    import ctypes
+    import ctypes.util
+    graphics = ctypes.CDLL(ctypes.util.find_library("CoreGraphics"))
+    graphics.CGMainDisplayID.restype = ctypes.c_uint32
+    graphics.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
+    graphics.CGDisplayIsAsleep.restype = ctypes.c_bool
+    return graphics.CGDisplayIsAsleep(graphics.CGMainDisplayID())
 
 
 def profile(instance):
@@ -214,6 +227,11 @@ def summarize(results):
         flat["switch.failed"] = len([r for r in runs if r["frameMs"] < 0])
         flat["switch.appeared"] = f"{results['switch'].get('appeared')}/{results['switch'].get('disappeared')}"
         flat["switch.madeAgain"] = results['switch'].get('madeAgain', 0)
+    if "press" in results:
+        runs = results["press"]["runs"]
+        flat["press.frameMs.p50"] = pct([r["frameMs"] for r in runs], 0.5)
+        flat["press.frameMs.p95"] = pct([r["frameMs"] for r in runs], 0.95)
+        flat["press.failed"] = len([r for r in runs if r["frameMs"] < 0])
     if "rapid" in results:
         rapid = results["rapid"]
         flat["rapid.lastFrameMs"] = rapid["lastFrameMs"]
@@ -268,7 +286,7 @@ def main():
     parser.add_argument("--instance", default="bench")
     parser.add_argument("--no-build", action="store_true", help="use the instance as last built")
     parser.add_argument("--seed", default="standard", choices=["standard", "small"])
-    parser.add_argument("--only", default="switch,rapid,scroll1,scroll5,load")
+    parser.add_argument("--only", default="switch,press,rapid,scroll1,scroll5,load")
     parser.add_argument("--json", help="write the raw results and the summary here")
     parser.add_argument("--compare", help="an earlier --json file to print beside")
     parser.add_argument("--profile", help="record the main thread while this benchmark runs")
@@ -277,6 +295,8 @@ def main():
     if args.report:
         Profile.report(args.report)
         return
+    if display_asleep():
+        raise SystemExit("The display is asleep: the benchmarks measure frames, and it draws none.")
 
     if not args.no_build:
         subprocess.run([str(REPO / "scripts/build_and_run.sh"), "build", "--instance", args.instance, "--optimized"],
@@ -318,6 +338,10 @@ def main():
         if "switch" in only:
             order = (longs[:2] + prose[:1] + shorts[:6] + longs[2:3])
             results["switch"] = measure("switch", lambda: app.bench("switch", ",".join(order), "2", timeout=600))
+        if "press" in only:
+            # Chats no other benchmark opens, each pressed as long as a click holds the button.
+            fresh = shorts[22:24] + shorts[38:40] + longs[5:6] + prose[1:2]
+            results["press"] = measure("press", lambda: app.bench("switch", ",".join(fresh), "1", "0.08", timeout=300))
         if "rapid" in only:
             results["rapid"] = measure("rapid", lambda: app.bench("rapid", ",".join(shorts[6:22] + longs[3:5]), "0.12", timeout=600))
         if "scroll1" in only and longs:

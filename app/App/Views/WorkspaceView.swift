@@ -130,6 +130,9 @@ struct WorkspaceView: View {
     @State private var sidebarSelection = SidebarSelection()
     /// The sidebar's actions, one set for the window's life.
     @State private var sidebarActions = SidebarActionsForwarder()
+    /// The chat whose row is pressed: the active panel makes it ready, hidden,
+    /// so letting go shows it as one shown before.
+    @State private var preparedConversationID: String?
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
@@ -235,7 +238,8 @@ struct WorkspaceView: View {
         .debugCommand("bench:") { request in
             #if DEBUG
             DebugBenchmark.shared.workspace = DebugBenchmark.Workspace(
-                model: model, select: { selectConversation($0) }, showPanels: { showBenchmarkPanels($0) })
+                model: model, select: { selectConversation($0) }, prepare: { prepareConversation($0) },
+                showPanels: { showBenchmarkPanels($0) })
             DebugBenchmark.shared.handle(request)
             #endif
         }
@@ -598,6 +602,7 @@ struct WorkspaceView: View {
                 onUtility: openUtility,
                 onSelectFolder: selectFolder,
                 onSelectConversation: selectConversation,
+                onPrepareConversation: prepareConversation,
                 onSelectNote: selectNote,
                 onCreateAgent: {
                     openUtility(.settings)
@@ -710,6 +715,7 @@ struct WorkspaceView: View {
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
                         startingChats: $startingChats,
+                        preparedConversationID: preparedConversationID,
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
                         },
@@ -948,11 +954,27 @@ struct WorkspaceView: View {
     private static let latestChatsReadAhead = 8
 
     private func selectConversation(_ id: String) {
+        if preparedConversationID != nil { preparedConversationID = nil }
         guard let conversation = overview?.conversations.first(where: { $0.id == id }) else { return }
         _ = chatPanels.replaceActiveConversation(with: id)
         selectedAgentID = model.workspace.agent(id: conversation.agentID)?.id
         destination = .workspace
         compactWorkspacePane = .chat
+    }
+
+    /// A chat's row is pressed: its newest page is read, and the active panel
+    /// makes the chat ready while the row is held. Choosing it on letting go
+    /// then shows it at once; a press let go elsewhere leaves it kept, as a
+    /// chat shown before is. Nil: the row is let go, and nothing more is made ready.
+    private func prepareConversation(_ id: String?) {
+        guard let id else {
+            if preparedConversationID != nil { preparedConversationID = nil }
+            return
+        }
+        model.sessions.prefetch(id)
+        guard destination == .workspace, chatPanels.activeConversationID != id,
+              preparedConversationID != id else { return }
+        preparedConversationID = id
     }
 
     #if DEBUG
@@ -1529,6 +1551,8 @@ struct WorkspaceSurface: View {
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
+    /// The chat whose row is pressed, which the active panel makes ready.
+    let preparedConversationID: String?
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
     let onOpenBotSettings: () -> Void
@@ -1659,7 +1683,7 @@ struct WorkspaceSurface: View {
         )
         let bots = model.bots
         return ZStack(alignment: .topTrailing) {
-            ChatPanelHost(inputs: inputs, makeActions: BotPanelActions.init, updateActions: { actions in
+            ChatPanelHost(inputs: inputs, makeActions: BotPanelActions.init, updateActions: { actions, _ in
                 actions.activate = { onActivatePanel(panelID) }
                 actions.close = { onClosePanel(panelID) }
                 actions.add = { onAddPanel(panelID) }
@@ -1723,44 +1747,36 @@ struct WorkspaceSurface: View {
         let conversation = startingAgent == nil
             ? conversation(for: panelID)
             : conversations.first { $0.id == chosenID }
-        let attachments = conversation.flatMap {
-            attachmentDraftsByConversation[$0.id]
-        } ?? []
-        let inputs = ConversationPanelInputs(
-            panelID: panelID,
-            agent: agent(for: conversation) ?? startingAgent,
-            conversation: conversation,
-            startingAgent: startingAgent,
-            startingFolderID: starting?.folderID,
-            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
-            draft: draftsByConversationID[conversation?.id ?? "", default: ""],
-            attachments: attachments,
-            sendInProgress: conversation.map { submittingConversationIDs.contains($0.id) } ?? false,
-            startsComposerCollapsed: panelID != .primary,
-            showsClosePanel: chatPanels.canClosePanel(panelID),
-            showsAddPanel: chatPanels.canAddPanel(from: panelID),
-            focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
-                ? chatPanels.focusRequest?.generation
-                : nil,
-            isActivePanel: chatPanels.activePanelID == panelID,
-            offersNewSession: conversation != nil
-        )
+        let inputs = panelInputs(panelID, conversation: conversation, starting: starting,
+                                 focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
+                                     ? chatPanels.focusRequest?.generation
+                                     : nil)
+        // The chat whose row is pressed, as this panel will show it, made
+        // ready hidden; its composer asks for the keyboard once it shows.
+        let prepared = preparedConversationID.flatMap { id -> (key: AnyHashable, inputs: ConversationPanelInputs)? in
+            guard chatPanels.activePanelID == panelID, id != conversation?.id,
+                  let record = conversations.first(where: { $0.id == id }) else { return nil }
+            return (id, panelInputs(panelID, conversation: record, starting: nil, focusRequestGeneration: nil))
+        }
         let model = self.model
         return ZStack(alignment: .topTrailing) {
             // Each chat's hierarchy is kept a while, so going back to it shows it at once.
-            ChatPanelHost(inputs: inputs, keptAs: conversation?.id, makeActions: ConversationPanelActions.init,
-                          updateActions: { actions in
-                actions.draft = draftBinding(for: conversation?.id)
+            ChatPanelHost(inputs: inputs, keptAs: conversation?.id, prepared: prepared,
+                          makeActions: ConversationPanelActions.init,
+                          updateActions: { actions, inputs in
+                // The chat the hierarchy shows, not the one chosen while it
+                // loads, nor the one shown while it is made ready.
+                let shownChat = inputs.conversation
+                actions.draft = draftBinding(for: shownChat?.id)
                 actions.activate = { onActivatePanel(panelID) }
                 actions.close = { onClosePanel(panelID) }
                 actions.add = { onAddPanel(panelID) }
-                // The chat shown, not the one chosen while it loads.
-                actions.send = { onSend(panelID, conversation?.id) }
+                actions.send = { onSend(panelID, shownChat?.id) }
                 actions.attachmentAction = { onAttachmentAction(panelID, $0) }
                 actions.removeAttachment = { onRemoveAttachment($0, panelID) }
                 actions.dropFiles = { onDropFiles($0, panelID) }
                 actions.commandNavigation = handleComposerNavigation
-                actions.newSession = { if let conversation { onReplaceSession(conversation) } }
+                actions.newSession = { if let shownChat { onReplaceSession(shownChat) } }
             }, navigate: navigatePanels) { inputs, actions in
                 CloudConversation(
                     model: model,
@@ -1805,6 +1821,28 @@ struct WorkspaceSurface: View {
                   && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
         }
+    }
+
+    /// What a panel showing `conversation` is made from.
+    private func panelInputs(_ panelID: ChatPanelID, conversation: WorkspaceConversationRecord?,
+                             starting: StartingChat?, focusRequestGeneration: Int?) -> ConversationPanelInputs {
+        ConversationPanelInputs(
+            panelID: panelID,
+            agent: agent(for: conversation) ?? starting?.agent,
+            conversation: conversation,
+            startingAgent: starting?.agent,
+            startingFolderID: starting?.folderID,
+            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
+            draft: draftsByConversationID[conversation?.id ?? "", default: ""],
+            attachments: conversation.flatMap { attachmentDraftsByConversation[$0.id] } ?? [],
+            sendInProgress: conversation.map { submittingConversationIDs.contains($0.id) } ?? false,
+            startsComposerCollapsed: panelID != .primary,
+            showsClosePanel: chatPanels.canClosePanel(panelID),
+            showsAddPanel: chatPanels.canAddPanel(from: panelID),
+            focusRequestGeneration: focusRequestGeneration,
+            isActivePanel: chatPanels.activePanelID == panelID,
+            offersNewSession: conversation != nil
+        )
     }
 
     /// The chat a panel shows. A chosen chat replaces the one on screen, or

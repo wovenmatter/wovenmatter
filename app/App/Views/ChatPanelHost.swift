@@ -6,6 +6,15 @@ extension EnvironmentValues {
     /// panel's life: a view reading it is not drawn again when the window's
     /// closures change, as it would be for a closure it read itself.
     @Entry var chatPanelWindowActions: ChatPanelWindowActions? = nil
+    /// Whether the panel hierarchy this view is in shows, or is kept hidden.
+    @Entry var chatPanelPresence: ChatPanelPresence? = nil
+}
+
+/// Whether one panel hierarchy shows, or is kept hidden (`ChatPanelContainer`).
+/// Read when something happens, never by a body: a kept hierarchy is not
+/// drawn again for being hidden or shown.
+@MainActor final class ChatPanelPresence {
+    fileprivate(set) var isShown = true
 }
 
 /// What a panel's hierarchy needs from the window's, through one box that each
@@ -79,10 +88,13 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     let inputs: Inputs
     /// What the panel's hierarchy is kept for; nil keeps none.
     var keptAs: AnyHashable? = nil
+    /// What the panel is about to show, made ready hidden and kept as it is
+    /// kept, so showing it next is showing a kept hierarchy.
+    var prepared: (key: AnyHashable, inputs: Inputs)? = nil
     /// Makes an action box, once for each hierarchy.
     let makeActions: () -> Actions
-    /// Gives the shown hierarchy's box this pass's closures.
-    let updateActions: (Actions) -> Void
+    /// Gives a hierarchy's box this pass's closures, for the inputs it is made from.
+    let updateActions: (Actions, Inputs) -> Void
     let navigate: (ChatPanelDirection) -> Bool
     @ViewBuilder let content: (Inputs, Actions) -> Content
 
@@ -119,8 +131,19 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         window.openDocumentPreview = openDocumentPreview
         window.openWorkspaceConversation = openWorkspaceConversation
         window.navigate = navigate
-        container.show(keptAs, shown, makeActions: makeActions, updateActions: updateActions) { actions in
-            root(actions, window: window)
+        container.show(keptAs, shown, makeActions: makeActions,
+                       updateActions: { updateActions($0, inputs) }) { actions, presence in
+            root(inputs, actions, presence: presence, window: window)
+        }
+        if let prepared {
+            // Its box acts for what it is made from, as a kept one does, until it shows.
+            container.prepare(prepared.key, shown(prepared.inputs), makeActions: {
+                let actions = makeActions()
+                updateActions(actions, prepared.inputs)
+                return actions
+            }) { actions, presence in
+                root(prepared.inputs, actions, presence: presence, window: window)
+            }
         }
     }
 
@@ -129,14 +152,18 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         CGSize(width: proposal.width ?? 10, height: proposal.height ?? 10)
     }
 
-    private var shown: Shown {
+    private var shown: Shown { shown(inputs) }
+
+    private func shown(_ inputs: Inputs) -> Shown {
         Shown(inputs: inputs, theme: theme, previewsDocuments: openDocumentPreview != nil, isEnabled: isEnabled)
     }
 
-    private func root(_ actions: Actions, window: ChatPanelWindowActions) -> ChatPanelRoot<Content> {
-        let shown = self.shown
+    private func root(_ inputs: Inputs, _ actions: Actions, presence: ChatPanelPresence,
+                      window: ChatPanelWindowActions) -> ChatPanelRoot<Content> {
+        let shown = shown(inputs)
         return ChatPanelRoot(content: content(inputs, actions), theme: shown.theme, model: model,
-                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled, window: window)
+                             previewsDocuments: shown.previewsDocuments, isEnabled: shown.isEnabled, window: window,
+                             presence: presence)
     }
 }
 
@@ -147,6 +174,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         let key: AnyHashable?
         let host: NSHostingView<Root>
         let actions: Actions
+        let presence: ChatPanelPresence
         var shown: Shown
     }
 
@@ -160,11 +188,11 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
     /// again only when `shown` changed, or a new one. Only the shown
     /// hierarchy's action box is given this pass's closures.
     func show(_ key: AnyHashable?, _ shown: Shown, makeActions: () -> Actions, updateActions: (Actions) -> Void,
-              root: (Actions) -> Root) {
+              root: (Actions, ChatPanelPresence) -> Root) {
         if var current, current.key == key {
             updateActions(current.actions)
             if current.shown != shown {
-                current.host.rootView = root(current.actions)
+                current.host.rootView = root(current.actions, current.presence)
                 current.shown = shown
                 self.current = current
             }
@@ -176,6 +204,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             if let key = current.key {
                 // Hidden, not taken out of the window: putting it back in the window would cost more than a frame.
                 current.host.isHidden = true
+                current.presence.isShown = false
                 // A hidden panel keeps the size it had until it shows again.
                 current.host.autoresizingMask = []
                 keptHosts.insert(current, at: 0)
@@ -191,7 +220,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             next = keptHosts.remove(at: index)
             updateActions(next.actions)
             if next.shown != shown {
-                next.host.rootView = root(next.actions)
+                next.host.rootView = root(next.actions, next.presence)
                 next.shown = shown
                 #if DEBUG
                 DebugBenchmark.shared.panelMadeAgain()
@@ -200,24 +229,47 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             next.host.frame = bounds
             next.host.autoresizingMask = [.width, .height]
             next.host.isHidden = false
+            next.presence.isShown = true
         } else {
             let actions = makeActions()
             updateActions(actions)
-            let host = NSHostingView(rootView: root(actions))
-            // The window's layout sizes the panel; its content never sizes the window's layout.
-            host.sizingOptions = []
-            // The window's layout has already placed the panel within the safe area.
-            host.safeAreaRegions = []
+            let presence = ChatPanelPresence()
+            let host = makeHost(root(actions, presence))
             host.autoresizingMask = [.width, .height]
-            host.frame = bounds
             addSubview(host)
-            next = Hosted(key: key, host: host, actions: actions, shown: shown)
+            next = Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown)
         }
         current = next
         if hadKeyboard { giveKeyboard(to: next.host) }
         #if DEBUG
         if keptIndex != nil, let key, next.host.window != nil { DebugBenchmark.shared.panelShownAgain(key) }
         #endif
+    }
+
+    /// Makes what `key` names, from `shown`, hidden and kept as a hierarchy
+    /// shown before is, unless it shows or is kept already: the window lays
+    /// it out while it is hidden, so showing it is showing a kept hierarchy.
+    func prepare(_ key: AnyHashable, _ shown: Shown, makeActions: () -> Actions,
+                 root: (Actions, ChatPanelPresence) -> Root) {
+        guard current?.key != key, !keptHosts.contains(where: { $0.key == key }) else { return }
+        let actions = makeActions()
+        let presence = ChatPanelPresence()
+        presence.isShown = false
+        let host = makeHost(root(actions, presence))
+        host.isHidden = true
+        addSubview(host, positioned: .below, relativeTo: current?.host)
+        keptHosts.insert(Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown), at: 0)
+        ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.letGo(key) }
+    }
+
+    private func makeHost(_ root: Root) -> NSHostingView<Root> {
+        let host = NSHostingView(rootView: root)
+        // The window's layout sizes the panel; its content never sizes the window's layout.
+        host.sizingOptions = []
+        // The window's layout has already placed the panel within the safe area.
+        host.safeAreaRegions = []
+        host.frame = bounds
+        return host
     }
 
     private func letGo(_ key: AnyHashable) {
@@ -280,6 +332,7 @@ struct ChatPanelRoot<Content: View>: View {
     let previewsDocuments: Bool
     let isEnabled: Bool
     let window: ChatPanelWindowActions
+    let presence: ChatPanelPresence
 
     var body: some View {
         content
@@ -290,6 +343,7 @@ struct ChatPanelRoot<Content: View>: View {
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
             .environment(\.workspaceApplicationModel, model)
             .environment(\.chatPanelWindowActions, window)
+            .environment(\.chatPanelPresence, presence)
             .environment(\.wovenTheme, theme)
             .disabled(!isEnabled)
             .scrollIndicators(.never)
