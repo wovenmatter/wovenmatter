@@ -956,6 +956,7 @@ struct WorkspaceView: View {
     private func selectConversation(_ id: String) {
         if preparedConversationID != nil { preparedConversationID = nil }
         guard let conversation = overview?.conversations.first(where: { $0.id == id }) else { return }
+        model.sessions.followAhead(id)
         _ = chatPanels.replaceActiveConversation(with: id)
         selectedAgentID = model.workspace.agent(id: conversation.agentID)?.id
         destination = .workspace

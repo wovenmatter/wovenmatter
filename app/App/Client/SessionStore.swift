@@ -185,7 +185,8 @@ final class SessionStore {
                 continue
             }
             if self.owner !== owner { self.owner = owner }
-            let live = Task { [weak self, sessionID] in
+            // Asked for at once, not on a later turn of the run loop (`SessionsStore.follow`).
+            let live = Task.immediate { [weak self, sessionID] in
                 await owner.follow(
                     SubscribeSession(sessionID: sessionID),
                     reply: { [weak self] snapshot in self?.apply(snapshot) },

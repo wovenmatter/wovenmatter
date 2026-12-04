@@ -43,13 +43,32 @@ final class SessionsStore {
         let store = session(for: sessionID)
         followers[sessionID, default: 0] += 1
         resting.removeAll { $0 == sessionID }
-        if following[sessionID] == nil { following[sessionID] = Task { await store.follow() } }
+        // Started at once: the chat's live view is asked for before this
+        // turn of the run loop goes on to make and lay out its panel.
+        if following[sessionID] == nil { following[sessionID] = Task.immediate { await store.follow() } }
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
         followers[sessionID, default: 1] -= 1
         if followers[sessionID] == 0 {
             followers[sessionID] = nil
             following.removeValue(forKey: sessionID)?.cancel()
             if stores[sessionID] === store { rest(sessionID) }
+        }
+    }
+
+    /// The chat chosen last, followed from the moment it was chosen.
+    @ObservationIgnored private var followingAhead: Task<Void, Never>?
+
+    /// Follows a chat from the moment it is chosen, before a view of it is
+    /// made: its live view is on its way while its panel is built, and the
+    /// view that follows it takes over. Only the chat chosen last is followed
+    /// ahead, and only for a moment.
+    func followAhead(_ sessionID: String) {
+        followingAhead?.cancel()
+        let ahead = Task.immediate { await self.follow(sessionID) }
+        followingAhead = ahead
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            ahead.cancel()
         }
     }
 
