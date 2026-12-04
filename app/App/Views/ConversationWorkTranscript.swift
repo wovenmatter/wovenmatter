@@ -1973,6 +1973,7 @@ private extension ConversationToolAction {
         case .webSearch, .webFetch, .findInPage, .browser: "globe"
         case .computer: "desktopcomputer"
         case .delegate: "person.2"
+        case .compaction: "arrow.down.right.and.arrow.up.left"
         case .question: "questionmark.bubble"
         case .other: "wrench.and.screwdriver"
         }

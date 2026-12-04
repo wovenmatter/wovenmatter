@@ -31,10 +31,13 @@ private func fakeAgent() throws -> String {
 }
 
 /// An ACP runtime that runs the fake agent, keeping its native sessions in `store`.
-private func fakeRuntime(store: URL, kind: RuntimeKind = .codex) throws -> ACPRuntime {
+/// `capabilities` replaces the client capabilities Woven sends, when given.
+private func fakeRuntime(store: URL, kind: RuntimeKind = .codex, capabilities: JSONValue? = nil) throws -> ACPRuntime {
   let executable = try fakeAgent()
   return ACPRuntime(kind: kind, profile: { _ in
-    ACPProfile(kind: kind, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path])
+    var profile = ACPProfile(kind: kind, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path])
+    if let capabilities { profile.clientCapabilities = capabilities }
+    return profile
   }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: {})
 }
 
@@ -176,6 +179,67 @@ func thinkingWithoutTextIsKeptAsAnEmptyThought() async throws {
   let thought = items.firstIndex { if case .toolCall(let call) = $0.content { call.kind == .thinking } else { false } }
   let reply = items.firstIndex { if case .assistantMessage = $0.content { true } else { false } }
   #expect(thought != nil && reply != nil && thought! < reply!)
+}
+
+/// The session's items once `count` turns have ended.
+private func itemsOnceTurnsEnded(_ count: Int, _ client: Client, _ sessionID: String) async throws -> [SessionItem] {
+  while true {
+    let items = try await client.call(SessionItems(sessionID: sessionID))
+    if items.count(where: { if case .notice(let notice) = $0.content { notice.kind == .turnEnded } else { false } }) >= count {
+      return items
+    }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+}
+
+/// Claude Code's adapter compacts a session left idle by itself. Woven takes
+/// ACP's compaction updates, so the compaction is one call of its own with
+/// the summary it kept, and its turn ends soon after it does, though the
+/// agent reports nothing else of it. Its token counts, which come after it
+/// completed, neither open it again nor keep the turn running.
+@Test(.timeLimit(.minutes(1)))
+func aCompactionTheAgentStartsByItselfShowsAsOneAndEndsItsTurn() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, kind: .claudeCode))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .claudeCode, title: "Chat"))
+
+  let started = ContinuousClock.now
+  try await turn(client, session.id, "idle compaction")
+  let items = try await itemsOnceTurnsEnded(2, client, session.id)
+  #expect(ContinuousClock.now - started < ACPState.missedEnd)
+
+  let calls = items.compactMap { if case .toolCall(let call) = $0.content { call } else { nil } }
+  #expect(calls.map(\.kind) == [.execute, .compaction])
+  let compaction = try #require(calls.last)
+  #expect(compaction.name == "compact")
+  #expect(compaction.output == "The person asked for 1 things.")
+  #expect(!compaction.failed)
+  let notices = items.compactMap { if case .notice(let notice) = $0.content { notice.kind } else { nil } }
+  #expect(notices == [.turnEnded, .turnEnded])
+}
+
+/// An adapter that reports a compaction as its stand-in tool call sends the
+/// compaction's token counts after the call completed, with no status. They
+/// do not open a call of their own that never ends.
+@Test(.timeLimit(.minutes(1)))
+func aReportAboutACallThatEndedOpensNoCall() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(
+    store: store, kind: .claudeCode, capabilities: .object(["elicitation": .object(["form": .object([:])])])))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .claudeCode, title: "Chat"))
+
+  try await turn(client, session.id, "idle compaction")
+  let items = try await itemsOnceTurnsEnded(2, client, session.id)
+  let calls = items.compactMap { if case .toolCall(let call) = $0.content { call } else { nil } }
+  #expect(calls.map(\.name) == ["execute", "think"])
+  #expect(calls.last?.title == "Compact conversation")
+  #expect(calls.allSatisfy { !$0.failed })
 }
 
 @Test(.timeLimit(.minutes(1)))

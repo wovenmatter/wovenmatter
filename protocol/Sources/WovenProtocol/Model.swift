@@ -271,6 +271,10 @@ public struct ToolKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let plan = ToolKind(rawValue: "plan")
   /// A child task (subagent); `output` is its result.
   public static let task = ToolKind(rawValue: "task")
+  /// The runtime compacted the conversation's context: it summarised the
+  /// history so far to free room. `output` is the summary it kept, when the
+  /// runtime shares it; a failed one's `output` says what went wrong.
+  public static let compaction = ToolKind(rawValue: "compaction")
   /// A script the model wrote that calls tools (a harness's code mode).
   /// `input` is the script's source as plain text, `output` what the script
   /// printed or returned, `failed` how it ended, and `calls` the tool calls
