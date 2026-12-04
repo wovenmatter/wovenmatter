@@ -67,19 +67,28 @@ class App:
         self.requests.write_text("")
         subprocess.run(["/usr/bin/open", "-n", str(self.app), "--args", "--debug-open", str(self.requests)], check=True)
         for _ in range(300):
-            found = subprocess.run(["pgrep", "-f", str(self.executable)], capture_output=True, text=True).stdout.split()
+            found = subprocess.run(["pgrep", "-f", f"{self.executable} --debug-open"],
+                                   capture_output=True, text=True).stdout.split()
             if found:
                 self.pid = int(found[0])
-                return
+                break
             time.sleep(0.1)
-        raise SystemExit("The app did not start.")
+        else:
+            raise SystemExit("The app did not start.")
+        # A signal before the app listens for it would end it, and a request
+        # before its workspace shows goes unanswered: wait, then ask until it answers.
+        time.sleep(5)
+        for _ in range(60):
+            if self.bench("ready", timeout=2, required=False) is not None:
+                return
+        raise SystemExit("The app did not answer.")
 
     def send(self, request):
         self.requests.write_text(request)
         os.kill(self.pid, 31)  # SIGUSR2
         time.sleep(0.2)
 
-    def bench(self, name, *arguments, timeout=600):
+    def bench(self, name, *arguments, timeout=600, required=True):
         out = self.folder / f"{name}-{time.time_ns()}.json"
         self.send("|".join([f"bench:{name}", str(out), *arguments]))
         deadline = time.time() + timeout
@@ -88,6 +97,8 @@ class App:
                 time.sleep(0.05)
                 return json.loads(out.read_text())
             time.sleep(0.1)
+        if not required:
+            return None
         raise SystemExit(f"bench:{name} did not finish in {timeout} s.")
 
     def stop(self):

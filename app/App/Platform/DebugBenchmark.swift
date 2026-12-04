@@ -108,6 +108,10 @@ final class DebugBenchmark {
         guard let workspace, let thisMachine = workspace.model.machines.thisMachine?.id,
               let server = try? workspace.model.workspace.server(for: nil) else { return ["error": "not connected"] }
         let started = Date()
+        // A seeded chat keeps its name, and no title runtime (a provider) is asked for one.
+        guard (try? await server.call(SetSetting(key: ConversationTitles.enabledSetting, value: .bool(false)))) != nil else {
+            return ["error": "could not turn chat titles off"]
+        }
         let folders = (try? await server.call(ListFolders())) ?? []
         let folderID: String
         if let folder = folders.first(where: { $0.name == "Bench" && $0.machineID == thisMachine }) {
