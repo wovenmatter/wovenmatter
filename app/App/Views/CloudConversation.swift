@@ -67,8 +67,20 @@ struct CloudConversation: View {
     /// The first row drawn, and the chat it is in: rows above it are held but
     /// not drawn until the reader scrolls up to them. Until it is set, the
     /// newest few rows are drawn (`firstRows`), so opening a chat draws what
-    /// fills the window and not every row it holds.
-    @State private var firstDrawn: (chatID: String, rowID: String)?
+    /// fills the window and not every row it holds. Setting it draws again.
+    private var firstDrawn: (chatID: String, rowID: String)? {
+        get {
+            _ = firstDrawnChanges
+            return firstDrawnRow.value
+        }
+        nonmutating set {
+            firstDrawnRow.value = newValue
+            firstDrawnChanges &+= 1
+        }
+    }
+    /// Kept in a box: pinning the row that is already first draws nothing again.
+    @State private var firstDrawnRow = FirstDrawnRow()
+    @State private var firstDrawnChanges = 0
     @State private var scrollPosition = ScrollPosition(idType: String.self)
     /// The scroll view `scrollPosition` was set for.
     @State private var scrollPositionOwner: TranscriptIdentity?
@@ -359,7 +371,8 @@ struct CloudConversation: View {
                 .task(id: [transcriptIdentity.conversationID, rows.first?.id]) {
                     guard let chatID = conversation?.id, let first = rows.first?.id,
                           firstDrawn?.chatID != chatID || !held.contains(where: { $0.id == firstDrawn?.rowID }) else { return }
-                    firstDrawn = (chatID, first)
+                    // The row already first: pinned without drawing again.
+                    firstDrawnRow.value = (chatID, first)
                 }
                 #if DEBUG
                 .onReceive(NotificationCenter.default.publisher(for: DebugBenchmark.drawAllRows)) { _ in
@@ -843,7 +856,7 @@ struct CloudConversation: View {
         isPrependingHistory = false
         visibleLoaderID = nil
         releaseHeldRow()
-        rowBand.reset()
+        rowBand.reset(for: conversationID)
     }
 
     /// The folder the session works in, when it has one.
@@ -1173,7 +1186,7 @@ private struct ConversationTranscriptRows: View, Equatable {
         let _ = band.chatInteraction = chatInteraction
         let _ = band.passes
         let expandedRuns = session.transcriptState.expandedRunIDs
-        let pieces = band.pieces(rows, gap: \.layout.spacingBefore) { row in
+        let pieces = band.pieces(rows, of: session.sessionID, gap: \.layout.spacingBefore) { row in
             drawsAnyway(row, run: runs[row.message.id], activities: activities, expandedRuns: expandedRuns)
         }
         let firstID = rows.first?.id
@@ -1578,6 +1591,11 @@ private final class TranscriptMeasurements {
     var shown: TranscriptIdentity?
     /// The scroll view that shows this transcript.
     weak var scrollView: NSScrollView?
+}
+
+/// The first row a transcript draws (`CloudConversation.firstDrawn`).
+private final class FirstDrawnRow {
+    var value: (chatID: String, rowID: String)?
 }
 
 /// Where the held row is, read in layout callbacks and so not observed.

@@ -32,7 +32,15 @@ final class ConversationRowBand {
 
     /// The stretch whose rows are drawn, from the first drawn row's top.
     /// Nil until the transcript first reports what shows: every row is drawn.
-    private(set) var drawn: ClosedRange<CGFloat>?
+    /// Changed between passes, it draws the rows again (`drawnChanges`).
+    @ObservationIgnored private var drawn: ClosedRange<CGFloat>? {
+        didSet { if !inPass, drawn != oldValue { drawnChanges &+= 1 } }
+    }
+    private var drawnChanges = 0
+    /// A pass of the rows is under way: what it changes draws nothing again.
+    @ObservationIgnored private var inPass = false
+    /// The chat whose rows these are.
+    @ObservationIgnored private var chatID: String?
     /// Counts passes asked for when what is drawn changes for another reason:
     /// rows measured for the first time stand in once they have their height,
     /// and a row asked for is drawn.
@@ -82,7 +90,7 @@ final class ConversationRowBand {
         let on = NSWorkspace.shared.isVoiceOverEnabled
         if drawsEveryRow != on { drawsEveryRow = on }
         if on {
-            if drawn != nil { drawn = nil }
+            drawn = nil
         } else if let shown {
             shows(shown)
         }
@@ -99,7 +107,7 @@ final class ConversationRowBand {
         shown = visible
         // VoiceOver moves only between rows that are there: every row is.
         guard !NSWorkspace.shared.isVoiceOverEnabled else {
-            if drawn != nil { drawn = nil }
+            drawn = nil
             return
         }
         guard unmeasured.isEmpty else { return }
@@ -192,9 +200,16 @@ final class ConversationRowBand {
         }
     }
 
-    /// Another chat: nothing it measured holds for it.
-    func reset() {
-        if drawn != nil { drawn = nil }
+    /// Another chat: nothing it measured holds for it. The first pass of the
+    /// chat's rows has usually done this already, so they are drawn once.
+    func reset(for chatID: String?) {
+        guard chatID != self.chatID else { return }
+        forget(for: chatID)
+    }
+
+    private func forget(for chatID: String?) {
+        self.chatID = chatID
+        drawn = nil
         shown = nil
         anchor = nil
         order = []
@@ -212,8 +227,14 @@ final class ConversationRowBand {
     /// What to draw of `rows`: each row, or its stretch of rows standing in.
     /// `gap` gives each row's gap above it, which a drawn row keeps itself;
     /// `drawsAnyway` the rows drawn wherever they are.
-    func pieces<Row: Identifiable>(_ rows: [Row], gap: (Row) -> CGFloat,
+    func pieces<Row: Identifiable>(_ rows: [Row], of chatID: String, gap: (Row) -> CGFloat,
                                    drawsAnyway: (Row) -> Bool) -> [Piece<Row>] where Row.ID == String {
+        _ = drawnChanges
+        if chatID != self.chatID {
+            inPass = true
+            forget(for: chatID)
+            inPass = false
+        }
         order = rows.enumerated().map { index, row in (row.id, index > 0 ? gap(row) : 0) }
         unmeasured = Set(rows.lazy.map(\.id).filter { self.heights[$0] == nil })
         layOut()
