@@ -171,6 +171,10 @@ struct WorkspaceView: View {
         .debugRequest("browser") { openNewBrowserTab() }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
+        // The latest chats are read ahead, so choosing one shows it at once.
+        .task(id: latestChatIDs) {
+            for id in latestChatIDs { model.sessions.prefetch(id) }
+        }
         // `bench:NAME|PATH|…` runs a chat benchmark (`DebugBenchmark`).
         .debugCommand("bench:") { request in
             #if DEBUG
@@ -876,6 +880,14 @@ struct WorkspaceView: View {
             compactRail = .right
         }
     }
+
+    /// The chats with the latest activity, which are read ahead.
+    private var latestChatIDs: [String] {
+        let chats = model.workspace.workspaceOverview?.conversations.filter { !$0.isArchived } ?? []
+        return chats.sorted { ($0.lastMessageAt ?? .distantPast) > ($1.lastMessageAt ?? .distantPast) }
+            .prefix(Self.latestChatsReadAhead).map(\.id)
+    }
+    private static let latestChatsReadAhead = 8
 
     private func selectConversation(_ id: String) {
         guard let conversation = overview?.conversations.first(where: { $0.id == id }) else { return }

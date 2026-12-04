@@ -458,13 +458,13 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(SessionItems.self) { request, _ in
     if let ids = request.ids { return try await library.items(sessionID: request.sessionID, ids: ids) }
-    if let messages = request.messages {
-      return try await library.page(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
-                                    messages: messages)
-    }
     // Every page stops once its size is large, with or without a limit.
     return try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
                                    beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
+  }
+  router.on(SessionTranscript.self) { request, _ in
+    try await library.transcript(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
+                                 messages: request.messages)
   }
   router.subscription(SubscribeSession.self) { request, _ in
     try await sessions.host(for: request.sessionID).subscribe()

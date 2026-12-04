@@ -25,7 +25,8 @@ final class SessionStore {
     private(set) var isLoadingOlderMessages = false
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
-    var isOwnerReachable: Bool { isFollowing && owner?.isConnected == true }
+    /// A chat shown again from what was kept counts as reached while its live view resumes.
+    var isOwnerReachable: Bool { (isFollowing || isResuming) && owner?.isConnected == true }
     /// The owning machine's server is not connected, once the chat shows
     /// anything. Unlike `isOwnerReachable`, a live view still on its way from
     /// a connected owner does not count, so a chat being opened never reads
@@ -97,8 +98,13 @@ final class SessionStore {
     private(set) var hasLoaded = false
 
     private var isFollowing = false
+    /// Its live view is on its way back to a chat already shown: until it
+    /// comes, or cannot, what was kept stands for it.
+    private var isResuming = false
     private var run: RunState = .idle
-    @ObservationIgnored private var items: [SessionItem] = []
+    /// The finished items held: one unbroken stretch of the session, each
+    /// finished turn's work a block until it is opened (`SessionPage`).
+    @ObservationIgnored private var held = SessionPage()
     @ObservationIgnored private var inProgress: [LiveItem] = []
     /// When this view first saw each turn the runtime started by itself,
     /// while its first item was in progress.
@@ -156,7 +162,10 @@ final class SessionStore {
         if !hasLoaded {
             // A slow owner, or one that never answers, must not keep the chat from showing.
             Task { [weak self] in await self?.showSavedUnlessLive() }
+        } else {
+            resume()
         }
+        defer { isResuming = false }
         while !Task.isCancelled {
             guard let owner = ownerConnection() else {
                 self.owner = nil
@@ -173,6 +182,7 @@ final class SessionStore {
                     failure: { [weak self] failure in
                         guard let self else { return }
                         isFollowing = false
+                        isResuming = false
                         // Its saved items show, not an empty chat.
                         if !hasLoaded { Task { await self.showSaved() } }
                         if failure.code == .notOwner, let machineID = failure.machineID {
@@ -192,6 +202,28 @@ final class SessionStore {
         isFollowing = false
     }
 
+    /// Shows a chat kept from before as it was, while its live view comes
+    /// back. A turn the lists no longer show running has ended meanwhile:
+    /// what was in progress is let go, and the live view brings what it saved.
+    private func resume() {
+        isResuming = true
+        guard run == .running, let shown = workspace?.conversation(id: sessionID), shown.activity != .working else { return }
+        run = .idle
+        inProgress = []
+        prompts = []
+        project()
+    }
+
+    /// Reads the newest saved page from this Mac's library, before the chat
+    /// is followed, so it shows the moment it is opened (`SessionsStore.prefetch`).
+    func prefetch() async {
+        guard !hasLoaded, let server, let saved = try? await server.call(SessionTranscript(sessionID: sessionID)),
+              !hasLoaded else { return }
+        held = held.joined(withNewer: saved)
+        project()
+        hasLoaded = true
+    }
+
     /// The owner's connection: the machine the session is known to run on, or
     /// the one a refusal named.
     private func ownerConnection() -> ServerConnection? {
@@ -201,7 +233,7 @@ final class SessionStore {
 
     /// Leaves the live view for the saved items, once each time the owner is lost.
     private func showSaved() async {
-        guard isFollowing || items.isEmpty && !hasReadSaved else { return }
+        guard isFollowing || held.isEmpty && !hasReadSaved else { return }
         isFollowing = false
         hasReadSaved = true
         inProgress = []
@@ -211,34 +243,31 @@ final class SessionStore {
     }
     @ObservationIgnored private var hasReadSaved = false
 
-    /// Shows the saved items after a second if the owner's snapshot has not
-    /// come by then. They are read meanwhile, so they show at that moment.
+    /// Shows the saved items unless the owner's snapshot comes first: at once
+    /// for a chat the lists show idle, whose live view would add nothing to
+    /// them but its settings, and after a moment for one running, whose
+    /// snapshot brings what is in progress.
     private func showSavedUnlessLive() async {
-        let deadline = ContinuousClock.now + .seconds(1)
-        let saved = try? await server?.call(Self.newestPage(sessionID))
+        let running = workspace?.conversation(id: sessionID)?.activity == .working
+        let deadline = ContinuousClock.now + (running ? .milliseconds(150) : .zero)
+        let saved = try? await server?.call(SessionTranscript(sessionID: sessionID))
         try? await Task.sleep(until: deadline)
         guard !hasLoaded else { return }
         if !isFollowing, let saved {
-            items = items.joined(withNewer: saved)
+            held = held.joined(withNewer: saved)
             project()
         }
         hasLoaded = true
-    }
-
-    /// The newest page, sized by messages as the owner's snapshot is, its
-    /// tool calls abridged until a turn's work is opened.
-    private static func newestPage(_ sessionID: String) -> SessionItems {
-        SessionItems(sessionID: sessionID, beforeSequence: .max, messages: SessionItems.pageMessages)
     }
 
     /// Reads the newest finished items again.
     func refresh() async {
         guard let server else { return }
         do {
-            let saved = try await server.call(Self.newestPage(sessionID))
+            let saved = try await server.call(SessionTranscript(sessionID: sessionID))
             // The owner's live snapshot, if it arrived meanwhile, is newer than the library's copy.
             guard !isFollowing else { return }
-            items = items.joined(withNewer: saved)
+            held = held.joined(withNewer: saved)
             project()
         } catch {
             self.error = error.localizedDescription
@@ -253,23 +282,22 @@ final class SessionStore {
     @discardableResult
     func loadOlderMessages() async -> Bool {
         let fromOwner = isOwnerReachable
-        guard let source = fromOwner ? owner : server, let oldest = items.map(\.sequence).min(), oldest > 1,
-              !isLoadingOlderMessages else { return false }
+        let oldest = held.start
+        guard let source = fromOwner ? owner : server, !held.isEmpty, oldest > 1, !isLoadingOlderMessages else { return false }
         isLoadingOlderMessages = true
         defer { isLoadingOlderMessages = false }
         do {
-            let older = try await source.call(SessionItems(sessionID: sessionID, beforeSequence: oldest,
-                                                           messages: SessionItems.pageMessages))
+            let older = try await source.call(SessionTranscript(sessionID: sessionID, beforeSequence: oldest))
             // A snapshot that replaced the items meanwhile starts elsewhere: this
             // page would leave a gap above it, so it is dropped and the caller
             // pages on from where the items start now.
-            guard items.map(\.sequence).min() == oldest else { return true }
-            let known = Set(items.map(\.id))
-            items = older.filter { !known.contains($0.id) } + items
+            guard held.start == oldest else { return true }
+            let found = !older.items.isEmpty || !older.work.isEmpty
+            if found { held = older.joined(withNewer: held) }
             // Only the owner has them all; this Mac's library may not have them yet.
-            if older.isEmpty && fromOwner { noOlderItems = true }
+            if !found && fromOwner { noOlderItems = true }
             project()
-            return !older.isEmpty
+            return found
         } catch {
             self.error = error.localizedDescription
             return false
@@ -473,14 +501,16 @@ final class SessionStore {
         return runActivities.first { $0.runID == runID && $0.activity.id == activityID }?.activity
     }
 
-    /// Fetches a run's abridged tool calls whole, from the owner's server
-    /// while it can be reached, else from this Mac's, whose library has what
-    /// has synced, and puts them in place of the abridged ones. One fetch
-    /// per run at a time, which every caller waits for; it finishes even
-    /// when the view that asked for it goes.
+    /// Fetches a run's work whole, from the owner's server while it can be
+    /// reached, else from this Mac's, whose library has what has synced: the
+    /// range of each block the page left out of it (`SessionWorkBlock`), and
+    /// its abridged tool calls by id, each in place of what stood for it.
+    /// One fetch per run at a time, which every caller waits for; it
+    /// finishes even when the view that asked for it goes.
     private func completeCalls(ofRun runID: String) async throws {
-        // Calls this has asked for, so one that stays abridged is not asked for again and again.
+        // What this has asked for, so what stays missing is not asked for again and again.
         var asked: Set<String> = []
+        var askedRanges: Set<ClosedRange<Int>> = []
         while true {
             // A fetch for the run is out: wait for it, then look again, since
             // more of the run's calls may have come abridged meanwhile.
@@ -489,14 +519,18 @@ final class SessionStore {
                 continue
             }
             let abridged = abridgedCalls[runID] ?? []
-            guard !abridged.isEmpty else { return }
+            let blocks = workBlocks[runID] ?? []
+            guard !abridged.isEmpty || !blocks.isEmpty else { return }
             let ids = abridged.filter { !asked.contains($0) }
-            guard !ids.isEmpty else { throw ProtocolError(.notFound, Self.callsMissing) }
+            let ranges = held.ranges(opening: blocks).filter { !askedRanges.contains($0) }
+            guard !ids.isEmpty || !ranges.isEmpty else { throw ProtocolError(.notFound, Self.callsMissing) }
             asked.formUnion(ids)
+            askedRanges.formUnion(ranges)
             let token = UUID()
             let fetching = Task { [weak self] in
                 // Cleared before anyone waiting on it goes on.
                 defer { if self?.completing[runID]?.token == token { self?.completing[runID] = nil } }
+                for range in ranges { try await self?.fetchRange(range) }
                 try await self?.fetchWholeCalls(ids)
             }
             completing[runID] = (token, fetching)
@@ -540,14 +574,51 @@ final class SessionStore {
     }
     /// Each run's tool calls that came abridged, by item, as last drawn.
     @ObservationIgnored private var abridgedCalls: [String: [String]] = [:]
+    /// Each run's blocks of work left out of the page, as last drawn.
+    @ObservationIgnored private var workBlocks: [String: [SessionWorkBlock]] = [:]
+
+    /// Fetches a range of the session's items whole and puts them in place
+    /// of the blocks within it: from the owner's server while it can be
+    /// reached, then from this Mac's. A reply stops at its size, so the
+    /// range is asked for from where the last one ended until it is all here.
+    private func fetchRange(_ range: ClosedRange<Int>) async throws {
+        var sources: [ServerConnection] = []
+        if isOwnerReachable, let owner { sources.append(owner) }
+        if let server, !sources.contains(where: { $0 === server }) { sources.append(server) }
+        var failure: (any Error)?
+        for source in sources {
+            do {
+                var fetched: [SessionItem] = []
+                var after = range.lowerBound - 1
+                while after < range.upperBound {
+                    let page = try await source.call(SessionItems(sessionID: sessionID, afterSequence: after,
+                                                                  limit: range.upperBound - after))
+                    guard let last = page.last else { break }
+                    fetched += page.filter { range.contains($0.sequence) }
+                    after = last.sequence
+                }
+                // This Mac's library may not have the range yet; the next source may.
+                guard after >= range.upperBound else { continue }
+                // Items replaced meanwhile by a page that does not reach the range keep it out.
+                if held.covers(range) {
+                    held = held.filling(range, with: fetched)
+                    project()
+                }
+                return
+            } catch {
+                failure = error
+            }
+        }
+        throw failure ?? ProtocolError(.notFound, Self.callsMissing)
+    }
 
     /// Puts whole calls in place of their abridged copies and draws them.
     private func replaceCalls(_ whole: [SessionItem]) {
         let byID = Dictionary(whole.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var changed = false
-        for index in items.indices {
-            if let item = byID[items[index].id], item != items[index] {
-                items[index] = item
+        for index in held.items.indices {
+            if let item = byID[held.items[index].id], item != held.items[index] {
+                held.items[index] = item
                 changed = true
             }
         }
@@ -577,9 +648,10 @@ final class SessionStore {
 
     private func apply(_ snapshot: SessionSnapshot) {
         isFollowing = true
+        isResuming = false
         error = nil
         // Older pages the reader brought in stay above the snapshot's newest items.
-        items = items.joined(withNewer: snapshot.items)
+        held = held.joined(withNewer: snapshot.page)
         inProgress = snapshot.inProgress
         readyEnds = [:]
         prompts = snapshot.prompts
@@ -619,7 +691,11 @@ final class SessionStore {
         case .itemFinished(let item):
             inProgress.removeAll { $0.id == item.id }
             readyEnds[item.id] = nil
-            if !items.contains(where: { $0.id == item.id }) { items.append(item) }
+            if !held.items.contains(where: { $0.id == item.id }) {
+                held.items.append(item)
+                if held.isEmpty { held.start = item.sequence }
+                held.end = max(held.end, item.sequence)
+            }
             if case .notice(let notice) = item.content, notice.kind == .goalMet { applyGoal(nil) }
         case .runState(let state):
             run = state
@@ -822,18 +898,22 @@ final class SessionStore {
         var activities: [WorkspaceRunActivityRecord] = []
         func start(_ content: ItemContent) -> ToolCallStart? { if case .toolCall(let call) = content { call.start } else { nil } }
         let entries = sessionItemOrder(
-            items.sorted { $0.sequence < $1.sequence }.map {
+            held.items.sorted { $0.sequence < $1.sequence }.map {
                 (start: start($0.content), sequence: $0.sequence,
-                 value: (id: $0.id, date: $0.createdAt, content: $0.content, live: false, author: $0.author))
+                 value: (id: $0.id, date: $0.createdAt, shown: Shown.item($0.content), live: false, author: $0.author))
+            } + held.work.map {
+                (start: $0.start, sequence: $0.sequence,
+                 value: (id: $0.id, date: $0.firstAt, shown: Shown.work($0), live: false, author: ItemAuthor?.none))
             } + inProgress.map {
                 (start: start($0.content), sequence: Int?.none,
-                 value: (id: $0.id, date: Date(), content: $0.content, live: true, author: ItemAuthor?.none))
+                 value: (id: $0.id, date: Date(), shown: Shown.item($0.content), live: true, author: ItemAuthor?.none))
             })
         var goneNotice: String?
         /// The runs holding an item in progress.
         var liveRuns: Set<Int> = []
-        /// Each run's tool calls that came abridged, by item.
+        /// Each run's tool calls that came abridged, by item, and its blocks of work left out.
         var abridgedCalls: [String: [String]] = [:]
+        var workBlocks: [String: [SessionWorkBlock]] = [:]
 
         /// A run ends when the last of its items finished, whatever order
         /// they show in; one with an item in progress is still running.
@@ -877,7 +957,26 @@ final class SessionStore {
         }
 
         for (position, entry) in entries.enumerated() {
-            switch entry.content {
+            let content: ItemContent
+            switch entry.shown {
+            case .item(let item):
+                content = item
+            case .work(let block):
+                // A finished turn's work left out of the page: it times the
+                // turn, and one row stands for it until the turn is opened,
+                // which fetches it (`completeCalls`). Work that draws no row
+                // (empty thoughts) stays an empty thought, which draws none.
+                let run = currentRun(at: entry.date, id: entry.id, live: false)
+                extend(run, to: block.lastAt, live: false)
+                workBlocks[runs[run].id, default: []].append(block)
+                activities.append(WorkspaceRunActivityRecord(
+                    id: block.id, runID: runs[run].id, conversationID: sessionID,
+                    activity: AgentRunActivity(id: block.id, kind: block.steps > 0 ? .tool : .thought, status: "completed",
+                                               position: position, detailsAvailable: block.steps > 0 ? true : nil),
+                    createdAt: timestamp(id: block.id, date: entry.date, live: false), sequence: Int64(position)))
+                continue
+            }
+            switch content {
             case .userMessage(let text, let attachments):
                 // A goal's turns and a timer's or wake-up's prompts are marked as such.
                 let sender: WorkspaceSessionDeliveryKind? = switch entry.author?.source {
@@ -993,13 +1092,14 @@ final class SessionStore {
         }
         self.liveReplies = liveReplies
         self.abridgedCalls = abridgedCalls
+        self.workBlocks = workBlocks
         // Items let go of (a reconnect's newer items replacing what was shown) take their times with them.
-        if savedTimes.count > items.count {
-            let kept = Set(items.map(\.id))
+        if savedTimes.count > held.items.count + held.work.count {
+            let kept = Set(held.items.map(\.id) + held.work.map(\.id))
             savedTimes = savedTimes.filter { kept.contains($0.key) }
         }
         if goneNotice != goneNoticeID { goneNoticeID = goneNotice }
-        let older = !noOlderItems && (items.map(\.sequence).min() ?? 1) > 1
+        let older = !noOlderItems && !held.isEmpty && held.start > 1
         if older != hasOlderMessages { hasOlderMessages = older }
         self.messages = messages
         self.runs = runs
@@ -1015,29 +1115,9 @@ final class SessionStore {
     }
 }
 
-/// A session's items in the order they started. Items are numbered in the
-/// order they finish, so a call that ran while others finished (a tool a
-/// reply was written beside, a script whose visual reply was saved first)
-/// would otherwise show after them. A call the server saw start says where
-/// (`ToolCallStart`): right after the item it followed, among the calls
-/// that followed that item in the order they started. Every other item
-/// keeps its sequence, so items without a start never change order among
-/// themselves, and a session with none shows as it was saved. An item in
-/// progress without a start (a reply being written) comes last. One sort of
-/// the placed calls and one merge: no clock and no repeated passes.
-func sessionItemOrder<Value>(_ items: [(start: ToolCallStart?, sequence: Int?, value: Value)]) -> [Value] {
-    let placed = items.compactMap { item in item.start.map { (start: $0, value: item.value) } }
-        .sorted { ($0.start.after, $0.start.order) < ($1.start.after, $1.start.order) }
-    var ordered: [Value] = []
-    var next = placed.startIndex
-    for item in items where item.start == nil {
-        guard let sequence = item.sequence else { continue }
-        while next < placed.endIndex, placed[next].start.after < sequence {
-            ordered.append(placed[next].value)
-            next += 1
-        }
-        ordered.append(item.value)
-    }
-    ordered += placed[next...].map(\.value)
-    return ordered + items.filter { $0.start == nil && $0.sequence == nil }.map(\.value)
+/// What the transcript shows in an item's place: the item, or a finished
+/// turn's work left out of the page.
+private enum Shown {
+    case item(ItemContent)
+    case work(SessionWorkBlock)
 }

@@ -563,7 +563,12 @@ struct ConversationRow: View {
             hoverCardTask = nil
             if isHovered {
                 hoverCardTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
+                    // The pointer resting on a chat reads its newest page, so it
+                    // shows the moment it is chosen; one passing over does not.
+                    try? await Task.sleep(for: .milliseconds(60))
+                    guard !Task.isCancelled, hovered else { return }
+                    appModel?.sessions.prefetch(conversation.id)
+                    try? await Task.sleep(for: .milliseconds(440))
                     guard !Task.isCancelled, hovered, !Self.isMouseButtonPressed else { return }
                     detailCardState.setHovered(true, conversationID: conversation.id)
                 }

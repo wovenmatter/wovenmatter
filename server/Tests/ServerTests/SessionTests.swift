@@ -46,7 +46,7 @@ private struct View {
   var run: RunState
 
   init(_ snapshot: SessionSnapshot) {
-    items = snapshot.items
+    items = snapshot.page.items
     inProgress = snapshot.inProgress
     run = snapshot.run
   }
@@ -137,7 +137,7 @@ func aChatOpensAtOnceWhileItsRuntimeResumesForAMessage() async throws {
   // Another view opens the chat while the runtime resumes for the message.
   let other = try await second.connect()
   let later = try await other.subscribe(SubscribeSession(sessionID: session.id))
-  #expect(later.reply.items == subscription.reply.items)
+  #expect(later.reply.page == subscription.reply.page)
   #expect(later.reply.configuration.models.map(\.id) == ["stand-in"])
   #expect(store.resumed == 0)
 
@@ -250,11 +250,13 @@ func streamedSessionIsSavedOnceAndALateSubscriberSeesAConsistentView() async thr
   #expect(lateView.inProgress.isEmpty && earlyView.inProgress.isEmpty)
 }
 
-/// A chat opens with its messages and its work log abridged, a page by
-/// messages at a time, each from the start of a turn; its tool calls come
-/// whole by id, and live ones are whole as they finish.
+/// A chat opens with its messages: each finished turn's tool calls and
+/// thoughts come as one block that says where they show and the range they
+/// lie in, which comes whole when the turn is opened. Only the calls that
+/// decide what shows come, abridged: a plan, a call after a turn's last
+/// words, and a running turn's. Live calls are whole as they finish.
 @Test(.timeLimit(.minutes(1)))
-func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throws {
+func aChatOpensWithItsMessagesAndItsWorkComesWhenATurnIsOpened() async throws {
   let machine = try await TestServer.start(runtime: StandInRuntime())
   defer { machine.server.stopLater() }
   let client = try await machine.connect()
@@ -262,11 +264,12 @@ func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throw
   // Turns as a runtime saves them: the message, a thought, a review and a
   // task its runtime reports as thinking, a call with a long output, a
   // script that called a tool, the reply and the turn's end. The fifth turn
-  // the runtime starts by itself; the person's last message has no reply yet.
+  // the runtime starts by itself; one turn updates its plan, another reads
+  // a file after its reply; the person's last message is still being worked on.
   let library = machine.server.library
-  let turns = SessionItems.pageMessages * 3 / 4
+  let turns = SessionPage.messages * 3 / 4
   for number in 1...turns {
-    let contents: [ItemContent] = [
+    var contents: [ItemContent] = [
       .userMessage(text: "Question \(number)"),
       .toolCall(ToolCall(name: "thinking", input: "", output: "**Planning**\n\nStep \(number)", title: "Thinking", kind: .thinking)),
       .toolCall(ToolCall(name: "think", input: #"{"review":"rm -rf build"}"#, output: "Approved", title: "Review", kind: .thinking)),
@@ -276,23 +279,36 @@ func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throw
                          title: "Read \(number).txt", kind: .read)),
       .toolCall(ToolCall(name: "execute", input: "await tools.read()", output: "done", kind: .code,
                          calls: [ToolCall(name: "read", input: "{}", output: "")])),
+      .toolCall(ToolCall(name: "thinking", input: "", output: " ", title: "Thinking", kind: .thinking)),
       .assistantMessage(text: "Answer \(number)"),
       .notice(Notice(kind: .turnEnded, text: "")),
     ]
-    for content in number == 5 ? Array(contents.dropFirst()) : contents {
-      _ = try await library.appendItem(sessionID: session.id, content: content)
+    if number == 5 { contents.removeFirst() }
+    if number == turns - 2 {
+      contents.insert(.toolCall(ToolCall(name: "TodoWrite", input: "{}", title: "Plan", kind: .plan,
+                                         plan: [PlanEntry(text: "Read", status: .completed)])), at: 2)
     }
+    if number == turns - 1 {
+      contents.insert(.toolCall(ToolCall(name: "Read", input: #"{"path":"/tmp/after.txt"}"#, output: "after", title: "Read after",
+                                         kind: .read)), at: contents.count - 1)
+    }
+    for content in contents { _ = try await library.appendItem(sessionID: session.id, content: content) }
   }
   _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: "Question \(turns + 1)"))
+  _ = try await library.appendItem(sessionID: session.id, content: .toolCall(ToolCall(
+    name: "Read", input: #"{"path":"/tmp/now.txt"}"#, output: String(repeating: "n", count: 20_000), title: "Read now", kind: .read)))
   let saved = try await client.call(SessionItems(sessionID: session.id))
   let whole = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
   func messages(_ items: [SessionItem]) -> Int {
     items.filter { if case .userMessage = $0.content { true } else if case .assistantMessage = $0.content { true } else { false } }.count
   }
+  func calls(_ items: [SessionItem]) -> [SessionItem] {
+    items.filter { if case .toolCall = $0.content { true } else { false } }
+  }
   /// Each item as a page carries it: a tool call other than a thought
   /// without its input, output and script calls, everything else whole.
-  func expectAbridged(_ page: [SessionItem]) throws {
-    for item in page {
+  func expectAbridged(_ items: [SessionItem]) throws {
+    for item in items {
       let full = try #require(whole[item.id])
       guard case .toolCall(let call) = full.content, call.kind != .thinking || call.input.contains("prompt") else {
         #expect(item == full)
@@ -306,34 +322,67 @@ func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throw
       #expect(item.content == .toolCall(abridged))
     }
   }
+  /// Every item from the page's start to its end is in it or in a block's range.
+  func expectUnbroken(_ page: SessionPage) {
+    let covered = Set(page.items.map(\.sequence)).union(page.work.flatMap { Array($0.sequences) })
+    #expect(page.start <= page.end && (page.start...page.end).allSatisfy(covered.contains))
+  }
 
   let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
-  let snapshot = subscription.reply.items
+  let page = subscription.reply.page
   // The newest messages, from the start of the oldest one's turn: that is
   // a reply, so its question comes too.
-  #expect(messages(snapshot) == SessionItems.pageMessages + 1)
-  let first = try #require(snapshot.first)
-  #expect(first.content == .userMessage(text: "Question \(turns - SessionItems.pageMessages / 2 + 1)"))
-  #expect(snapshot.map(\.sequence) == Array(first.sequence...saved.count))
-  try expectAbridged(snapshot)
+  #expect(messages(page.items) == SessionPage.messages + 1)
+  let first = try #require(page.items.first)
+  #expect(first.content == .userMessage(text: "Question \(turns - SessionPage.messages / 2 + 1)"))
+  #expect(page.start == first.sequence && page.end == saved.count)
+  expectUnbroken(page)
+  // Of the work, only the plan, the call after a reply and the running turn's come.
+  let titles = calls(page.items).compactMap { item -> String? in
+    if case .toolCall(let call) = item.content { return call.title }
+    return nil
+  }
+  #expect(titles == ["Plan", "Read after", "Read now"])
+  try expectAbridged(page.items)
+  // A block for each finished turn, from its first call to its last, which
+  // draws a row for each call and thought but the empty thought.
+  #expect(page.work.count == SessionPage.messages / 2)
+  for block in page.work {
+    let items = saved.filter { block.sequences.contains($0.sequence) }
+    let left = calls(items).filter { item in !page.items.contains { $0.id == item.id } }
+    #expect(block.id == left.first?.id && block.sequence == left.first?.sequence)
+    #expect(block.sequences == left.first!.sequence...left.last!.sequence)
+    #expect(block.steps == 5 && block.firstAt == left.first!.createdAt && block.lastAt == left.map(\.createdAt).max())
+  }
+  // It is a small fraction of what the turns hold.
+  let pageBytes = try JSONEncoder().encode(page).count
+  let itemBytes = try JSONEncoder().encode(saved.filter { $0.sequence >= page.start }).count
+  #expect(pageBytes < 24_000 && pageBytes * 40 < itemBytes)
+
+  // Opening a turn fetches its block's range whole.
+  let block = page.work[3]
+  let range = try await client.call(SessionItems(sessionID: session.id, afterSequence: block.sequences.lowerBound - 1,
+                                                 limit: block.sequences.count))
+  #expect(range == saved.filter { block.sequences.contains($0.sequence) })
+  // The calls that came abridged come whole by id, in order, a reply's size at a time.
+  let kept = calls(page.items)
+  let fetched = try await client.call(SessionItems(sessionID: session.id, ids: kept.map(\.id).reversed() + ["no-such-item"]))
+  #expect(fetched == kept.map { whole[$0.id]! })
+  #expect(try await library.items(sessionID: session.id, ids: kept.map(\.id), byteBudget: 1) == [whole[kept[0].id]!])
 
   // A page back holds what is left, from the session's first item, and a
-  // smaller one starts where the turn the runtime started by itself does.
-  let older = try await client.call(SessionItems(sessionID: session.id, beforeSequence: first.sequence,
-                                                 messages: SessionItems.pageMessages))
-  #expect(older.map(\.sequence) == Array(1..<first.sequence))
-  try expectAbridged(older)
+  // smaller one starts where the turn the runtime started by itself does,
+  // whose block names it.
+  let older = try await client.call(SessionTranscript(sessionID: session.id, beforeSequence: page.start))
+  #expect(older.start == 1 && older.end == page.start - 1)
+  expectUnbroken(older)
+  #expect(calls(older.items).isEmpty && older.work.count == turns - SessionPage.messages / 2)
   let ownTurn = try #require(saved.first { $0.content == .assistantMessage(text: "Answer 5") })
   let sinceOwnTurn = messages(saved.filter { $0.sequence >= ownTurn.sequence && $0.sequence < first.sequence })
-  let fromOwnTurn = try await client.call(SessionItems(sessionID: session.id, beforeSequence: first.sequence,
-                                                       messages: sinceOwnTurn))
-  #expect(fromOwnTurn.map(\.sequence) == Array((ownTurn.sequence - 5)..<first.sequence))
-
-  // The calls of the work log, whole by id, in order, a reply's size at a time.
-  let calls = snapshot.filter { if case .toolCall(let call) = $0.content { call.abridged == true } else { false } }
-  let fetched = try await client.call(SessionItems(sessionID: session.id, ids: calls.map(\.id).reversed() + ["no-such-item"]))
-  #expect(fetched == calls.map { whole[$0.id]! })
-  #expect(try await library.items(sessionID: session.id, ids: calls.map(\.id), byteBudget: 1) == [whole[calls[0].id]!])
+  let fromOwnTurn = try await client.call(SessionTranscript(sessionID: session.id, beforeSequence: first.sequence,
+                                                            messages: sinceOwnTurn))
+  #expect(fromOwnTurn.start == ownTurn.sequence - 6)
+  #expect(fromOwnTurn.work.first?.id == saved.first { $0.sequence == ownTurn.sequence - 6 }?.id)
 
   // A call that finishes live is whole.
   _ = try await client.call(SendTurn(sessionID: session.id, text: "live"))
@@ -344,6 +393,33 @@ func aChatOpensWithItsMessagesAndItsToolCallsComeWholeWhenAskedFor() async throw
   }
   let echo = try #require(finished.lazy.compactMap { if case .toolCall(let call) = $0.content { call } else { nil } }.first)
   #expect(echo.input == #"{"text":"live"}"# && echo.output == "live" && echo.abridged == nil)
+}
+
+/// A call that started before the person's next message and finished
+/// after it shows in the turn it started in, so it is that turn's block
+/// that holds it, and the reader shows the block there.
+@Test(.timeLimit(.minutes(1)))
+func aCallThatFinishedAfterTheNextMessageIsInTheBlockOfTheTurnItStartedIn() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let session = try await (try await machine.connect()).call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let contents: [ItemContent] = [
+    .userMessage(text: "one"),
+    .assistantMessage(text: "On it."),
+    .userMessage(text: "two"),
+    .toolCall(ToolCall(name: "Read", input: "{}", output: "a", title: "Read a", kind: .read, start: ToolCallStart(after: 1, order: 0))),
+    .toolCall(ToolCall(name: "Read", input: "{}", output: "b", title: "Read b", kind: .read, start: ToolCallStart(after: 3, order: 1))),
+    .assistantMessage(text: "Both done."),
+    .notice(Notice(kind: .turnEnded, text: "")),
+  ]
+  var items: [SessionItem] = []
+  for content in contents { items.append(try await library.appendItem(sessionID: session.id, content: content)) }
+  let page = try await library.transcript(sessionID: session.id, messages: SessionPage.messages)
+  #expect(page.work.map(\.id) == [items[3].id, items[4].id])
+  #expect(page.work.map(\.start) == [ToolCallStart(after: 1, order: 0), ToolCallStart(after: 3, order: 1)])
+  #expect(page.work.map(\.sequences) == [4...4, 5...5])
+  #expect(page.items.map(\.id) == [items[0], items[1], items[2], items[5], items[6]].map(\.id))
 }
 
 @Test(.timeLimit(.minutes(1)))
