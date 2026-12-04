@@ -1492,6 +1492,12 @@ enum WindowDestination: String, Equatable {
     case settings
 }
 
+/// The chat each panel showed last, read while a panel is drawn to keep its
+/// chat on screen until the one chosen has loaded.
+final class ShownConversations {
+    var ids: [ChatPanelID: String?] = [:]
+}
+
 struct WorkspaceSurface: View {
     @Bindable var model: ApplicationModel
     let agents: [WorkspaceAgent]
@@ -1527,7 +1533,9 @@ struct WorkspaceSurface: View {
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
     let onOpenBotSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
-    @State private var shownConversationIDs: [ChatPanelID: String?] = [:]
+    /// The chat each panel showed last. Not observed: recording what was just
+    /// drawn draws nothing again.
+    @State private var shownConversationIDs = ShownConversations()
     /// Command and an arrow key between the panels, one action for the surface's life.
     @State private var panelKeys = ChatPanelWindowActions()
 
@@ -1792,7 +1800,7 @@ struct WorkspaceSurface: View {
             guard let chosen = chatPanels.panel(id: panelID)?.conversationID else { return }
             await model.sessions.follow(chosen)
         }
-        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs[panelID] = .some(shown) }
+        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs.ids[panelID] = .some(shown) }
         .onChange(of: startingAgent != nil && conversation?.id == chosenID
                   && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
@@ -1809,7 +1817,7 @@ struct WorkspaceSurface: View {
             return nil
         }
         let chosen = conversations.first { $0.id == conversationID }
-        guard let shownID = shownConversationIDs[panelID], shownID != conversationID,
+        guard let shownID = shownConversationIDs.ids[panelID], shownID != conversationID,
               !model.sessions.session(for: conversationID).hasLoaded else { return chosen }
         guard let shownID else { return nil }
         return conversations.first { $0.id == shownID } ?? chosen

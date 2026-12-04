@@ -26,7 +26,7 @@ final class SessionStore {
 
     /// False while the owning machine cannot be reached: its saved items show and sending is disabled.
     /// A chat shown again from what was kept counts as reached while its live view resumes.
-    var isOwnerReachable: Bool { (isFollowing || isResuming) && owner?.isConnected == true }
+    var isOwnerReachable: Bool { standsLive && owner?.isConnected == true }
     /// The owning machine's server is not connected, once the chat shows
     /// anything. Unlike `isOwnerReachable`, a live view still on its way from
     /// a connected owner does not count, so a chat being opened never reads
@@ -97,10 +97,19 @@ final class SessionStore {
     /// Its first view has arrived, or could not, so a chat switched to it shows it whole.
     private(set) var hasLoaded = false
 
-    private var isFollowing = false
-    /// Its live view is on its way back to a chat already shown: until it
-    /// comes, or cannot, what was kept stands for it.
-    private var isResuming = false
+    @ObservationIgnored private var isFollowing = false { didSet { updateStandsLive() } }
+    /// Its live view is on its way back to a chat already shown, or no view
+    /// follows it and it rests as it was shown: until the live view comes,
+    /// or cannot, what was kept stands for it.
+    @ObservationIgnored private var isResuming = false { didSet { updateStandsLive() } }
+    /// Following its live view or standing for it, which the views read: set
+    /// only when it changes, so a chat left and shown again draws nothing again.
+    private var standsLive = false
+
+    private func updateStandsLive() {
+        let live = isFollowing || isResuming
+        if live != standsLive { standsLive = live }
+    }
     private var run: RunState = .idle
     /// The finished items held: one unbroken stretch of the session, each
     /// finished turn's work a block until it is opened (`SessionPage`).
@@ -168,7 +177,6 @@ final class SessionStore {
             resume()
         }
         // A value set again unchanged would draw again every view that reads it.
-        defer { if isResuming { isResuming = false } }
         while !Task.isCancelled {
             guard let owner = ownerConnection() else {
                 if self.owner != nil { self.owner = nil }
@@ -202,14 +210,17 @@ final class SessionStore {
             }
             live.cancel()
         }
-        if isFollowing { isFollowing = false }
+        // No view follows it now: it rests as it was shown, standing for its
+        // live view if that view was live or on its way, until one follows it again.
+        isResuming = isFollowing || isResuming
+        isFollowing = false
     }
 
     /// Shows a chat kept from before as it was, while its live view comes
     /// back. A turn the lists no longer show running has ended meanwhile:
     /// what was in progress is let go, and the live view brings what it saved.
     private func resume() {
-        if !isResuming { isResuming = true }
+        isResuming = true
         guard run == .running, let shown = workspace?.conversation(id: sessionID), shown.activity != .working else { return }
         run = .idle
         inProgress = []
@@ -652,8 +663,8 @@ final class SessionStore {
 
     private func apply(_ snapshot: SessionSnapshot) {
         // Each set only when it changes: a chat kept from before comes back as it was.
-        if !isFollowing { isFollowing = true }
-        if isResuming { isResuming = false }
+        isFollowing = true
+        isResuming = false
         if error != nil { error = nil }
         // Older pages the reader brought in stay above the snapshot's newest items.
         held = held.joined(withNewer: snapshot.page)
