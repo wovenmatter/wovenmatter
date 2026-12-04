@@ -211,6 +211,11 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             }
             return
         }
+        // Taken from those kept before what showed joins them: past the
+        // limit, its joining would let go of the one kept longest ago.
+        let keptIndex = key.flatMap { key in keptHosts.firstIndex { $0.key == key } }
+        let taken = keptIndex.map { keptHosts.remove(at: $0) }
+        if taken != nil, let key { ChatPanelKeeping.taken(key, by: self) }
         // The keyboard stays in the panel: the editable text of what shows next takes it.
         let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
         if let current {
@@ -227,10 +232,8 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             }
         }
         var next: Hosted
-        let keptIndex = key.flatMap { key in keptHosts.firstIndex { $0.key == key } }
-        if let index = keptIndex, let key {
-            ChatPanelKeeping.taken(key, by: self)
-            next = keptHosts.remove(at: index)
+        if let taken {
+            next = taken
             updateActions(next.actions)
             if next.shown != shown {
                 next.host.rootView = root(next.actions, next.presence)

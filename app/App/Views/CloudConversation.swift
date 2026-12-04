@@ -263,7 +263,8 @@ struct CloudConversation: View {
                     draft.binding.wrappedValue = text
                     Task { @MainActor in
                         await Task.yield()
-                        guard isActivePanel, conversation?.id == target else { return }
+                        // This view's values are those it had: only its presence says whether it still shows.
+                        guard panelPresence?.isShown != false, isActivePanel, conversation?.id == target else { return }
                         sendFromComposer()
                     }
                 }
@@ -406,6 +407,11 @@ struct CloudConversation: View {
             #if DEBUG
             DebugBenchmark.shared.transcriptAppeared(false)
             #endif
+        }
+        // The chat's store lasts as long as this view, shown or kept hidden.
+        .task(id: conversation?.id) {
+            guard let id = conversation?.id else { return }
+            await model.sessions.hold(id)
         }
         .environment(\.conversationCopyScope, copyScope)
         .environment(\.conversationTranscriptState, session?.transcriptState)
@@ -772,8 +778,10 @@ struct CloudConversation: View {
     }
 
     /// The rows drawn: from the first drawn row on, or the newest few
-    /// before one is set (or when it is gone).
+    /// before one is set (or when it is gone). With VoiceOver on, every row
+    /// is, so it can reach all of them.
     private func drawnRows(of rows: [ConversationMessageRow]) -> [ConversationMessageRow] {
+        if rowBand.drawsEveryRow { return rows }
         if let firstDrawn, firstDrawn.chatID == conversation?.id,
            let index = rows.firstIndex(where: { $0.id == firstDrawn.rowID }) {
             return Array(rows[index...])
@@ -820,7 +828,8 @@ struct CloudConversation: View {
     }
 
     private func conversationChanged(to conversationID: String?) {
-        session?.transcriptState.tasksExpanded = false
+        // Made ready hidden, it leaves the chat's tasks as another panel showing it has them.
+        if panelPresence?.isShown != false { session?.transcriptState.tasksExpanded = false }
         isUserScrolling = false
         let targetsLibraryMessage = conversationID != nil
             && model.navigation.libraryMessageTarget?.conversationID == conversationID

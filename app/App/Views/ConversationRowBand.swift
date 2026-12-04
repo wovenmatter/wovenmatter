@@ -37,6 +37,8 @@ final class ConversationRowBand {
     /// rows measured for the first time stand in once they have their height,
     /// and a row asked for is drawn.
     private(set) var passes = 0
+    /// VoiceOver is on: every row the chat holds is drawn, from the first.
+    private(set) var drawsEveryRow = NSWorkspace.shared.isVoiceOverEnabled
     @ObservationIgnored private var heights: [String: CGFloat] = [:]
     @ObservationIgnored private var passQueued = false
     /// Rows drawn wherever they are: the reader acted in them (what they
@@ -77,7 +79,9 @@ final class ConversationRowBand {
     }
 
     private func voiceOverChanged() {
-        if NSWorkspace.shared.isVoiceOverEnabled {
+        let on = NSWorkspace.shared.isVoiceOverEnabled
+        if drawsEveryRow != on { drawsEveryRow = on }
+        if on {
             if drawn != nil { drawn = nil }
         } else if let shown {
             shows(shown)

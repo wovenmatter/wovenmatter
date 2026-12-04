@@ -53,18 +53,37 @@ final class SessionsStore {
         }
     }
 
+    /// How many views show each chat, shown or kept hidden.
+    @ObservationIgnored private var holders: [String: Int] = [:]
+
+    /// Keeps a chat's store until the task is cancelled, without following
+    /// its live view: a view kept hidden goes on showing the store it was
+    /// made with, so that store must be the one its live view resumes in
+    /// when it shows again.
+    func hold(_ sessionID: String) async {
+        let store = session(for: sessionID)
+        holders[sessionID, default: 0] += 1
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        holders[sessionID, default: 1] -= 1
+        if holders[sessionID] == 0 {
+            holders[sessionID] = nil
+            if followers[sessionID] == nil, stores[sessionID] === store { rest(sessionID) }
+        }
+    }
+
     /// How many chats no view follows keep their stores.
     static let kept = 24
     /// Those chats, the most recently left or read ahead last.
     @ObservationIgnored private var resting: [String] = []
 
-    /// Keeps a chat's store among those resting, letting the oldest go past `kept`.
+    /// Keeps a chat's store among those resting, letting the oldest go past
+    /// `kept`; one a view still shows rests again when no view does.
     private func rest(_ sessionID: String) {
         resting.removeAll { $0 == sessionID }
         resting.append(sessionID)
         while resting.count > Self.kept {
             let dropped = resting.removeFirst()
-            if followers[dropped] == nil { stores[dropped] = nil }
+            if followers[dropped] == nil, holders[dropped] == nil { stores[dropped] = nil }
         }
     }
 
