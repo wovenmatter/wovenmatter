@@ -524,6 +524,9 @@ private struct SettingsHarnessView: View {
             backTitle: backTitle,
             onBack: onBack
         ) {
+            if runtimeKind == .codex {
+                SettingsAgentLogoSection(style: CodexLogoStyle.self, settings: model.settings)
+            }
             if showsMachinePicker {
                 SettingsWorkspacePicker(title: "Applies to", scope: $scope, machines: machines)
             }

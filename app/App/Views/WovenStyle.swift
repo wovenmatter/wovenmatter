@@ -135,17 +135,19 @@ enum HarnessLogo: String, CaseIterable, Sendable {
         case .openCode: "harness-opencode"
         }
     }
-
-    var usesTemplateRendering: Bool {
-        false
-    }
 }
 
-enum CodexLogoStyle: String, CaseIterable, Sendable {
+protocol AgentLogoStyle: RawRepresentable, CaseIterable, Hashable, Sendable where RawValue == String {
+    static var settingKey: String { get }
+    static var defaultStyle: Self { get }
+    var displayName: String { get }
+}
+
+enum CodexLogoStyle: String, AgentLogoStyle {
     case cloud
     case openAIMark
 
-    static let storageKey = "wovenmatter.codexHarnessLogoStyle"
+    static let settingKey = "mac.agentLogo.codex"
     static let defaultStyle = CodexLogoStyle.cloud
 
     var assetName: String {
@@ -158,27 +160,20 @@ enum CodexLogoStyle: String, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .cloud: "Codex Cloud"
-        case .openAIMark: "OpenAI"
+        case .openAIMark: "ChatGPT"
         }
     }
 
     var usesTemplateRendering: Bool {
         self == .openAIMark
     }
-
-    var next: CodexLogoStyle {
-        switch self {
-        case .cloud: .openAIMark
-        case .openAIMark: .cloud
-        }
-    }
 }
 
-enum PiDurableLogoStyle: String, CaseIterable, Sendable {
+enum PiDurableLogoStyle: String, AgentLogoStyle {
     case color
     case monochrome
 
-    static let storageKey = "wovenmatter.piDurableLogoStyle"
+    static let settingKey = "mac.agentLogo.piDurable"
     static let defaultStyle = PiDurableLogoStyle.color
 
     var assetName: String {
@@ -194,37 +189,22 @@ enum PiDurableLogoStyle: String, CaseIterable, Sendable {
         case .monochrome: "Black and White"
         }
     }
-
-    var next: PiDurableLogoStyle {
-        switch self {
-        case .color: .monochrome
-        case .monochrome: .color
-        }
-    }
 }
 
 struct HarnessLogoIcon: View {
     let logo: HarnessLogo
     var size: CGFloat
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(CodexLogoStyle.storageKey) private var storedCodexLogoStyle =
-        CodexLogoStyle.defaultStyle.rawValue
+    @Environment(SettingsStore.self) private var settings: SettingsStore?
 
     private var codexLogoStyle: CodexLogoStyle {
-        CodexLogoStyle(rawValue: storedCodexLogoStyle) ?? .defaultStyle
-    }
-
-    @AppStorage(PiDurableLogoStyle.storageKey) private var storedPiDurableLogoStyle =
-        PiDurableLogoStyle.defaultStyle.rawValue
-
-    private var piDurableLogoStyle: PiDurableLogoStyle {
-        PiDurableLogoStyle(rawValue: storedPiDurableLogoStyle) ?? .defaultStyle
+        settings?.logoStyle(CodexLogoStyle.self) ?? .defaultStyle
     }
 
     private var assetName: String {
         switch logo {
         case .codex: codexLogoStyle.assetName
-        case .defaultAgent: piDurableLogoStyle.assetName
+        case .defaultAgent: (settings?.logoStyle(PiDurableLogoStyle.self) ?? .defaultStyle).assetName
         default: logo.assetName
         }
     }
@@ -232,15 +212,17 @@ struct HarnessLogoIcon: View {
     private var usesTemplateRendering: Bool {
         // The original monochrome marks need a contrasting tint on dark surfaces.
         if colorScheme == .dark && logo == .grok { return true }
-        return logo == .codex ? codexLogoStyle.usesTemplateRendering : logo.usesTemplateRendering
+        return logo == .codex && codexLogoStyle.usesTemplateRendering
     }
 
     var body: some View {
         Image(assetName)
-            .resizable()
             .renderingMode(usesTemplateRendering ? .template : .original)
+            .interpolation(.high)
+            .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
+            .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
     }
 }

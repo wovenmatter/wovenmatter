@@ -48,6 +48,7 @@ struct SettingsDefaultAgentView: View {
             backTitle: backTitle,
             onBack: onBack
         ) {
+            SettingsAgentLogoSection(style: PiDurableLogoStyle.self, settings: model.settings)
             if showsWorkspacePicker { scopeSection }
             SettingsSection {
                 SettingsSummaryLink(title: "Subscriptions & API Keys",
