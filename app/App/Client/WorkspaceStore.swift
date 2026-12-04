@@ -258,6 +258,11 @@ final class WorkspaceStore {
             }
         }
         shownRefresh = number
+        // A chat started here that this Mac's library lists now has arrived.
+        // Changed only when one has: every chat reads it (`isArriving`).
+        if unlistedSessions.contains(where: { byID[$0.session.id] != nil }) {
+            unlistedSessions.removeAll { byID[$0.session.id] != nil }
+        }
         var updated = current
         updated.conversations = ordered(conversations)
         updated.botChats = ordered(botChats)

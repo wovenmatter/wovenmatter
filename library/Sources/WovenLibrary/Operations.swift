@@ -317,8 +317,9 @@ extension Library {
   /// starts at the person's message, or after the turn before it ended.
   /// The tool calls and thoughts of each turn come as one block, except
   /// those it keeps (`SessionPage`), which come abridged. Calls are read
-  /// without their bodies, except those kept. Once the messages' size
-  /// reaches `byteBudget` (with at least one item), the page starts there.
+  /// without their bodies, except those kept. Once the size of what comes
+  /// whole (its messages, and the thoughts that come) reaches `byteBudget`
+  /// (with at least one item), the page starts there.
   public func transcript(sessionID: String, beforeSequence: Int = .max, messages: Int,
                          byteBudget: Int = 1 << 20) async throws -> SessionPage {
     // One read, so the page is of one moment of the library.
@@ -341,7 +342,11 @@ extension Library {
           CASE WHEN kind = 'toolCall' THEN json_extract(body, '$.call.start.order') END AS start_order,
           CASE WHEN kind = 'toolCall' AND json_extract(body, '$.call.kind') = 'thinking'
             THEN length(trim(COALESCE(json_extract(body, '$.call.output'), ''), char(32, 9, 10, 13))) > 0 OR \(Self.delegation)
-            END AS thought_draws
+              OR lower(trim(COALESCE(json_extract(body, '$.call.title'), json_extract(body, '$.call.name'), ''), char(32, 9, 10, 13)))
+                NOT IN ('', 'thinking', 'thought', 'reasoning')
+            END AS thought_draws,
+          CASE WHEN kind = 'toolCall' AND json_extract(body, '$.call.kind') = 'thinking' AND NOT \(Self.delegation)
+            THEN length(CAST(body AS BLOB)) END AS thought_size
         FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence >= ? AND sequence < ? ORDER BY sequence DESC
         """, [session, .integer(start), before]) { row in
         let entry = try TranscriptRow(row)
@@ -349,11 +354,22 @@ extension Library {
         bytes += entry.size
         return rows.count == 1 || bytes < byteBudget
       }
-      guard let newest = rows.first, let oldest = rows.last else {
+      guard let newest = rows.first else {
         return SessionPage(start: 1, end: beforeSequence == .max ? 0 : beforeSequence - 1)
       }
       rows.reverse()
-      let (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
+      var (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
+      // A thought that comes, comes whole: with those counted, the page may
+      // start later, at the item that reaches the budget.
+      var size = 0
+      if let cut = rows.indices.reversed().first(where: { index in
+        size += rows[index].size + (kept.contains(rows[index].sequence) ? rows[index].thoughtSize : 0)
+        return size >= byteBudget
+      }), cut > 0 {
+        rows.removeFirst(cut)
+        (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
+      }
+      let oldest = rows[0]
       var abridged: [Int: SessionItem] = [:]
       if !kept.isEmpty {
         let list = String(decoding: try JSONEncoder().encode(kept.sorted()), as: UTF8.self)
@@ -427,7 +443,11 @@ extension Library {
     var kept: Set<Int> = []
     var work: [SessionWorkBlock] = []
     for turn in turns {
-      let words = turn.lastIndex { $0.kind == "assistantMessage" }
+      // Words a reader shows: a segment of only whitespace is none.
+      let words = turn.lastIndex { row in
+        guard case .assistantMessage(let text, _)? = row.item?.content else { return false }
+        return text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+      }
       var left: [TranscriptRow] = []
       for (index, row) in turn.enumerated() {
         guard let call = row.call else { continue }
@@ -749,6 +769,8 @@ struct TranscriptRow {
   var call: Call?
   var turnEnds: Bool
   var size: Int
+  /// A thought's whole size, which it travels with when it comes.
+  var thoughtSize: Int
 
   init(_ row: Row) throws {
     id = row.text("id") ?? ""
@@ -765,12 +787,14 @@ struct TranscriptRow {
       item = nil
       turnEnds = false
       size = 64
+      thoughtSize = Int(row.integer("thought_size") ?? 0)
     } else {
       let item = try Library.item(row)
       self.item = item
       call = nil
       if case .notice(let notice) = item.content { turnEnds = notice.kind == .turnEnded } else { turnEnds = false }
       size = (row.text("body")?.utf8.count ?? 0) + 64
+      thoughtSize = 0
     }
   }
 }

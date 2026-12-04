@@ -422,6 +422,54 @@ func aCallThatFinishedAfterTheNextMessageIsInTheBlockOfTheTurnItStartedIn() asyn
   #expect(page.items.map(\.id) == [items[0], items[1], items[2], items[5], items[6]].map(\.id))
 }
 
+/// A page decides what shows as the reader would: words of only whitespace
+/// are no last words, so a call before them still makes the words before it
+/// commentary, and a thought with a title of its own draws its row.
+@Test(.timeLimit(.minutes(1)))
+func aPageKeepsWhatDecidesWhatShowsAsTheReaderSeesIt() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let session = try await (try await machine.connect()).call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let contents: [ItemContent] = [
+    .userMessage(text: "one"),
+    .toolCall(ToolCall(name: "Read", input: "{}", output: "a", title: "Read a", kind: .read)),
+    .assistantMessage(text: "I'll check."),
+    .toolCall(ToolCall(name: "Read", input: "{}", output: "b", title: "Read b", kind: .read)),
+    .assistantMessage(text: " \n"),
+    .notice(Notice(kind: .turnEnded, text: "")),
+    .userMessage(text: "two"),
+    .toolCall(ToolCall(name: "thinking", input: "", output: "", title: "Planning the fix", kind: .thinking)),
+    .assistantMessage(text: "Fixed."),
+    .notice(Notice(kind: .turnEnded, text: "")),
+  ]
+  var items: [SessionItem] = []
+  for content in contents { items.append(try await library.appendItem(sessionID: session.id, content: content)) }
+  let page = try await library.transcript(sessionID: session.id, messages: SessionPage.messages)
+  #expect(page.items.map(\.id) == [items[0], items[2], items[3], items[4], items[5], items[6], items[8], items[9]].map(\.id))
+  #expect(page.work.map(\.sequences) == [2...2, 8...8])
+  #expect(page.work.map(\.steps) == [1, 1])
+}
+
+/// A turn still running comes with its thoughts whole: counted with the
+/// messages, they start the page later once they reach its budget.
+@Test(.timeLimit(.minutes(1)))
+func aPageCountsTheThoughtsThatComeWhole() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let session = try await (try await machine.connect()).call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: "one"))
+  for number in 1...8 {
+    _ = try await library.appendItem(sessionID: session.id, content: .toolCall(ToolCall(
+      name: "thinking", input: "", output: String(repeating: "t", count: 4_000), title: "Step \(number)", kind: .thinking)))
+  }
+  let page = try await library.transcript(sessionID: session.id, messages: SessionPage.messages, byteBudget: 10_000)
+  // The newest thoughts that reach the budget, from the third newest on.
+  #expect(page.start == 7 && page.end == 9)
+  #expect(page.items.map(\.sequence) == [7, 8, 9] && page.work.isEmpty)
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aStoppedTurnIsSavedAsStopped() async throws {
   let machine = try await TestServer.start(runtime: StandInRuntime(gate: StandInRuntime.Gate()))

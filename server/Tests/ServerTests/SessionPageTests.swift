@@ -55,6 +55,24 @@ private func page(_ sequences: ClosedRange<Int>, _ text: String = "held") -> Ses
   // One the held page has a block over too stays a block.
   let half = SessionPage(items: [message(1), call(2), message(4)], work: [block(3...3)], start: 1, end: 4)
   #expect(half.joined(withNewer: folded).work == [block(2...3)])
+  // So does one over calls held abridged, as a running turn's are.
+  let running = SessionPage(items: [message(1), call(2, abridged: true), call(3)], start: 1, end: 3)
+  let ended = SessionPage(items: [message(1), message(4), message(5)], work: [block(2...3)], start: 1, end: 5)
+  let joinedEnded = running.joined(withNewer: ended)
+  #expect(joinedEnded.work == [block(2...3)] && joinedEnded.items.map(\.sequence) == [1, 4, 5])
+}
+
+/// A newer page that starts within a turn has only that turn's part from
+/// its start in its block: the held block of the turn, which reaches below
+/// it, takes its place.
+@Test func aHeldBlockReachingBelowANewerPageKeepsItsWholeTurn() {
+  let held = SessionPage(items: [message(1), message(3), message(5)], work: [block(2...4)], start: 1, end: 5)
+  var cut = block(4...4)
+  cut.id = "item-2"
+  let newer = SessionPage(items: [message(3), message(5), message(6)], work: [cut], start: 3, end: 6)
+  let joined = held.joined(withNewer: newer)
+  #expect(joined.work == [block(2...4)])
+  #expect(joined.items.map(\.sequence) == [1, 3, 5, 6] && joined.start == 1 && joined.end == 6)
 }
 
 /// Opening a turn puts its range's whole items in place of the block, and

@@ -159,6 +159,8 @@ final class SessionStore {
     /// connection is down the saved items from this Mac's server show and
     /// sending is disabled; when it returns the live view resumes on its own.
     func follow() async {
+        // What synced while it was not followed shows if the owner can't be reached.
+        hasReadSaved = false
         if !hasLoaded {
             // A slow owner, or one that never answers, must not keep the chat from showing.
             Task { [weak self] in await self?.showSavedUnlessLive() }
@@ -231,9 +233,10 @@ final class SessionStore {
         return workspace?.ownerConnection(ofSession: sessionID, ownerID: namedOwnerID ?? ownerID)
     }
 
-    /// Leaves the live view for the saved items, once each time the owner is lost.
+    /// Leaves the live view for the saved items, once each time the owner
+    /// is lost, and once when it can't be reached as the chat is followed.
     private func showSaved() async {
-        guard isFollowing || held.isEmpty && !hasReadSaved else { return }
+        guard isFollowing || !hasReadSaved else { return }
         isFollowing = false
         hasReadSaved = true
         inProgress = []
@@ -897,13 +900,17 @@ final class SessionStore {
         var runs: [WorkspaceRunRecord] = []
         var activities: [WorkspaceRunActivityRecord] = []
         func start(_ content: ItemContent) -> ToolCallStart? { if case .toolCall(let call) = content { call.start } else { nil } }
+        // The saved items and blocks in the order they were saved, which the
+        // order keeps for those without a start; then those in progress.
         let entries = sessionItemOrder(
-            held.items.sorted { $0.sequence < $1.sequence }.map {
+            (held.items.map {
                 (start: start($0.content), sequence: $0.sequence,
                  value: (id: $0.id, date: $0.createdAt, shown: Shown.item($0.content), live: false, author: $0.author))
             } + held.work.map {
                 (start: $0.start, sequence: $0.sequence,
                  value: (id: $0.id, date: $0.firstAt, shown: Shown.work($0), live: false, author: ItemAuthor?.none))
+            }).sorted { $0.sequence < $1.sequence }.map {
+                (start: $0.start, sequence: Int?.some($0.sequence), value: $0.value)
             } + inProgress.map {
                 (start: start($0.content), sequence: Int?.none,
                  value: (id: $0.id, date: Date(), shown: Shown.item($0.content), live: true, author: ItemAuthor?.none))

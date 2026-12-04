@@ -215,9 +215,12 @@ public struct SessionPage: Codable, Sendable, Hashable {
     let ids = Set(joined.items.map(\.id))
     joined.items = items.filter { $0.sequence < newer.start && !ids.contains($0.id) } + joined.items
     // A block that reaches into the newer page stays: what it stands for
-    // below the newer page is in no other.
-    let blocks = Set(joined.work.map(\.id))
-    joined.work = work.filter { $0.sequences.lowerBound < newer.start && !blocks.contains($0.id) } + joined.work
+    // below the newer page is in no other. The newer page's block of the
+    // same turn stands for only its part from the newer page's start, so
+    // the held one takes its place.
+    let reaching = work.filter { $0.sequences.lowerBound < newer.start }
+    let reachingIDs = Set(reaching.map(\.id))
+    joined.work = reaching + joined.work.filter { !reachingIDs.contains($0.id) }
     joined.start = start
     return joined
   }
@@ -277,16 +280,18 @@ public struct SessionPage: Codable, Sendable, Hashable {
       guard case .toolCall(let call) = item.content, call.abridged == true, let kept = whole[item.id] else { return item }
       return kept
     }
+    // Opened: every item of its range is held whole. A block over items
+    // held abridged (a turn's calls, held while it ran) stays a block.
+    let wholeSequences = Set(whole.values.map(\.sequence))
     let opened = work.filter { block in
-      held.start <= block.sequences.lowerBound && block.sequences.upperBound <= held.end
-        && !held.work.contains { $0.sequences.overlaps(block.sequences) }
+      block.sequences.allSatisfy(wholeSequences.contains)
     }
     guard !opened.isEmpty else { return page }
     let ids = Set(opened.map(\.id))
     page.work = work.filter { !ids.contains($0.id) }
     let present = Set(page.items.map(\.id))
-    let added = held.items.filter { item in
-      !present.contains(item.id) && opened.contains { $0.sequences.contains(item.sequence) } && whole[item.id] != nil
+    let added = whole.values.filter { item in
+      !present.contains(item.id) && opened.contains { $0.sequences.contains(item.sequence) }
     }
     page.items = (page.items + added).sorted { $0.sequence < $1.sequence }
     return page
