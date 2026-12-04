@@ -49,8 +49,59 @@ extension EnvironmentValues {
     }
 }
 
+/// What the window's hierarchy calls back into the window for, through the
+/// environment and the scene's focused values. Each is one closure for the
+/// window's life that calls the newest pass's: a closure made on every pass
+/// is a new value each time, and every view below that reads the environment
+/// would be drawn again on every pass of the window.
+@MainActor final class WorkspaceWindowActions {
+    private var openDocumentPreview: @MainActor (URL, String?) -> Void = { _, _ in }
+    private var openConversation: @MainActor (String) -> Void = { _ in }
+    private var openURL: @MainActor (URL) -> OpenURLAction.Result = { _ in .systemAction }
+    private var menu: WorkspaceMenuActions?
+
+    private lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
+        self?.openDocumentPreview(url, identity)
+    }
+    /// SwiftUI calls it on the main thread.
+    private lazy var forwardedOpenConversation: (String) -> Void = { [weak self] id in
+        MainActor.assumeIsolated { self?.openConversation(id) }
+    }
+    /// SwiftUI calls it on the main thread.
+    private lazy var forwardedOpenURL = OpenURLAction { [weak self] url in
+        MainActor.assumeIsolated { self?.openURL(url) ?? .systemAction }
+    }
+    private lazy var forwardedMenu = WorkspaceMenuActions(
+        newChat: { [weak self] in self?.menu?.newChat() },
+        newNote: { [weak self] in self?.menu?.newNote() },
+        newBrowserTab: { [weak self] in self?.menu?.newBrowserTab() },
+        refresh: { [weak self] in self?.menu?.refresh() })
+
+    func forwarding(openDocumentPreview open: @escaping @MainActor (URL, String?) -> Void) -> @MainActor (URL, String?) -> Void {
+        openDocumentPreview = open
+        return forwardedOpenDocumentPreview
+    }
+
+    func forwarding(openConversation open: @escaping @MainActor (String) -> Void) -> (String) -> Void {
+        openConversation = open
+        return forwardedOpenConversation
+    }
+
+    func forwarding(openURL open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> OpenURLAction {
+        openURL = open
+        return forwardedOpenURL
+    }
+
+    func forwarding(_ menu: WorkspaceMenuActions) -> WorkspaceMenuActions {
+        self.menu = menu
+        return forwardedMenu
+    }
+}
+
 struct WorkspaceView: View {
     @Bindable var model: ApplicationModel
+    /// One for the window's life.
+    @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
@@ -142,20 +193,20 @@ struct WorkspaceView: View {
 
     var body: some View {
         workspaceWithAttachments
-        .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
+        .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
             newNote: openNewNoteChooser,
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
-        ))
-        .environment(\.openDocumentPreview) { url, identity in
+        )))
+        .environment(\.openDocumentPreview, windowActions.forwarding(openDocumentPreview: { url, identity in
             do {
                 try assets.openDocument(url, identity: identity)
                 destination = .workspace
                 compactWorkspacePane = .note
                 chatPanels.presentAsset()
             } catch { showNotice(error.localizedDescription) }
-        }
+        }))
         .onChange(of: assets.notice) { _, message in
             if let message { showNotice(message); assets.notice = nil }
         }
@@ -273,11 +324,11 @@ struct WorkspaceView: View {
         }
         .environment(\.wovenTheme, theme)
         .environment(\.workspaceApplicationModel, model)
-        .environment(\.openURL, OpenURLAction { openLink($0) })
-        .environment(\.openWorkspaceConversation, { id in
+        .environment(\.openURL, windowActions.forwarding(openURL: { openLink($0) }))
+        .environment(\.openWorkspaceConversation, windowActions.forwarding(openConversation: { id in
             destination = .workspace
             selectConversation(id)
-        })
+        }))
         .preferredColorScheme(theme.colorScheme)
         .tint(WovenPalette.primary)
         .foregroundStyle(WovenPalette.foreground)

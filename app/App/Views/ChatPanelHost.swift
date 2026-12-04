@@ -16,6 +16,18 @@ extension EnvironmentValues {
     var openWorkspaceConversation: (String) -> Void = { _ in }
     /// Moves the active panel with Command and an arrow key; false when there is nowhere to move.
     var navigate: (ChatPanelDirection) -> Bool = { _ in false }
+
+    /// One closure for the panel's life that calls the newest
+    /// `openDocumentPreview`, for the panel's environment: one made on each
+    /// pass would change the environment of everything in the panel.
+    private(set) lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
+        self?.openDocumentPreview?(url, identity)
+    }
+    /// One closure for the panel's life that calls the newest `openWorkspaceConversation`.
+    /// SwiftUI calls it on the main thread.
+    private(set) lazy var forwardedOpenWorkspaceConversation: (String) -> Void = { [weak self] id in
+        MainActor.assumeIsolated { self?.openWorkspaceConversation(id) }
+    }
 }
 
 /// A chat panel in a SwiftUI hierarchy of its own, in a hosting view of its
@@ -248,8 +260,8 @@ struct ChatPanelRoot<Content: View>: View {
             .onKeyPress(.rightArrow, phases: .down) { navigate($0, .right) }
             .onKeyPress(.upArrow, phases: .down) { navigate($0, .up) }
             .onKeyPress(.downArrow, phases: .down) { navigate($0, .down) }
-            .environment(\.openDocumentPreview, openDocumentPreview)
-            .environment(\.openWorkspaceConversation) { [window] id in window.openWorkspaceConversation(id) }
+            .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
+            .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
             .environment(\.workspaceApplicationModel, model)
             .environment(\.chatPanelWindowActions, window)
             .environment(\.wovenTheme, theme)
@@ -258,11 +270,6 @@ struct ChatPanelRoot<Content: View>: View {
             .toggleStyle(CompactSwitchToggleStyle())
             .tint(WovenPalette.primary)
             .foregroundStyle(WovenPalette.foreground)
-    }
-
-    private var openDocumentPreview: (@MainActor (URL, String?) -> Void)? {
-        guard previewsDocuments else { return nil }
-        return { [window] url, identity in window.openDocumentPreview?(url, identity) }
     }
 
     private func navigate(_ press: KeyPress, _ direction: ChatPanelDirection) -> KeyPress.Result {
