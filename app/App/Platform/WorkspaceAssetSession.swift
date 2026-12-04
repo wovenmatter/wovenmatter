@@ -88,7 +88,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     func title(for tab: WorkspaceAssetTabs.Tab, notes: [WorkspaceNoteRecord]) -> String {
         switch tab {
         case .document(let id): documents[id]?.lastPathComponent ?? "Document"
-        case .note(let id): notes.first { $0.id == id }?.title ?? "Note"
+        case .note(let id): notes.first { $0.id == id }?.displayTitle ?? "Note"
         case .browser(let id):
             pages[id].map { $0.title.isEmpty ? "New tab" : $0.title } ?? "New tab"
         }

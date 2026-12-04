@@ -82,9 +82,7 @@ public struct NoteDocument: Codable, Equatable, Sendable {
   }
 
   public func encoded() throws -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let data = try encoder.encode(normalized())
+    let data = try Self.makeEncoder().encode(normalized())
     guard let value = String(data: data, encoding: .utf8) else {
       throw NoteDocumentError.invalidEncoding
     }
@@ -93,6 +91,12 @@ public struct NoteDocument: Codable, Equatable, Sendable {
 
   public var plainText: String {
     kind == .html ? html : blocks.map(\.plainText).joined(separator: "\n")
+  }
+
+  static func makeEncoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return encoder
   }
 
   public func normalized() -> NoteDocument {

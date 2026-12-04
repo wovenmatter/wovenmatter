@@ -4,53 +4,72 @@ import WovenProtocol
 
 struct SpreadsheetEditor: View {
     @Binding var document: NoteDocument
+    /// Each change puts the cursor in the first cell, as Return in the title does.
+    var focusFirstCellRequest = 0
+    @FocusState private var focusedCell: SheetCell?
+    private static let headerScrollID = "sheet-column-header"
+
+    private struct SheetCell: Hashable {
+        let row: Int
+        let column: Int
+    }
 
     private var table: NoteTableBlock { document.spreadsheetTable }
 
     var body: some View {
         let table = self.table
         VStack(spacing: 0) {
-            ScrollView([.horizontal, .vertical]) {
-                // Cell widths are fixed, so row virtualization preserves the
-                // grid geometry without constructing every off-screen editor.
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 0) {
-                        spreadsheetCorner
-                        ForEach(Array(table.columns.enumerated()), id: \.element.id) { index, _ in
-                            Text(spreadsheetColumnName(index))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 140, height: 28)
-                                .background(Color.secondary.opacity(0.06))
-                                .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
-                        }
-                    }
-                    ForEach(Array(table.rows.enumerated()), id: \.element.id) { rowIndex, row in
+            ScrollViewReader { proxy in
+                ScrollView([.horizontal, .vertical]) {
+                    // Cell widths are fixed, so row virtualization preserves the
+                    // grid geometry without constructing every off-screen editor.
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 0) {
-                            Text("\(rowIndex + 1)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 42, height: 30)
-                                .background(Color.secondary.opacity(0.06))
-                                .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
-                            ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, _ in
-                                TextField("", text: cellBinding(row: rowIndex, column: columnIndex))
-                                    .accessibilityLabel("Cell \(spreadsheetColumnName(columnIndex))\(rowIndex + 1)")
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 12))
-                                    .padding(.horizontal, 7)
-                                    .frame(width: 140, height: 30)
-                                    .background(rowIndex < table.headerRowCount
-                                        ? Color.accentColor.opacity(0.055)
-                                        : Color.clear)
+                            spreadsheetCorner
+                            ForEach(Array(table.columns.enumerated()), id: \.element.id) { index, _ in
+                                Text(spreadsheetColumnName(index))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 140, height: 28)
+                                    .background(Color.secondary.opacity(0.06))
                                     .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
                             }
                         }
+                        .id(Self.headerScrollID)
+                        ForEach(Array(table.rows.enumerated()), id: \.element.id) { rowIndex, row in
+                            HStack(spacing: 0) {
+                                Text("\(rowIndex + 1)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 42, height: 30)
+                                    .background(Color.secondary.opacity(0.06))
+                                    .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
+                                ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, _ in
+                                    TextField("", text: cellBinding(row: rowIndex, column: columnIndex))
+                                        .focused($focusedCell, equals: SheetCell(row: rowIndex, column: columnIndex))
+                                        .accessibilityLabel("Cell \(spreadsheetColumnName(columnIndex))\(rowIndex + 1)")
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 12))
+                                        .padding(.horizontal, 7)
+                                        .frame(width: 140, height: 30)
+                                        .background(rowIndex < table.headerRowCount
+                                            ? Color.accentColor.opacity(0.055)
+                                            : Color.clear)
+                                        .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
+                                }
+                            }
+                        }
                     }
+                    .padding(1)
                 }
-                .padding(1)
+                .scrollIndicators(.never)
+                .onChange(of: focusFirstCellRequest) { _, _ in
+                    guard table.rows.first?.cells.isEmpty == false else { return }
+                    // Rows are created as they scroll into view, so bring A1 back first.
+                    proxy.scrollTo(Self.headerScrollID, anchor: .topLeading)
+                    DispatchQueue.main.async { focusedCell = SheetCell(row: 0, column: 0) }
+                }
             }
-            .scrollIndicators(.never)
         }
         .onAppear { ensureTable() }
     }

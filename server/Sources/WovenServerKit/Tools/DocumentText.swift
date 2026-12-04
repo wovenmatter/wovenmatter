@@ -27,20 +27,27 @@ enum DocumentText {
         style = .numberedList
         line = String(line[line.index(dot, offsetBy: 2)...])
       }
-      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: listFormatting(style))))
+      // Consecutive items of one kind are one list, numbered through.
+      var list = listFormatting(style)
+      if let current = list, case .richText(let previous)? = blocks.last, previous.style == style,
+         let shared = previous.list?.levels.first {
+        list = NoteListFormatting(levels: [shared], headIndent: current.headIndent,
+                                  firstLineHeadIndent: current.firstLineHeadIndent)
+      }
+      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: list)))
     }
     return NoteDocument(kind: .note, blocks: blocks)
   }
 
+  /// A top-level list as the note editor saves one.
   private static func listFormatting(_ style: NoteParagraphStyle) -> NoteListFormatting? {
-    let marker: String
     switch style {
-    case .bulletedList: marker = "{disc}"
-    case .numberedList: marker = "{decimal}."
-    default: return nil
+    case .bulletedList:
+      NoteListFormatting(levels: [NoteTextList(markerFormat: "{disc}")], headIndent: 22, firstLineHeadIndent: 6)
+    case .numberedList:
+      NoteListFormatting(levels: [NoteTextList(markerFormat: "{decimal}.")], headIndent: 28, firstLineHeadIndent: 6)
+    default: nil
     }
-    return NoteListFormatting(levels: [NoteTextList(markerFormat: marker)], headIndent: 36, firstLineHeadIndent: 0,
-                              tabStops: [NoteListTabStop(alignment: 0, location: 36)], defaultTabInterval: 36)
   }
 
   /// A note's text in the same form `note(_:)` reads; tables as rows of cells.

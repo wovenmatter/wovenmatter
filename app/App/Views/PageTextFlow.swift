@@ -12,6 +12,8 @@ struct PageTextFlow: View {
     let undoManager: UndoManager
     /// The Page's last text, which takes the cursor when the space below it is clicked.
     var isLast = false
+    /// The Page's first text, which takes the cursor when Return is pressed in the title.
+    var isFirst = false
     var inserter: PageComponentInserter?
     var onFocus: ((NoteEditorController) -> Void)?
     @State private var controller = NoteEditorController()
@@ -42,6 +44,9 @@ struct PageTextFlow: View {
             .onChange(of: viewState.revealCardID) { _, _ in focusRequestedComponent() }
             .onChange(of: viewState.focusEndRequest) { _, _ in
                 if isLast { controller.focus(atEnd: true) }
+            }
+            .onChange(of: viewState.focusStartRequest) { _, _ in
+                if isFirst { controller.focusStart() }
             }
     }
 

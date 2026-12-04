@@ -34,7 +34,7 @@ struct PageAssetEmbed: View {
                     } label: { Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle") }
                     .buttonStyle(.plain).accessibilityLabel(task.status == .done ? "Reopen task" : "Complete task")
                 }
-                Text(asset?.title.isEmpty == false ? asset!.title : "Original artifact")
+                Text(asset?.displayTitle ?? "Original artifact")
                     .font(.system(size: 13, weight: .medium)).lineLimit(1)
                 Label("Original", systemImage: "link").font(.system(size: 10)).foregroundStyle(.secondary)
                 Spacer()

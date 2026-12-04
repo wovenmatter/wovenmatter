@@ -404,7 +404,7 @@ struct WorkspaceView: View {
                 onSelectNote: { note in
                     if let conversationID = attachmentTargetConversationID {
                         appendAttachment(.reference(AgentMessageReferenceDraft(
-                            kind: .note, resourceID: note.id, titleSnapshot: note.title)), conversationID: conversationID)
+                            kind: .note, resourceID: note.id, titleSnapshot: note.displayTitle)), conversationID: conversationID)
                     }
                     attachmentPicker = nil
                     attachmentTargetConversationID = nil
