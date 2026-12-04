@@ -249,7 +249,11 @@ struct SetupWindowSurface<Content: View>: View {
         content
             .background(theme.palette.workspace)
             .clipShape(shape)
-            .overlay { shape.strokeBorder(theme.palette.border, lineWidth: 1) }
+            // The title bar sits in the clear margin, where clicks pass through,
+            // so the panel itself moves the window. Its controls keep their clicks.
+            .contentShape(shape)
+            .gesture(WindowDragGesture())
+            .overlay { shape.strokeBorder(theme.palette.border, lineWidth: 1).allowsHitTesting(false) }
             .compositingGroup()
             .shadow(color: .black.opacity(theme == .dark ? 0.45 : 0.12), radius: 22, y: 10)
             .padding(EdgeInsets(top: 28, leading: 36, bottom: 44, trailing: 36))
@@ -262,19 +266,33 @@ struct SetupWindowSurface<Content: View>: View {
 
 /// Keeps the window a normal one, which takes the keyboard, but draws none of
 /// its frame: no background, no shadow (which carries the rim) and no buttons.
+/// The click that activates it moves it, as a title bar's would; once it is
+/// active, the panel's drag gesture does.
 private struct FramelessWindow: NSViewRepresentable {
     func makeNSView(context: Context) -> FramelessView { FramelessView() }
     func updateNSView(_ view: FramelessView, context: Context) {}
 
     final class FramelessView: NSView {
+        private var activationDrag: Any?
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if let activationDrag { NSEvent.removeMonitor(activationDrag) }
+            activationDrag = nil
             guard let window else { return }
+            activationDrag = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak window] event in
+                guard let window, event.window === window, !window.isKeyWindow else { return event }
+                window.performDrag(with: event)
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+                return nil
+            }
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
+            window.collectionBehavior.insert(.fullScreenNone)
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = true
             }

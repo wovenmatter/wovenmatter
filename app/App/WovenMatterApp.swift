@@ -148,7 +148,6 @@ struct WovenMatterApp: App {
         // so it opens over the main window without the system's gray rim.
         // Every step has an Escape button, so it needs no window buttons.
         .windowStyle(.hiddenTitleBar)
-        .windowBackgroundDragBehavior(.enabled)
         .defaultPosition(.center)
         .windowResizability(.contentSize)
         .commandsRemoved()

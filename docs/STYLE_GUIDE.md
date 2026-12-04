@@ -22,8 +22,8 @@ when an intentional design change is accepted.
   The main window hides its title bar and takes the theme's workspace color as
   its window background. Set up Woven Matter draws its own frame instead of the
   system's, whose shadow carries a gray rim: a rounded edge, one hairline in the
-  theme's border color and a soft shadow, with no window buttons. It is dragged
-  by its background and closed with its Escape button.
+  theme's border color and a soft shadow, with no window buttons. Dragging the
+  panel anywhere outside its controls moves it; its Escape button closes it.
 - **Typography:** use the macOS system font and the existing size/weight
   hierarchy. Use monospaced text for code and monospaced digits for aligned
   numeric displays.
