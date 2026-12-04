@@ -79,8 +79,11 @@ struct ComposerTextEditor: NSViewRepresentable {
             context.coordinator.undo.removeAllActions()
             textView.breakUndoCoalescing()
         }
-        textView.placeholderString = placeholder
-        textView.setAccessibilityLabel(placeholder)
+        // Set only when it changes: each set draws the editor again.
+        if textView.placeholderString != placeholder {
+            textView.placeholderString = placeholder
+            textView.setAccessibilityLabel(placeholder)
+        }
 
         context.coordinator.reconcileText(for: textView)
         context.coordinator.scheduleCaretReport(for: textView)

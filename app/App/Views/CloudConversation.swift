@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import WovenProtocol
 
@@ -74,6 +75,8 @@ struct CloudConversation: View {
             return firstDrawnRow.value
         }
         nonmutating set {
+            // Pinning the row already first draws nothing again.
+            guard firstDrawnRow.value?.chatID != newValue?.chatID || firstDrawnRow.value?.rowID != newValue?.rowID else { return }
             firstDrawnRow.value = newValue
             firstDrawnChanges &+= 1
         }
@@ -708,7 +711,8 @@ struct CloudConversation: View {
 
     /// The position of the scroll view on screen. A new chat's scroll view
     /// starts with none, so a scroll set in the last chat never opens it
-    /// away from the bottom.
+    /// away from the bottom. The scroll view writes back each target it
+    /// applies, and where the reader's scroll leaves it.
     private var transcriptPosition: Binding<ScrollPosition> {
         let identity = transcriptIdentity
         return Binding(
@@ -716,17 +720,50 @@ struct CloudConversation: View {
             set: { position in
                 // A scroll view that no longer shows the current transcript writes nothing back.
                 guard identity == measured.shown else { return }
-                if scrollPosition != position { scrollPosition = position }
+                if scrollPosition != position {
+                    // A scroll view holding two targets applies them in turn,
+                    // each written back over the other, and each write-back
+                    // draws the transcript again and hands it both again: the
+                    // app hung in that loop, which never left one turn of the
+                    // main run loop. Past the most a turn takes, the rest of
+                    // the turn's are refused, and the loop ends.
+                    guard measured.admitsWriteBack(for: identity.conversationID) else {
+                        measured.refused = (identity, position)
+                        #if DEBUG
+                        DebugBenchmark.shared.scrollWriteRefused()
+                        #endif
+                        return
+                    }
+                    scrollPosition = position
+                    // What it wrote back since is newer than any refused.
+                    measured.refused = nil
+                }
                 if scrollPositionOwner != identity { scrollPositionOwner = identity }
             })
     }
 
+    /// Sets where the transcript showing now scrolls to. The app's own
+    /// targets are set here, never through the binding the scroll view
+    /// writes back through, so a write-back refused there never refuses one.
     private func scroll(_ change: (inout ScrollPosition) -> Void) {
         // The app scrolls only the transcript it shows now.
-        measured.shown = transcriptIdentity
-        var position = transcriptPosition.wrappedValue
+        let identity = transcriptIdentity
+        measured.shown = identity
+        var position = scrollPositionOwner == identity ? scrollPosition : ScrollPosition(idType: String.self)
+        // After a refused write-back, what is stored may be older than what
+        // the scroll view last applied, and a target made from it could carry
+        // a request it has already handled. Made from the last one it wrote
+        // back and asked twice, it is newer than both targets it held.
+        if let refused = measured.refused {
+            measured.refused = nil
+            if refused.identity == identity {
+                position = refused.position
+                change(&position)
+            }
+        }
         change(&position)
-        transcriptPosition.wrappedValue = position
+        if scrollPositionOwner != identity { scrollPositionOwner = identity }
+        if scrollPosition != position { scrollPosition = position }
     }
 
     /// The one way the app puts the view at the end (Latest reply, send,
@@ -850,6 +887,7 @@ struct CloudConversation: View {
         scrollState.conversationChanged(to: conversationID)
         if transcriptOwnsScroll { scrollState.setNearBottom(false) }
         scrollPosition = ScrollPosition(idType: String.self)
+        measured.refused = nil
         measured.scrollGeneration += 1
         // A page-in begun in the last chat ends there.
         historyGeneration += 1
@@ -1030,6 +1068,7 @@ struct CloudConversation: View {
         libraryHighlightID = shownID
         scrollState.sourceMessagePositioned(in: item.conversationID)
         scrollPosition = ScrollPosition(idType: String.self)
+        measured.refused = nil
         scrollWithoutAnimation(proxy, to: shownID, anchor: .top)
         // Clear of the floating buttons over the top edge, where it can be
         // seen; in a later update, so it is never a second target beside the first.
@@ -1594,6 +1633,34 @@ private final class TranscriptMeasurements {
     var shown: TranscriptIdentity?
     /// The scroll view that shows this transcript.
     weak var scrollView: NSScrollView?
+    /// The scroll view's write-backs that changed the position in this turn
+    /// of the main run loop, and the last one refused since, which the next
+    /// target the app sets starts from.
+    private var writeBacks = 0
+    var refused: (identity: TranscriptIdentity, position: ScrollPosition)?
+
+    /// Whether to take one more write-back in this turn. The scroll view
+    /// writes back once or twice for each target or scroll it applies; past
+    /// `writeBackLimit` in one turn it is applying targets over and over.
+    /// What starts that is not known, so the first refusal of a turn is
+    /// logged, in every build.
+    @MainActor func admitsWriteBack(for chatID: String?) -> Bool {
+        if writeBacks == 0 { DispatchQueue.main.async { [self] in writeBacks = 0 } }
+        writeBacks += 1
+        #if DEBUG
+        DebugBenchmark.shared.scrollWritesInTurn(writeBacks)
+        #endif
+        if writeBacks == Self.writeBackLimit + 1 {
+            Self.log.fault("""
+                A transcript's scroll view wrote back more than \(Self.writeBackLimit) positions \
+                in one turn; the rest are refused (chat \(chatID ?? "none", privacy: .private))
+                """)
+        }
+        return writeBacks <= Self.writeBackLimit
+    }
+
+    private static let writeBackLimit = 16
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "wovenmatter.desktop", category: "transcript")
 }
 
 /// The first row a transcript draws (`CloudConversation.firstDrawn`).
@@ -1730,12 +1797,29 @@ private struct TranscriptIdentity: Hashable {
 private struct ConversationScrollViewReader: NSViewRepresentable {
     let found: (NSScrollView?) -> Void
     func makeNSView(context: Context) -> NSView { NSView() }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    /// Looks once after the updates of a turn, however many there were,
+    /// with the latest callback: not a queued look for every update.
     func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async {
-            let scrollView = view.enclosingScrollView
+        let coordinator = context.coordinator
+        coordinator.found = found
+        guard !coordinator.isQueued else { return }
+        coordinator.isQueued = true
+        DispatchQueue.main.async { [weak view] in
+            coordinator.isQueued = false
+            let found = coordinator.found
+            // Not kept: it holds the transcript's state until the next update.
+            coordinator.found = { _ in }
+            let scrollView = view?.enclosingScrollView
             if let scrollView { ConversationReaderInput.register(scrollView) }
             found(scrollView)
         }
+    }
+
+    @MainActor
+    final class Coordinator {
+        var found: (NSScrollView?) -> Void = { _ in }
+        var isQueued = false
     }
 }
 

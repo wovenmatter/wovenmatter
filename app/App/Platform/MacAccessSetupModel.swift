@@ -326,7 +326,9 @@ final class MacAccessSetupModel {
     }
 
     private func checkSessionAccess() {
-        sessionAccess = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
+        // Set only when it changes: every chat reads it, kept ones too.
+        let access = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
+        if access != sessionAccess { sessionAccess = access }
     }
 
     /// Whether a chat on this Mac could show a notice now.
