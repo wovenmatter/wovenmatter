@@ -119,6 +119,7 @@ def summarize(results):
         for label, number in (("cold", 0), ("warm", 1)):
             chosen = [r for r in runs if r["pass"] == number]
             flat[f"switch.{label}.frameMs.p50"] = pct([r["frameMs"] for r in chosen], 0.5)
+            flat[f"switch.{label}.loadedMs.p50"] = pct([r.get("loadedMs") for r in chosen], 0.5)
             flat[f"switch.{label}.frameMs.p95"] = pct([r["frameMs"] for r in chosen], 0.95)
             flat[f"switch.{label}.bytes.p95"] = pct([r["bytes"] for r in chosen], 0.95)
             flat[f"switch.{label}.longestStallMs"] = max([r["longestStallMs"] for r in chosen] or [0])
@@ -213,6 +214,8 @@ def main():
     finally:
         app.stop()
     flat = summarize(results)
+    # Other work on the Mac slows every measure: the load is kept beside them.
+    flat["machine.load1"] = round(os.getloadavg()[0], 1)
     earlier = json.loads(Path(args.compare).read_text())["summary"] if args.compare else None
     failed = report(flat, earlier)
     if args.json:

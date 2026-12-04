@@ -39,7 +39,7 @@ final class DebugBenchmark {
 
     /// A transcript reports its scroll view.
     func transcriptScrollView(chatID: String?, _ view: NSScrollView?) {
-        guard let chatID else { return }
+        guard let chatID, let view else { return }
         scrollViews[chatID] = WeakScrollView(view: view)
     }
 
@@ -185,10 +185,11 @@ final class DebugBenchmark {
                 let start = CACurrentMediaTime()
                 drawn[chat] = nil
                 workspace.select(chat)
-                let laidOut = await waitUntilDrawn(chat, timeout: 10)
+                let (laidOut, loaded) = await waitUntilDrawn(chat, timeout: 10)
                 let frame = await nextFrame()
                 meter.stop()
                 runs.append(["pass": pass, "chat": chat, "laidOutMs": laidOut.map { ($0 - start) * 1000 } ?? -1,
+                             "loadedMs": loaded.map { ($0 - start) * 1000 } ?? -1,
                              "frameMs": laidOut == nil ? -1 : (frame - start) * 1000,
                              "rows": drawn[chat]?.rows ?? 0,
                              "bytes": SocketTransport.receivedBytes.load(ordering: .relaxed) - bytes,
@@ -226,7 +227,7 @@ final class DebugBenchmark {
             workspace.select(chat)
         }
         let last = chats.last ?? ""
-        let lastShown = await waitUntilDrawn(last, timeout: 10)
+        let (lastShown, _) = await waitUntilDrawn(last, timeout: 10)
         let frame = await nextFrame()
         meter.stop()
         lateness.stop()
@@ -238,14 +239,18 @@ final class DebugBenchmark {
                 "longestStallMs": meter.longest * 1000, "lateness": lateness.summary]
     }
 
-    private func waitUntilDrawn(_ chat: String, timeout: Double) async -> CFTimeInterval? {
+    /// When the chat's transcript laid out its rows, and when its store first
+    /// had its view (from a cache, the library or the owner) on the way.
+    private func waitUntilDrawn(_ chat: String, timeout: Double) async -> (drawn: CFTimeInterval?, loaded: CFTimeInterval?) {
         let deadline = CACurrentMediaTime() + timeout
+        var loaded: CFTimeInterval?
         while CACurrentMediaTime() < deadline {
-            if let shown = drawn[chat], shown.loaded, shown.rows > 0 { return CACurrentMediaTime() }
+            if loaded == nil, workspace?.model.sessions.conversationState(for: chat)?.hasLoaded == true { loaded = CACurrentMediaTime() }
+            if let shown = drawn[chat], shown.loaded, shown.rows > 0 { return (CACurrentMediaTime(), loaded ?? CACurrentMediaTime()) }
             await Task.yield()
             try? await Task.sleep(for: .microseconds(500))
         }
-        return nil
+        return (nil, loaded)
     }
 
     /// The time of the next display frame.

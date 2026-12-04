@@ -178,7 +178,12 @@ struct CloudConversation: View {
                         Color.clear
                             .frame(height: bottomScrollClearance)
                             // Which scroll view and window are this transcript's, for the reader's input.
-                            .background(ConversationScrollViewReader { measured.scrollView = $0 })
+                            .background(ConversationScrollViewReader { scrollView in
+                                measured.scrollView = scrollView
+                                #if DEBUG
+                                DebugBenchmark.shared.transcriptScrollView(chatID: conversation?.id, scrollView)
+                                #endif
+                            })
                             .id(chatEndID)
                     }
                     #if DEBUG
