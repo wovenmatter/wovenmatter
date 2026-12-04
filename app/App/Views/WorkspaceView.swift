@@ -115,7 +115,6 @@ struct WorkspaceView: View {
     @AppStorage("wovenmatter.layout.single-rail") private var singleRailRequested = true
     @AppStorage("wovenmatter.layout.chat-width-percent") private var chatWidthPercent = 58.0
     @AppStorage("wovenmatter.layout.note-on-left") private var noteOnLeft = false
-    @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     @State private var selectedAgentID: String?
     /// Chats being started, by the id their panel holds, with the agent and
     /// folder each is started with, so a new chat shows at once instead of
@@ -124,7 +123,13 @@ struct WorkspaceView: View {
     /// Chats this Mac started for a new chat that have no messages yet. One
     /// no panel shows any more is deleted (`discardUnsentChats`).
     @State private var unsentChatIDs: Set<String> = []
-    @State private var chatPanels = ChatPanelState()
+    @State private var chatPanels = ChatPanelState() {
+        didSet { sidebarSelection.select(chatPanels.activeConversationID) }
+    }
+    /// The chat shown, for the sidebar's rows; set with the panels, in the same pass.
+    @State private var sidebarSelection = SidebarSelection()
+    /// The sidebar's actions, one set for the window's life.
+    @State private var sidebarActions = SidebarActionsForwarder()
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
@@ -579,15 +584,14 @@ struct WorkspaceView: View {
             notes: overview?.notes ?? [],
             runningConversationIDs: model.workspace.runningConversationIDs,
             selectedFolderID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: sidebarSelection,
             selectedNoteID: selectedNoteID,
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
             workspaceContent: sidebarNavigation.content,
             showsBots: sidebarNavigation.showsBots(style: sidebarStyle),
             destination: destination,
-            agentDisclosureRaw: $agentDisclosureRaw,
-            actions: SidebarActions(
+            actions: sidebarActions.forwarding(SidebarActions(
                 onCollapse: collapseRail,
                 onMoveSingleRail: moveSingleSidebar,
                 onShowNavigation: showSidebarNavigation,
@@ -615,11 +619,13 @@ struct WorkspaceView: View {
                 onShowBots: showBots,
                 onSelectBot: selectBot,
                 onOpenBotSettings: openBotSettings
-            ),
+            )),
             onSurfaceProfileChange: {
                 model.settings.persistMacSurfaceProfileFromUserDefaults()
             }
         )
+        // Choosing another chat changes only the two rows that show it.
+        .equatable()
     }
 
     private func collapseRail(side: SidebarSide) {
