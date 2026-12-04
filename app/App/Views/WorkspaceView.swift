@@ -1834,7 +1834,7 @@ struct WorkspaceSurface: View {
         ConversationPanelInputs(
             panelID: panelID,
             agent: agent(for: conversation) ?? starting?.agent,
-            conversation: conversation,
+            conversation: conversation?.asPanelReadsIt,
             startingAgent: starting?.agent,
             startingFolderID: starting?.folderID,
             attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,

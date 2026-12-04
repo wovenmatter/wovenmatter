@@ -609,6 +609,20 @@ struct ConversationPanelInputs: Equatable {
     let offersNewSession: Bool
 }
 
+extension WorkspaceConversationRecord {
+    /// The record as a chat panel reads it, without what only the lists show:
+    /// the latest message's preview and time, and whether it is unread. They
+    /// change with each reply of a running turn, which must not make the
+    /// panel again, nor a kept one again when it shows.
+    var asPanelReadsIt: WorkspaceConversationRecord {
+        var record = self
+        record.lastMessagePreview = nil
+        record.lastMessageAt = nil
+        record.unread = false
+        return record
+    }
+}
+
 /// A chat panel's actions, given the window's newest closures on every pass.
 @MainActor final class ConversationPanelActions {
     var draft: Binding<String> = .constant("")
