@@ -82,12 +82,10 @@ struct CloudConversation: View {
     /// Raw scroll measurements, read in callbacks and never observed: a value
     /// that changes with every scroll tick must not rebuild the transcript.
     @State private var measured = TranscriptMeasurements()
-    /// Counts the reader's and the app's explicit scroll actions (Latest
-    /// reply, send, opening a chat, the reader's own scroll): positioning
-    /// begun before the latest one (a Library source, a page-in's held row)
-    /// gives way to it.
-    @State private var scrollGeneration = 0
-    @State private var isUserScrolling = false
+    /// Whether the reader is scrolling. Their scroll starting or ending draws
+    /// the chat again only where it is read: the rows' hit-testing, and
+    /// following, while the transcript follows the end.
+    @State private var scrollActivity = TranscriptScrollActivity()
     /// Counts put-back requests that have waited for the layout that queued
     /// them to end; each runs against whatever the transcript is then.
     @State private var endRepairs = 0
@@ -98,6 +96,8 @@ struct CloudConversation: View {
     /// What the rows and the transcript's views ask this chat to do; one
     /// object for the view's life, its actions set again on every pass.
     @State private var rowActions = ConversationRowActions()
+    /// Which rows are drawn: those near what shows, and the rest stand in.
+    @State private var rowBand = ConversationRowBand()
 
     /// The open chat's live state; nil before a chat is chosen.
     private var session: SessionStore? {
@@ -119,6 +119,9 @@ struct CloudConversation: View {
         let held = heldRows
         let rows = drawnRows(of: held)
         let hasRowsAbove = rows.count < held.count
+        let showsLoader = session?.hasOlderMessages == true || hasRowsAbove
+        // Where the first drawn row starts in the transcript: below its inset and the loader.
+        let rowsTop = ConversationMetrics.topInset + (showsLoader ? 1 + ConversationMetrics.turnGap : 0)
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -151,8 +154,7 @@ struct CloudConversation: View {
                                 )
                             }
                         } else {
-                            if session?.hasOlderMessages == true || hasRowsAbove,
-                               let oldestRowID = rows.first?.id {
+                            if showsLoader, let oldestRowID = rows.first?.id {
                                 let loaderID = historyLoaderID(oldestRowID: oldestRowID)
                                 Color.clear
                                     .frame(height: 1)
@@ -180,7 +182,8 @@ struct CloudConversation: View {
                                     heldRowID: heldRowID,
                                     highlightedRowID: libraryHighlightID,
                                     highlight: theme.palette.themeWhisper,
-                                    actions: actions
+                                    actions: actions,
+                                    band: rowBand
                                 )
                                 .equatable()
                             }
@@ -218,7 +221,7 @@ struct CloudConversation: View {
                     // under a resting pointer would otherwise be hit-tested for hover
                     // on every frame. When the scroll ends, hover comes back where the
                     // pointer is.
-                    .allowsHitTesting(!isUserScrolling)
+                    .modifier(TranscriptScrollHitTesting(activity: scrollActivity))
                 }
                 // Each chat gets its own scroll view, which opens at the bottom
                 // in its first layout; reusing one would lay the new chat out
@@ -306,7 +309,7 @@ struct CloudConversation: View {
                         measured.readerScrollStart = end.offset
                         // The reader's scroll outranks a pending Library jump;
                         // a page-in they scrolled to keeps holding their row.
-                        scrollGeneration += 1
+                        measured.scrollGeneration += 1
                     } else if wasScrolling, !isUserScrolling, end.offset != measured.readerScrollStart {
                         // Where the reader's own scroll stopped decides whether
                         // the latest reply stays in view; a tap that moved
@@ -326,6 +329,14 @@ struct CloudConversation: View {
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
                     viewportHeight = height
+                }
+                // What shows, in steps, for which rows are drawn.
+                .onScrollGeometryChange(for: ClosedRange<CGFloat>.self) { geometry in
+                    let step: CGFloat = 64
+                    let rect = geometry.visibleRect
+                    return ((rect.minY / step).rounded(.down) * step)...((rect.maxY / step).rounded(.up) * step)
+                } action: { _, visible in
+                    rowBand.shows((visible.lowerBound - rowsTop)...(visible.upperBound - rowsTop))
                 }
                 // Back from paging history, a library jump or a reader's
                 // scroll, still following: make up for anything missed meanwhile.
@@ -656,10 +667,17 @@ struct CloudConversation: View {
 
     // MARK: Transcript
 
-    /// The reader is at the live edge and nothing else owns the scroll.
+    /// The reader is at the live edge and nothing else owns the scroll. The
+    /// reader scrolling is asked last: away from the end, a scroll starting
+    /// or ending is not read here, and draws nothing again.
     private var followsBottom: Bool {
-        scrollState.isNearBottom && !transcriptOwnsScroll && !isUserScrolling && !isPrependingHistory
-            && model.navigation.libraryMessageTarget?.conversationID != conversation?.id
+        scrollState.isNearBottom && !transcriptOwnsScroll && !isPrependingHistory
+            && model.navigation.libraryMessageTarget?.conversationID != conversation?.id && !isUserScrolling
+    }
+
+    private var isUserScrolling: Bool {
+        get { scrollActivity.isUserScrolling }
+        nonmutating set { if scrollActivity.isUserScrolling != newValue { scrollActivity.isUserScrolling = newValue } }
     }
 
     private var transcriptIdentity: TranscriptIdentity {
@@ -704,7 +722,7 @@ struct CloudConversation: View {
     /// positioning the view gives way, and the Library target it replaces is
     /// dropped.
     private func takeOverScrolling() {
-        scrollGeneration += 1
+        measured.scrollGeneration += 1
         historyGeneration += 1
         isPrependingHistory = false
         releaseHeldRow()
@@ -807,12 +825,13 @@ struct CloudConversation: View {
         scrollState.conversationChanged(to: conversationID)
         if transcriptOwnsScroll { scrollState.setNearBottom(false) }
         scrollPosition = ScrollPosition(idType: String.self)
-        scrollGeneration += 1
+        measured.scrollGeneration += 1
         // A page-in begun in the last chat ends there.
         historyGeneration += 1
         isPrependingHistory = false
         visibleLoaderID = nil
         releaseHeldRow()
+        rowBand.reset()
     }
 
     /// The folder the session works in, when it has one.
@@ -899,13 +918,14 @@ struct CloudConversation: View {
 
     /// The reader moved the view: at the live edge it follows again, away from it it stays where they put it.
     private func readerMoved(to end: TranscriptEnd) {
-        transcriptOwnsScroll = false
+        // Only what changes is set: a scroll ending where it changes nothing draws nothing again.
+        if transcriptOwnsScroll { transcriptOwnsScroll = false }
         let atLiveEdge = end.distance <= Self.liveEdgeTolerance
         // A move with no scroll phase leaves the last position the app set (the
         // end, while following) in place, and that would keep pulling the view
         // down: hold it where the reader put it instead.
         if !atLiveEdge, scrollState.isNearBottom { scroll { $0.scrollTo(y: end.offset) } }
-        scrollState.setNearBottom(atLiveEdge)
+        if scrollState.isNearBottom != atLiveEdge { scrollState.setNearBottom(atLiveEdge) }
     }
 
     private func scrolled(to offset: CGFloat) {
@@ -950,7 +970,7 @@ struct CloudConversation: View {
     private func scrollToLibraryMessage(using proxy: ScrollViewProxy) async {
         guard let item = model.navigation.libraryMessageTarget, item.conversationID == conversation?.id,
               let session else { return }
-        let generation = scrollGeneration
+        let generation = measured.scrollGeneration
         transcriptOwnsScroll = true
         scrollState.setNearBottom(false)
         await session.refresh()
@@ -962,13 +982,17 @@ struct CloudConversation: View {
             guard await session.loadOlderMessages() else { break }
         }
         guard !Task.isCancelled, conversation?.id == item.conversationID else { return }
-        // Its row is drawn, with those below it, before it is scrolled to.
-        if let shown = session.messages.first(where: { $0.shows(item.messageID) }) { drawRows(from: shown.id) }
+        // Its row is drawn, with those below it, before it is scrolled to,
+        // wherever the reader is now.
+        if let shown = session.messages.first(where: { $0.shows(item.messageID) }) {
+            drawRows(from: shown.id)
+            rowBand.keep(shown.id)
+        }
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(100))
         // Anything the reader or the app did meanwhile wins over this jump.
         guard !Task.isCancelled, model.navigation.libraryMessageTarget?.id == item.id,
-              conversation?.id == item.conversationID, generation == scrollGeneration else { return }
+              conversation?.id == item.conversationID, generation == measured.scrollGeneration else { return }
         // A run's reply shows several of its items.
         guard let shownID = session.messages.first(where: { $0.shows(item.messageID) })?.id else {
             session.setError("This source message is no longer available.")
@@ -982,7 +1006,7 @@ struct CloudConversation: View {
         // Clear of the floating buttons over the top edge, where it can be
         // seen; in a later update, so it is never a second target beside the first.
         try? await Task.sleep(for: .milliseconds(50))
-        guard !Task.isCancelled, generation == scrollGeneration else { return }
+        guard !Task.isCancelled, generation == measured.scrollGeneration else { return }
         scroll { $0.scrollTo(y: max(0, measured.offset - ConversationMetrics.topInset)) }
         try? await Task.sleep(for: .seconds(2))
         if libraryHighlightID == shownID { libraryHighlightID = nil }
@@ -1077,7 +1101,8 @@ final class ConversationRowActions {
         }
 }
 
-/// A chat's rows from the first drawn on, laid out eagerly. Its own view,
+/// A chat's rows from the first drawn on, laid out eagerly; those far from
+/// what shows stand in at their height (`ConversationRowBand`). Its own view,
 /// equal while the chat, the first drawn, held and highlighted rows and the
 /// row actions are the same, so a pass of the chat for anything else (a
 /// keystroke in the composer, another panel becoming active) does not
@@ -1092,11 +1117,26 @@ private struct ConversationTranscriptRows: View, Equatable {
     let highlightedRowID: String?
     let highlight: Color
     let actions: ConversationRowActions
+    /// Which rows are drawn and which stand in; what it reads it observes.
+    let band: ConversationRowBand
+    @Environment(\.conversationTranscriptInteraction) private var chatInteraction
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session === rhs.session && lhs.firstRowID == rhs.firstRowID && lhs.offersNewSession == rhs.offersNewSession
             && lhs.heldRowID == rhs.heldRowID && lhs.highlightedRowID == rhs.highlightedRowID
-            && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions
+            && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions && lhs.band === rhs.band
+    }
+
+    /// A row drawn wherever it is: its height can change by itself, or it
+    /// holds what the reader opened or is shown there.
+    private func drawsAnyway(_ row: ConversationMessageRow, run: WorkspaceRunRecord?,
+                             activities: [String: [WorkspaceRunActivityRecord]], expandedRuns: Set<String>) -> Bool {
+        let message = row.message
+        if row.id == heldRowID || row.id == highlightedRowID || !message.attachments.isEmpty { return true }
+        if AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status) { return true }
+        guard let run else { return false }
+        return run.status == .running || run.status == .queued || expandedRuns.contains(run.id)
+            || band.hasVisualReply(run.id, in: activities[run.id] ?? [])
     }
 
     /// The rows of the messages `session` holds, in order. An empty reply to
@@ -1118,34 +1158,92 @@ private struct ConversationTranscriptRows: View, Equatable {
         let held = Self.rows(of: session)
         let rows = held.firstIndex { $0.id == firstRowID }.map { Array(held[$0...]) }
             ?? Array(held.suffix(CloudConversation.firstRows))
-        ForEach(rows) { row in
-            VStack(spacing: 0) {
-                let message = row.message
-                let run = runs[message.id]
-                // A row whose data is the same as in the last pass is not drawn again.
-                MessageRow(
-                    message: message,
-                    run: run.flatMap { $0.status == .queued ? nil : $0 },
-                    activities: run.map { activities[$0.id] ?? [] } ?? [],
-                    layout: row.layout,
-                    offersNewSession: message.id == goneNoticeID && offersNewSession,
-                    actions: actions
-                )
-                .equatable()
-            }
-            .id(row.id)
-            .background {
-                if row.id == heldRowID {
-                    Color.clear.onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named(CloudConversation.contentSpace)).minY
-                    } action: { top in
-                        actions.heldRowMoved(top)
-                    }
+        let _ = band.chatInteraction = chatInteraction
+        let _ = band.passes
+        let expandedRuns = session.transcriptState.expandedRunIDs
+        let pieces = band.pieces(rows, gap: \.layout.spacingBefore) { row in
+            drawsAnyway(row, run: runs[row.message.id], activities: activities, expandedRuns: expandedRuns)
+        }
+        let firstID = rows.first?.id
+        // Drawn as an equatable view, the rows are one view in the transcript's
+        // stack, so they have a stack of their own: without one SwiftUI stacks
+        // them with its default spacing, on top of each row's own gap.
+        VStack(spacing: 0) {
+            ForEach(pieces) { piece in
+                switch piece {
+                case .row(let row):
+                    let run = runs[row.message.id]
+                    ConversationTranscriptRow(
+                        message: row.message,
+                        layout: row.layout,
+                        gap: row.id == firstID ? 0 : row.layout.spacingBefore,
+                        run: run.flatMap { $0.status == .queued ? nil : $0 },
+                        activities: run.map { activities[$0.id] ?? [] } ?? [],
+                        offersNewSession: row.message.id == goneNoticeID && offersNewSession,
+                        isHeld: row.id == heldRowID,
+                        highlight: row.id == highlightedRowID ? highlight : nil,
+                        actions: actions,
+                        band: band
+                    )
+                    .equatable()
+                    .id(row.id)
+                case .standIn(_, let height):
+                    Color.clear.frame(height: height)
                 }
             }
-            .background(row.id == highlightedRowID ? highlight : Color.clear)
-            .padding(.top, row.id == rows.first?.id ? 0 : row.layout.spacingBefore)
         }
+    }
+}
+
+/// One drawn row of a chat. Its own view, equal while what it shows is the
+/// same, so a pass of the rows for one row draws only that one again.
+private struct ConversationTranscriptRow: View, Equatable {
+    let message: WorkspaceMessageRecord
+    let layout: ConversationMessageLayout.Row
+    /// The gap above it.
+    let gap: CGFloat
+    let run: WorkspaceRunRecord?
+    let activities: [WorkspaceRunActivityRecord]
+    let offersNewSession: Bool
+    /// The row keeps its place on screen while older rows are laid out above it.
+    let isHeld: Bool
+    let highlight: Color?
+    let actions: ConversationRowActions
+    let band: ConversationRowBand
+
+    private var rowID: String { layout.id }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layout == rhs.layout && lhs.gap == rhs.gap && lhs.isHeld == rhs.isHeld && lhs.highlight == rhs.highlight
+            && lhs.actions === rhs.actions && lhs.band === rhs.band && lhs.message == rhs.message && lhs.run == rhs.run
+            && lhs.activities == rhs.activities && lhs.offersNewSession == rhs.offersNewSession
+    }
+
+    var body: some View {
+        MessageRow(
+            message: message,
+            run: run,
+            activities: activities,
+            layout: layout,
+            offersNewSession: offersNewSession,
+            actions: actions
+        )
+        .equatable()
+        .environment(\.conversationTranscriptInteraction, band.interaction(in: rowID))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [band, rowID] height in
+            band.measured(rowID, height: height)
+        }
+        .background {
+            if isHeld {
+                Color.clear.onGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.frame(in: .named(CloudConversation.contentSpace)).minY
+                } action: { [actions] top in
+                    actions.heldRowMoved(top)
+                }
+            }
+        }
+        .background(highlight ?? Color.clear)
+        .padding(.top, gap)
     }
 }
 
@@ -1426,6 +1524,23 @@ private struct MacAccessNotice: View {
     }
 }
 
+/// Whether the reader is scrolling a transcript, observed only where it is read.
+@MainActor
+@Observable
+private final class TranscriptScrollActivity {
+    var isUserScrolling = false
+}
+
+/// While the reader scrolls, the rows take no pointer. Its own view, so a
+/// scroll starting or ending updates only this.
+private struct TranscriptScrollHitTesting: ViewModifier {
+    let activity: TranscriptScrollActivity
+
+    func body(content: Content) -> some View {
+        content.allowsHitTesting(!activity.isUserScrolling)
+    }
+}
+
 /// Scroll measurements read in callbacks, and so not observed.
 private final class TranscriptMeasurements {
     /// How far the end is below what shows.
@@ -1434,6 +1549,11 @@ private final class TranscriptMeasurements {
     var offset: CGFloat = 0
     /// Where the reader's own scroll began.
     var readerScrollStart: CGFloat = 0
+    /// Counts the reader's and the app's explicit scroll actions (Latest
+    /// reply, send, opening a chat, the reader's own scroll): positioning
+    /// begun before the latest one (a Library source, a page-in's held row)
+    /// gives way to it.
+    var scrollGeneration = 0
     /// How many times the content or viewport has changed size, the change
     /// the end was last put back for, and whether a put-back is queued.
     var resizes = 0
