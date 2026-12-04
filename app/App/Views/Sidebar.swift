@@ -699,7 +699,7 @@ struct SidebarNavigationPage: View {
                         case .note(let note):
                             RailRow(
                                 icon: .fileText,
-                                title: note.title,
+                                title: note.displayTitle,
                                 hoverID: "recent-note:\(note.id)"
                             ) {
                                 actions.onSelectNote(note.id)
@@ -1887,7 +1887,7 @@ final class ListPresentationCache: @unchecked Sendable {
         let presentation = NoteRowPresentation(
             note: note,
             kind: note.kind,
-            title: listPreview(note.title.isEmpty ? "Untitled note" : note.title, limit: 160),
+            title: listPreview(note.displayTitle, limit: 160),
             preview: listPreview(note.preview, limit: 180)
         )
         notes.setObject(NoteRowPresentationBox(presentation), forKey: key)

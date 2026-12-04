@@ -52,7 +52,8 @@ struct PageEditor: View {
                         let segments = editorSegments.filter { visible($0) }
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(segments) { segment in
-                                segmentView(segment, isLast: segment.id == segments.last?.id)
+                                segmentView(segment, isFirst: segment.id == segments.first?.id,
+                                            isLast: segment.id == segments.last?.id)
                                     .padding(.leading, CGFloat(segment.depth) * 20)
                                     .id(segment.id)
                             }
@@ -98,7 +99,7 @@ struct PageEditor: View {
                                 inserter.add(kind: .asset, assetID: asset.id, position: position)
                             } label: {
                                 HStack {
-                                    Text(asset.title.isEmpty ? "Untitled artifact" : asset.title)
+                                    Text(asset.displayTitle)
                                     Spacer()
                                     Text(asset.kind.displayName).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -114,12 +115,12 @@ struct PageEditor: View {
         }
     }
 
-    @ViewBuilder private func segmentView(_ segment: PageSegment, isLast: Bool) -> some View {
+    @ViewBuilder private func segmentView(_ segment: PageSegment, isFirst: Bool, isLast: Bool) -> some View {
         switch segment {
         case let .flow(id, parent, after, _, ids):
             PageTextFlow(document: $document, viewState: $viewState,
                 blockIDs: ids, parentID: parent, afterID: after, flowID: id, pageID: noteID, undoManager: textUndoManager,
-                isLast: isLast, inserter: inserter, onFocus: onFocus)
+                isLast: isLast, isFirst: isFirst, inserter: inserter, onFocus: onFocus)
         case let .section(id, _, _):
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Button {

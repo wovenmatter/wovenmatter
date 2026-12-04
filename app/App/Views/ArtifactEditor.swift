@@ -4,6 +4,14 @@ import WovenProtocol
 
 struct SpreadsheetEditor: View {
     @Binding var document: NoteDocument
+    /// Each change puts the cursor in the first cell, as Return in the title does.
+    var focusFirstCellRequest = 0
+    @FocusState private var focusedCell: SheetCell?
+
+    private struct SheetCell: Hashable {
+        let row: Int
+        let column: Int
+    }
 
     private var table: NoteTableBlock { document.spreadsheetTable }
 
@@ -35,6 +43,7 @@ struct SpreadsheetEditor: View {
                                 .overlay { Rectangle().stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
                             ForEach(Array(row.cells.enumerated()), id: \.element.id) { columnIndex, _ in
                                 TextField("", text: cellBinding(row: rowIndex, column: columnIndex))
+                                    .focused($focusedCell, equals: SheetCell(row: rowIndex, column: columnIndex))
                                     .accessibilityLabel("Cell \(spreadsheetColumnName(columnIndex))\(rowIndex + 1)")
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 12))
@@ -53,6 +62,10 @@ struct SpreadsheetEditor: View {
             .scrollIndicators(.never)
         }
         .onAppear { ensureTable() }
+        .onChange(of: focusFirstCellRequest) { _, _ in
+            guard table.rows.first?.cells.isEmpty == false else { return }
+            focusedCell = SheetCell(row: 0, column: 0)
+        }
     }
 
     private var spreadsheetCorner: some View {

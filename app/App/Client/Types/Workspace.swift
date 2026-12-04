@@ -71,6 +71,14 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     /// One line the sidebar shows under the title: the start of a note's text,
     /// a sheet's size, a page's component count. The server derives it.
     var preview: String = ""
+
+    /// The title, or what an untitled one of its kind is called.
+    var displayTitle: String { title.isEmpty ? kind.untitledTitle : title }
+}
+
+extension NoteArtifactKind {
+    /// "Untitled note", "Untitled page", "Untitled sheet" or "Untitled app".
+    var untitledTitle: String { "Untitled \(displayName.lowercased())" }
 }
 
 /// Everything the sidebar lists, across every machine.
@@ -96,4 +104,6 @@ struct WorkspaceTrashedNote: Identifiable, Hashable, Sendable {
     var title: String
     var kind: NoteArtifactKind
     var trashedAt: Date
+
+    var displayTitle: String { title.isEmpty ? kind.untitledTitle : title }
 }

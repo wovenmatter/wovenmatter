@@ -1184,7 +1184,7 @@ struct AttachmentPicker: View {
                         Button { onSelectNote(note) } label: {
                             pickerRow(
                                 icon: "note.text",
-                                title: note.title,
+                                title: note.displayTitle,
                                 detail: note.kind.displayName
                             )
                         }

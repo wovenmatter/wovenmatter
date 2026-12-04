@@ -23,6 +23,8 @@ struct CanvasViewState {
     var libraryImagePickerPosition: PagePosition?
     /// Incremented to place the cursor at the end of the Page's last text.
     var focusEndRequest = 0
+    /// Incremented to place the cursor at the start of the Page's first text.
+    var focusStartRequest = 0
     var undoStack: [NoteDocument] = []
     var redoStack: [NoteDocument] = []
     private var pendingLocalDocument: NoteDocument?

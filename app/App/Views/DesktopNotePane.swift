@@ -14,6 +14,7 @@ struct DesktopNotePane: View {
     var onEditorFocus: ((NoteEditorController) -> Void)?
     @State private var titleFocused = false
     @State private var titleFocusRequest = 0
+    @State private var sheetFocusRequest = 0
     @State private var editorController = NoteEditorController()
     @State private var activePageEditor: NoteEditorController?
     @State private var dictationEditor = DictationEditor()
@@ -145,6 +146,18 @@ struct DesktopNotePane: View {
         }
     }
 
+    /// Return in the title goes on to the artifact's first line or cell. An
+    /// App has nothing to type in, so its title just stops being edited.
+    private func submitTitle(kind: NoteArtifactKind) {
+        guard documentIsEditable else { NSApp.keyWindow?.makeFirstResponder(nil); return }
+        switch kind {
+        case .note: editorController.focusStart()
+        case .canvas: canvasViewState.focusStartRequest += 1
+        case .spreadsheet: sheetFocusRequest += 1
+        case .html: NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+    }
+
     private var documentIsEditable: Bool {
         documentCache.isEditable(noteID: note.id, source: content)
     }
@@ -194,9 +207,7 @@ struct DesktopNotePane: View {
                     isFocused: $titleFocused,
                     focusRequest: titleFocusRequest,
                     accessibilityLabel: "\(currentDocument.kind.displayName) title",
-                    // Return in a Note's title goes on to its first line.
-                    onSubmit: currentDocument.kind == .note && documentIsEditable
-                        ? { editorController.focusStart() } : nil
+                    onSubmit: { submitTitle(kind: currentDocument.kind) }
                 )
                     .frame(minWidth: currentDocument.kind == .canvas ? 100 : nil)
                     .layoutPriority(1)
@@ -320,7 +331,7 @@ struct DesktopNotePane: View {
                                 noteID: note.id, folderID: note.folderID, onOpenAsset: onOpenNote,
                                 onOpenSession: onOpenSession, onFocus: { activePageEditor = $0 }, onSectionFocus: { activePageEditor = nil })
                         case .spreadsheet:
-                            SpreadsheetEditor(document: sheetDocument)
+                            SpreadsheetEditor(document: sheetDocument, focusFirstCellRequest: sheetFocusRequest)
                                 .accessibilityLabel("Sheet")
                         case .html where currentDocument.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                             AppBuildPrompt()
@@ -564,8 +575,8 @@ struct DesktopNotePane: View {
 }
 
 /// The artifact's title, drawn by AppKit at the height its text needs, so the
-/// text stays where it is when a click starts editing it. When there is an
-/// `onSubmit`, Return calls it rather than selecting the title.
+/// text stays where it is when a click starts editing it. Return calls
+/// `onSubmit` rather than selecting the title.
 private struct ArtifactTitleField: NSViewRepresentable {
     let placeholder: String
     @Binding var text: String
@@ -574,7 +585,7 @@ private struct ArtifactTitleField: NSViewRepresentable {
     /// Each change puts the cursor in the title.
     let focusRequest: Int
     let accessibilityLabel: String
-    let onSubmit: (() -> Void)?
+    let onSubmit: () -> Void
 
     func makeNSView(context: Context) -> TitleTextField {
         let field = TitleTextField(string: text)
@@ -625,8 +636,8 @@ private struct ArtifactTitleField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit = parent.onSubmit else { return false }
-            onSubmit()
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            parent.onSubmit()
             return true
         }
     }
