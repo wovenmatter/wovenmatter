@@ -11,6 +11,10 @@ import WovenProtocol
 /// they are saved by the same path as a real runtime's.
 @MainActor
 final class DebugBenchmark {
+    /// Asks every transcript to draw all the rows it holds, as a reader who
+    /// scrolled up through them would have.
+    static let drawAllRows = Notification.Name("DebugBenchmark.drawAllRows")
+
     static let shared = DebugBenchmark()
 
     /// What the workspace lets a benchmark do.
@@ -294,6 +298,7 @@ final class DebugBenchmark {
             }
         }
         pagingMeter.stop()
+        NotificationCenter.default.post(name: Self.drawAllRows, object: nil)
         let paging: [String: Any] = ["seconds": CACurrentMediaTime() - pagingStarted, "pages": pages,
                                      "longestStallMs": pagingMeter.longest * 1000]
         try? await Task.sleep(for: .seconds(2))
@@ -303,15 +308,18 @@ final class DebugBenchmark {
         let recorder = FrameRecorder(view: scrollView)
         let feed = WheelFeed(scrollView: scrollView, gestures: [(+18, 150), (-18, 150), (+30, 90), (-30, 90)])
         recorder.start()
-        await feed.run(rate: Double(NSScreen.main?.maximumFramesPerSecond ?? 60))
+        let posted = await feed.run(until: CACurrentMediaTime() + Self.scrollLimit) { await self.nextFrame() }
         try? await Task.sleep(for: .milliseconds(300))
         recorder.stop()
         return ["frames": recorder.summary, "messages": counted, "panels": chats.count, "paging": paging,
+                "events": feed.count, "posted": posted,
                 "nsviews": viewsBefore, "nsviewsAfter": Self.count(window.contentView),
                 "refresh": NSScreen.main?.maximumFramesPerSecond ?? 0]
     }
 
     private static let pagingLimit: CFTimeInterval = 180
+    /// How long scrolling is fed: past it, what was measured is reported.
+    private static let scrollLimit: CFTimeInterval = 60
 
     private static func count(_ view: NSView?) -> Int {
         guard let view else { return 0 }
@@ -564,28 +572,25 @@ private final class WheelFeed {
         self.schedule = schedule
     }
 
-    func run(rate: Double) async {
-        let events = schedule.compactMap { make(scroll: $0.scroll, delta: $0.delta) }.map(UncheckedEvent.init)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let queue = DispatchQueue(label: "wovenmatter.debug.wheel", qos: .userInteractive)
-            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            let position = Mutex(0)
-            typealias Post = @convention(c) (AnyObject, Selector, NSEvent, Bool) -> Void
-            let selector = NSSelectorFromString("postEvent:atStart:")
-            let post = unsafeBitCast(class_getMethodImplementation(NSApplication.self, selector), to: Post.self)
-            let app = UncheckedObject(object: NSApplication.shared)
-            timer.schedule(deadline: .now(), repeating: 1 / rate, leeway: .microseconds(200))
-            timer.setEventHandler {
-                let index = position.withLock { value in defer { value += 1 }; return value }
-                guard index < events.count else {
-                    timer.cancel()
-                    continuation.resume()
-                    return
-                }
-                post(app.object, selector, events[index].event, false)
+    var count: Int { schedule.count }
+
+    /// Posts one event each display frame, as a trackpad's events reach a
+    /// busy app coalesced rather than queued behind its work, until
+    /// `deadline`; then ends the gesture. How many events it posted.
+    @MainActor func run(until deadline: CFTimeInterval, nextFrame: () async -> CFTimeInterval) async -> Int {
+        let events = schedule.compactMap { make(scroll: $0.scroll, delta: $0.delta) }
+        var posted = 0
+        for event in events {
+            guard CACurrentMediaTime() < deadline else {
+                // The last event ends the gesture, so the transcript stops scrolling.
+                if let last = events.last { NSApp.postEvent(last, atStart: false) }
+                break
             }
-            timer.resume()
+            NSApp.postEvent(event, atStart: false)
+            posted += 1
+            _ = await nextFrame()
         }
+        return posted
     }
 
     private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
@@ -610,7 +615,5 @@ private final class WheelFeed {
         return NSEvent(cgEvent: event)
     }
 
-    private struct UncheckedEvent: @unchecked Sendable { let event: NSEvent }
-    private struct UncheckedObject: @unchecked Sendable { let object: AnyObject }
 }
 #endif

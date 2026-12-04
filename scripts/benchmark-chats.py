@@ -103,10 +103,20 @@ class App:
             time.sleep(0.1)
         if not required:
             return None
-        raise SystemExit(f"bench:{name} did not finish in {timeout} s.")
+        raise TimeoutError(f"bench:{name} did not finish in {timeout} s.")
+
+    def running(self):
+        return bool(subprocess.run(["pgrep", "-f", f"{self.executable} --debug-open"],
+                                   capture_output=True, text=True).stdout.split())
 
     def stop(self):
-        subprocess.run(["swift", str(REPO / "scripts/stop-development.swift"), str(self.executable)], check=False)
+        # A busy app can refuse to quit for a while: ask again until it has.
+        for _ in range(30):
+            subprocess.run(["swift", str(REPO / "scripts/stop-development.swift"), str(self.executable)], check=False)
+            if not self.running():
+                return
+            time.sleep(10)
+        raise SystemExit("The app did not quit.")
 
 
 class Profile:
@@ -179,6 +189,11 @@ def pct(values, p):
 
 def summarize(results):
     flat = {}
+    for name, result in results.items():
+        if "error" in result:
+            print(f"{name}: {result['error']}")
+            flat[f"{name}.failed"] = 1
+    results = {name: result for name, result in results.items() if "error" not in result}
     if "switch" in results:
         runs = results["switch"]["runs"]
         for label, number in (("cold", 0), ("warm", 1)):
@@ -196,9 +211,7 @@ def summarize(results):
         flat["rapid.longestStallMs"] = rapid["longestStallMs"]
         flat["rapid.busyFraction"] = rapid["busyFraction"]
     for name in ("scroll1", "scroll5"):
-        if name in results and "frames" not in results[name]:
-            print(f"{name}: {results[name].get('error', 'no frames')}")
-        elif name in results:
+        if name in results:
             frames = results[name]["frames"]
             flat[f"{name}.work.p50"] = frames["work"].get("p50")
             flat[f"{name}.work.p95"] = frames["work"].get("p95")
@@ -207,6 +220,7 @@ def summarize(results):
             flat[f"{name}.frames"] = frames["frames"]
             flat[f"{name}.nsviews"] = results[name]["nsviews"]
             flat[f"{name}.messages"] = results[name]["messages"]
+            flat[f"{name}.posted"] = f"{results[name].get('posted')}/{results[name].get('events')}"
             paging = results[name].get("paging", {})
             flat[f"{name}.paging.seconds"] = paging.get("seconds")
             flat[f"{name}.paging.pages"] = paging.get("pages")
@@ -276,6 +290,13 @@ def main():
             profile = Profile(app.pid, name) if args.profile == name else None
             try:
                 return run()
+            except TimeoutError as error:
+                # Measured as failed; the app starts again for the benchmarks after it.
+                print(error, flush=True)
+                app.stop()
+                app.launch()
+                app.send("window:2400x1400")
+                return {"error": str(error)}
             finally:
                 if profile:
                     profile.stop()
