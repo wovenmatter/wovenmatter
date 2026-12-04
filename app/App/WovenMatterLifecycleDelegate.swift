@@ -35,6 +35,8 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
         for window in NSApp.windows where window.tabbingMode != .disallowed {
             window.tabbingMode = .disallowed
         }
+        // The setup window's shadow carries the gray outline macOS draws around it.
+        for window in NSApp.windows where window.hasShadow && window.identifier?.rawValue.hasPrefix(HarnessSetupPresentation.windowID) == true { window.hasShadow = false }
         // SwiftUI leaves empty system-menu placeholders that macOS augments
         // later. Remove them before export, and put our custom File menu in the
         // standard position. Its own command set stays limited to workspace actions.
