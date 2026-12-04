@@ -123,10 +123,19 @@ jobs:
           WOVENMATTER_NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/build-release.sh "$VERSION" notarize-dmg
 
-      - name: 'Release 6/6: signed full-only feed, checksums, reconstruction'
+      # The latest published release is the one delta base. Fetched here, not
+      # in the feed phase, so the phase that holds the update key has no token.
+      - name: Download the published delta base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/prepare-delta-base.py "$RUNNER_TEMP/delta-base" "$(git rev-list --count HEAD)"
+
+      - name: 'Release 6/6: signed feed and delta, checksums, reconstruction'
         env:
           VERSION: ${{ steps.source.outputs.version }}
           WOVENMATTER_SPARKLE_PRIVATE_KEY: ${{ runner.temp }}/sparkle-private-key
+          WOVENMATTER_DELTA_BASES: ${{ runner.temp }}/delta-base
         run: scripts/build-release.sh "$VERSION" feed
 
       - name: Record release phase timings

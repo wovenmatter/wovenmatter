@@ -169,11 +169,14 @@ See [desktop updates](../../../docs/DESKTOP_UPDATES.md).
 
 - Keep Chromium/CEF and other dependencies current. Do not downgrade to reduce
   packaging cost.
-- Ship full signed Sparkle updates only: generate the feed once from the final
-  notarized DMG, alone in its input folder, with `--maximum-deltas 0`. Never
-  download older DMGs as delta bases.
-- Ordinary zlib level 6 DMG compression; no size cap or compression retries.
+- Generate the feed once from the final notarized DMG plus the latest
+  published release's DMG as the one delta base, with `--maximum-deltas 1`
+  under the delta time limit. A delta that passes the limit, fails, or is left
+  out ships the release full-only; never retry it by hand or add more bases.
+- Build the DMG in two steps (uncompressed image, then LZMA `ULMO`); no size cap
+  or compression retries.
 - Keep both notarization submissions: the app's own stapled ticket is required
   inside the DMG.
 - Keep feed and archive signatures, provenance, the exact asset inventory,
-  checksums, notarization, Gatekeeper and full-update reconstruction checks.
+  checksums, notarization, Gatekeeper, full-update and delta reconstruction
+  checks.
