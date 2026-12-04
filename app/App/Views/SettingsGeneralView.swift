@@ -11,10 +11,6 @@ struct SettingsGeneralView: View {
 
     @AppStorage(WovenTheme.storageKey) private var storedTheme = WovenTheme.green.rawValue
     @AppStorage(SidebarStyle.storageKey) private var storedSidebarStyle = SidebarStyle.defaultStyle.rawValue
-    @AppStorage(PiDurableLogoStyle.storageKey) private var storedPiDurableLogoStyle =
-        PiDurableLogoStyle.defaultStyle.rawValue
-    @AppStorage(CodexLogoStyle.storageKey) private var storedCodexLogoStyle =
-        CodexLogoStyle.defaultStyle.rawValue
     @AppStorage(WorkspaceSidebarVisibility.localWorkspace.storageKey) private var showsLocalWorkspace = true
     @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey) private var showsRemoteWorkspaces = true
 
@@ -70,27 +66,7 @@ struct SettingsGeneralView: View {
                 Toggle(WorkspaceSidebarVisibility.remoteWorkspaces.title, isOn: $showsRemoteWorkspaces)
                 SettingsNote("Hides or shows these sidebar sections. Workspaces and chats stay active.")
             }
-            SettingsSummaryRow("Agent icons", detail: "Choose how the Pi Durable and Codex icons look throughout the app.") {
-                SettingsRow(title: "Pi Durable") {
-                    SettingsPicker("Pi Durable icon", selection: Binding(
-                        get: { piDurableLogoStyle }, set: { storedPiDurableLogoStyle = $0.rawValue }
-                    ), options: PiDurableLogoStyle.allCases) { $0.displayName }
-                }
-                SettingsRow(title: "Codex") {
-                    SettingsPicker("Codex icon", selection: Binding(
-                        get: { codexLogoStyle }, set: { storedCodexLogoStyle = $0.rawValue }
-                    ), options: CodexLogoStyle.allCases) { $0.displayName }
-                }
-            }
         }
-    }
-
-    private var piDurableLogoStyle: PiDurableLogoStyle {
-        PiDurableLogoStyle(rawValue: storedPiDurableLogoStyle) ?? .defaultStyle
-    }
-
-    private var codexLogoStyle: CodexLogoStyle {
-        CodexLogoStyle(rawValue: storedCodexLogoStyle) ?? .defaultStyle
     }
 
     /// The first row: this Mac's Woven Matter version. The whole row opens Settings → Updates,
