@@ -72,6 +72,12 @@ struct ComposerTextEditor: NSViewRepresentable {
         scrollView.maximumVisibleLines = maximumVisibleLines
         let textView = scrollView.composerTextView
         dictationEditor?.bind(textView, identity: dictationIdentity)
+        // A panel can show another chat in the same editor: one chat's edits
+        // are never undone in another.
+        if context.coordinator.undoIdentity != dictationIdentity {
+            context.coordinator.undoIdentity = dictationIdentity
+            context.coordinator.undo.removeAllActions()
+        }
         textView.placeholderString = placeholder
         textView.setAccessibilityLabel(placeholder)
 
@@ -93,6 +99,9 @@ struct ComposerTextEditor: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextEditor
+        /// The editor's own undo, for the chat it is editing (`undoIdentity`).
+        let undo = UndoManager()
+        var undoIdentity: String?
         private var appliedCompletionRequest: Int
         private var caretReportGeneration = 0
         private var reportedCaretAtEnd: Bool?
@@ -146,6 +155,8 @@ struct ComposerTextEditor: NSViewRepresentable {
                 self.parent.onCaretAtEndChange(isAtEnd)
             }
         }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? ComposerNativeTextView else { return }

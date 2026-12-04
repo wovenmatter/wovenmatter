@@ -857,6 +857,9 @@ struct CloudConversation: View {
         visibleLoaderID = nil
         releaseHeldRow()
         rowBand.reset(for: conversationID)
+        // What the last chat's choices came to belongs to it, not to this one.
+        if attachmentOpenError != nil { attachmentOpenError = nil }
+        if folderSelectionError != nil { folderSelectionError = nil }
     }
 
     /// The folder the session works in, when it has one.

@@ -115,6 +115,8 @@ extension ChatPanelDirection {
 /// what it showed is kept, hidden, for the few shown last, with its own
 /// action box still acting for what it showed: showing one of them again
 /// shows it as it was, already made and laid out, instead of making it again.
+/// Hidden, they are not laid out. Once the panels keep as many as they may,
+/// a chat not kept takes over the one this panel kept longest ago.
 struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSViewRepresentable {
     let inputs: Inputs
     /// What the panel's hierarchy is kept for; nil keeps none.
@@ -170,11 +172,8 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         }
         if let prepared {
             // Its box acts for what it is made from, as a kept one does, until it shows.
-            container.prepare(prepared.key, shown(prepared.inputs), makeActions: {
-                let actions = makeActions()
-                updateActions(actions, prepared.inputs)
-                return actions
-            }) { actions, presence in
+            container.prepare(prepared.key, shown(prepared.inputs), makeActions: makeActions,
+                              updateActions: { updateActions($0, prepared.inputs) }) { actions, presence in
                 root(prepared.inputs, actions, presence: presence, window: window)
             }
         } else {
@@ -213,6 +212,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         var shown: Shown
         /// When it last began to show.
         var since: CFTimeInterval = 0
+        /// Made for what it shows as that was chosen, not kept from before:
+        /// only such a hierarchy is passed on to what is chosen next.
+        var fresh = false
     }
 
     /// A chat shown for less than this was passed on the way to another.
@@ -249,8 +251,9 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         // A chat shown only a moment, clicked through on the way to another,
         // is not kept: what shows next takes over its hierarchy, so clicking
         // down a list changes what one hierarchy shows, as a chat changing in
-        // place does, instead of making a whole panel for each chat.
-        if taken == nil, key != nil, var passed = current, passed.key != nil,
+        // place does, instead of making a whole panel for each chat. A chat
+        // kept from before keeps its own.
+        if taken == nil, key != nil, var passed = current, passed.key != nil, passed.fresh,
            CACurrentMediaTime() - passed.since < Self.glance {
             passed.key = key
             updateActions(passed.actions)
@@ -260,6 +263,8 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             current = passed
             return
         }
+        // Taken, like a kept one, before what showed joins those kept.
+        let recycled = taken == nil && key != nil ? recycle() : nil
         // The keyboard stays in the panel: the editable text of what shows next takes it.
         let hadKeyboard = current.map { holdsKeyboard($0.host) } ?? false
         if let current {
@@ -278,6 +283,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
         var next: Hosted
         if let taken {
             next = taken
+            next.fresh = false
             updateActions(next.actions)
             if next.shown != shown {
                 next.host.rootView = root(next.actions, next.presence)
@@ -292,6 +298,19 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             next.host.alphaValue = 1
             next.presence.isShown = true
             if preparedKey == key { preparedKey = nil }
+        } else if var recycled {
+            recycled.key = key
+            recycled.fresh = true
+            updateActions(recycled.actions)
+            // Shown before it is given the chat: a chat changing in place reads whether it shows.
+            recycled.presence.isShown = true
+            recycled.host.rootView = root(recycled.actions, recycled.presence)
+            recycled.shown = shown
+            recycled.host.frame = bounds
+            recycled.host.autoresizingMask = [.width, .height]
+            recycled.host.isHidden = false
+            recycled.host.alphaValue = 1
+            next = recycled
         } else {
             let actions = makeActions()
             updateActions(actions)
@@ -299,7 +318,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             let host = makeHost(root(actions, presence))
             host.autoresizingMask = [.width, .height]
             addSubview(host)
-            next = Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown)
+            next = Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown, fresh: true)
         }
         next.since = CACurrentMediaTime()
         current = next
@@ -313,7 +332,7 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
     /// its kept hierarchy, or a new one kept as one. Until it shows it is in
     /// the window, transparent and below what shows: a hidden hierarchy is
     /// neither laid out nor drawn, and showing it would do both at once.
-    func prepare(_ key: AnyHashable, _ shown: Shown, makeActions: () -> Actions,
+    func prepare(_ key: AnyHashable, _ shown: Shown, makeActions: () -> Actions, updateActions: (Actions) -> Void,
                  root: (Actions, ChatPanelPresence) -> Root) {
         guard current?.key != key else { return }
         if preparedKey != key {
@@ -333,15 +352,42 @@ final class ChatPanelContainer<Root: View, Shown: Equatable, Actions: AnyObject>
             host.isHidden = false
             return
         }
-        let actions = makeActions()
-        let presence = ChatPanelPresence()
-        presence.isShown = false
-        let host = makeHost(root(actions, presence))
-        host.alphaValue = 0
-        host.autoresizingMask = [.width, .height]
-        addSubview(host, positioned: .below, relativeTo: current?.host)
-        keptHosts.insert(Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown), at: 0)
+        if var recycled = recycle() {
+            // Transparent and taking no clicks, it can stay where it is among the panel's hierarchies.
+            recycled.key = key
+            recycled.fresh = false
+            updateActions(recycled.actions)
+            recycled.host.rootView = root(recycled.actions, recycled.presence)
+            recycled.shown = shown
+            recycled.host.alphaValue = 0
+            recycled.host.frame = bounds
+            recycled.host.autoresizingMask = [.width, .height]
+            recycled.host.isHidden = false
+            keptHosts.insert(recycled, at: 0)
+        } else {
+            let actions = makeActions()
+            updateActions(actions)
+            let presence = ChatPanelPresence()
+            presence.isShown = false
+            let host = makeHost(root(actions, presence))
+            host.alphaValue = 0
+            host.autoresizingMask = [.width, .height]
+            addSubview(host, positioned: .below, relativeTo: current?.host)
+            keptHosts.insert(Hosted(key: key, host: host, actions: actions, presence: presence, shown: shown), at: 0)
+        }
         ChatPanelKeeping.kept(key, by: self) { [weak self] in self?.letGo(key) }
+    }
+
+    /// The hierarchy this panel kept longest ago, taken from those kept, once
+    /// all panels together keep as many as they may. A chat not kept takes
+    /// it over in place, as a chat changes in a panel that keeps none,
+    /// instead of a whole hierarchy being made for it and that one taken apart.
+    private func recycle() -> Hosted? {
+        guard ChatPanelKeeping.isFull,
+              let index = keptHosts.lastIndex(where: { $0.key != preparedKey }) else { return nil }
+        let recycled = keptHosts.remove(at: index)
+        if let key = recycled.key { ChatPanelKeeping.taken(key, by: self) }
+        return recycled
     }
 
     /// Nothing is made ready any more: what was is kept hidden as any other,
@@ -447,6 +493,12 @@ final class ChatPanelHostingView<Root: View>: NSHostingView<Root> {
 
     static func taken(_ key: AnyHashable, by owner: AnyObject) {
         kept.removeAll { $0.owner === owner && $0.key == key }
+    }
+
+    /// All panels together keep as many as they may.
+    static var isFull: Bool {
+        kept.removeAll { $0.owner == nil }
+        return kept.count >= limit
     }
 }
 
