@@ -49,8 +49,59 @@ extension EnvironmentValues {
     }
 }
 
+/// What the window's hierarchy calls back into the window for, through the
+/// environment and the scene's focused values. Each is one closure for the
+/// window's life that calls the newest pass's: a closure made on every pass
+/// is a new value each time, and every view below that reads the environment
+/// would be drawn again on every pass of the window.
+@MainActor final class WorkspaceWindowActions {
+    private var openDocumentPreview: @MainActor (URL, String?) -> Void = { _, _ in }
+    private var openConversation: @MainActor (String) -> Void = { _ in }
+    private var openURL: @MainActor (URL) -> OpenURLAction.Result = { _ in .systemAction }
+    private var menu: WorkspaceMenuActions?
+
+    private lazy var forwardedOpenDocumentPreview: @MainActor (URL, String?) -> Void = { [weak self] url, identity in
+        self?.openDocumentPreview(url, identity)
+    }
+    /// SwiftUI calls it on the main thread.
+    private lazy var forwardedOpenConversation: (String) -> Void = { [weak self] id in
+        MainActor.assumeIsolated { self?.openConversation(id) }
+    }
+    /// SwiftUI calls it on the main thread.
+    private lazy var forwardedOpenURL = OpenURLAction { [weak self] url in
+        MainActor.assumeIsolated { self?.openURL(url) ?? .systemAction }
+    }
+    private lazy var forwardedMenu = WorkspaceMenuActions(
+        newChat: { [weak self] in self?.menu?.newChat() },
+        newNote: { [weak self] in self?.menu?.newNote() },
+        newBrowserTab: { [weak self] in self?.menu?.newBrowserTab() },
+        refresh: { [weak self] in self?.menu?.refresh() })
+
+    func forwarding(openDocumentPreview open: @escaping @MainActor (URL, String?) -> Void) -> @MainActor (URL, String?) -> Void {
+        openDocumentPreview = open
+        return forwardedOpenDocumentPreview
+    }
+
+    func forwarding(openConversation open: @escaping @MainActor (String) -> Void) -> (String) -> Void {
+        openConversation = open
+        return forwardedOpenConversation
+    }
+
+    func forwarding(openURL open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> OpenURLAction {
+        openURL = open
+        return forwardedOpenURL
+    }
+
+    func forwarding(_ menu: WorkspaceMenuActions) -> WorkspaceMenuActions {
+        self.menu = menu
+        return forwardedMenu
+    }
+}
+
 struct WorkspaceView: View {
     @Bindable var model: ApplicationModel
+    /// One for the window's life.
+    @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
@@ -64,7 +115,6 @@ struct WorkspaceView: View {
     @AppStorage("wovenmatter.layout.single-rail") private var singleRailRequested = true
     @AppStorage("wovenmatter.layout.chat-width-percent") private var chatWidthPercent = 58.0
     @AppStorage("wovenmatter.layout.note-on-left") private var noteOnLeft = false
-    @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     @State private var selectedAgentID: String?
     /// Chats being started, by the id their panel holds, with the agent and
     /// folder each is started with, so a new chat shows at once instead of
@@ -73,7 +123,16 @@ struct WorkspaceView: View {
     /// Chats this Mac started for a new chat that have no messages yet. One
     /// no panel shows any more is deleted (`discardUnsentChats`).
     @State private var unsentChatIDs: Set<String> = []
-    @State private var chatPanels = ChatPanelState()
+    @State private var chatPanels = ChatPanelState() {
+        didSet { sidebarSelection.select(chatPanels.activeConversationID) }
+    }
+    /// The chat shown, for the sidebar's rows; set with the panels, in the same pass.
+    @State private var sidebarSelection = SidebarSelection()
+    /// The sidebar's actions, one set for the window's life.
+    @State private var sidebarActions = SidebarActionsForwarder()
+    /// The chat whose row is pressed: the active panel makes it ready, hidden,
+    /// so letting go shows it as one shown before.
+    @State private var preparedConversationID: String?
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
@@ -142,20 +201,20 @@ struct WorkspaceView: View {
 
     var body: some View {
         workspaceWithAttachments
-        .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
+        .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
             newNote: openNewNoteChooser,
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
-        ))
-        .environment(\.openDocumentPreview) { url, identity in
+        )))
+        .environment(\.openDocumentPreview, windowActions.forwarding(openDocumentPreview: { url, identity in
             do {
                 try assets.openDocument(url, identity: identity)
                 destination = .workspace
                 compactWorkspacePane = .note
                 chatPanels.presentAsset()
             } catch { showNotice(error.localizedDescription) }
-        }
+        }))
         .onChange(of: assets.notice) { _, message in
             if let message { showNotice(message); assets.notice = nil }
         }
@@ -171,6 +230,19 @@ struct WorkspaceView: View {
         .debugRequest("browser") { openNewBrowserTab() }
         // `chat:ID` opens a chat; `new:RUNTIME` starts one with this Mac's agent, `new:RUNTIME@MACHINE` there.
         .debugCommand("chat:") { selectConversation($0) }
+        // The latest chats are read ahead, so choosing one shows it at once.
+        .task(id: latestChatIDs) {
+            for id in latestChatIDs { model.sessions.prefetch(id) }
+        }
+        // `bench:NAME|PATH|…` runs a chat benchmark (`DebugBenchmark`).
+        .debugCommand("bench:") { request in
+            #if DEBUG
+            DebugBenchmark.shared.workspace = DebugBenchmark.Workspace(
+                model: model, select: { selectConversation($0) }, prepare: { prepareConversation($0) },
+                showPanels: { showBenchmarkPanels($0) })
+            DebugBenchmark.shared.handle(request)
+            #endif
+        }
         // `source:CHAT` shows the oldest loaded Library item of CHAT in its chat, as the Library does.
         .debugCommand("source:") { conversationID in
             guard let item = model.library.items.last(where: { $0.conversationID == conversationID }) else { return }
@@ -225,6 +297,7 @@ struct WorkspaceView: View {
                 if showsNewChatChooser || showsNewNoteChooser {
                     Color.black.opacity(0.20)
                         .ignoresSafeArea()
+                        .background(ConversationReaderCover())
                         .onTapGesture {
                             closeNewChatChooser()
                             closeNewNoteChooser()
@@ -260,11 +333,11 @@ struct WorkspaceView: View {
         }
         .environment(\.wovenTheme, theme)
         .environment(\.workspaceApplicationModel, model)
-        .environment(\.openURL, OpenURLAction { openLink($0) })
-        .environment(\.openWorkspaceConversation, { id in
+        .environment(\.openURL, windowActions.forwarding(openURL: { openLink($0) }))
+        .environment(\.openWorkspaceConversation, windowActions.forwarding(openConversation: { id in
             destination = .workspace
             selectConversation(id)
-        })
+        }))
         .preferredColorScheme(theme.colorScheme)
         .tint(WovenPalette.primary)
         .foregroundStyle(WovenPalette.foreground)
@@ -296,7 +369,7 @@ struct WorkspaceView: View {
         .onAppear {
             selectDefaults()
         }
-        .overlay(alignment: .top) { DictationFeedback().padding(.top, 12) }
+        .overlay(alignment: .top) { DictationFeedback().background(ConversationReaderCover()).padding(.top, 12) }
         .onChange(of: destination) { _, value in
             if value != .workspace { DictationModel.shared.leaveWorkspace() }
         }
@@ -515,21 +588,21 @@ struct WorkspaceView: View {
             notes: overview?.notes ?? [],
             runningConversationIDs: model.workspace.runningConversationIDs,
             selectedFolderID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: sidebarSelection,
             selectedNoteID: selectedNoteID,
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
             workspaceContent: sidebarNavigation.content,
             showsBots: sidebarNavigation.showsBots(style: sidebarStyle),
             destination: destination,
-            agentDisclosureRaw: $agentDisclosureRaw,
-            actions: SidebarActions(
+            actions: sidebarActions.forwarding(SidebarActions(
                 onCollapse: collapseRail,
                 onMoveSingleRail: moveSingleSidebar,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
                 onSelectFolder: selectFolder,
                 onSelectConversation: selectConversation,
+                onPrepareConversation: prepareConversation,
                 onSelectNote: selectNote,
                 onCreateAgent: {
                     openUtility(.settings)
@@ -551,11 +624,13 @@ struct WorkspaceView: View {
                 onShowBots: showBots,
                 onSelectBot: selectBot,
                 onOpenBotSettings: openBotSettings
-            ),
+            )),
             onSurfaceProfileChange: {
                 model.settings.persistMacSurfaceProfileFromUserDefaults()
             }
         )
+        // Choosing another chat changes only the two rows that show it.
+        .equatable()
     }
 
     private func collapseRail(side: SidebarSide) {
@@ -640,6 +715,7 @@ struct WorkspaceView: View {
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
                         startingChats: $startingChats,
+                        preparedConversationID: preparedConversationID,
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
                         },
@@ -869,13 +945,56 @@ struct WorkspaceView: View {
         }
     }
 
+    /// The chats with the latest activity, which are read ahead.
+    private var latestChatIDs: [String] {
+        let chats = model.workspace.workspaceOverview?.conversations.filter { !$0.isArchived } ?? []
+        return chats.sorted { ($0.lastMessageAt ?? .distantPast) > ($1.lastMessageAt ?? .distantPast) }
+            .prefix(Self.latestChatsReadAhead).map(\.id)
+    }
+    private static let latestChatsReadAhead = 8
+
     private func selectConversation(_ id: String) {
+        if preparedConversationID != nil { preparedConversationID = nil }
         guard let conversation = overview?.conversations.first(where: { $0.id == id }) else { return }
+        model.sessions.followAhead(id)
         _ = chatPanels.replaceActiveConversation(with: id)
         selectedAgentID = model.workspace.agent(id: conversation.agentID)?.id
         destination = .workspace
         compactWorkspacePane = .chat
     }
+
+    /// A chat's row is pressed: its newest page is read, and the active panel
+    /// makes the chat ready while the row is held. Choosing it on letting go
+    /// then shows it at once; a press let go elsewhere leaves it kept, as a
+    /// chat shown before is. Nil: the row is let go, and nothing more is made ready.
+    private func prepareConversation(_ id: String?) {
+        guard let id else {
+            if preparedConversationID != nil { preparedConversationID = nil }
+            return
+        }
+        model.sessions.prefetch(id)
+        guard destination == .workspace, chatPanels.activeConversationID != id,
+              preparedConversationID != id else { return }
+        preparedConversationID = id
+    }
+
+    #if DEBUG
+    /// One panel per chat, the first in the primary panel (`bench:scroll`).
+    private func showBenchmarkPanels(_ chats: [String]) {
+        var state = ChatPanelState(primaryConversationID: chats.first)
+        var added: [ChatPanelID] = []
+        for chat in chats.dropFirst() {
+            let id = ChatPanelID(rawValue: UUID().uuidString.lowercased())
+            guard let from = ([ChatPanelID.primary] + added).first(where: { state.canAddPanel(from: $0) }),
+                  state.addPanel(from: from, newPanelID: id, conversationID: chat) else { break }
+            added.append(id)
+        }
+        state.activatePanel(.primary)
+        chatPanels = state
+        destination = .workspace
+        compactWorkspacePane = .chat
+    }
+    #endif
 
     private func selectNote(_ id: String) {
         assets.openNote(id)
@@ -1396,6 +1515,12 @@ enum WindowDestination: String, Equatable {
     case settings
 }
 
+/// The chat each panel showed last, read while a panel is drawn to keep its
+/// chat on screen until the one chosen has loaded.
+final class ShownConversations {
+    var ids: [ChatPanelID: String?] = [:]
+}
+
 struct WorkspaceSurface: View {
     @Bindable var model: ApplicationModel
     let agents: [WorkspaceAgent]
@@ -1427,11 +1552,19 @@ struct WorkspaceSurface: View {
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
+    /// The chat whose row is pressed, which the active panel makes ready.
+    let preparedConversationID: String?
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
     let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
+    /// One for the surface's life.
+    @State private var linkActions = ChatPanelLinkActions()
     let onOpenBotSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
-    @State private var shownConversationIDs: [ChatPanelID: String?] = [:]
+    /// The chat each panel showed last. Not observed: recording what was just
+    /// drawn draws nothing again.
+    @State private var shownConversationIDs = ShownConversations()
+    /// Command and an arrow key between the panels, one action for the surface's life.
+    @State private var panelKeys = ChatPanelWindowActions()
 
     var body: some View {
         GeometryReader { geometry in
@@ -1469,17 +1602,12 @@ struct WorkspaceSurface: View {
                 }
             }
         }
-        .onKeyPress(.leftArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .left)
-        }
-        .onKeyPress(.rightArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .right)
-        }
-        .onKeyPress(.upArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .up)
-        }
-        .onKeyPress(.downArrow, phases: .down) { press in
-            handleNavigationKey(press, direction: .down)
+        .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down,
+                    action: panelKeys.navigationKeyAction(navigating: navigatePanels))
+        // The boxes hold this surface's navigation and links, and so the surface, which holds them: let go when it leaves.
+        .onDisappear {
+            panelKeys.navigate = { _ in false }
+            linkActions.forget()
         }
     }
 
@@ -1532,7 +1660,7 @@ struct WorkspaceSurface: View {
                 conversationPanel(panelID, showNoteButton: showNoteButton)
             }
         }
-        .environment(\.openURL, OpenURLAction { onOpenLink($0, panelID) })
+        .environment(\.openURL, linkActions.action(for: panelID) { onOpenLink($0, panelID) })
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
@@ -1550,32 +1678,54 @@ struct WorkspaceSurface: View {
         target: BotTarget,
         showNoteButton: Bool
     ) -> some View {
-        ZStack(alignment: .topTrailing) {
-            BotConversationSurface(
-                bots: model.bots,
-                panelID: panelID,
-                target: target,
-                isActive: chatPanels.activePanelID == panelID,
-                context: botContext(for: panelID),
-                headerInsets: botHeaderInsets(for: panelID),
-                focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
-                startsComposerCollapsed: panelID != .primary,
-                showsClosePanel: chatPanels.canClosePanel(panelID),
-                showsAddPanel: chatPanels.canAddPanel(from: panelID),
-                onActivate: { onActivatePanel(panelID) },
-                onClosePanel: { onClosePanel(panelID) },
-                onAddPanel: { onAddPanel(panelID) },
-                onRoute: { onBotRoute($0, panelID) },
-                onOpenSettings: onOpenBotSettings,
-                onOpenConnections: {
+        let inputs = BotPanelInputs(
+            panelID: panelID,
+            target: target,
+            isActive: chatPanels.activePanelID == panelID,
+            context: botContext(for: panelID),
+            headerInsets: botHeaderInsets(for: panelID),
+            focusGeneration: chatPanels.focusRequest?.panelID == panelID ? chatPanels.focusRequest?.generation : nil,
+            startsComposerCollapsed: panelID != .primary,
+            showsClosePanel: chatPanels.canClosePanel(panelID),
+            showsAddPanel: chatPanels.canAddPanel(from: panelID)
+        )
+        let bots = model.bots
+        return ZStack(alignment: .topTrailing) {
+            ChatPanelHost(inputs: inputs, makeActions: BotPanelActions.init, updateActions: { actions, _ in
+                actions.activate = { onActivatePanel(panelID) }
+                actions.close = { onClosePanel(panelID) }
+                actions.add = { onAddPanel(panelID) }
+                actions.route = { onBotRoute($0, panelID) }
+                actions.openSettings = onOpenBotSettings
+                actions.openConnections = {
                     // Bots use the sign-ins of the machine they run on.
                     model.navigation.pendingConnectionsScope = target.machineID
-                },
-                onOpenProfiles: {
+                }
+                actions.openProfiles = {
                     model.navigation.pendingBotProfilesMachine = target.machineID
                     onOpenBotSettings()
                 }
-            )
+            }, navigate: navigatePanels) { inputs, actions in
+                BotConversationSurface(
+                    bots: bots,
+                    panelID: inputs.panelID,
+                    target: inputs.target,
+                    isActive: inputs.isActive,
+                    context: inputs.context,
+                    headerInsets: inputs.headerInsets,
+                    focusGeneration: inputs.focusGeneration,
+                    startsComposerCollapsed: inputs.startsComposerCollapsed,
+                    showsClosePanel: inputs.showsClosePanel,
+                    showsAddPanel: inputs.showsAddPanel,
+                    onActivate: { actions.activate() },
+                    onClosePanel: { actions.close() },
+                    onAddPanel: { actions.add() },
+                    onRoute: { actions.route($0) },
+                    onOpenSettings: { actions.openSettings() },
+                    onOpenConnections: { actions.openConnections() },
+                    onOpenProfiles: { actions.openProfiles() }
+                )
+            }
             if showNoteButton { compactAssetsButton }
         }
     }
@@ -1605,40 +1755,63 @@ struct WorkspaceSurface: View {
         let conversation = startingAgent == nil
             ? conversation(for: panelID)
             : conversations.first { $0.id == chosenID }
-        let attachments = conversation.flatMap {
-            attachmentDraftsByConversation[$0.id]
-        } ?? []
+        let inputs = panelInputs(panelID, conversation: conversation, starting: starting,
+                                 focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
+                                     ? chatPanels.focusRequest?.generation
+                                     : nil)
+        // The chat whose row is pressed, as this panel will show it, made
+        // ready hidden; its composer asks for the keyboard once it shows.
+        let prepared = preparedConversationID.flatMap { id -> (key: AnyHashable, inputs: ConversationPanelInputs)? in
+            guard chatPanels.activePanelID == panelID, id != conversation?.id,
+                  let record = conversations.first(where: { $0.id == id }) else { return nil }
+            return (id, panelInputs(panelID, conversation: record, starting: nil, focusRequestGeneration: nil))
+        }
+        let model = self.model
         return ZStack(alignment: .topTrailing) {
-            CloudConversation(
-                model: model,
-                agent: agent(for: conversation) ?? startingAgent,
-                conversation: conversation,
-                startingAgent: startingAgent,
-                startingFolderID: starting?.folderID,
-                attachedNoteTitle: panelID == .primary && assets.tabs.isPresented
-                    ? workspaceContextLabel : nil,
-                draft: draftBinding(for: conversation?.id),
-                attachments: attachments,
-                sendInProgress: conversation.map {
-                    submittingConversationIDs.contains($0.id)
-                } ?? false,
-                startsComposerCollapsed: panelID != .primary,
-                showsClosePanel: chatPanels.canClosePanel(panelID),
-                showsAddPanel: chatPanels.canAddPanel(from: panelID),
-                focusRequestGeneration: chatPanels.focusRequest?.panelID == panelID
-                    ? chatPanels.focusRequest?.generation
-                    : nil,
-                isActivePanel: chatPanels.activePanelID == panelID,
-                onActivatePanel: { onActivatePanel(panelID) },
-                onClosePanel: { onClosePanel(panelID) },
-                onAddPanel: { onAddPanel(panelID) },
-                onSend: { onSend(panelID, conversation?.id) },
-                onAttachmentAction: { onAttachmentAction(panelID, $0) },
-                onRemoveAttachment: { onRemoveAttachment($0, panelID) },
-                onDropFiles: { onDropFiles($0, panelID) },
-                onCommandNavigation: handleComposerNavigation,
-                onNewSession: conversation.map { gone in { onReplaceSession(gone) } }
-            )
+            // Each chat's hierarchy is kept a while, so going back to it shows it at once.
+            ChatPanelHost(inputs: inputs, keptAs: conversation?.id, prepared: prepared,
+                          makeActions: ConversationPanelActions.init,
+                          updateActions: { actions, inputs in
+                // The chat the hierarchy shows, not the one chosen while it
+                // loads, nor the one shown while it is made ready.
+                let shownChat = inputs.conversation
+                actions.draft = draftBinding(for: shownChat?.id)
+                actions.activate = { onActivatePanel(panelID) }
+                actions.close = { onClosePanel(panelID) }
+                actions.add = { onAddPanel(panelID) }
+                actions.send = { onSend(panelID, shownChat?.id) }
+                actions.attachmentAction = { onAttachmentAction(panelID, $0) }
+                actions.removeAttachment = { onRemoveAttachment($0, panelID) }
+                actions.dropFiles = { onDropFiles($0, panelID) }
+                actions.commandNavigation = handleComposerNavigation
+                actions.newSession = { if let shownChat { onReplaceSession(shownChat) } }
+            }, navigate: navigatePanels) { inputs, actions in
+                CloudConversation(
+                    model: model,
+                    agent: inputs.agent,
+                    conversation: inputs.conversation,
+                    startingAgent: inputs.startingAgent,
+                    startingFolderID: inputs.startingFolderID,
+                    attachedNoteTitle: inputs.attachedNoteTitle,
+                    draft: ConversationDraft(text: inputs.draft, binding: actions.forwardedDraft),
+                    attachments: inputs.attachments,
+                    sendInProgress: inputs.sendInProgress,
+                    startsComposerCollapsed: inputs.startsComposerCollapsed,
+                    showsClosePanel: inputs.showsClosePanel,
+                    showsAddPanel: inputs.showsAddPanel,
+                    focusRequestGeneration: inputs.focusRequestGeneration,
+                    isActivePanel: inputs.isActivePanel,
+                    onActivatePanel: { actions.activate() },
+                    onClosePanel: { actions.close() },
+                    onAddPanel: { actions.add() },
+                    onSend: { actions.send() },
+                    onAttachmentAction: { actions.attachmentAction($0) },
+                    onRemoveAttachment: { actions.removeAttachment($0) },
+                    onDropFiles: { actions.dropFiles($0) },
+                    onCommandNavigation: { actions.commandNavigation($0) },
+                    onNewSession: inputs.offersNewSession ? { actions.newSession() } : nil
+                )
+            }
             if showNoteButton { compactAssetsButton }
         }
         .task(id: conversation?.id) {
@@ -1651,11 +1824,33 @@ struct WorkspaceSurface: View {
             guard let chosen = chatPanels.panel(id: panelID)?.conversationID else { return }
             await model.sessions.follow(chosen)
         }
-        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs[panelID] = .some(shown) }
+        .onChange(of: conversation?.id, initial: true) { _, shown in shownConversationIDs.ids[panelID] = .some(shown) }
         .onChange(of: startingAgent != nil && conversation?.id == chosenID
                   && conversation.flatMap { model.sessions.conversationState(for: $0.id)?.hasLoaded } == true) { _, started in
             if started, let chosenID { startingChats[chosenID] = nil }
         }
+    }
+
+    /// What a panel showing `conversation` is made from.
+    private func panelInputs(_ panelID: ChatPanelID, conversation: WorkspaceConversationRecord?,
+                             starting: StartingChat?, focusRequestGeneration: Int?) -> ConversationPanelInputs {
+        ConversationPanelInputs(
+            panelID: panelID,
+            agent: agent(for: conversation) ?? starting?.agent,
+            conversation: conversation?.asPanelReadsIt,
+            startingAgent: starting?.agent,
+            startingFolderID: starting?.folderID,
+            attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
+            draft: draftsByConversationID[conversation?.id ?? "", default: ""],
+            attachments: conversation.flatMap { attachmentDraftsByConversation[$0.id] } ?? [],
+            sendInProgress: conversation.map { submittingConversationIDs.contains($0.id) } ?? false,
+            startsComposerCollapsed: panelID != .primary,
+            showsClosePanel: chatPanels.canClosePanel(panelID),
+            showsAddPanel: chatPanels.canAddPanel(from: panelID),
+            focusRequestGeneration: focusRequestGeneration,
+            isActivePanel: chatPanels.activePanelID == panelID,
+            offersNewSession: conversation != nil
+        )
     }
 
     /// The chat a panel shows. A chosen chat replaces the one on screen, or
@@ -1668,7 +1863,7 @@ struct WorkspaceSurface: View {
             return nil
         }
         let chosen = conversations.first { $0.id == conversationID }
-        guard let shownID = shownConversationIDs[panelID], shownID != conversationID,
+        guard let shownID = shownConversationIDs.ids[panelID], shownID != conversationID,
               !model.sessions.session(for: conversationID).hasLoaded else { return chosen }
         guard let shownID else { return nil }
         return conversations.first { $0.id == shownID } ?? chosen
@@ -1689,17 +1884,11 @@ struct WorkspaceSurface: View {
         )
     }
 
-    private func handleNavigationKey(
-        _ press: KeyPress,
-        direction: ChatPanelDirection
-    ) -> KeyPress.Result {
-        guard press.modifiers == .command,
-              chatPanels.hasAuxiliaryPanels,
-              !chatPanels.assetPresented else {
-            return .ignored
-        }
+    /// Moves the active panel; false when there is nowhere to move between panels.
+    private func navigatePanels(_ direction: ChatPanelDirection) -> Bool {
+        guard chatPanels.hasAuxiliaryPanels, !chatPanels.assetPresented else { return false }
         _ = onNavigatePanel(direction)
-        return .handled
+        return true
     }
 
     private func handleComposerNavigation(
@@ -1728,52 +1917,22 @@ struct ChatPanelGrid<Content: View>: View {
     @ViewBuilder let content: (ChatPanelID) -> Content
 
     var body: some View {
-        if state.auxiliaryRows.isEmpty {
-            content(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            HStack(spacing: 0) {
-                content(.primary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                verticalDivider
-                VStack(spacing: 0) {
-                    ForEach(Array(state.auxiliaryRows.enumerated()), id: \.offset) { index, row in
-                        panelRow(row)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if index < state.auxiliaryRows.count - 1 {
-                            horizontalDivider
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func panelRow(_ row: [ChatPanel]) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(row.enumerated()), id: \.element.id) { index, panel in
+        let rows = state.auxiliaryRows.map(\.count)
+        // One list keyed by panel: a panel keeps its place in the hierarchy,
+        // and its hosting view, when panels open or close around it.
+        ChatPanelGridLayout(rows: rows) {
+            ForEach(state.panels) { panel in
                 content(panel.id)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if index < row.count - 1 {
-                    verticalDivider
-                }
+            }
+            ForEach(0..<ChatPanelGridLayout.dividerCount(rows: rows), id: \.self) { _ in
+                divider
             }
         }
     }
 
-    private var verticalDivider: some View {
+    private var divider: some View {
         Rectangle()
             .fill(theme.palette.border)
-            .frame(width: ChatPanelMetrics.dividerThickness)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    private var horizontalDivider: some View {
-        Rectangle()
-            .fill(theme.palette.border)
-            .frame(height: ChatPanelMetrics.dividerThickness)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

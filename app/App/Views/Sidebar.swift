@@ -35,6 +35,9 @@ struct SidebarActions {
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
     let onSelectConversation: (String) -> Void
+    /// A chat's row is pressed: the chat is made ready to show when it is let
+    /// go. Nil when the row is let go.
+    let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
     let onCreateConversation: () -> Void
@@ -58,7 +61,92 @@ struct SidebarActions {
     let onOpenBotSettings: () -> Void
 }
 
-struct SidebarRail: View {
+/// The sidebar's actions for the window's life, each calling the window's
+/// newest: the sidebar is drawn again only when what it shows changes, and
+/// must never act on a past pass of the window.
+final class SidebarActionsForwarder {
+    private var current: SidebarActions?
+
+    private(set) lazy var actions = SidebarActions(
+        onCollapse: { [weak self] in self?.current?.onCollapse($0) },
+        onMoveSingleRail: { [weak self] in self?.current?.onMoveSingleRail() },
+        onShowNavigation: { [weak self] in self?.current?.onShowNavigation() },
+        onUtility: { [weak self] in self?.current?.onUtility($0) },
+        onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
+        onSelectConversation: { [weak self] in self?.current?.onSelectConversation($0) },
+        onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
+        onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
+        onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
+        onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
+        onCreateNote: { [weak self] in self?.current?.onCreateNote() },
+        onCreateFolder: { [weak self] in self?.current?.onCreateFolder($0, $1, $2) },
+        onRenameFolder: { [weak self] in self?.current?.onRenameFolder($0, $1) },
+        onRenameWorkspace: { [weak self] in self?.current?.onRenameWorkspace($0, $1) },
+        onSetFolderPinned: { [weak self] in self?.current?.onSetFolderPinned($0, $1) },
+        onMoveFolder: { [weak self] in self?.current?.onMoveFolder($0, $1) },
+        onDeleteFolder: { [weak self] in self?.current?.onDeleteFolder($0, $1) },
+        onSetFolderReferencePaths: { [weak self] in self?.current?.onSetFolderReferencePaths($0, $1) },
+        onCreateChatInFolder: { [weak self] in self?.current?.onCreateChatInFolder($0) },
+        onShowTrash: { [weak self] in self?.current?.onShowTrash() },
+        onConversationAction: { [weak self] in self?.current?.onConversationAction($0, $1) },
+        onNoteAction: { [weak self] in self?.current?.onNoteAction($0, $1) },
+        onUnavailableMutation: { [weak self] in self?.current?.onUnavailableMutation($0) },
+        onShowBots: { [weak self] in self?.current?.onShowBots() },
+        onSelectBot: { [weak self] in self?.current?.onSelectBot($0) },
+        onOpenBotSettings: { [weak self] in self?.current?.onOpenBotSettings() })
+
+    /// The same actions on every pass, after making `actions` the ones they call.
+    func forwarding(_ actions: SidebarActions) -> SidebarActions {
+        current = actions
+        return self.actions
+    }
+}
+
+/// The chat the window shows, as the sidebar's rows see it: each row asks
+/// whether it is that chat, and choosing another draws again only the two
+/// rows whose answer changes, not the sidebar.
+@MainActor final class SidebarSelection {
+    @Observable final class Mark {
+        var isSelected = false
+    }
+
+    private(set) var conversationID: String?
+    private var marks: [String: Mark] = [:]
+
+    func isSelected(_ conversationID: String) -> Bool {
+        mark(conversationID).isSelected
+    }
+
+    func select(_ conversationID: String?) {
+        guard conversationID != self.conversationID else { return }
+        if let previous = self.conversationID { marks[previous]?.isSelected = false }
+        self.conversationID = conversationID
+        if let conversationID { marks[conversationID]?.isSelected = true }
+    }
+
+    private func mark(_ conversationID: String) -> Mark {
+        if let mark = marks[conversationID] { return mark }
+        let mark = Mark()
+        mark.isSelected = conversationID == self.conversationID
+        marks[conversationID] = mark
+        return mark
+    }
+}
+
+/// A row that reads whether its chat is the one the window shows.
+struct SidebarSelectedRow<Content: View>: View {
+    let selection: SidebarSelection
+    let conversationID: String
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(selection.isSelected(conversationID))
+    }
+}
+
+/// Drawn again only when what it shows changes: its actions, which it does
+/// not compare, are the window's forwarded ones (`SidebarActionsForwarder`).
+struct SidebarRail: View, Equatable {
     let model: ApplicationModel
     let side: SidebarSide
     let page: SidebarPage
@@ -72,7 +160,7 @@ struct SidebarRail: View {
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
@@ -81,9 +169,19 @@ struct SidebarRail: View {
     /// The bot list is open, so the Bots row is selected.
     let showsBots: Bool
     let destination: WindowDestination
-    @Binding var agentDisclosureRaw: String
+    @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     let actions: SidebarActions
     let onSurfaceProfileChange: () -> Void
+
+    nonisolated static func == (lhs: SidebarRail, rhs: SidebarRail) -> Bool {
+        lhs.model === rhs.model && lhs.side == rhs.side && lhs.page == rhs.page && lhs.style == rhs.style
+            && lhs.adaptiveExpanded == rhs.adaptiveExpanded && lhs.agents == rhs.agents && lhs.machines == rhs.machines
+            && lhs.folders == rhs.folders && lhs.conversations == rhs.conversations && lhs.notes == rhs.notes
+            && lhs.runningConversationIDs == rhs.runningConversationIDs && lhs.selectedFolderID == rhs.selectedFolderID
+            && lhs.selection === rhs.selection && lhs.selectedNoteID == rhs.selectedNoteID && lhs.bots === rhs.bots
+            && lhs.selectedBotTarget == rhs.selectedBotTarget && lhs.workspaceContent == rhs.workspaceContent
+            && lhs.showsBots == rhs.showsBots && lhs.destination == rhs.destination
+    }
 
     var body: some View {
         Group {
@@ -112,7 +210,7 @@ struct SidebarRail: View {
             notes: notes,
             runningConversationIDs: runningConversationIDs,
             selectedFolderID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: selection,
             workspaceContent: workspaceContent,
             showsBots: showsBots,
             destination: destination,
@@ -133,7 +231,7 @@ struct SidebarRail: View {
             machines: machines,
             folders: folders,
             contentScopeID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: selection,
             selectedNoteID: selectedNoteID,
             selectedFolderName: folders.first(where: { $0.id == selectedFolderID })?.name,
             onCollapse: { actions.onCollapse(side) },
@@ -183,7 +281,7 @@ struct SidebarNavigationPage: View {
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let workspaceContent: SidebarWorkspaceContent
     let showsBots: Bool
     let destination: WindowDestination
@@ -679,23 +777,26 @@ struct SidebarNavigationPage: View {
                     ForEach(recentItems) { item in
                         switch item {
                         case .conversation(let conversation):
-                            RailRow(
-                                icon: .messageSquare,
-                                title: conversation.title,
-                                hoverID: "recent-conversation:\(conversation.id)",
-                                selected: selectedConversationID == conversation.id,
-                                isRunningConversation: runningConversationIDs.contains(conversation.id),
-                                conversationID: conversation.id,
-                                isUnread: conversation.unread
-                            ) {
-                                actions.onSelectConversation(conversation.id)
+                            SidebarSelectedRow(selection: selection, conversationID: conversation.id) { selected in
+                                RailRow(
+                                    icon: .messageSquare,
+                                    title: conversation.title,
+                                    hoverID: "recent-conversation:\(conversation.id)",
+                                    selected: selected,
+                                    isRunningConversation: runningConversationIDs.contains(conversation.id),
+                                    conversationID: conversation.id,
+                                    isUnread: conversation.unread,
+                                    onPress: { actions.onPrepareConversation($0 ? conversation.id : nil) }
+                                ) {
+                                    actions.onSelectConversation(conversation.id)
+                                }
+                                .modifier(ConversationContextMenu(
+                                    conversation: conversation,
+                                    folders: folders,
+                                    isRunning: runningConversationIDs.contains(conversation.id),
+                                    onAction: actions.onConversationAction
+                                ))
                             }
-                            .modifier(ConversationContextMenu(
-                                conversation: conversation,
-                                folders: folders,
-                                isRunning: runningConversationIDs.contains(conversation.id),
-                                onAction: actions.onConversationAction
-                            ))
                         case .note(let note):
                             RailRow(
                                 icon: .fileText,
@@ -1381,7 +1482,7 @@ struct SidebarWorkspacePage: View {
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let selectedNoteID: String?
     let selectedFolderName: String?
     @AppStorage("wovenmatter.layout.workspace-mode") private var modeRawValue = WorkspaceListMode.chats.rawValue
@@ -1649,15 +1750,18 @@ struct SidebarWorkspacePage: View {
     }
 
     private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
-        ConversationRow(
-            presentation: presentation,
-            selected: selectedConversationID == presentation.id,
-            isRunning: runningConversationIDs.contains(presentation.id),
-            detailCardState: $conversationDetailCardState,
-            folders: folders,
-            onConversationAction: actions.onConversationAction
-        ) {
-            actions.onSelectConversation(presentation.id)
+        SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
+            ConversationRow(
+                presentation: presentation,
+                selected: selected,
+                isRunning: runningConversationIDs.contains(presentation.id),
+                detailCardState: $conversationDetailCardState,
+                folders: folders,
+                onConversationAction: actions.onConversationAction,
+                onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
+            ) {
+                actions.onSelectConversation(presentation.id)
+            }
         }
     }
 

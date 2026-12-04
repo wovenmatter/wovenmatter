@@ -28,14 +28,17 @@ struct DebugNavigation: ViewModifier {
     }
 }
 
-/// Runs `action` when the debug request names `request`.
+/// Runs `action` when the debug request names `request`. A panel kept hidden
+/// (`ChatPanelPresence`) runs none: a request acts on what shows.
 struct DebugRequest: ViewModifier {
     let request: String
     let action: () -> Void
+    @Environment(\.chatPanelPresence) private var presence
 
     func body(content: Content) -> some View {
         #if DEBUG
         content.onReceive(NotificationCenter.default.publisher(for: DebugNavigationSignal.name)) { notification in
+            guard presence?.isShown != false else { return }
             if notification.object as? String == request { DispatchQueue.main.async(execute: action) }
         }
         #else
@@ -44,14 +47,17 @@ struct DebugRequest: ViewModifier {
     }
 }
 
-/// Runs `action` with the rest of a debug request that starts with `prefix`.
+/// Runs `action` with the rest of a debug request that starts with `prefix`,
+/// unless it is in a panel kept hidden.
 struct DebugCommand: ViewModifier {
     let prefix: String
     let action: (String) -> Void
+    @Environment(\.chatPanelPresence) private var presence
 
     func body(content: Content) -> some View {
         #if DEBUG
         content.onReceive(NotificationCenter.default.publisher(for: DebugNavigationSignal.name)) { notification in
+            guard presence?.isShown != false else { return }
             if let request = notification.object as? String, request.hasPrefix(prefix) {
                 let value = String(request.dropFirst(prefix.count))
                 DispatchQueue.main.async { action(value) }

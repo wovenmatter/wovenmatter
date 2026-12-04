@@ -537,8 +537,8 @@ actor SessionHost {
     await enter()
     defer { leave() }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
-    // The newest page by messages, its tool calls abridged; older ones are paged in.
-    let items = try await library.page(sessionID: sessionID, messages: SessionItems.pageMessages)
+    // The newest page, each finished turn's work in a block; older ones are paged in.
+    let page = try await library.transcript(sessionID: sessionID, messages: SessionPage.messages)
     // Another machine may have said since what a runtime not yet run here offers.
     await configurations.refresh(runtime.kind)
     let (events, continuation) = AsyncThrowingStream<SessionEvent, any Error>.makeStream(
@@ -548,7 +548,7 @@ actor SessionHost {
     continuation.onTermination = { [weak self] _ in Task { await self?.unsubscribe(id) } }
     configuration.goal = session.goal
     saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
-    return (SessionSnapshot(session: session, items: items, inProgress: inProgress, run: run, prompts: prompts,
+    return (SessionSnapshot(session: session, page: page, inProgress: inProgress, run: run, prompts: prompts,
                             configuration: shown), events)
   }
 
