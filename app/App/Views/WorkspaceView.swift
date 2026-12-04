@@ -251,6 +251,7 @@ struct WorkspaceView: View {
         }
         .environment(\.wovenTheme, theme)
         .environment(\.workspaceApplicationModel, model)
+        .environment(\.openURL, OpenURLAction { openLink($0) })
         .environment(\.openWorkspaceConversation, { id in
             destination = .workspace
             selectConversation(id)
@@ -631,7 +632,7 @@ struct WorkspaceView: View {
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
                         },
-                        onOpenBotLink: { url, panelID in openBotLink(url, from: panelID) },
+                        onOpenLink: { url, panelID in openLink(url, from: panelID) },
                         onOpenBotSettings: openBotSettings
                     )
                 case .scheduledTasks:
@@ -804,30 +805,37 @@ struct WorkspaceView: View {
         openUtility(.settings)
     }
 
-    /// Links from a bot open beside it, the same way a chat's browser tabs do.
-    private func openBotLink(_ url: URL, from panelID: ChatPanelID) {
+    private func openLink(_ url: URL, from panelID: ChatPanelID? = nil) -> OpenURLAction.Result {
+        let panel = panelID.flatMap { chatPanels.panel(id: $0) }
         if let page = WovenAppLink(url) {
+            guard let target = panel?.botTarget else { return .discarded }
             switch page {
             case .accounts:
-                // Subscriptions & API Keys of the machine a bot runs on: its bots use that machine's sign-ins.
-                model.navigation.pendingConnectionsScope = chatPanels.panel(id: panelID)?.botTarget?.machineID ?? model.machines.thisMachine?.id
+                // Bots use the sign-ins of the machine they run on.
+                model.navigation.pendingConnectionsScope = target.machineID
             case .botProfiles:
-                model.navigation.pendingBotProfilesMachine = chatPanels.panel(id: panelID)?.botTarget?.machineID
+                model.navigation.pendingBotProfilesMachine = target.machineID
                 openBotSettings()
             }
-            return
+            return .handled
         }
-        guard assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
-            NSWorkspace.shared.open(url)
-            return
+
+        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser,
+              assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
+            return .systemAction
         }
-        // The side area sits beside the primary panel, so the bot that was reading moves there.
-        if panelID != .primary, let target = chatPanels.panel(id: panelID)?.botTarget {
-            _ = chatPanels.setBot(target, in: .primary)
+        // The browser sits beside the primary panel. Keep the chat the link came from beside it.
+        if let panel, panel.id != .primary {
+            if let target = panel.botTarget {
+                chatPanels.setBot(target, in: .primary)
+            } else {
+                chatPanels.setConversation(panel.conversationID, in: .primary)
+            }
         }
         chatPanels.presentAsset()
         destination = .workspace
         compactWorkspacePane = .note
+        return .handled
     }
 
     private func selectFolder(_ id: String?) {
@@ -1390,7 +1398,7 @@ struct WorkspaceSurface: View {
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
-    let onOpenBotLink: (URL, ChatPanelID) -> Void
+    let onOpenLink: (URL, ChatPanelID) -> OpenURLAction.Result
     let onOpenBotSettings: () -> Void
     /// The chat each panel shows now, nil for none (see `conversation(for:)`).
     @State private var shownConversationIDs: [ChatPanelID: String?] = [:]
@@ -1483,15 +1491,18 @@ struct WorkspaceSurface: View {
         return assets.snapshot(notes: notes) { $0.title }?.promptContext
     }
 
-    @ViewBuilder private func chatPanel(
+    private func chatPanel(
         _ panelID: ChatPanelID,
         showNoteButton: Bool
     ) -> some View {
-        if let target = chatPanels.panel(id: panelID)?.botTarget {
-            botPanel(panelID, target: target, showNoteButton: showNoteButton)
-        } else {
-            conversationPanel(panelID, showNoteButton: showNoteButton)
+        Group {
+            if let target = chatPanels.panel(id: panelID)?.botTarget {
+                botPanel(panelID, target: target, showNoteButton: showNoteButton)
+            } else {
+                conversationPanel(panelID, showNoteButton: showNoteButton)
+            }
         }
+        .environment(\.openURL, OpenURLAction { onOpenLink($0, panelID) })
     }
 
     /// The reveal-rail and assets buttons float over the panels at the window's top edges.
@@ -1525,7 +1536,6 @@ struct WorkspaceSurface: View {
                 onClosePanel: { onClosePanel(panelID) },
                 onAddPanel: { onAddPanel(panelID) },
                 onRoute: { onBotRoute($0, panelID) },
-                onOpenLink: { onOpenBotLink($0, panelID) },
                 onOpenSettings: onOpenBotSettings,
                 onOpenConnections: {
                     // Bots use the sign-ins of the machine they run on.
