@@ -173,10 +173,14 @@ enum SidebarPage: Hashable, Sendable {
     case workspace
 }
 
-/// What the workspace page lists: the selected folder's contents, or the bots.
+/// What the workspace page lists: the selected folder's chats, the Inbox, the
+/// bots, every note or every app.
 enum SidebarWorkspaceContent: Hashable, Sendable {
     case folder
+    case inbox
     case bots
+    case notes
+    case apps
 }
 
 struct SidebarNavigationState: Equatable, Sendable {
@@ -184,13 +188,10 @@ struct SidebarNavigationState: Equatable, Sendable {
     private(set) var adaptiveWorkspaceVisible = false
     private(set) var content = SidebarWorkspaceContent.folder
 
-    mutating func selectFolder() {
-        open(.folder)
-    }
-
-    /// The bots open where a folder's contents do, and take their place.
-    mutating func showBots() {
-        open(.bots)
+    /// A folder's chats, the Inbox, the bots, notes or apps, each in the
+    /// workspace page in place of the others.
+    mutating func show(_ next: SidebarWorkspaceContent) {
+        open(next)
     }
 
     mutating func showNavigation() {
@@ -198,13 +199,12 @@ struct SidebarNavigationState: Equatable, Sendable {
         adaptiveWorkspaceVisible = false
     }
 
-    /// Whether the bot list is on screen: Split always shows the workspace page.
-    func showsBots(style: SidebarStyle) -> Bool {
-        guard content == .bots else { return false }
+    /// The workspace page on screen, if any: Split always shows it.
+    func shownContent(style: SidebarStyle) -> SidebarWorkspaceContent? {
         switch style {
-        case .adaptive: return adaptiveWorkspaceVisible
-        case .single: return singlePage == .workspace
-        case .split: return true
+        case .adaptive: adaptiveWorkspaceVisible ? content : nil
+        case .single: singlePage == .workspace ? content : nil
+        case .split: content
         }
     }
 

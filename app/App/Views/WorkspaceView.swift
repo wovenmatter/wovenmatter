@@ -77,8 +77,6 @@ struct WorkspaceView: View {
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
     @State private var selectedFolderID: String?
-    /// What the workspace rail shows: the selected folder or the Inbox.
-    @State private var railScope = WorkspaceRailScope.folder
     @State private var sidebarNavigation = SidebarNavigationState()
     @State private var destination = WindowDestination.workspace
     /// The one rail revealed while the window is too narrow for the requested rails.
@@ -118,6 +116,10 @@ struct WorkspaceView: View {
     /// The notes the sidebar lists. Apps are on the Apps page.
     private var listedNotes: [WorkspaceNoteRecord] {
         (overview?.notes ?? []).filter { $0.kind == .note }
+    }
+
+    private var listedApps: [WorkspaceNoteRecord] {
+        (overview?.notes ?? []).filter { $0.kind == .html }
     }
 
     private var selectedConversationID: String? {
@@ -187,7 +189,11 @@ struct WorkspaceView: View {
         // `bots` the bot list in the sidebar; `folder:ID` a folder (`folder:` All workspaces).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
-        .debugRequest("bots") { showBots() }
+        .debugRequest("bots") { showPage(.bots) }
+        .debugRequest("inbox") { showPage(.inbox) }
+        .debugRequest("notes") { showPage(.notes) }
+        .debugRequest("apps") { showPage(.apps) }
+        .debugRequest("navigation") { showSidebarNavigation() }
         .debugCommand("folder:") { selectFolder($0.isEmpty ? nil : $0) }
         // `settings-page:NAME` opens a Settings page, as `--settings-page` does at launch.
         .debugCommand("settings-page:") { model.navigation.pendingConnectionsScope = $0 }
@@ -505,15 +511,15 @@ struct WorkspaceView: View {
             folders: overview?.folders ?? [],
             conversations: listedConversations,
             notes: listedNotes,
+            apps: listedApps,
             runningConversationIDs: model.workspace.runningConversationIDs,
-            railScope: railScope,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             selectedNoteID: selectedNoteID,
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
             workspaceContent: sidebarNavigation.content,
-            showsBots: sidebarNavigation.showsBots(style: sidebarStyle),
+            shownPage: sidebarNavigation.shownContent(style: sidebarStyle),
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             actions: SidebarActions(
@@ -522,7 +528,6 @@ struct WorkspaceView: View {
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
                 onSelectFolder: selectFolder,
-                onSelectRailScope: selectRailScope,
                 onSelectConversation: selectConversation,
                 onSelectNote: selectNote,
                 onCreateAgent: {
@@ -530,6 +535,7 @@ struct WorkspaceView: View {
                 },
                 onCreateConversation: createConversation,
                 onCreateNote: { createNote() },
+                onCreateApp: { createNote(kind: .html) },
                 onCreateFolder: createFolder,
                 onRenameFolder: renameFolder,
                 onRenameWorkspace: renameWorkspace,
@@ -542,13 +548,10 @@ struct WorkspaceView: View {
                 onConversationAction: handleConversationAction,
                 onNoteAction: handleNoteAction,
                 onUnavailableMutation: showUnavailableMutation,
-                onShowBots: showBots,
+                onShowPage: showPage,
                 onSelectBot: selectBot,
                 onOpenBotSettings: openBotSettings
-            ),
-            onSurfaceProfileChange: {
-                model.settings.persistMacSurfaceProfileFromUserDefaults()
-            }
+            )
         )
     }
 
@@ -647,9 +650,6 @@ struct WorkspaceView: View {
                 case .library:
                     LibrarySurface(library: model.library, thisMachineID: model.machines.thisMachine?.id,
                                    onShowInConversation: showInConversation)
-                case .apps:
-                    AppsView(model: model, onOpen: selectNote, onCreate: { createNote(kind: .html) },
-                             onAction: handleNoteAction)
                 case .databases:
                     DatabasesView(model: model)
                 case .usage:
@@ -844,25 +844,12 @@ struct WorkspaceView: View {
 
     private func selectFolder(_ id: String?) {
         selectedFolderID = id
-        railScope = .folder
-        showWorkspaceRail()
+        showPage(.folder)
     }
 
-    /// The Inbox opens as a folder does, with no folder selected.
-    private func selectRailScope(_ scope: WorkspaceRailScope) {
-        selectedFolderID = nil
-        railScope = scope
-        showWorkspaceRail()
-    }
-
-    private func showWorkspaceRail() {
-        sidebarNavigation.selectFolder()
-        showWorkspacePage()
-    }
-
-    /// Opens the bot list where a folder's contents open, as a folder does.
-    private func showBots() {
-        sidebarNavigation.showBots()
+    /// Opens the Inbox, the bots, notes or apps where a folder's chats open.
+    private func showPage(_ content: SidebarWorkspaceContent) {
+        sidebarNavigation.show(content)
         showWorkspacePage()
     }
 
@@ -890,7 +877,7 @@ struct WorkspaceView: View {
         compactWorkspacePane = .note
     }
 
-    /// A new note goes in the selected folder; a new app is found on the Apps page.
+    /// Notes and apps are not filed in folders; each has its own page.
     private func createNote(kind: NoteArtifactKind = .note) {
         guard assets.tabs.noteIDs.count < WorkspaceAssetTabs.maximumNotes else {
             showNotice(WorkspaceAssetTabs.Capacity.notes.localizedDescription)
@@ -899,7 +886,7 @@ struct WorkspaceView: View {
         model.workspace.clearNoteMutationError()
         Task {
             guard let noteID = await model.workspace.createNote(
-                folderID: kind == .note ? selectedFolderID : nil,
+                folderID: nil,
                 kind: kind
             ) else {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")
@@ -1385,7 +1372,6 @@ enum WindowDestination: String, Equatable {
     case workspace
     case scheduledTasks
     case library
-    case apps
     case databases
     case usage
     case settings

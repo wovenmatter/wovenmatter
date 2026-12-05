@@ -49,9 +49,10 @@ private enum InboxItem: Identifiable {
 }
 
 /// Every chat, bot chat and Forum room the person has not settled, from every
-/// workspace, newest first. Settling one moves it to the Settled shelf at the
-/// bottom until something new comes. Pinned threads stay at the top. It opens in
-/// the workspace rail as a folder does.
+/// workspace, newest first, with pinned threads first. Below them, under Working,
+/// every thread with a turn running, those waiting on the person first. Settling
+/// one moves it to the Settled shelf at the bottom until something new comes. It
+/// opens in the workspace rail as a folder does.
 struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
@@ -66,7 +67,6 @@ struct SidebarInboxPage: View {
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let onMove: (() -> Void)?
-    let showsQuickActions: Bool
     let actions: SidebarActions
 
     @State private var kind = InboxKind.all
@@ -76,8 +76,7 @@ struct SidebarInboxPage: View {
     @State private var botID: String?
     @State private var groupID: String?
     @State private var teamID: String?
-    @State private var pinnedOpen = true
-    @State private var threadsOpen = true
+    @State private var workingOpen = true
     @AppStorage("wovenmatter.layout.inbox-settled-open") private var settledOpen = false
     /// Settled rows shown before Show more.
     @State private var settledLimit = 10
@@ -86,50 +85,33 @@ struct SidebarInboxPage: View {
 
     var body: some View {
         let items = self.items
-        let pinned = items.filter(\.isPinned)
-        let threads = items.filter { !$0.isPinned && !$0.isSettled }
-        let settled = items.filter { !$0.isPinned && $0.isSettled }
+        let working = items.filter { activity($0) == .blocked } + items.filter { activity($0) == .working }
+        let waiting = items.filter { activity($0) == nil && (!$0.isSettled || $0.isPinned) }
+        let attention = waiting.filter(\.isPinned) + waiting.filter { !$0.isPinned }
+        let settled = items.filter { activity($0) == nil && $0.isSettled && !$0.isPinned }
+        let order = attention + working
         VStack(spacing: 0) {
-            WorkspaceRailHeader(
-                side: side,
-                title: "Inbox",
-                subtitle: threads.count == 1 ? "1 thread" : "\(threads.count) threads",
-                onCollapse: onCollapse,
-                onBack: onBack,
-                onMove: onMove
-            ) {
-                filterMenu(inSearchRow: false)
-            }
-            if showsQuickActions {
-                RailRow(
-                    icon: .squarePen,
-                    title: "New chat",
-                    hoverID: "inbox-action:new-chat",
-                    action: actions.onCreateConversation
-                )
-                .padding(.horizontal, 8)
-                .padding(.bottom, 10)
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+                SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
+            } accessory: {
+                headerButtons(inSearchRow: false)
             }
             HStack(spacing: 8) {
                 WovenSearchField(text: $query, prompt: "Search inbox")
-                if onBack != nil { filterMenu(inSearchRow: true) }
+                if onBack != nil { headerButtons(inSearchRow: true) }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if !pinned.isEmpty {
-                        ListSectionHeader(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
-                        if pinnedOpen {
-                            ForEach(pinned) { item in row(item, order: pinned + threads) }
-                        }
-                        ListSectionHeader(title: "Threads", expanded: threadsOpen) { threadsOpen.toggle() }
+                    if order.isEmpty {
+                        EmptyListRow(text: emptyText)
                     }
-                    if pinned.isEmpty || threadsOpen {
-                        if threads.isEmpty {
-                            EmptyListRow(text: emptyText)
-                        } else {
-                            ForEach(threads) { item in row(item, order: pinned + threads) }
+                    ForEach(attention) { item in row(item, order: order) }
+                    if !working.isEmpty {
+                        ListSectionHeader(title: "Working · \(working.count)", expanded: workingOpen) { workingOpen.toggle() }
+                        if workingOpen {
+                            ForEach(working) { item in row(item, order: order) }
                         }
                     }
                     if !settled.isEmpty {
@@ -138,7 +120,7 @@ struct SidebarInboxPage: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
-                .animation(.easeOut(duration: 0.18), value: items.map(\.id))
+                .animation(.easeOut(duration: 0.18), value: order.map(\.id))
             }
             .scrollIndicators(.never)
             .environment(\.scrollHoverCoordinator, scrollHoverCoordinator)
@@ -149,8 +131,31 @@ struct SidebarInboxPage: View {
         .onChange(of: filterChoices) { _, choices in dropRemovedFilters(choices) }
     }
 
+    /// New chat, then the filter: in the header, or beside the search field when the
+    /// header has a back button and no room.
+    private func headerButtons(inSearchRow: Bool) -> some View {
+        HStack(spacing: inSearchRow ? 8 : 2) {
+            RailHeaderNewButton(help: "New chat", inSearchRow: inSearchRow, action: actions.onCreateConversation)
+            filterMenu(inSearchRow: inSearchRow)
+        }
+    }
+
+    /// A thread's running turn, waiting on the person or not; nil while none runs.
+    private func activity(_ item: InboxItem) -> SessionActivity? {
+        switch item {
+        case .chat(let chat):
+            switch chat.activity {
+            case .blocked: return .blocked
+            case .working: return .working
+            case .idle, .failed: return runningConversationIDs.contains(chat.id) ? .working : nil
+            }
+        case .bot(let chat):
+            return bots.isRunning(chat.target) ? .working : nil
+        }
+    }
+
     private var emptyText: String {
-        if !query.isEmpty { return "No threads match" }
+        if !query.isEmpty { return "No chats match" }
         return isFiltering ? "Nothing to settle here" : "All settled"
     }
 

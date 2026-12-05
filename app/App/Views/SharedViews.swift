@@ -1061,12 +1061,12 @@ func shortTime(_ date: Date?) -> String {
 }
 
 
+/// A folder holds only chats; notes and apps have their own pages.
 struct FolderContentCounts: Equatable {
     var chats = 0
-    var notes = 0
-    var total: Int { chats + notes }
+    var total: Int { chats }
     var summary: String {
-        "\(chats) \(chats == 1 ? "chat" : "chats") · \(notes) \(notes == 1 ? "asset" : "assets")"
+        "\(chats) \(chats == 1 ? "chat" : "chats")"
     }
 }
 
