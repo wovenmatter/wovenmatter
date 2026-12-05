@@ -270,6 +270,42 @@ public struct ContinueSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
+/// Moves a chat to a folder of a machine, or to no folder there, sent to
+/// the server of the machine that owns it. It stays the same chat, with its
+/// transcript and choices; when anything was said in it, the runtime there
+/// goes on in a new native session, whose first turn is told where the
+/// conversation so far is saved, and the chat says it moved. Refused while
+/// a turn runs.
+public struct MoveSession: Request {
+  public static let method = "session.move"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var machineID: String
+  /// Nil moves it out of any folder.
+  public var folderID: String?
+  public init(sessionID: String, machineID: String, folderID: String?) {
+    self.sessionID = sessionID
+    self.machineID = machineID
+    self.folderID = folderID
+  }
+}
+
+/// From the server that owns a chat to the server of the machine it moves
+/// to: that machine takes it, once its library holds every item up to
+/// `lastSequence`, and owns it from then on.
+public struct TakeSession: Request {
+  public static let method = "session.take"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var folderID: String?
+  public var lastSequence: Int
+  public init(sessionID: String, folderID: String?, lastSequence: Int) {
+    self.sessionID = sessionID
+    self.folderID = folderID
+    self.lastSequence = lastSequence
+  }
+}
+
 // MARK: Folders
 
 public struct ListFolders: Request {

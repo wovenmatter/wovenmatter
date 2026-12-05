@@ -6,6 +6,8 @@ enum ConversationMenuAction {
     case setPinned(Bool)
     case rename
     case export(WorkspaceConversationExportFormat)
+    /// To a folder of a machine, or to no folder there.
+    case move(machineID: String, folderID: String?)
     case moveToTrash
 }
 
@@ -23,31 +25,68 @@ struct RowMenuIdentity: Hashable {
     let folderID: String?
     let actionsRestricted: Bool
     let folders: [Folder]
+    /// Where a chat can move: each machine with its folders.
+    let moveTargets: [ConversationMoveTarget]
 
     init(id: String, title: String, isPinned: Bool, folderID: String?, actionsRestricted: Bool,
-         folders: [WorkspaceFolderRecord]) {
+         folders: [WorkspaceFolderRecord], moveTargets: [ConversationMoveTarget] = []) {
         self.id = id
         self.title = title
         self.isPinned = isPinned
         self.folderID = folderID
         self.actionsRestricted = actionsRestricted
         self.folders = folders.map { Folder(id: $0.id, name: $0.name) }
+        self.moveTargets = moveTargets
     }
 }
 
+/// A machine a chat can move to, with its folders.
+struct ConversationMoveTarget: Hashable {
+    let machineID: String
+    /// "This Mac" for this machine, else its sidebar name.
+    let name: String
+    let folders: [RowMenuIdentity.Folder]
+}
+
 struct ConversationContextMenu: ViewModifier {
+    @Environment(\.workspaceApplicationModel) private var model
     let conversation: WorkspaceConversationRecord
     let folders: [WorkspaceFolderRecord]
     let isRunning: Bool
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
 
+    /// This machine first, then the others, each where its runtime can run
+    /// now, and the chat's own machine always.
+    private var moveTargets: [ConversationMoveTarget] {
+        guard let model, let runtime = conversation.runtimeKind else { return [] }
+        let machines = model.machines.machines.filter {
+            $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)
+        }
+        return (machines.filter(\.isThisMachine) + machines.filter { !$0.isThisMachine }).map { machine in
+            ConversationMoveTarget(
+                machineID: machine.id,
+                name: machine.isThisMachine ? "This Mac" : machine.name,
+                folders: model.workspace.folders(on: machine.id).map { RowMenuIdentity.Folder(id: $0.id, name: $0.name) })
+        }
+    }
+
     func body(content: Content) -> some View {
-        content
+        let targets = moveTargets
+        return content
             .contextMenu {
                 Button(conversation.isPinned ? "Unpin" : "Pin") {
                     onAction(conversation, .setPinned(!conversation.isPinned))
                 }
                 Button("Rename") { onAction(conversation, .rename) }
+                if !targets.isEmpty {
+                    Menu("Move to") {
+                        ConversationMoveMenu(conversation: conversation, targets: targets) { machineID, folderID in
+                            onAction(conversation, .move(machineID: machineID, folderID: folderID))
+                        }
+                    }
+                    .disabled(isRunning)
+                    .help(isRunning ? "Stop this chat before moving it." : "Move this chat to another folder or workspace")
+                }
                 Divider()
                 Button("Export messages") { onAction(conversation, .export(.messages)) }
                 Button("Export full run") { onAction(conversation, .export(.fullRun)) }
@@ -58,8 +97,40 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders
+                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders,
+                moveTargets: targets
             ))
+    }
+}
+
+/// Each machine a chat can move to, with its folders indented under it and
+/// No folder last; the chat's place has a checkmark.
+struct ConversationMoveMenu: View {
+    let conversation: WorkspaceConversationRecord
+    let targets: [ConversationMoveTarget]
+    let onMove: (_ machineID: String, _ folderID: String?) -> Void
+
+    var body: some View {
+        ForEach(targets, id: \.machineID) { target in
+            Section(target.name) {
+                ForEach(target.folders, id: \.id) { folder in
+                    choice(folder.name, machineID: target.machineID, folderID: folder.id)
+                }
+                choice("No folder", machineID: target.machineID, folderID: nil)
+            }
+        }
+    }
+
+    private func choice(_ title: String, machineID: String, folderID: String?) -> some View {
+        let isCurrent = conversation.machineID == machineID && conversation.folderID == folderID
+        return Button { onMove(machineID, folderID) } label: {
+            if isCurrent {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .disabled(isCurrent)
     }
 }
 

@@ -27,7 +27,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 3. No SQL triggers. Whatever a write must also do, the writer does in the same
    transaction, in code.
 4. One sync mechanism for every synced table. No per-feature channel.
-5. A session has one owning machine for its whole life. It never moves.
+5. A session has one owning machine at a time. Only the person moving the
+   chat changes it, through a handover between the two servers; nothing
+   else ever moves a session.
 6. A transcript is stored once in the library. Each runtime keeps its own
    native log; the library's copy is for reading when the owner is away.
 7. The database is not in the live path. A server streams to the UI directly
@@ -361,6 +363,23 @@ session keeps its id and its transcript. The new native session's first input
 points the runtime to the saved transcript in the library by session id
 instead of resending it.
 
+The person can move a chat to another folder of its machine, or to a folder
+of another machine (or to no folder there), while no turn runs. It stays the
+same session, with its id, its transcript and its choices. The owner's server
+stops the runtime. Within its machine it then writes the new folder and
+directory. To another machine it sends `session.take` to that machine's
+server, which waits until its library holds every item the owner has saved,
+then writes itself as owner with the new folder and directory; the old owner
+writes the same in its own library before it answers, with the chat's timers
+and wake-ups handed to the new owner in that write, ends every live view
+there and refuses the session from then on, naming the new owner, so views
+follow it. When anything was said in the chat, the runtime in its new place
+starts a new native session, as a continued chat's does, told that the chat
+moved and where the conversation so far is saved, and the chat says where it
+moved and that the prompt cache starts over. The native sessions it had stay
+recorded where they ran, so their usage stays filed under it. A bot's chat
+stays with the bots.
+
 Questions, approvals and run state are live state on the owning server. They
 are not stored in the library.
 
@@ -392,7 +411,7 @@ page on any machine reads its own library and so shows every machine.
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
   of which native session each of its sessions is (`native_sessions`, and
-  `earlier_native_sessions` for those a continued chat had before) names
+  `earlier_native_sessions` for those a continued or moved chat had before) names
   the session and marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`

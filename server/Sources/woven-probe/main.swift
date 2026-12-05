@@ -28,6 +28,7 @@ let usage = """
     configure SESSION [--model M] [--thinking T] [--permission P]
     answer SESSION PROMPT ANSWER | interrupt SESSION | stop SESSION | delete SESSION
     continue SESSION                 continue a chat whose native session the runtime lost
+    move SESSION MACHINE [FOLDER]    move a chat to a folder of a machine, or to no folder there
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
     task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
@@ -385,6 +386,11 @@ do {
   case "continue":
     _ = try await client.call(ContinueSession(sessionID: argument(0, "SESSION")))
     out("done")
+  case "move":
+    let folder = arguments.count > 2 ? arguments[2] : nil
+    let moved = try await client.call(MoveSession(sessionID: argument(0, "SESSION"), machineID: argument(1, "MACHINE"),
+                                                  folderID: folder))
+    out("\(moved.machineID) \(moved.folderID ?? "-") \(moved.directory)")
   case "delete":
     _ = try await client.call(DeleteSession(sessionID: argument(0, "SESSION")))
     out("done")
