@@ -60,7 +60,12 @@ final class BotsStore {
                     })
                 }
                 while !Task.isCancelled, let self, self.server === server {
-                    if !server.isConnected, server !== library, let host = hostMachineID, state != .unreachable {
+                    // With no direct connection to another host, this Mac's server stands in,
+                    // and it refuses: that host is unreachable as well.
+                    let lost = server === library
+                        ? self.connections?.thisMachineID.map { $0 != hostMachineID } == true
+                        : !server.isConnected
+                    if lost, let host = hostMachineID, state != .unreachable {
                         apply(BotsStatus(hostMachineID: host, state: .unreachable), reload: true)
                     }
                     try? await Task.sleep(for: .milliseconds(500))
