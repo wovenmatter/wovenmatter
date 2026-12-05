@@ -1621,6 +1621,88 @@ struct SidebarWorkspacePage: View {
     }
 }
 
+/// The filter button of the Inbox, as a folder has: it opens
+/// a popover of choices, each a row with a check while it is chosen.
+struct RailFilterButton<Content: View>: View {
+    @Environment(\.wovenTheme) private var theme
+    let isFiltering: Bool
+    /// Beside the search field, where the header has no room for it.
+    let inSearchRow: Bool
+    let help: String
+    @ViewBuilder let content: () -> Content
+    @State private var hovered = false
+    @State private var presented = false
+
+    var body: some View {
+        Button {
+            presented.toggle()
+        } label: {
+            LucideIcon(glyph: .listFilter, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(width: 36, height: 36)
+                .background(
+                    hovered || isFiltering ? theme.palette.themeSoft
+                        : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .popover(isPresented: $presented, arrowEdge: .top) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) { content() }
+                    .padding(6)
+            }
+            .frame(width: 200)
+            .frame(maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
+        .help(help)
+    }
+}
+
+/// A heading in a filter popover.
+struct RailFilterSection: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(WovenPalette.mutedForeground)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A choice in a filter popover, with a check while it is chosen.
+struct RailFilterChoice: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .frame(width: 12)
+                    .opacity(chosen ? 1 : 0)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 struct RightRailContentTaskID: Equatable {
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]

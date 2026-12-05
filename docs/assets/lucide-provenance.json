@@ -126,6 +126,10 @@
       "upstream": "house.svg",
       "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-inbox-s15.imageset/lucide-inbox-s15.svg": {
+      "upstream": "inbox.svg",
+      "sha256": "60c415c87dfd63d804f5f46fb8157daea65a67521a062f6115e3282b32d87839"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-key-round-s15.imageset/lucide-key-round-s15.svg": {
       "upstream": "key-round.svg",
       "sha256": "1ac4d44a64d48ac68ae98b5dd7cf5a05ffd4a04e64a81a0d426f29e9fe27265f"
