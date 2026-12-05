@@ -108,7 +108,9 @@ and sending is off until it is back. Every finished message is saved in your
 library, so every machine can read the chat.
 
 If a harness no longer has the session behind a chat, the chat says so and
-can be read but not continued; start a new session to go on.
+offers **Continue**. Continuing keeps you in the same chat: the harness starts
+a new session of its own and reads what it needs of the conversation so far
+from your library.
 
 If the connection drops while you send, check the chat before sending again;
 the agent may have received the message.

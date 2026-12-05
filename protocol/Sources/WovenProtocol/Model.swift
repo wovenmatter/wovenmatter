@@ -411,8 +411,11 @@ public struct Notice: Codable, Sendable, Hashable {
       try container.encode(rawValue)
     }
 
-    /// The runtime no longer has this chat's native session; offer a new session.
+    /// The runtime no longer has this chat's native session; offer to continue.
     public static let nativeSessionGone = Kind(rawValue: "nativeSessionGone")
+    /// The person continued the chat after its native session was lost; a
+    /// new one takes over from here.
+    public static let nativeSessionContinued = Kind(rawValue: "nativeSessionContinued")
     /// A turn failed.
     public static let failure = Kind(rawValue: "failure")
     /// The server stopped while a turn was running; its reply may be cut short.
@@ -637,7 +640,8 @@ public struct LiveItem: Codable, Sendable, Hashable, Identifiable {
 public enum RunState: String, Codable, Sendable, Hashable {
   case idle
   case running
-  /// The native session is gone; the chat can only be read.
+  /// The native session is gone; the chat can only be read until the person
+  /// continues it.
   case nativeSessionGone
 }
 

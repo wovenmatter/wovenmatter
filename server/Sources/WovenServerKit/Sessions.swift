@@ -513,6 +513,10 @@ actor SessionHost {
   /// (`RuntimeConfigurations.seed`): only a session the person has just
   /// started, never one another session or a bot started or reopened later.
   private var seedsLastUsed: Bool
+  /// The person continued the chat after the runtime lost its native
+  /// session: the next turn tells the new one where the conversation so far
+  /// is saved (`NativeSession.continued`).
+  private var pointsToSaved = false
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
        configurations: RuntimeConfigurations, tools: ToolAccess? = nil, firstMessages: FirstMessageHook? = nil,
@@ -641,9 +645,13 @@ actor SessionHost {
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
-    let turn = Turn(text: delivered, attachments: files)
+    let pointing = pointsToSaved
+    let turn = Turn(text: pointing ? await savedConversationNote() + "\n\n" + delivered : delivered, attachments: files)
     if run == .running {
-      if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) { return }
+      if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) {
+        if pointing { await pointedToSaved() }
+        return
+      }
       // The runtime's turn ended as the message came. Once that end is
       // through, the message starts the next turn.
       for _ in 0..<200 where run == .running {
@@ -677,7 +685,45 @@ actor SessionHost {
       await endTurn()
       throw ProtocolError(.failed, "The runtime did not take the turn: \(error)")
     }
+    if pointing { await pointedToSaved() }
     if first { firstMessages?.tell(sessionID, text) }
+  }
+
+  /// The person continues the chat after the runtime lost its native
+  /// session. The session keeps its id, its machine and its transcript; the
+  /// runtime opens a new native session for it, with its saved choices, and
+  /// the chat says it was picked back up. A chat that has not lost its
+  /// native session is left as it is.
+  func continueSession() async throws {
+    await enter()
+    defer { leave() }
+    guard run == .nativeSessionGone else { return }
+    try await library.continueNativeSession(sessionID)
+    pointsToSaved = true
+    setRun(.idle)
+    try await finish(.notice(Notice(kind: .nativeSessionContinued, text: Self.continuedText)), id: UUID().uuidString.lowercased())
+  }
+
+  /// What the first turn of a continued chat's new native session is told
+  /// before its message: where the conversation so far is saved, never the
+  /// conversation itself, which may be long. Where the chat's Woven tools
+  /// cannot read it, it is told so plainly.
+  private func savedConversationNote() async -> String {
+    let readable = if tools != nil { await WovenTools.enabledGroups(sessionID: sessionID, in: library).contains(.history) } else { false }
+    let lost = "Your earlier session for this chat was lost, so this is a new one. "
+      + "The conversation so far is saved in Woven Matter as session \(sessionID)"
+    guard readable else {
+      return lost + ", but this chat's Woven tools for conversation history are turned off, so you cannot read it. "
+        + "Ask the person for anything you need from it. This turn's message follows."
+    }
+    return lost + "; read what you need of it with the Woven tool `read_session` (sessionID \(sessionID)) before continuing. "
+      + "This turn's message follows."
+  }
+
+  /// The new native session has been told where the conversation so far is saved.
+  private func pointedToSaved() async {
+    pointsToSaved = false
+    try? await library.pointedToSavedConversation(sessionID)
   }
 
   /// Hands the running turn a message, then saves it where it came: after
@@ -1062,7 +1108,11 @@ actor SessionHost {
     "Stopped working toward the goal: the last three turns did nothing. Send a message to resume."
 
   private static let goneError = ProtocolError(
-    .nativeSessionGone, "The runtime no longer has this chat's session. Start a new session to continue.")
+    .nativeSessionGone, "The runtime no longer has this chat's session. Continue the chat to pick it up in a new one.")
+
+  private static let goneText = "The runtime no longer has this chat's session."
+
+  private static let continuedText = "Continued in a new session; the runtime had lost the earlier one."
 
   private static let closedError = ProtocolError(.failed, "This session's runtime was stopped. Try again.")
 
@@ -1074,8 +1124,9 @@ actor SessionHost {
   }
 
   /// The live native session, opening or resuming it when needed. When the
-  /// runtime has lost it, the chat says so; a fresh one is never started
-  /// under a chat that has had a turn.
+  /// runtime has lost it, the chat says so; a fresh one is started under a
+  /// chat that has had a turn only once the person continues it
+  /// (`continueSession`).
   ///
   /// Only `runtime.open` runs outside the lane, in an opening shared by
   /// everyone who needs the runtime while it opens, so it opens once. Its
@@ -1114,17 +1165,20 @@ actor SessionHost {
     // (after a create, for a schedule or another agent).
     saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
     let native = try await library.nativeSession(for: sessionID)
+    // A continued chat has no handle until its new native session opens.
+    let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
+    pointsToSaved = native?.continued == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     var directory = session.directory
     if directory.isEmpty, let folderID = session.folderID { directory = try await library.folder(folderID)?.path ?? "" }
     guard !directory.isEmpty else { throw ProtocolError(.failed, "This session has no directory to work in.") }
     try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
-    let start = RuntimeStart(sessionID: sessionID, directory: directory, nativeHandle: native?.handle, choices: choices,
+    let start = RuntimeStart(sessionID: sessionID, directory: directory, nativeHandle: handle, choices: choices,
                              tools: tools)
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
-    let opening = Opening(number: openings, handle: native?.handle, task: Task {
+    let opening = Opening(number: openings, handle: handle, task: Task {
       do {
         return try await runtime.open(start)
       } catch RuntimeError.nativeSessionGone {
@@ -1329,7 +1383,7 @@ actor SessionHost {
     clearPrompts()
     try await library.markNativeSessionGone(sessionID)
     await leaveRun(to: .nativeSessionGone)
-    try await finish(.notice(Notice(kind: .nativeSessionGone, text: Self.goneError.message)), id: UUID().uuidString.lowercased())
+    try await finish(.notice(Notice(kind: .nativeSessionGone, text: Self.goneText)), id: UUID().uuidString.lowercased())
   }
 
   /// Runs a write. When it fails the items in progress are dropped (the

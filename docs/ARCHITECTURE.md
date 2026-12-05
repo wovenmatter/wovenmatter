@@ -359,8 +359,12 @@ When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.
 
 When a runtime no longer has the native session behind a chat, the server says
-so in the chat and offers a new session. It never starts a fresh native session
-under the old chat.
+so in the chat and asks whether to continue; until the person does, the chat
+can only be read. Continuing gives the same chat a new native session on its
+machine, with its saved choices, and the chat says it was picked back up. The
+session keeps its id and its transcript. The new native session's first input
+points the runtime to the saved transcript in the library by session id
+instead of resending it.
 
 Questions, approvals and run state are live state on the owning server. They
 are not stored in the library.
@@ -392,7 +396,8 @@ page on any machine reads its own library and so shows every machine.
   `XDG_DATA_HOME` in the server's environment adds the home it names. A turn
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
-  of which native session each of its sessions is (`native_sessions`) names
+  of which native session each of its sessions is (`native_sessions`, and
+  `earlier_native_sessions` for those a continued chat had before) names
   the session and marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
