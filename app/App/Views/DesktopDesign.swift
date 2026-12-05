@@ -8,37 +8,14 @@ enum NewChatSource: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .acpDirect: "Local workspace agents"
-        case .remoteWorkspace: "Remote workspace agents"
-        }
-    }
-}
-
-/// Presentation-only preferences, independent of runtime visibility and section expansion.
-enum WorkspaceSidebarVisibility: String {
-    case localWorkspace
-    case remoteWorkspaces
-
-    var storageKey: String {
-        "wovenmatter.sidebar.show-\(rawValue)"
-    }
-
-    var title: String {
-        switch self {
-        case .localWorkspace: "Local workspace"
-        case .remoteWorkspaces: "Remote workspaces"
+        case .acpDirect: "This Mac"
+        case .remoteWorkspace: "Other devices"
         }
     }
 }
 
 enum AgentDisclosureKey {
     static let folders = "section:folders"
-    static let localWorkspace = "section:local-workspace"
-    static let remoteWorkspaces = "section:remote-workspaces"
-
-    static func machine(_ id: String) -> String {
-        "workspace:\(id)"
-    }
 }
 
 enum AgentDisclosureStore {
@@ -70,40 +47,6 @@ enum AgentDisclosureStore {
             collapsed.remove(key)
         }
         raw = encode(collapsed)
-    }
-}
-
-/// The sidebar's order for remote workspaces, kept on this Mac. Their names
-/// are synced settings (`SettingsStore.sidebarName(of:)`).
-enum RemoteWorkspaceSidebarStore {
-    static let orderKey = "wovenmatter.sidebar.remote-workspace-order"
-
-    static func order(_ raw: String) -> [String] {
-        guard let data = raw.data(using: .utf8),
-              let order = try? JSONDecoder().decode([String].self, from: data) else { return [] }
-        return order
-    }
-
-    /// Machines the person moved keep their place; the rest follow in the order given.
-    static func ordered(_ machines: [Machine], in raw: String) -> [Machine] {
-        let rank = Dictionary(order(raw).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return machines.enumerated().sorted { lhs, rhs in
-            (rank[lhs.element.id] ?? Int.max, lhs.offset) < (rank[rhs.element.id] ?? Int.max, rhs.offset)
-        }.map(\.element)
-    }
-
-    static func move(_ machineID: String, by offset: Int, among ordered: [Machine], in raw: inout String) {
-        var ids = ordered.map(\.id)
-        guard let index = ids.firstIndex(of: machineID), ids.indices.contains(index + offset) else { return }
-        ids.swapAt(index, index + offset)
-        raw = encode(ids)
-    }
-
-    private static func encode<Value: Encodable>(_ value: Value) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(value), let raw = String(data: data, encoding: .utf8) else { return "" }
-        return raw
     }
 }
 

@@ -517,22 +517,12 @@ final class WorkspaceStore {
         await folderMutation(id, onOwner: false) { try await $0.call(UpdateFolder(folderID: id, pinned: isPinned)) }
     }
 
-    /// Swaps the folder with its neighbour among its machine's pinned or other
-    /// folders, then numbers that machine's folders in the order shown.
-    func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) async -> Bool {
-        guard let folder = folder(id: id) else { return false }
-        let sections = FolderSections(folders: folders(on: folder.machineID))
-        var pinned = sections.pinned, unpinned = sections.unpinned
-        func swap(_ group: inout [WorkspaceFolderRecord]) -> Bool {
-            guard let index = group.firstIndex(where: { $0.id == id }) else { return false }
-            let target = direction == .up ? index - 1 : index + 1
-            guard group.indices.contains(target) else { return false }
-            group.swapAt(index, target)
-            return true
-        }
-        guard folder.isPinned ? swap(&pinned) : swap(&unpinned) else { return false }
-        let moves = (pinned + unpinned).enumerated().filter { $1.position != $0 }
-        return await folderMutation(id, onOwner: false) { server in
+    /// Numbers folders in the order shown. Order is the person's, so this Mac's
+    /// server writes it whichever device owns each folder.
+    func setFolderOrder(_ ordered: [WorkspaceFolderRecord]) async -> Bool {
+        let moves = ordered.enumerated().filter { $1.position != $0 }
+        guard let first = moves.first else { return true }
+        return await folderMutation(first.element.id, onOwner: false) { server in
             for (position, folder) in moves {
                 _ = try await server.call(UpdateFolder(folderID: folder.id, position: position))
             }

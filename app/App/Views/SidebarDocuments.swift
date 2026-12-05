@@ -1,78 +1,69 @@
 import SwiftUI
 import WovenProtocol
 
-/// Folders on the Notes or Apps page, separate from the workspaces' folders.
-/// A sketch to try the layout: they are kept on this Mac, in its preferences,
-/// and do not sync.
-struct DocumentFolders: Codable, Equatable {
-    struct Folder: Codable, Equatable, Identifiable {
-        let id: String
-        var name: String
-    }
-
-    var folders: [Folder] = []
-    /// Which folder each note or app is in, by its id.
-    var placement: [String: String] = [:]
-    /// The folders whose contents are showing.
-    var open: Set<String> = []
-
+/// Which folders are open on the Notes or Apps page, kept on this Mac.
+enum OpenDocumentFolders {
     static func storageKey(_ kind: NoteArtifactKind) -> String {
-        kind == .html ? "wovenmatter.sidebar.app-folders" : "wovenmatter.sidebar.note-folders"
+        kind == .html ? "wovenmatter.sidebar.open-app-folders" : "wovenmatter.sidebar.open-note-folders"
     }
 
-    static func decode(_ raw: String) -> DocumentFolders {
-        guard let data = raw.data(using: .utf8),
-              let value = try? JSONDecoder().decode(DocumentFolders.self, from: data) else { return DocumentFolders() }
-        return value
+    static func decode(_ raw: String) -> Set<String> {
+        guard let data = raw.data(using: .utf8), let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(ids)
     }
 
-    var encoded: String {
-        guard let data = try? JSONEncoder().encode(self), let raw = String(data: data, encoding: .utf8) else { return "" }
+    static func encode(_ ids: Set<String>) -> String {
+        guard let data = try? JSONEncoder().encode(ids.sorted()), let raw = String(data: data, encoding: .utf8) else { return "" }
         return raw
-    }
-
-    func folderID(of documentID: String) -> String? {
-        placement[documentID].flatMap { id in folders.contains { $0.id == id } ? id : nil }
     }
 }
 
-/// Every note, or every app, in the workspace rail: New folder and the page's own
-/// folders, which open and close in place, then the notes or apps in none.
+/// Every note, or every app, in the workspace rail: New folder and the sidebar's folders,
+/// which open and close in place, then the notes or apps in none.
 struct SidebarDocumentsPage: View {
     let side: SidebarSide
     let kind: NoteArtifactKind
+    let model: ApplicationModel
     let documents: [WorkspaceNoteRecord]
+    let folders: [LinkedFolder]
     let selectedNoteID: String?
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let onMove: (() -> Void)?
     let actions: SidebarActions
 
-    @AppStorage private var foldersRaw: String
+    @AppStorage private var openRaw: String
     @State private var query = ""
     @State private var pinnedOpen = true
     @State private var unfiledOpen = true
     @State private var creatingFolder = false
-    @State private var renamingFolderID: String?
-    @State private var folderName = ""
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
 
-    init(side: SidebarSide, kind: NoteArtifactKind, documents: [WorkspaceNoteRecord], selectedNoteID: String?,
-         onCollapse: @escaping () -> Void, onBack: (() -> Void)?, onMove: (() -> Void)?, actions: SidebarActions) {
+    init(side: SidebarSide, kind: NoteArtifactKind, model: ApplicationModel, documents: [WorkspaceNoteRecord],
+         folders: [LinkedFolder], selectedNoteID: String?, onCollapse: @escaping () -> Void,
+         onBack: (() -> Void)?, onMove: (() -> Void)?, actions: SidebarActions) {
         self.side = side
         self.kind = kind
+        self.model = model
         self.documents = documents
+        self.folders = folders
         self.selectedNoteID = selectedNoteID
         self.onCollapse = onCollapse
         self.onBack = onBack
         self.onMove = onMove
         self.actions = actions
-        _foldersRaw = AppStorage(wrappedValue: "", DocumentFolders.storageKey(kind))
+        _openRaw = AppStorage(wrappedValue: "", OpenDocumentFolders.storageKey(kind))
     }
 
-    private var store: DocumentFolders {
-        get { DocumentFolders.decode(foldersRaw) }
-        nonmutating set { foldersRaw = newValue.encoded }
+    private var open: Set<String> {
+        get { OpenDocumentFolders.decode(openRaw) }
+        nonmutating set { openRaw = OpenDocumentFolders.encode(newValue) }
+    }
+
+    /// The folder a note or app is in, by its library folder, whichever device that is on.
+    private func folderID(of document: WorkspaceNoteRecord) -> String? {
+        guard let id = document.folderID else { return nil }
+        return folders.first { $0.memberIDs.contains(id) }?.id
     }
 
     private var isApps: Bool { kind == .html }
@@ -81,7 +72,6 @@ struct SidebarDocumentsPage: View {
     private var onNew: () -> Void { isApps ? actions.onCreateApp : actions.onCreateNote }
 
     var body: some View {
-        let store = self.store
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
                 SidebarPageTitle(title: title, subtitle: documents.count == 1 ? "1 \(noun)" : "\(documents.count) \(noun)s")
@@ -99,9 +89,9 @@ struct SidebarDocumentsPage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        folderList(store)
+                        folderList
                     } else {
-                        searchResults(store)
+                        searchResults
                     }
                 }
                 .padding(.horizontal, 8)
@@ -116,34 +106,35 @@ struct SidebarDocumentsPage: View {
     }
 
     @ViewBuilder
-    private func folderList(_ store: DocumentFolders) -> some View {
+    private var folderList: some View {
         newFolderRow
-        ForEach(store.folders) { folder in
-            folderRow(folder, store: store)
+        let ordered = LinkedFolder.ordered(folders)
+        ForEach(ordered.pinned + ordered.unpinned) { folder in
+            folderRow(folder)
         }
-        let unfiled = documents.filter { store.folderID(of: $0.id) == nil }
+        let unfiled = documents.filter { folderID(of: $0) == nil }
         let pinned = unfiled.filter(\.isPinned)
         let rest = unfiled.filter { !$0.isPinned }
         if !pinned.isEmpty {
             ListSectionHeader(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
             if pinnedOpen {
-                ForEach(pinned) { document in row(document, store: store) }
+                ForEach(pinned) { document in row(document) }
             }
         }
-        if !pinned.isEmpty || !store.folders.isEmpty {
+        if !pinned.isEmpty || !folders.isEmpty {
             ListSectionHeader(title: title, expanded: unfiledOpen) { unfiledOpen.toggle() }
         }
-        if (pinned.isEmpty && store.folders.isEmpty) || unfiledOpen {
+        if (pinned.isEmpty && folders.isEmpty) || unfiledOpen {
             if rest.isEmpty {
                 if pinned.isEmpty { EmptyListRow(text: "No \(noun)s") }
             } else {
-                ForEach(rest) { document in row(document, store: store) }
+                ForEach(rest) { document in row(document) }
             }
         }
     }
 
     @ViewBuilder
-    private func searchResults(_ store: DocumentFolders) -> some View {
+    private var searchResults: some View {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = documents.filter {
             $0.displayTitle.localizedCaseInsensitiveContains(words) || (!isApps && $0.preview.localizedCaseInsensitiveContains(words))
@@ -152,84 +143,44 @@ struct SidebarDocumentsPage: View {
             EmptyListRow(text: "No \(noun)s match")
         } else {
             ForEach(matching.filter(\.isPinned) + matching.filter { !$0.isPinned }) { document in
-                row(document, store: store)
+                row(document)
             }
         }
     }
 
+    /// The same New folder as the main sidebar's: a device, then a directory there.
     private var newFolderRow: some View {
         RailRow(icon: .plus, title: "New folder", hoverID: "\(noun)-folder:create") {
-            folderName = ""
             creatingFolder = true
         }
         .popover(isPresented: $creatingFolder, arrowEdge: .trailing) {
-            FolderNamePopover(
-                title: "New folder",
-                actionTitle: "Create",
-                name: $folderName,
+            NewLinkedFolderPopover(
+                workspace: model.workspace,
+                settings: model.settings,
+                machines: model.machines.machines,
                 onCancel: { creatingFolder = false },
-                onCommit: {
-                    let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
+                onCreate: { name, machineID, root in
                     creatingFolder = false
-                    var next = store
-                    let folder = DocumentFolders.Folder(id: UUID().uuidString.lowercased(), name: name)
-                    next.folders.append(folder)
-                    next.open.insert(folder.id)
-                    store = next
+                    actions.onCreateFolder(name, machineID, root)
                 }
             )
         }
     }
 
     @ViewBuilder
-    private func folderRow(_ folder: DocumentFolders.Folder, store: DocumentFolders) -> some View {
-        let contents = documents.filter { store.folderID(of: $0.id) == folder.id }
-        let isOpen = store.open.contains(folder.id)
+    private func folderRow(_ folder: LinkedFolder) -> some View {
+        let contents = documents.filter { folderID(of: $0) == folder.id }
+        let isOpen = open.contains(folder.id)
         RailRow(
             icon: isOpen ? .folderOpen : .folder,
             title: folder.name,
             hoverID: "\(noun)-folder:\(folder.id)",
             trailing: "\(contents.count)",
-            renameMenuTitle: "Rename",
-            onRename: {
-                folderName = folder.name
-                renamingFolderID = folder.id
-            },
-            destructiveMenuTitle: "Delete folder",
-            onDelete: {
-                var next = self.store
-                next.folders.removeAll { $0.id == folder.id }
-                next.placement = next.placement.filter { $0.value != folder.id }
-                next.open.remove(folder.id)
-                self.store = next
-            }
+            showsPin: folder.isPinned
         ) {
-            var next = self.store
-            if isOpen { next.open.remove(folder.id) } else { next.open.insert(folder.id) }
-            self.store = next
-        }
-        .popover(
-            isPresented: Binding(
-                get: { renamingFolderID == folder.id },
-                set: { if !$0, renamingFolderID == folder.id { renamingFolderID = nil } }
-            ),
-            arrowEdge: .trailing
-        ) {
-            FolderNamePopover(
-                title: "Rename folder",
-                actionTitle: "Rename",
-                name: $folderName,
-                onCancel: { renamingFolderID = nil },
-                onCommit: {
-                    let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else { return }
-                    renamingFolderID = nil
-                    var next = self.store
-                    if let index = next.folders.firstIndex(where: { $0.id == folder.id }) { next.folders[index].name = name }
-                    self.store = next
-                }
-            )
+            var next = open
+            if isOpen { next.remove(folder.id) } else { next.insert(folder.id) }
+            open = next
         }
         if isOpen {
             VStack(alignment: .leading, spacing: 0) {
@@ -237,7 +188,7 @@ struct SidebarDocumentsPage: View {
                     EmptyListRow(text: "No \(noun)s")
                 } else {
                     ForEach(contents.filter(\.isPinned) + contents.filter { !$0.isPinned }) { document in
-                        row(document, store: store)
+                        row(document)
                     }
                 }
             }
@@ -245,7 +196,7 @@ struct SidebarDocumentsPage: View {
         }
     }
 
-    private func row(_ document: WorkspaceNoteRecord, store: DocumentFolders) -> some View {
+    private func row(_ document: WorkspaceNoteRecord) -> some View {
         NoteRow(
             presentation: isApps
                 ? NoteRowPresentation(
@@ -255,13 +206,15 @@ struct SidebarDocumentsPage: View {
                 : ListPresentationCache.shared.presentation(for: document),
             selected: selectedNoteID == document.id,
             folders: [],
-            pageFolders: store.folders,
-            pageFolderID: store.folderID(of: document.id),
+            pageFolders: LinkedFolder.ordered(folders).pinned + LinkedFolder.ordered(folders).unpinned,
+            pageFolderID: folderID(of: document),
             onMoveToPageFolder: { folderID in
-                var next = self.store
-                next.placement[document.id] = folderID
-                if let folderID { next.open.insert(folderID) }
-                self.store = next
+                if let folderID {
+                    var next = open
+                    next.insert(folderID)
+                    open = next
+                }
+                actions.onNoteAction(document, .moveToFolder(folderID))
             },
             onNoteAction: actions.onNoteAction
         ) {

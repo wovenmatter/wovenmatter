@@ -12,11 +12,14 @@ A machine joins by itself. Each server looks for the others on your tailnet
 and starts syncing with every one that answers. Changes made while a machine
 is offline sync when it is back.
 
-The sidebar shows this Mac under **Local workspace**, then one section for each
-other machine, online or offline, under its name. Each section lists that
-machine's folders. A chat started in a folder runs on that folder's machine.
+The sidebar lists your folders once, across every machine. **New folder** asks
+which device to put it on, then makes a new directory there or links one you
+have. A folder can be linked to a directory on more than one device; its page
+lists them, and one is the default. A new chat in a folder runs on the default
+device when it is online, otherwise on another of the folder's devices. Before
+the first message, the device next to the folder in the composer can be changed.
 
-**Settings → Workspaces** lists your other machines under **Remote workspaces**
+**Settings → Devices** lists your other machines under **Other devices**
 with their status. A machine that is switched off, or whose Tailscale is
 disconnected, shows **Offline** within about half a minute and stays listed.
 It shows online again within about 15 seconds of being back on your tailnet.
@@ -36,7 +39,7 @@ Woven Matter installs the server on a Linux machine over SSH. You need:
 
 Then:
 
-1. Open **Settings → Workspaces** and choose **Add workspace**.
+1. Open **Settings → Devices** and choose **Add device**.
 2. Under **Tailnet machines**, choose the machine, or type its Tailscale name
    in **Tailscale machine**. Enter a **Remote username** if it differs from
    your SSH configuration.
@@ -58,7 +61,7 @@ tasks and databases carry on there.
 
 ## Manage a machine
 
-Open a machine in **Settings → Workspaces** to see its status and agents.
+Open a machine in **Settings → Devices** to see its status and agents.
 **Set up harnesses** installs or signs in to harnesses on it. Its **Manage**
 menu has:
 

@@ -77,7 +77,7 @@ run on. The **library** is the synced database, never a workspace. A
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
-- **Add workspace** lists Linux machines on the tailnet without a server and
+- **Add device** lists Linux machines on the tailnet without a server and
   installs and starts one over SSH. The SSH host and user given at install
   are passed to the new server, which keeps them on its own machine row from
   its first start, so any Mac reaches it later exactly as the person's SSH
@@ -504,15 +504,23 @@ apps and visual replies are not in it.
 
 ## Folders and the sidebar
 
-A folder is a name plus a directory on one machine. It belongs to that machine.
-A chat's folder is chosen before its first message and stays after that.
+In the library, a folder is a name plus a directory on one machine. It belongs
+to that machine, and a new one is created by the machine that will own it. A
+chat's folder is chosen before its first message and stays after that.
 
-The sidebar shows this machine first, then one section for each other machine,
-online or offline, titled by its workspace name: what Settings → Workspaces
-sets as "Appears as", a setting that syncs, or else the machine's name. The
-machine keeps its own name everywhere else. Each section lists that
-machine's folders. A chat started in a folder runs on that folder's machine.
-A new folder is created by the machine that will own it.
+The sidebar lists one set of folders across every device. A sidebar folder links
+library folders on one or more devices, at most one current directory per
+device, and names one device its default. Which library folders are linked
+together, and each folder's default device, is the synced setting
+`mac.folderLinks`; a library folder linked to no other is a sidebar folder on its
+own. A device's earlier directory stays linked when its directory is changed, so
+its chats stay in the folder. A chat started in a folder runs on the default
+device while that is online, else the first online one, in that device's
+directory. Devices go by what Settings → Devices sets as "Appears as", a setting
+that syncs, or else the machine's name.
+
+Notes and apps are filed under any of a sidebar folder's library folders: they
+are in the library, not on a device.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
 settled, from every workspace. It is drawn from what the UI already reads
@@ -534,8 +542,8 @@ through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
 of the app's document, and it can read from databases. The sidebar lists every
-note on the Notes page and every app on the Apps page; neither is filed in folders,
-which hold chats.
+note on the Notes page and every app on the Apps page, each under the sidebar's
+folders.
 
 ## Databases
 

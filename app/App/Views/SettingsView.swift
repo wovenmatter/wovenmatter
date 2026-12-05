@@ -288,7 +288,7 @@ struct SettingsView: View {
         case .harness(let kind, _, _): kind.displayName
         case .wovenMCP: "Woven MCP"
         case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
-        case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Workspaces"
+        case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
@@ -307,7 +307,7 @@ struct SettingsView: View {
         switch origin {
         case .agents: "Agents"
         case .general: "General"
-        case .machine(let id): model.machines.machine(id: id)?.name ?? "Workspaces"
+        case .machine(let id): model.machines.machine(id: id)?.name ?? "Devices"
         }
     }
 
@@ -384,8 +384,8 @@ struct SettingsView: View {
                     action: { open(.wovenMCP, .wovenMCP, from: .landing) }
                 )
                 SettingsDestinationRow(
-                    title: "Workspaces",
-                    detail: "Agents and files on this Mac and on remote Linux machines.",
+                    title: "Devices",
+                    detail: "This Mac and your other machines, where chats run.",
                     icon: { LucideIcon(glyph: .container, size: 15) },
                     action: { route = .workspaces(nil) }
                 )

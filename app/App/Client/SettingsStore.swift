@@ -96,6 +96,21 @@ final class SettingsStore {
         try await set(workspaceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
     }
 
+    /// A device's name in the sidebar and the composer: this Mac's own name, or the
+    /// name the person gave another device.
+    func deviceName(of machine: Machine) -> String {
+        machine.isThisMachine ? machine.name : sidebarName(of: machine)
+    }
+
+    // MARK: Folder links
+
+    /// Which library folders are one folder in the sidebar, on every Mac.
+    var folderLinks: FolderLinks { FolderLinks(values[FolderLinks.setting]) }
+
+    func setFolderLinks(_ links: FolderLinks) async throws {
+        try await set(FolderLinks.setting, to: links.value)
+    }
+
     // MARK: Conversation titles
 
     private enum Key {

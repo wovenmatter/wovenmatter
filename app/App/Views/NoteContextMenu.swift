@@ -13,7 +13,7 @@ struct NoteContextMenu: ViewModifier {
     @Environment(\.workspaceApplicationModel) private var model
     let note: WorkspaceNoteRecord
     let folders: [WorkspaceFolderRecord]
-    var pageFolders: [DocumentFolders.Folder] = []
+    var pageFolders: [LinkedFolder] = []
     var pageFolderID: String? = nil
     var onMoveToPageFolder: ((String?) -> Void)? = nil
     let onAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void

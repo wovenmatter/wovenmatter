@@ -194,6 +194,18 @@ struct WorkspaceView: View {
         .debugRequest("notes") { showPage(.notes) }
         .debugRequest("apps") { showPage(.apps) }
         .debugRequest("navigation") { showSidebarNavigation() }
+        // The folder with the most chats, and its newest chat.
+        .debugRequest("folder") {
+            let chats = overview?.conversations ?? []
+            guard let folder = model.linkedFolders.max(by: { lhs, rhs in
+                chats.filter { $0.folderID.map(lhs.memberIDs.contains) ?? false }.count
+                    < chats.filter { $0.folderID.map(rhs.memberIDs.contains) ?? false }.count
+            }) else { return }
+            selectFolder(folder.id)
+            if let chat = chats.first(where: { $0.folderID.map(folder.memberIDs.contains) ?? false }) {
+                selectConversation(chat.id)
+            }
+        }
         .debugCommand("folder:") { selectFolder($0.isEmpty ? nil : $0) }
         // `settings-page:NAME` opens a Settings page, as `--settings-page` does at launch.
         .debugCommand("settings-page:") { model.navigation.pendingConnectionsScope = $0 }
@@ -243,7 +255,7 @@ struct WorkspaceView: View {
                 if showsNewChatChooser {
                     NewChatDrawer(
                         model: model,
-                        folderMachineID: model.workspace.folder(id: selectedFolderID)?.machineID,
+                        folderMachineID: selectedLinkedFolder?.preferredMachineID(online: onlineMachineIDs),
                         onClose: closeNewChatChooser,
                         onSelect: { startChat(with: $0) }
                     )
@@ -509,6 +521,7 @@ struct WorkspaceView: View {
             agents: allAgents,
             machines: model.machines.machines,
             folders: overview?.folders ?? [],
+            linkedFolders: model.linkedFolders,
             conversations: listedConversations,
             notes: listedNotes,
             apps: listedApps,
@@ -537,8 +550,10 @@ struct WorkspaceView: View {
                 onCreateNote: { createNote() },
                 onCreateApp: { createNote(kind: .html) },
                 onCreateFolder: createFolder,
+                onLinkDevice: linkDevice,
+                onUnlinkDevice: unlinkDevice,
+                onSetDefaultDevice: setDefaultDevice,
                 onRenameFolder: renameFolder,
-                onRenameWorkspace: renameWorkspace,
                 onSetFolderPinned: setFolderPinned,
                 onMoveFolder: moveFolder,
                 onDeleteFolder: deleteFolder,
@@ -632,6 +647,7 @@ struct WorkspaceView: View {
                         onRemoveAttachment: removeAttachment,
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
+                        onMoveNewChat: moveNewChat,
                         startingChats: $startingChats,
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
@@ -908,24 +924,81 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Renames the directory's entry on every device it is linked on.
     private func renameFolder(id: String, name: String) {
         model.workspace.clearFolderMutationError()
+        let members = model.linkedFolder(containing: id)?.members.map(\.id) ?? [id]
         Task {
-            guard await model.workspace.renameFolder(id: id, name: name) else {
-                showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
-                return
+            for member in members {
+                guard await model.workspace.renameFolder(id: member, name: name) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
+                    return
+                }
             }
         }
     }
 
-    private func renameWorkspace(_ machine: Machine, to name: String) {
+    private var selectedLinkedFolder: LinkedFolder? {
+        model.linkedFolder(containing: selectedFolderID)
+    }
+
+    private var onlineMachineIDs: Set<String> {
+        Set(model.machines.onlineMachines.map(\.id))
+    }
+
+    private func saveFolderLinks(_ change: (inout FolderLinks) -> Void) async {
+        var links = model.settings.folderLinks
+        change(&links)
+        do {
+            try await model.settings.setFolderLinks(links)
+        } catch {
+            showNotice("The folder's devices could not be saved. \(error.localizedDescription)")
+        }
+    }
+
+    /// Links a directory on `machineID` to the folder: a new one, an existing one, or the
+    /// directory of a folder already in the sidebar there, which then joins this one.
+    /// A device already linked keeps its earlier directory's chats in the folder, and
+    /// its new chats use this one.
+    private func linkDevice(_ folder: LinkedFolder, machineID: String, name: String, externalRoot: URL?) {
+        model.workspace.clearFolderMutationError()
         Task {
-            do {
-                try await model.settings.setWorkspaceName(name, for: machine)
-            } catch {
-                showNotice("The workspace could not be renamed. \(error.localizedDescription)")
+            let existing = externalRoot.flatMap { root in
+                model.linkedFolders.first { other in
+                    other.id != folder.id && other.machineIDs == [machineID]
+                        && other.members.contains { $0.rootPath == root.path }
+                }
+            }
+            let linkedID: String
+            if let existing {
+                linkedID = existing.id
+            } else {
+                guard let created = await model.workspace.createFolder(name: name, machineID: machineID, externalRoot: externalRoot) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be linked.")
+                    return
+                }
+                linkedID = created
+            }
+            await saveFolderLinks { $0.link(linkedID, to: folder.id) }
+            if existing != nil, folder.name != existing?.name {
+                for member in existing?.members ?? [] { _ = await model.workspace.renameFolder(id: member.id, name: folder.name) }
             }
         }
+    }
+
+    private func unlinkDevice(_ folder: LinkedFolder, machineID: String) {
+        // Without its first directory, the folder goes by its next device's.
+        let next = folder.members.first { $0.machineID != machineID }
+        Task {
+            await saveFolderLinks { $0.unlink(machineID: machineID, from: folder) }
+            if selectedFolderID == folder.id, folder.anchor.machineID == machineID, let next {
+                selectedFolderID = next.id
+            }
+        }
+    }
+
+    private func setDefaultDevice(_ folder: LinkedFolder, machineID: String) {
+        Task { await saveFolderLinks { $0.defaults[folder.id] = machineID } }
     }
 
     private func setFolderPinned(id: String, isPinned: Bool) {
@@ -938,23 +1011,38 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Swaps the folder with its neighbour among the pinned or other folders.
     private func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) {
         model.workspace.clearFolderMutationError()
+        let ordered = LinkedFolder.ordered(model.linkedFolders)
+        guard let folder = model.linkedFolders.first(where: { $0.id == id }) else { return }
+        var group = folder.isPinned ? ordered.pinned : ordered.unpinned
+        guard let index = group.firstIndex(where: { $0.id == id }) else { return }
+        let target = direction == .up ? index - 1 : index + 1
+        guard group.indices.contains(target) else { return }
+        group.swapAt(index, target)
+        let shown = folder.isPinned ? group + ordered.unpinned : ordered.pinned + group
         Task {
-            guard await model.workspace.moveFolder(id: id, direction: direction) else {
+            guard await model.workspace.setFolderOrder(shown.map(\.anchor)) else {
                 showNotice(model.workspace.folderMutationError ?? "The folder could not be moved.")
                 return
             }
         }
     }
 
+    /// Removes the folder's entry on every device; `deleteRoot` also deletes the
+    /// directories Woven made for it.
     private func deleteFolder(id: String, deleteRoot: Bool) {
         model.workspace.clearFolderMutationError()
+        let members = model.linkedFolder(containing: id)?.members ?? model.workspace.folder(id: id).map { [$0] } ?? []
         Task {
-            guard await model.workspace.deleteFolder(id: id, deleteRoot: deleteRoot) else {
-                showNotice(model.workspace.folderMutationError ?? "The folder could not be removed.")
-                return
+            for member in members {
+                guard await model.workspace.deleteFolder(id: member.id, deleteRoot: deleteRoot && member.managedRoot) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be removed.")
+                    return
+                }
             }
+            await saveFolderLinks { $0.remove(Set(members.map(\.id))) }
             if selectedFolderID == id {
                 selectFolder(nil)
             }
@@ -1108,11 +1196,33 @@ struct WorkspaceView: View {
     /// Starts a chat with `agent` on the machine that runs it, in the selected
     /// folder. The new chat is shown at once and replaced if the start fails.
     private func startChat(with agent: WorkspaceAgent) {
-        let requestedFolderID = selectedFolderID
+        let requestedFolderID = selectedLinkedFolder?.current(on: agent.machineID)?.id
         let selection = beginChatCreation(agentID: agent.id, folderID: requestedFolderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(agent: agent, folderID: requestedFolderID)
+                finishChatCreation(selection, conversationID: conversationID)
+            } catch {
+                finishChatCreation(selection, conversationID: nil)
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Starts a chat that has no messages yet again on another device of its folder,
+    /// with the same harness and what was typed, in place of the first.
+    private func moveNewChat(_ conversation: WorkspaceConversationRecord, to machineID: String) {
+        guard conversation.machineID != machineID,
+              let agent = model.workspace.agents(on: machineID).first(where: {
+                  $0.runtimeKind == conversation.runtimeKind && ($0.status == .ready || $0.status == .running)
+              }) else { return }
+        let folderID = model.linkedFolder(containing: conversation.folderID)?.current(on: machineID)?.id
+        let draft = draftsByConversationID[conversation.id]
+        let selection = beginChatCreation(agentID: agent.id, folderID: folderID)
+        Task {
+            do {
+                let conversationID = try await model.workspace.startSession(agent: agent, folderID: folderID)
+                if let draft { draftsByConversationID[conversationID] = draft }
                 finishChatCreation(selection, conversationID: conversationID)
             } catch {
                 finishChatCreation(selection, conversationID: nil)
@@ -1405,6 +1515,8 @@ struct WorkspaceSurface: View {
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Starts a new chat in place of one whose native session is gone.
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
+    /// Starts a chat with no messages yet again on another device.
+    let onMoveNewChat: (WorkspaceConversationRecord, String) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
@@ -1617,7 +1729,11 @@ struct WorkspaceSurface: View {
                 onRemoveAttachment: { onRemoveAttachment($0, panelID) },
                 onDropFiles: { onDropFiles($0, panelID) },
                 onCommandNavigation: handleComposerNavigation,
-                onNewSession: conversation.map { gone in { onReplaceSession(gone) } }
+                onNewSession: conversation.map { gone in { onReplaceSession(gone) } },
+                onMoveToDevice: { conversation, machineID in
+                    onActivatePanel(panelID)
+                    onMoveNewChat(conversation, machineID)
+                }
             )
             if showNoteButton { compactAssetsButton }
         }

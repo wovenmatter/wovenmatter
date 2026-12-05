@@ -58,11 +58,10 @@ when an intentional design change is accepted.
   Chat comes first and the workspaces follow it, each once under its own name.
   A message sent to a Mac or Linux session shows at once with quiet caption
   progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders and New Chat list only
-  Mac and Linux workspaces that are reachable now; Settings → Workspaces keeps
-  every saved workspace with its connection state. Each workspace's page, the
-  local one included, shows its status, then **Appears as**: its name under
-  Remote workspaces in every Mac's sidebar, which leaves the machine's name as it
-  is. Never add an "Unavailable
+  Mac and Linux workspaces that are reachable now; Settings → Devices keeps
+  every saved device with its connection state. Each device's page, this Mac's
+  included, shows its status, then **Appears as**: its name in every Mac's sidebar
+  and composer, which leaves the machine's name as it is. Never add an "Unavailable
   workspace" group: folders whose workspace is not listed stay in All workspaces.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
@@ -336,7 +335,7 @@ when an intentional design change is accepted.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
-  workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
+  workspaces, New folder, Link device…, Pinned chats, Bot
   settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
@@ -346,39 +345,43 @@ when an intentional design change is accepted.
     Matter. Say machine when the text is about the thing itself: adding or
     removing it, updating, restarting, storage, the tailnet, sync, usage per
     machine.
-  - **Workspace:** the place you work on a machine: its agents, folders and
-    sessions. Each machine has one. **Local workspace** is the one on this Mac; a
-    **remote workspace** is one on any other machine, Mac or Linux. Say workspace
-    when the text is about working there: the sidebar, where a session, folder or
-    database lives, which agents are available. Add workspace picks and inspects
-    a machine, then creates the workspace on it.
+  - **Device:** a machine as the person works with it: what a folder is linked
+    to, what a chat runs on, and Settings → Devices. Add device picks and inspects
+    a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
+    devices** (Settings → Apple Devices).
+  - **Folder:** one name in the sidebar, linked to a directory on each of its
+    devices, with one device its default.
   - **Host:** only the machine the bots run on, "the bots' host". Never a machine
     in general, and never a verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
     Never a workspace.
-  - **Device:** only an iPhone or iPad (Settings → Apple Devices). Never a machine.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
   - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
     the no-folder choice.
-- **Workspaces:** one list with the local workspace as a status row and remote workspaces
+- **Devices:** Settings → Devices lists This Mac as a status row and the other devices
   as rows that open their detail. Forms for adding
-  a workspace open from Add workspace. A remote workspace shows status with a Manage
+  a device open from Add device. Another device shows status with a Manage
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev workspaces include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   workspaces; do not add per-machine workspace permissions or
   execution-sharing switches.
-- **Workspace sidebar:** each workspace lists only its folders, starting with New
-  folder, scoped to that workspace. Pinned folders lead the list without a separate
-  Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
-  level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. One All workspaces
-  heading, collapsing like Recents, holds the All workspaces row above the
-  workspaces and Trash below them; the workspace headings sit at its level, not
-  indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
-  chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
-  workspace, chat count, root directory, and additional reference directories.
+- **Folder sidebar:** one All workspaces heading, collapsing like Recents, holds the
+  All workspaces row, New folder, every folder on every device, then Trash, all at
+  one level. There are no device sections. Pinned folders lead the list without a
+  separate Pinned section. Do not list agents in the sidebar. New folder asks for a
+  device first, then creates a directory there or links an existing one. A folder's
+  page shows its devices under its chat count; clicking them, or Devices… on the
+  folder's menu, lists each device with its directory, marks the default, and offers
+  Link device…, Make default, Change folder…, Reference locations… and Unlink. A new
+  chat in a folder starts on its default device while that is online, else on its
+  first online device; the composer shows the device beside the folder, and before
+  the first message it can be changed to another of the folder's devices. Recents
+  remains global; its rows show the unread dot chat rows show. Never add an
+  Unassigned section: folderless chats appear in All workspaces and still have an
+  execution owner. Folder hover cards match chat previews and show the chat count
+  and each device with its root directory and additional reference directories.
 - **Navigation rail:** the header reads **Woven Matter**, with no count. The top actions
   are New chat, New note, Inbox, Bots, Notes and Apps. Inbox, Bots, Notes and
   Apps open in the workspace rail, as a folder does; opening an item from them opens it
@@ -442,12 +445,11 @@ when an intentional design change is accepted.
   edge with the header controls using the same 12-point side inset.
 - **Notes and apps:** Woven is a workspace of chats and notes. **New note** in the
   rail creates a note at once. Every note is on the **Notes** page and every app on the
-  **Apps** page, which open in the workspace rail; neither is filed in the workspaces'
-  folders. Each page has its own folders, separate from the workspaces': New folder
-  leads the list, folder rows look like the navigation rail's, and clicking one opens or
-  closes its contents in place, several at once. Right-click a note or app for Move to
-  folder; right-click a folder to rename or delete it, which leaves its contents in none.
-  These folders are a sketch kept on this Mac and do not sync. Apps are
+  **Apps** page, which open in the workspace rail. Both pages list the sidebar's
+  folders: New folder leads the list, folder rows look like the navigation rail's, and
+  clicking one opens or closes its contents in place, several at once. Right-click a
+  note or app for Move to folder. Notes and apps are in the library, not on a device,
+  so a folder holds them whichever devices it is linked to. Apps are
   interactive apps your agent builds, usually on live data; data connections are
   optional.
   Never call notes or apps assets or artifacts in the interface; the pane of tabs

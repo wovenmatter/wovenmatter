@@ -343,7 +343,7 @@ struct RailRow: View {
                 folderHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedFolderID.wrappedValue = folderDetails.folder.id
+                    presentedFolderID.wrappedValue = folderDetails.id
                 }
             } else {
                 dismissFolderDetails()
@@ -352,7 +352,7 @@ struct RailRow: View {
         .background {
             if let folderDetails {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedFolderID.wrappedValue == folderDetails.folder.id },
+                    get: { presentedFolderID.wrappedValue == folderDetails.id },
                     set: { if !$0 { dismissFolderDetails() } }
                 )) {
                     FolderHoverCard(details: folderDetails)
@@ -405,7 +405,7 @@ struct RailRow: View {
     private func dismissFolderDetails() {
         folderHoverTask?.cancel()
         folderHoverTask = nil
-        if let folderDetails, presentedFolderID.wrappedValue == folderDetails.folder.id {
+        if let folderDetails, presentedFolderID.wrappedValue == folderDetails.id {
             presentedFolderID.wrappedValue = nil
         }
     }
@@ -845,8 +845,8 @@ struct NoteRow: View {
     let presentation: NoteRowPresentation
     let selected: Bool
     let folders: [WorkspaceFolderRecord]
-    /// The Notes or Apps page's own folders, which Move to folder offers.
-    var pageFolders: [DocumentFolders.Folder] = []
+    /// The folders Move to folder offers on the Notes and Apps pages.
+    var pageFolders: [LinkedFolder] = []
     var pageFolderID: String? = nil
     var onMoveToPageFolder: ((String?) -> Void)? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
@@ -1076,13 +1076,41 @@ struct FolderContentCounts: Equatable {
 }
 
 struct FolderHoverDetails {
-    let folder: WorkspaceFolderRecord
-    let workspaceTitle: String
+    /// One device the folder is linked to, and its directory there.
+    struct Device: Hashable {
+        let name: String
+        let rootPath: String?
+        let referencePaths: [String]
+        let isDefault: Bool
+    }
+
+    let id: String
+    let name: String
+    let devices: [Device]
     let counts: FolderContentCounts
 
+    @MainActor
+    init(folder: LinkedFolder, machines: [Machine], settings: SettingsStore, counts: FolderContentCounts) {
+        id = folder.id
+        name = folder.name
+        self.counts = counts
+        let multiple = folder.machineIDs.count > 1
+        devices = folder.machineIDs.map { machineID in
+            let directory = folder.current(on: machineID)
+            return Device(
+                name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
+                rootPath: directory?.rootPath,
+                referencePaths: directory?.referencePaths ?? [],
+                isDefault: multiple && folder.defaultMachine == machineID
+            )
+        }
+    }
+
     var accessibilityValue: String {
-        ([workspaceTitle, counts.summary, "Root folder: " + (folder.rootPath ?? "Not linked")]
-            + folder.referencePaths.map { "Additional folder: " + $0 }).joined(separator: ", ")
+        ([counts.summary] + devices.flatMap { device in
+            [device.name + (device.isDefault ? ", default" : ""), "Root folder: " + (device.rootPath ?? "Not linked")]
+                + device.referencePaths.map { "Additional folder: " + $0 }
+        }).joined(separator: ", ")
     }
 }
 
@@ -1091,22 +1119,17 @@ struct FolderHoverCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(details.folder.name)
+            Text(details.name)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                LucideIcon(glyph: .panelsTopLeft, size: 13)
-                    .foregroundStyle(WovenPalette.mutedForeground)
-                Text(details.workspaceTitle).font(.system(size: 12.5))
-            }
             Text(details.counts.summary)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             Divider().opacity(0.35)
             ViewThatFits(in: .vertical) {
-                paths
-                ScrollView { paths }
+                devices
+                ScrollView { devices }
                     .scrollIndicators(.never)
             }
             .frame(maxHeight: 280, alignment: .top)
@@ -1117,16 +1140,24 @@ struct FolderHoverCard: View {
         .frame(width: 260, alignment: .leading)
     }
 
-    private var paths: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Root folder").font(.system(size: 11.5, weight: .medium))
-            path(details.folder.rootPath ?? "Not linked")
-            if !details.folder.referencePaths.isEmpty {
-                Text(details.folder.referencePaths.count == 1 ? "Additional folder" : "Additional folders")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.top, 3)
-                ForEach(Array(details.folder.referencePaths.enumerated()), id: \.offset) { _, reference in
-                    path(reference)
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(details.devices.enumerated()), id: \.offset) { _, device in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        LucideIcon(glyph: .monitor, size: 13)
+                            .foregroundStyle(WovenPalette.mutedForeground)
+                        Text(device.name).font(.system(size: 12.5, weight: .medium))
+                        if device.isDefault {
+                            Text("Default")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                        }
+                    }
+                    path(device.rootPath ?? "Not linked")
+                    ForEach(Array(device.referencePaths.enumerated()), id: \.offset) { _, reference in
+                        path(reference)
+                    }
                 }
             }
         }

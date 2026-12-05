@@ -80,7 +80,7 @@ the rest keep working.
   of your machines. It joins by itself: there is nothing to pair or approve.
 - A machine accepts a connection only from a machine of your tailnet. A machine
   shared in from someone else's tailnet is refused.
-- **Add workspace** lists the Linux machines on your tailnet that don't run
+- **Add device** lists the Linux machines on your tailnet that don't run
   Woven Matter yet and installs it on them over SSH. **Remove** takes a
   machine out of every library and, on Linux, uninstalls Woven Matter there.
 
