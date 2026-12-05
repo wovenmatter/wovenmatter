@@ -140,7 +140,7 @@ final class Analytics: Sendable {
     CreateSession.method, SendTurn.method, AnswerPrompt.method, SetGoal.method,
     // `artifacts.write` is typing in a note, page or sheet; a note whose
     // linked data changed is also written when opened, which rarely counts.
-    CreateArtifact.method, UpdateArtifact.method, WriteArtifact.method, RestoreArtifactVersion.method, DispatchPageTask.method,
+    CreateArtifact.method, UpdateArtifact.method, WriteArtifact.method, RestoreArtifactVersion.method,
     CreateFolder.method, SaveSchedule.method, SaveDictation.method,
   ]
 

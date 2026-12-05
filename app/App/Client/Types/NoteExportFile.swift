@@ -1,29 +1,19 @@
 import Foundation
 import WovenProtocol
 
-/// An artifact as a file to save: a note as Markdown, a sheet as CSV, an app
-/// as its HTML, a page as its document. `.document` is always the document.
+/// A note as a Markdown file to save, or an app as its HTML. `.document` is
+/// always the document.
 enum NoteExportFile {
     static func contents(of document: NoteDocument, title: String,
                          format: WorkspaceNoteExportFormat) throws -> (Data, String) {
-        if format == .document || document.kind == .canvas {
+        if format == .document {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             return (try encoder.encode(document), "json")
         }
         switch document.kind {
-        case .canvas:
-            return (Data(), "json")
         case .html:
             return (Data(document.html.utf8), "html")
-        case .spreadsheet:
-            let rows = document.blocks.flatMap { block -> [[String]] in
-                switch block {
-                case .richText(let text): text.plainText.isEmpty ? [] : [[text.plainText]]
-                case .table(let table): table.rows.map { $0.cells.map(\.plainText) }
-                }
-            }
-            return (Data((rows.map { $0.map(csvCell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n").utf8), "csv")
         case .note:
             let body = document.blocks.map { block -> String in
                 switch block {
@@ -79,12 +69,5 @@ enum NoteExportFile {
             result.append(character)
         }
         return result
-    }
-
-    /// Cells are text, never a formula for a spreadsheet to run.
-    private static func csvCell(_ value: String) -> String {
-        let first = value.trimmingCharacters(in: .whitespacesAndNewlines).first
-        let protected = first.map { "=+-@".contains($0) } == true ? "'" + value : value
-        return "\"" + protected.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

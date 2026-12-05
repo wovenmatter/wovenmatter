@@ -6,6 +6,10 @@
   "source": "https://github.com/lucide-icons/lucide/tree/1.87.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
+    "app/App/SharedAssets.xcassets/Lucide/lucide-app-window-s15.imageset/lucide-app-window-s15.svg": {
+      "upstream": "app-window.svg",
+      "sha256": "fb32835433e163f2ee75b9916aaac4d5357b6600727b7c08598e75e99b3b2c2c"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
       "upstream": "arrow-down.svg",
       "sha256": "a9bde5591a14128dea903414b3501e3859d26e752aa858f250f297842d3f6854"
@@ -121,6 +125,10 @@
     "app/App/SharedAssets.xcassets/Lucide/lucide-house-s15.imageset/lucide-house-s15.svg": {
       "upstream": "house.svg",
       "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-inbox-s15.imageset/lucide-inbox-s15.svg": {
+      "upstream": "inbox.svg",
+      "sha256": "60c415c87dfd63d804f5f46fb8157daea65a67521a062f6115e3282b32d87839"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-key-round-s15.imageset/lucide-key-round-s15.svg": {
       "upstream": "key-round.svg",

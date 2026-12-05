@@ -23,15 +23,10 @@ struct NoteContextMenu: ViewModifier {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }
                     Button("Rename") { onAction(note, .rename) }
-                    Menu("Move to folder") {
-                        MoveToFolderMenu(folderID: note.folderID, folders: folders) {
-                            onAction(note, .moveToFolder($0))
-                        }
-                    }
                     Divider()
-                    Button("Export artifact") { onAction(note, .export(.standard)) }
+                    Button("Export \(note.kind.displayName.lowercased())") { onAction(note, .export(.standard)) }
                     Button("Export document") { onAction(note, .export(.document)) }
-                        .help("Save the complete Note, Page, Sheet, or App as JSON.")
+                        .help("Save the complete \(note.kind.displayName.lowercased()) as JSON.")
                     Divider()
                     Button("Move to Trash", role: .destructive) { onAction(note, .moveToTrash) }
                 }
@@ -49,7 +44,7 @@ enum NoteExport {
     static func save(_ export: WorkspaceNoteExport) async throws -> Bool {
         try await StagedExport.save(
             url: export.url,
-            panelTitle: "Export artifact",
+            panelTitle: "Export",
             suggestedFilename: export.suggestedFilename,
             contentType: UTType(filenameExtension: export.fileExtension) ?? .data
         )
