@@ -2,11 +2,6 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
-enum WorkspaceListMode: String, CaseIterable {
-    case chats
-    case notes
-}
-
 enum CompactWorkspacePane: Equatable {
     case chat
     case note
@@ -135,19 +130,16 @@ struct SidebarRail: View {
         let folderName = folders.first(where: { $0.id == selectedFolderID })?.name
         return SidebarWorkspacePage(
             side: side,
-            mode: .chats,
             title: folderName ?? "All workspaces",
             newHelp: "New chat in \(folderName ?? "All workspaces")",
             onNew: { actions.onCreateChatInFolder(selectedFolderID) },
             conversations: scopedConversations,
-            notes: [],
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
             folders: folders,
             contentScopeID: selectedFolderID,
             selectedConversationID: selectedConversationID,
-            selectedNoteID: selectedNoteID,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
             onMove: onMove,
@@ -156,20 +148,10 @@ struct SidebarRail: View {
     }
 
     private var notesPage: some View {
-        SidebarWorkspacePage(
+        SidebarDocumentsPage(
             side: side,
-            mode: .notes,
-            title: "Notes",
-            newHelp: "New note",
-            onNew: actions.onCreateNote,
-            conversations: [],
-            notes: notes,
-            runningConversationIDs: runningConversationIDs,
-            agents: agents,
-            machines: machines,
-            folders: folders,
-            contentScopeID: "notes",
-            selectedConversationID: selectedConversationID,
+            kind: .note,
+            documents: notes,
             selectedNoteID: selectedNoteID,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
@@ -179,9 +161,10 @@ struct SidebarRail: View {
     }
 
     private var appsPage: some View {
-        SidebarAppsPage(
+        SidebarDocumentsPage(
             side: side,
-            apps: apps,
+            kind: .html,
+            documents: apps,
             selectedNoteID: selectedNoteID,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
@@ -393,14 +376,6 @@ struct SidebarNavigationPage: View {
             ) {
                 actions.onShowPage(.apps)
             }
-            RailRow(
-                icon: .database,
-                title: "Databases",
-                hoverID: "destination:databases",
-                selected: destination == .databases
-            ) {
-                actions.onUtility(.databases)
-            }
         }
         .padding(.bottom, 10)
     }
@@ -416,6 +391,7 @@ struct SidebarNavigationPage: View {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
+            utilityButton(.databases, glyph: .database, title: "Databases")
             utilityButton(.usage, glyph: .barChart, title: "Usage")
             Spacer(minLength: 0)
         }
@@ -443,7 +419,7 @@ struct SidebarNavigationPage: View {
     /// All workspaces, each workspace and Trash, under one heading that collapses like Recents.
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            agentDisclosureHeading(title: "Folders", key: AgentDisclosureKey.folders)
+            agentDisclosureHeading(title: "All workspaces", key: AgentDisclosureKey.folders)
             if agentSectionExpanded(AgentDisclosureKey.folders) {
                 allWorkspacesRow
                 workspacesSection
@@ -1405,23 +1381,20 @@ struct NewChatEmptyCard: View {
     }
 }
 
-/// A folder's chats, or every note: a header with New and the filter, the search
-/// field, then the list.
+/// A folder's chats: a header with New chat and the filter, the search field,
+/// then the list.
 struct SidebarWorkspacePage: View {
     let side: SidebarSide
-    let mode: WorkspaceListMode
     let title: String
     let newHelp: String
     let onNew: () -> Void
     let conversations: [WorkspaceConversationRecord]
-    let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
     let selectedConversationID: String?
-    let selectedNoteID: String?
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let onMove: (() -> Void)?
@@ -1443,7 +1416,7 @@ struct SidebarWorkspacePage: View {
                 headerButtons(inSearchRow: false)
             }
             HStack(spacing: 8) {
-                WovenSearchField(text: $query, prompt: mode == .chats ? "Search chats" : "Search notes")
+                WovenSearchField(text: $query, prompt: "Search chats")
                 if onBack != nil {
                     headerButtons(inSearchRow: true)
                 }
@@ -1452,11 +1425,7 @@ struct SidebarWorkspacePage: View {
             .padding(.bottom, 10)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if mode == .chats {
-                        chatList
-                    } else {
-                        noteList
-                    }
+                    chatList
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
@@ -1469,7 +1438,6 @@ struct SidebarWorkspacePage: View {
         }
         .task(id: contentTaskID) {
             let conversations = conversations
-            let notes = notes
             let agents = agents
             let machines = machines
             let folders = folders
@@ -1479,7 +1447,7 @@ struct SidebarWorkspacePage: View {
             let buildTask = Task.detached(priority: .userInitiated) {
                 let next = RightRailContent(
                     conversations: conversations,
-                    notes: notes,
+                    notes: [],
                     agents: agents,
                     machines: machines,
                     folders: folders,
@@ -1499,10 +1467,7 @@ struct SidebarWorkspacePage: View {
     }
 
     private var subtitle: String {
-        switch mode {
-        case .chats: conversations.count == 1 ? "1 chat" : "\(conversations.count) chats"
-        case .notes: notes.count == 1 ? "1 note" : "\(notes.count) notes"
-        }
+        conversations.count == 1 ? "1 chat" : "\(conversations.count) chats"
     }
 
     @ViewBuilder
@@ -1531,36 +1496,10 @@ struct SidebarWorkspacePage: View {
         }
     }
 
-    @ViewBuilder
-    private var noteList: some View {
-        if !content.pinnedNotes.isEmpty {
-            ListSectionHeader(title: "Pinned", expanded: pinnedOpen) {
-                pinnedOpen.toggle()
-            }
-            if pinnedOpen {
-                ForEach(content.pinnedNotes) { presentation in
-                    noteRow(presentation)
-                }
-            }
-            ListSectionHeader(title: "Notes", expanded: recentsOpen) {
-                recentsOpen.toggle()
-            }
-        }
-        if content.pinnedNotes.isEmpty || recentsOpen {
-            if content.notes.isEmpty {
-                EmptyListRow(text: query.isEmpty ? "No notes" : "No notes match")
-            } else {
-                ForEach(content.notes) { presentation in
-                    noteRow(presentation)
-                }
-            }
-        }
-    }
-
     private var contentTaskID: RightRailContentTaskID {
         RightRailContentTaskID(
             conversations: conversations,
-            notes: notes,
+            notes: [],
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
@@ -1576,12 +1515,10 @@ struct SidebarWorkspacePage: View {
     private func headerButtons(inSearchRow: Bool) -> some View {
         HStack(spacing: inSearchRow ? 8 : 2) {
             RailHeaderNewButton(help: newHelp, inSearchRow: inSearchRow, action: onNew)
-            if mode == .chats {
-                RailFilterButton(isFiltering: readFilter != nil, inSearchRow: inSearchRow, help: "Filter") {
-                    RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
-                    RailFilterChoice(title: "Unread", chosen: readFilter == .unread) { readFilter = .unread }
-                    RailFilterChoice(title: "Read", chosen: readFilter == .read) { readFilter = .read }
-                }
+            RailFilterButton(isFiltering: readFilter != nil, inSearchRow: inSearchRow, help: "Filter") {
+                RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
+                RailFilterChoice(title: "Unread", chosen: readFilter == .unread) { readFilter = .unread }
+                RailFilterChoice(title: "Read", chosen: readFilter == .read) { readFilter = .read }
             }
         }
     }
@@ -1596,17 +1533,6 @@ struct SidebarWorkspacePage: View {
             onConversationAction: actions.onConversationAction
         ) {
             actions.onSelectConversation(presentation.id)
-        }
-    }
-
-    private func noteRow(_ presentation: NoteRowPresentation) -> some View {
-        NoteRow(
-            presentation: presentation,
-            selected: selectedNoteID == presentation.id,
-            folders: folders,
-            onNoteAction: actions.onNoteAction
-        ) {
-            actions.onSelectNote(presentation.id)
         }
     }
 }

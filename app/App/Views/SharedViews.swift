@@ -845,6 +845,10 @@ struct NoteRow: View {
     let presentation: NoteRowPresentation
     let selected: Bool
     let folders: [WorkspaceFolderRecord]
+    /// The Notes or Apps page's own folders, which Move to folder offers.
+    var pageFolders: [DocumentFolders.Folder] = []
+    var pageFolderID: String? = nil
+    var onMoveToPageFolder: ((String?) -> Void)? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -885,7 +889,8 @@ struct NoteRow: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
-        .modifier(NoteContextMenu(note: note, folders: folders, onAction: onNoteAction))
+        .modifier(NoteContextMenu(note: note, folders: folders, pageFolders: pageFolders, pageFolderID: pageFolderID,
+                                  onMoveToPageFolder: onMoveToPageFolder, onAction: onNoteAction))
     }
 }
 

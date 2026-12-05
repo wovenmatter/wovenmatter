@@ -373,18 +373,18 @@ when an intentional design change is accepted.
   folder, scoped to that workspace. Pinned folders lead the list without a separate
   Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
   level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. One Folders
-  heading, collapsing like Recents, holds All workspaces above the
+  share that same single level, with no second level of nesting. One All workspaces
+  heading, collapsing like Recents, holds the All workspaces row above the
   workspaces and Trash below them; the workspace headings sit at its level, not
   indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat count, root directory, and additional reference directories.
 - **Navigation rail:** the header reads **Woven Matter**, with no count. The top actions
-  are New chat, New note, Inbox, Bots, Notes, Apps and Databases. Inbox, Bots, Notes and
+  are New chat, New note, Inbox, Bots, Notes and Apps. Inbox, Bots, Notes and
   Apps open in the workspace rail, as a folder does; opening an item from them opens it
   in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 36-point icon buttons with their names on hover, left to right:
-  Settings, Library, Scheduled tasks, Usage. The icon bar is only on the navigation
+  Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation
   rail, never on a folder, the Inbox or another workspace-rail page.
 - **Workspace rail pages:** a folder (or All workspaces), the Inbox, Notes and Apps share
   one shape: the header's title and count, then **New** (a new chat, note or app) and the
@@ -442,7 +442,12 @@ when an intentional design change is accepted.
   edge with the header controls using the same 12-point side inset.
 - **Notes and apps:** Woven is a workspace of chats and notes. **New note** in the
   rail creates a note at once. Every note is on the **Notes** page and every app on the
-  **Apps** page, which open in the workspace rail; neither is filed in folders. Apps are
+  **Apps** page, which open in the workspace rail; neither is filed in the workspaces'
+  folders. Each page has its own folders, separate from the workspaces': New folder
+  leads the list, folder rows look like the navigation rail's, and clicking one opens or
+  closes its contents in place, several at once. Right-click a note or app for Move to
+  folder; right-click a folder to rename or delete it, which leaves its contents in none.
+  These folders are a sketch kept on this Mac and do not sync. Apps are
   interactive apps your agent builds, usually on live data; data connections are
   optional.
   Never call notes or apps assets or artifacts in the interface; the pane of tabs
