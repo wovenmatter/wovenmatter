@@ -1006,6 +1006,9 @@ struct WorkspaceView: View {
                     if try await ConversationExport.save(url: url, title: conversation.title, format: format) {
                         showNotice("Chat exported.")
                     }
+                case .move(let machineID, let folderID):
+                    let moved = try await model.workspace.moveConversation(id: conversation.id, to: machineID, folderID: folderID)
+                    model.sessions.conversationState(for: conversation.id)?.moved(to: moved.machineID)
                 }
             } catch {
                 showNotice(error.localizedDescription)

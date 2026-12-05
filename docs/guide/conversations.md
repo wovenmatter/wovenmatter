@@ -107,6 +107,13 @@ it is online. When that machine is offline, the chat shows its saved messages
 and sending is off until it is back. Every finished message is saved in your
 library, so every machine can read the chat.
 
+To move a chat to another folder or to another machine's workspace,
+right-click it and choose **Move to**, then the folder, or **No folder**
+under a workspace. It stays the same chat with all its messages. The harness
+in the new place starts a new session of its own and reads what it needs of
+the conversation so far from your library, so its prompt cache starts over;
+the chat says where it moved. Stop a running chat before moving it.
+
 If a harness no longer has the session behind a chat, the chat says so and
 offers **Continue**. Continuing keeps you in the same chat: the harness starts
 a new session of its own and reads what it needs of the conversation so far

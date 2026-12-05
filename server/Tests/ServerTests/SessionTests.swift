@@ -661,3 +661,78 @@ func aContinuedChatWithoutHistoryToolsIsToldItCannotReadTheSavedConversation() a
   #expect(reply.contains("session \(session.id)") && reply.contains("turned off") && !reply.contains("read_session"))
   #expect(reply.hasSuffix("\n\ntwo"))
 }
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAnotherFolderGoesOnInANewNativeSessionThere() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let folder = try await client.call(CreateFolder(name: "Site"))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+
+  let moved = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: folder.id))
+  #expect(moved.id == session.id && moved.folderID == folder.id && moved.directory == folder.path)
+  var items = try await client.call(SessionItems(sessionID: session.id))
+  guard case .notice(let notice) = items.last?.content else {
+    Issue.record("The last item is not a notice")
+    return
+  }
+  #expect(notice.kind == .sessionMoved && notice.text.hasPrefix("Moved to Site.") && notice.text.contains("prompt cache"))
+
+  try await turn(client, session.id, "two")
+  try await turn(client, session.id, "three")
+  #expect(store.lastDirectory == folder.path && store.started == 2)
+  items = try await client.call(SessionItems(sessionID: session.id))
+  let replies = assistantTexts(items)
+  #expect(replies.count == 3)
+  #expect(replies[1].hasPrefix("Turn 1: This chat was moved to another folder or machine"))
+  #expect(replies[1].contains(folder.path) && replies[1].contains("session \(session.id)") && replies[1].contains("read_session"))
+  #expect(replies[1].hasSuffix("\n\ntwo") && !replies[1].contains("apples"))
+  #expect(replies[2] == "Turn 2: three")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let storeA = StandInRuntime.NativeStore(), storeB = StandInRuntime.NativeStore()
+  let a = try await TestServer.start(runtime: StandInRuntime(store: storeA), tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(runtime: StandInRuntime(store: storeB), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+
+  let onA = try await a.connect(), onB = try await b.connect()
+  let folder = try await onB.call(CreateFolder(name: "Site"))
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(onA, session.id, "apples")
+  // A's folder arrives there before the chat may move into it.
+  try await waitUntil { (try? await a.server.library.folder(folder.id)) != nil }
+  let timer = try await a.server.library.saveSchedule(id: nil, ScheduleDraft(
+    machineID: a.server.machineID, kind: .timer, title: "Check", prompt: "Look again.", sessionID: session.id,
+    startsAt: Date().addingTimeInterval(3600)))
+
+  let moved = try await onA.call(MoveSession(sessionID: session.id, machineID: b.server.machineID, folderID: folder.id))
+  #expect(moved.id == session.id && moved.machineID == b.server.machineID && moved.directory == folder.path)
+  // The old owner sends callers to the new one at once.
+  let refused = await #expect(throws: ProtocolError.self) {
+    _ = try await onA.call(SendTurn(sessionID: session.id, text: "two"))
+  }
+  #expect(refused?.code == .notOwner && refused?.machineID == b.server.machineID)
+
+  try await turn(onB, session.id, "two")
+  let items = try await onB.call(SessionItems(sessionID: session.id))
+  let notices = items.compactMap { item -> Notice? in if case .notice(let notice) = item.content { notice } else { nil } }
+  #expect(notices.contains { $0.kind == .sessionMoved && $0.text.hasPrefix("Moved to Site on ") })
+  let replies = assistantTexts(items)
+  #expect(replies.count == 2 && replies[0] == "Turn 1: apples")
+  #expect(replies[1].hasPrefix("Turn 1: This chat was moved") && replies[1].contains("session \(session.id)"))
+  #expect(storeA.started == 1 && storeB.started == 1 && storeB.lastDirectory == folder.path)
+  // The sequence goes on from the old owner's items.
+  #expect(items.map(\.sequence) == Array(1...items.count))
+  // Its timer fires where it runs now.
+  #expect(try await a.server.library.schedule(timer.id)?.draft.machineID == b.server.machineID)
+}

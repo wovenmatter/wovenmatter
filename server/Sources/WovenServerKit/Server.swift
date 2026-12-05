@@ -507,6 +507,27 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await sessions.host(for: request.sessionID).continueSession()
     return Done()
   }
+  router.on(MoveSession.self) { request, _ in
+    try await sessions.move(request.sessionID, to: request.machineID, folderID: request.folderID) { take, machineID in
+      let name = (try? await library.machine(machineID))?.name ?? machineID
+      let unreachable = ProtocolError(.ownerUnreachable, "\(name) is not reachable, so the chat cannot move there now.",
+                                      machineID: machineID)
+      guard let client = await peers.client(for: machineID) else { throw unreachable }
+      do {
+        return try await client.call(take)
+      } catch let error as ProtocolError {
+        throw error
+      } catch {
+        throw unreachable
+      }
+    }
+  }
+  router.on(TakeSession.self) { request, caller in
+    guard caller.hello.role == .server else {
+      throw ProtocolError(.badRequest, "Only the server that owns a chat hands it to another machine.")
+    }
+    return try await sessions.take(request)
+  }
 
   router.on(ListSettings.self) { _, _ in
     try await library.settings()
