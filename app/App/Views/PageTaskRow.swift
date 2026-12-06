@@ -31,6 +31,7 @@ struct PageTaskRow: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 statusIcon
+                    .movable(.pageComponent(page: pageID, id: componentID))
                 TextField("Task", text: textBinding, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 14, weight: .medium))
                     .strikethrough(task.status == .done, color: WovenPalette.mutedForeground)

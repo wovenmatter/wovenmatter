@@ -112,7 +112,7 @@ struct PageComponentMenu: View {
         } else { position = .init(parentID: page.pageParentID(for: componentID), afterID: siblings[destination]) }
         move(to: position)
     }
-    private func move(to position: PagePosition) {
+    func move(to position: PagePosition) {
         let page = self.page
         apply(.init(action: .move, id: componentID, expectedRevision: page.boardItemRevision(for: componentID),
             expectedSubtreeRevision: page.pageSubtreeRevision(for: componentID), position: position))

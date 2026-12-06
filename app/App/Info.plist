@@ -32,5 +32,19 @@
     <true/>
     <key>LSMultipleInstancesProhibited</key>
     <true/>
+    <!-- What a row dragged to a new place carries (`MovableItem`); only the app accepts it. -->
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.wovenmatter.movable-item</string>
+            <key>UTTypeDescription</key>
+            <string>Woven Matter item</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

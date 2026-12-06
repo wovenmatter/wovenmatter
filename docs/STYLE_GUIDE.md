@@ -380,6 +380,12 @@ when an intentional design change is accepted.
   indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
   chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
   workspace, chat/note counts, root directory, and additional reference directories.
+- **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
+  dragged there, and a drop makes exactly that menu's move: folders, remote workspace
+  headings, bot groups, bots and Page components reorder; notes drop onto a folder or
+  All workspaces; bots drop onto a group heading or an existing team's manager; Page
+  components drop into a section. A line marks a place between rows and a highlight
+  marks a row to drop into. Add no drag handles or hints.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow
   toward the navigation rail. Keep titles and list content in normal reading order.

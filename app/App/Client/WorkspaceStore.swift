@@ -495,20 +495,26 @@ final class WorkspaceStore {
         await folderMutation(id, onOwner: false) { try await $0.call(UpdateFolder(folderID: id, pinned: isPinned)) }
     }
 
-    /// Swaps the folder with its neighbour among its machine's pinned or other
-    /// folders, then numbers that machine's folders in the order shown.
-    func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) async -> Bool {
+    /// Moves the folder among its machine's pinned or other folders, then numbers
+    /// that machine's folders in the order shown.
+    func moveFolder(id: String, _ move: WorkspaceFolderMove) async -> Bool {
         guard let folder = folder(id: id) else { return false }
         let sections = FolderSections(folders: folders(on: folder.machineID))
         var pinned = sections.pinned, unpinned = sections.unpinned
-        func swap(_ group: inout [WorkspaceFolderRecord]) -> Bool {
-            guard let index = group.firstIndex(where: { $0.id == id }) else { return false }
-            let target = direction == .up ? index - 1 : index + 1
-            guard group.indices.contains(target) else { return false }
-            group.swapAt(index, target)
+        func reorder(_ group: inout [WorkspaceFolderRecord]) -> Bool {
+            let ids = group.map(\.id)
+            guard let index = ids.firstIndex(of: id) else { return false }
+            let order: [String]? = switch move {
+            case .up: index > 0 ? ids.moving(id, to: ids[index - 1], .before) : nil
+            case .down: index < ids.count - 1 ? ids.moving(id, to: ids[index + 1], .after) : nil
+            case .before(let target): ids.moving(id, to: target, .before)
+            case .after(let target): ids.moving(id, to: target, .after)
+            }
+            guard let order else { return false }
+            group = order.compactMap { id in group.first { $0.id == id } }
             return true
         }
-        guard folder.isPinned ? swap(&pinned) : swap(&unpinned) else { return false }
+        guard folder.isPinned ? reorder(&pinned) : reorder(&unpinned) else { return false }
         let moves = (pinned + unpinned).enumerated().filter { $1.position != $0 }
         return await folderMutation(id, onOwner: false) { server in
             for (position, folder) in moves {

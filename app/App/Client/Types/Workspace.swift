@@ -17,9 +17,13 @@ struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     var referencePaths: [String]
 }
 
-enum WorkspaceFolderMoveDirection: Sendable {
+/// Where a folder moves among its machine's pinned or other folders: one place,
+/// or to the other side of a folder it was dragged onto.
+enum WorkspaceFolderMove: Sendable {
     case up
     case down
+    case before(String)
+    case after(String)
 }
 
 /// What a session is doing, as the sidebar and activity rows show it.

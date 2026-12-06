@@ -45,7 +45,7 @@ struct SidebarActions {
     /// A remote workspace and its new sidebar name, which syncs to every Mac.
     let onRenameWorkspace: (Machine, String) -> Void
     let onSetFolderPinned: (String, Bool) -> Void
-    let onMoveFolder: (String, WorkspaceFolderMoveDirection) -> Void
+    let onMoveFolder: (String, WorkspaceFolderMove) -> Void
     let onDeleteFolder: (String, Bool) -> Void
     let onSetFolderReferencePaths: (String, [String]) -> Void
     let onCreateChatInFolder: (String?) -> Void
@@ -446,6 +446,14 @@ struct SidebarNavigationPage: View {
         let name = model.settings.sidebarName(of: machine)
         let index = ordered.firstIndex(where: { $0.id == machine.id })
         agentDisclosureHeading(title: name, key: key)
+            .movable(.workspace(machine.id))
+            .moveDropTarget { item in
+                guard case .workspace(let id) = item, id != machine.id, ordered.contains(where: { $0.id == id }) else { return nil }
+                return .reorder
+            } perform: { item, placement in
+                guard case .workspace(let id) = item else { return }
+                RemoteWorkspaceSidebarStore.move(id, to: machine.id, placement, among: ordered, in: &remoteWorkspaceOrderRaw)
+            }
             .contextMenu {
                 Button {
                     RemoteWorkspaceSidebarStore.move(machine.id, by: -1, among: ordered, in: &remoteWorkspaceOrderRaw)
@@ -545,6 +553,14 @@ struct SidebarNavigationPage: View {
             ) { actions.onSelectFolder(nil) }
             newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
         }
+        // A note dropped here leaves its folder, as Move to folder → Workspace does.
+        .moveDropTarget { item in
+            guard case .note(let id) = item else { return nil }
+            return notes.first { $0.id == id && $0.folderID != nil } == nil ? nil : .into
+        } perform: { item, _ in
+            guard case .note(let id) = item, let note = notes.first(where: { $0.id == id }) else { return }
+            actions.onNoteAction(note, .moveToFolder(nil))
+        }
         .padding(.bottom, 8)
     }
 
@@ -599,6 +615,24 @@ struct SidebarNavigationPage: View {
                 actions.onSelectFolder(folder.id)
             }
             newChatButton(label: "New chat in \(folder.name)") { actions.onCreateChatInFolder(folder.id) }
+        }
+        .movable(.folder(folder.id))
+        .moveDropTarget { item in
+            switch item {
+            case .note(let id):
+                notes.first { $0.id == id && $0.folderID != folder.id } == nil ? nil : .into
+            case .folder(let id):
+                id != folder.id && sectionFolders.contains { $0.id == id } ? .reorder : nil
+            default: nil
+            }
+        } perform: { item, placement in
+            switch item {
+            case .note(let id):
+                if let note = notes.first(where: { $0.id == id }) { actions.onNoteAction(note, .moveToFolder(folder.id)) }
+            case .folder(let id):
+                actions.onMoveFolder(id, placement == .before ? .before(folder.id) : .after(folder.id))
+            default: break
+            }
         }
         .popover(
             isPresented: Binding(
