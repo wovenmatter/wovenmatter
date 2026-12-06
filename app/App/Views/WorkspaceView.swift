@@ -1032,9 +1032,16 @@ struct WorkspaceView: View {
     }
 
     /// A panel's new chat: the one it has, else one in the folder the sidebar shows.
+    /// One whose folder was deleted moves to no folder.
     private func newChatDraft(in panelID: ChatPanelID) -> NewChatDraft {
-        newChatDrafts[panelID] ?? NewChatDraft(folder: model.workspace.folder(id: selectedFolderID),
-                                               thisMachineID: thisMachineID, harness: { harness(on: $0) })
+        guard var draft = newChatDrafts[panelID] else {
+            return NewChatDraft(folder: model.workspace.folder(id: selectedFolderID),
+                                thisMachineID: thisMachineID, harness: { harness(on: $0) })
+        }
+        if model.workspace.workspaceOverview != nil, draft.folderID != nil, model.workspace.folder(id: draft.folderID) == nil {
+            draft.move(to: nil, thisMachineID: thisMachineID, harness: { harness(on: $0, preferred: $1) })
+        }
+        return draft
     }
 
     private func updateNewChat(in panelID: ChatPanelID, _ change: (inout NewChatDraft) -> Void) {

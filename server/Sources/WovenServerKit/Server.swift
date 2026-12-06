@@ -136,11 +136,12 @@ public final class WovenServer: Sendable {
                                   scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true),
                                   toolKeys: toolKeys)
     await sessions.start()
-    if options.learnsRuntimeOptions { Task { await sessions.learnMissing() } }
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    await sessions.settle(on: { await peers.firstRoundDone })
+    if options.learnsRuntimeOptions { Task { await sessions.learnMissing() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }

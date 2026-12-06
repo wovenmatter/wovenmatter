@@ -29,45 +29,70 @@ extension SettingsStore {
     }
 
     /// What a new chat with `runtime` on `machineID` starts with, as its owner
-    /// will choose it, with the options the runtime last reported on any machine.
+    /// will choose it, with the options the runtime offers there.
     func newSessionSettings(runtime: RuntimeKind, machineID: String) -> SessionSettings? {
-        sessionSettings(runtime: runtime, choices: newSessionChoices(runtime: runtime, machineID: machineID))
+        newSessionSettings(runtime: runtime, machineID: machineID, chosen: SessionSettingsChange())
     }
 
     /// A new chat's settings with what was chosen in it before its first
-    /// message. A model chosen without a thinking level keeps the level
-    /// only if the model offers it.
+    /// message, worked out as its owner's server will start it: a model
+    /// chosen takes the place of the defaults' with the level that goes with
+    /// it, and a last model the machine does not offer is left to the runtime.
     func newSessionSettings(runtime: RuntimeKind, machineID: String, chosen: SessionSettingsChange) -> SessionSettings? {
-        var choices = newSessionChoices(runtime: runtime, machineID: machineID)
-        if let model = chosen.model {
-            choices.model = model
-            if let levels = runtimeOptions[runtime]?.thinkingLevels(for: model), !levels.contains(where: { $0.id == choices.thinking }) {
-                choices.thinking = nil
-            }
+        let options = newChatOptions(runtime, on: machineID)
+        var machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
+        if let model = chosen.model { machineDefaults.model = model }
+        var last = RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)])
+        if let model = last.model, let models = machineOptions[Self.machineKey(runtime, machineID)]?.models,
+           runtime.modelsDependOnMachine || !models.isEmpty, !models.contains(where: { $0.id == model }) {
+            last.model = nil
+            last.thinking = nil
         }
+        var choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults,
+                                                defaults: RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)]),
+                                                last: last, levels: { options?.modelThinkingLevels[$0] })
         if let thinking = chosen.thinking { choices.thinking = thinking }
         if let permission = chosen.permission { choices.permission = permission }
-        return sessionSettings(runtime: runtime, choices: choices)
-    }
-
-    private func newSessionChoices(runtime: RuntimeKind, machineID: String) -> RuntimeChoices {
-        let machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
-        let defaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)])
-        let options = runtimeOptions[runtime]
-        return RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults, defaults: defaults,
-                                         last: RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)]),
-                                         levels: { options?.modelThinkingLevels[$0] })
+        return sessionSettings(choices: choices, options: options)
     }
 
     /// A chat's choices with the options and slash commands its runtime last
     /// reported on any machine; nil when there are neither.
     func sessionSettings(runtime: RuntimeKind, choices: RuntimeChoices) -> SessionSettings? {
-        let options = runtimeOptions[runtime]
+        sessionSettings(choices: choices, options: runtimeOptions[runtime])
+    }
+
+    private func sessionSettings(choices: RuntimeChoices, options: RuntimeOptions?) -> SessionSettings? {
         guard !choices.isEmpty || options != nil else { return nil }
         return SessionSettings(model: choices.model, thinking: choices.thinking, permission: choices.permission,
                                models: options?.models ?? [], thinkingLevels: options?.thinkingLevels(for: choices.model) ?? [],
                                permissionModes: options?.permissionModes ?? [], commands: options?.commands ?? [])
     }
+
+    /// What a new chat with `runtime` on `machineID` can choose from: that
+    /// machine's own lists once it has said them, with each model's thinking
+    /// levels as any machine reported them; until then every machine's.
+    private func newChatOptions(_ runtime: RuntimeKind, on machineID: String) -> RuntimeOptions? {
+        let synced = runtimeOptions[runtime]
+        guard let here = machineOptions[Self.machineKey(runtime, machineID)] else { return synced }
+        var options = synced ?? RuntimeOptions()
+        options.models = here.models
+        options.permissionModes = here.permissionModes
+        options.commands = here.commands
+        options.thinkingLevels = here.thinkingLevels
+        if let model = here.model { options.modelThinkingLevels[model] = here.thinkingLevels }
+        return options
+    }
+
+    /// Asks `machineID` what `runtime` offers there. Its server reads a
+    /// runtime that has not reported there yet before it answers.
+    func loadNewChatOptions(runtime: RuntimeKind, machineID: String, machines: MachinesStore) async {
+        guard let server = try? machines.requireConnection(for: machineID),
+              let configuration = try? await server.call(GetRuntimeConfiguration(runtime: runtime)) else { return }
+        machineOptions[Self.machineKey(runtime, machineID)] = configuration
+    }
+
+    private static func machineKey(_ runtime: RuntimeKind, _ machineID: String) -> String { machineID + " " + runtime.rawValue }
 
     /// Each runtime's `runtimeOptions` setting in `values`. One that cannot be
     /// read keeps what was read before.

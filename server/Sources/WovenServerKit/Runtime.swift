@@ -45,14 +45,18 @@ public struct RuntimeStart: Sendable {
   /// The Woven MCP and Woven's instructions, which the runtime hands its
   /// native session in its own way; nil when this machine cannot offer them.
   public var tools: ToolAccess?
+  /// How long opening may take before it is given up and its process
+  /// stopped; nil for as long as it takes.
+  public var openLimit: Duration?
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
-              tools: ToolAccess? = nil) {
+              tools: ToolAccess? = nil, openLimit: Duration? = nil) {
     self.sessionID = sessionID
     self.directory = directory
     self.nativeHandle = nativeHandle
     self.choices = choices
     self.tools = tools
+    self.openLimit = openLimit
   }
 }
 

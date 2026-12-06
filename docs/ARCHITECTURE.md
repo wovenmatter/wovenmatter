@@ -324,6 +324,13 @@ behind one adapter interface in the server and are treated alike:
   thinking), and live events carry every call whole. A turn's work shows
   folded, and opening it fetches all its calls whole by id, from the same
   place as the pages.
+- A new chat is only the UI's own until its first message: nothing is
+  saved or started on any machine while its harness, folder, choices and
+  tools are picked. Its first Send is one request to the owner
+  (`sessions.start`), which saves the session with its choices and tools in
+  one write, checks the choices once its runtime opens and sends the
+  message; a choice refused or a message that cannot go removes the
+  session while it is still empty, and the UI keeps the text.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
@@ -348,7 +355,17 @@ behind one adapter interface in the server and are treated alike:
   is in; a message sent meanwhile goes once it has opened. Only servers
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
-  new chat's before its owner has replied.
+  new chat's from what its machine says its runtime offers there.
+- A server learns what each ready runtime offers before any chat runs it:
+  once its first sync with the other machines is done after it starts, and
+  when asked about a runtime that has not reported there yet. It opens the
+  runtime with no chat in a scratch folder, reads its models, chooses each
+  model once for that model's thinking levels, reads its permission modes
+  and slash commands, and closes it, deleting the native session from the
+  runtime's own history where the runtime keeps one from its start. What
+  the runtime opened with becomes what it was last used with only while it
+  has none. The synced slash commands come only from these reads, never
+  from a chat in a folder with project commands of its own.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

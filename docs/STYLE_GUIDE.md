@@ -44,6 +44,13 @@ when an intentional design change is accepted.
   permission, Tools and folder controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
+  A new chat picks its harness in the model popout: below the models, a
+  row of the harnesses installed on its machine, the chat's own selected,
+  one not ready dimmed with why ("Signed out") and opening its settings,
+  and, once the chat has started, the others dimmed. Its folder picker
+  lists this Mac's folders first, then each remote workspace's in the
+  sidebar's order. While its machine reads a harness's models the model
+  popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
   and open Pi Durable settings in the relevant workspace scope.

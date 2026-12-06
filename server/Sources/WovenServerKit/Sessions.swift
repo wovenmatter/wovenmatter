@@ -82,12 +82,16 @@ final class RuntimeConfigurations: Sendable {
     levels = Mutex(Self.read(levelsFile, as: [String: [SessionOption]].self))
   }
 
-  func set(_ kind: RuntimeKind, _ configuration: SessionConfiguration) {
+  /// `learned`: read with no chat (`SessionManager.learn`), in a folder with
+  /// no project commands of its own; only such a report sets the slash
+  /// commands a new chat offers.
+  func set(_ kind: RuntimeKind, _ configuration: SessionConfiguration, learned: Bool = false) {
     guard !configuration.models.isEmpty || !configuration.permissionModes.isEmpty else { return }
     var configuration = configuration
     configuration.goal = nil
     var listsChanged = false
     let all = known.withLock { known -> [RuntimeKind: SessionConfiguration]? in
+      if !learned { configuration.commands = known[kind]?.commands ?? [] }
       guard known[kind] != configuration else { return nil }
       listsChanged = known[kind]?.models != configuration.models || known[kind]?.permissionModes != configuration.permissionModes
         || known[kind]?.commands != configuration.commands
@@ -298,44 +302,69 @@ actor SessionManager {
     }
   }
 
-  private var learning: [RuntimeKind: Task<Void, Never>] = [:]
+  private var learning: [RuntimeKind: Task<Bool, Never>] = [:]
+  /// Whether this machine's first sync with the others is done. What a read
+  /// reports is written over every machine's options and last choices, so it
+  /// waits for that, at most a minute, not to win over newer ones it has not
+  /// received yet.
+  private var settled: @Sendable () async -> Bool = { true }
+
+  func settle(on settled: @escaping @Sendable () async -> Bool) { self.settled = settled }
+  /// When reading each runtime's options last failed, so one that does not
+  /// answer is not opened again for every request.
+  private var failed: [RuntimeKind: ContinuousClock.Instant] = [:]
 
   /// Opens `kind` with no chat, in a scratch directory of its own, to read
   /// its models, each model's thinking levels, its permission modes and
   /// slash commands, then closes it. One at a time per runtime; a runtime
-  /// that is not installed or signed in, or does not answer, is left alone.
+  /// that is not installed or signed in is left alone, and one that failed
+  /// is tried again only after a while.
   private func learn(_ kind: RuntimeKind) async {
-    if let running = learning[kind] { return await running.value }
+    if let running = learning[kind] {
+      _ = await running.value
+      return
+    }
     guard let runtime = runtimes[kind] else { return }
+    if let last = failed[kind], ContinuousClock.now - last < .seconds(600) { return }
     let directory = scratch.appendingPathComponent("options", isDirectory: true)
     let configurations = configurations
+    let settled = settled
     let task = Task {
+      let deadline = ContinuousClock.now + .seconds(60)
+      while !(await settled()), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(500)) }
       let status = await runtime.status()
-      guard status.installed, status.signedIn != false else { return }
-      _ = await firstOf(seconds: 60, or: ()) { await Self.learn(runtime, in: directory, into: configurations) }
+      guard status.installed, status.signedIn != false else { return true }
+      return await Self.learn(runtime, in: directory, into: configurations)
     }
     learning[kind] = task
-    await task.value
+    let learned = await task.value
     learning[kind] = nil
+    failed[kind] = learned ? nil : ContinuousClock.now
   }
 
-  private static func learn(_ runtime: any Runtime, in directory: URL, into configurations: RuntimeConfigurations) async {
+  /// Whether it reported anything. Opening may take 30 seconds and the
+  /// whole read a minute; past that its process is stopped.
+  private static func learn(_ runtime: any Runtime, in directory: URL, into configurations: RuntimeConfigurations) async -> Bool {
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let start = RuntimeStart(sessionID: "options-" + UUID().uuidString.lowercased(), directory: directory.path, nativeHandle: nil)
-    guard let session = try? await runtime.open(start) else { return }
+    let start = RuntimeStart(sessionID: "options", directory: directory.path, nativeHandle: nil, openLimit: .seconds(30))
+    guard let session = try? await runtime.open(start) else { return false }
+    let watchdog = Task {
+      try await Task.sleep(for: .seconds(60))
+      await session.stop()
+    }
     let opened = await session.configuration
-    configurations.set(runtime.kind, opened)
+    configurations.set(runtime.kind, opened, learned: true)
     // A model's thinking levels are its own, so each model is chosen once.
     for model in opened.models where model.id != opened.model {
-      guard !Task.isCancelled else { break }
-      if let configured = try? await session.configure(SessionChoices(model: model.id)) {
-        configurations.set(runtime.kind, configured)
-      }
+      guard let configured = try? await session.configure(SessionChoices(model: model.id)) else { continue }
+      configurations.set(runtime.kind, configured, learned: true)
     }
-    configurations.set(runtime.kind, opened)
+    watchdog.cancel()
+    configurations.set(runtime.kind, opened, learned: true)
     // What it opened with is what a new chat starts with until one is chosen.
     configurations.seed(runtime.kind, RuntimeChoices(model: opened.model, thinking: opened.thinking, permission: opened.permission))
     await runtime.discard(session)
+    return configurations.own(runtime.kind) != nil
   }
 
   /// Says in each chat whose turn was cut short by the last stop that it was,

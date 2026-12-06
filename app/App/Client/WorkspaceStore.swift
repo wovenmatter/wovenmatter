@@ -246,12 +246,6 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
-    /// Starts a session with `agent` on the machine that runs it, in `folderID`
-    /// (which must belong to that machine), and returns the new session's id.
-    func startSession(agent: WorkspaceAgent, folderID: String?) async throws -> String {
-        try await startSession(runtime: agent.runtimeKind.runtime, on: agent.machineID, folderID: folderID)
-    }
-
     /// Starts a session with any runtime the machine's server offers. It
     /// shows at once, from the owner's reply, and the overview is read again
     /// meanwhile.

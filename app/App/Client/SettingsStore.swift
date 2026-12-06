@@ -12,6 +12,9 @@ final class SettingsStore {
     private(set) var values: [String: WovenProtocol.JSONValue] = [:]
     /// What each runtime last reported on any machine, read from `values` once per read.
     private(set) var runtimeOptions: [RuntimeKind: RuntimeOptions] = [:]
+    /// What each runtime offers on each machine, as that machine's server last
+    /// said, by machine and runtime; for new chats there.
+    var machineOptions: [String: SessionConfiguration] = [:]
     private(set) var error: String?
     /// The server has answered at least once.
     private(set) var isLoaded = false

@@ -22,6 +22,13 @@ private final class ChooserRuntime: Runtime {
   static let commands = [SessionCommand(name: "review", detail: "Review the changes")]
   var kind: RuntimeKind { Self.kind }
   let release = StandInRuntime.Gate()
+  /// Sessions opened only to read what it offers, then ended.
+  let discarded = Mutex(0)
+
+  func discard(_ session: any RuntimeSession) async {
+    discarded.withLock { $0 += 1 }
+    await session.stop()
+  }
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     let session = ChooserSession(release: release)
@@ -464,10 +471,12 @@ func aFirstMessageThatSetsAGoalStartsTheChatTowardIt() async throws {
 
 @Test(.timeLimit(.minutes(1)))
 func aRuntimeThatHasNeverRunOffersItsModelsLevelsAndCommandsBeforeAnyChat() async throws {
-  let (server, client) = try await startMachine(ChooserRuntime())
+  let runtime = ChooserRuntime()
+  let (server, client) = try await startMachine(runtime)
   defer { server.stopLater() }
 
   let offered = try await client.call(GetRuntimeConfiguration(runtime: ChooserRuntime.kind))
+  #expect(runtime.discarded.withLock { $0 } == 1)
   #expect(offered?.models == ChooserRuntime.models)
   #expect(offered?.model == "small")
   #expect(offered?.commands == ChooserRuntime.commands)

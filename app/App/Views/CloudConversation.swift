@@ -21,7 +21,8 @@ struct CloudConversation: View {
     var startingFolderID: String? = nil
     /// The panel's new chat, shown while it has no chat.
     var newChat: NewChatPresentation? = nil
-    @State private var newChatOptionsLoading = false
+    /// The machine and harness whose options the new chat is waiting for.
+    @State private var newChatOptionsLoading: String?
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -544,7 +545,7 @@ struct CloudConversation: View {
             showsSessionControls: true,
             showsPermissionControl: true,
             // Its harness is asked on its machine for what it offers when that is not known yet.
-            sessionMetadataLoading: newChatOptionsLoading,
+            sessionMetadataLoading: newChatOptionsLoading == Self.optionsKey(newChat),
             sessionMetadata: newChat.settings,
             harnessLogo: newChat.runtimeKind.map(HarnessLogo.init(runtimeKind:)),
             sessionControlsDisabled: sendInProgress,
@@ -573,18 +574,20 @@ struct CloudConversation: View {
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
         )
-        .task(id: "\(newChat.draft.machineID) \(newChat.draft.runtime.rawValue)") { await learnOptions(of: newChat) }
+        .task(id: Self.optionsKey(newChat)) { await loadOptions(of: newChat) }
     }
 
-    /// Asks the new chat's machine what its harness offers. A harness that
-    /// has not reported there yet is asked by that machine's server, which
-    /// keeps the answer with every machine's options.
-    private func learnOptions(of newChat: NewChatPresentation) async {
-        guard let runtimeKind = newChat.runtimeKind else { return }
-        newChatOptionsLoading = newChat.settings?.modelOptions.isEmpty ?? true
-        defer { newChatOptionsLoading = false }
-        _ = try? await model.settings.sessionOptions(runtime: runtimeKind, machineID: newChat.draft.machineID,
-                                                     machines: model.machines, model: nil)
+    private static func optionsKey(_ newChat: NewChatPresentation) -> String {
+        newChat.draft.machineID + " " + newChat.draft.runtime.rawValue
+    }
+
+    /// Asks the new chat's machine what its harness offers there.
+    private func loadOptions(of newChat: NewChatPresentation) async {
+        let key = Self.optionsKey(newChat)
+        if newChat.settings?.modelOptions.isEmpty ?? true { newChatOptionsLoading = key }
+        await model.settings.loadNewChatOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
+                                                machines: model.machines)
+        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
     }
 
     private var chatComposer: some View {

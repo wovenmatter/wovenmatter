@@ -214,6 +214,14 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
     let state = ACPState(connection: connection, profile: profile, emit: emit, directory: start.directory)
     // Everything the agent says goes through `state`, in order, from the start.
     await connection.start(receive: { await state.receive($0) }, ended: { await state.processEnded() })
+    // Stopping the process past the limit fails the request it is stuck on.
+    let limit = start.openLimit.map { limit in
+      Task {
+        try await Task.sleep(for: limit)
+        await connection.stop()
+      }
+    }
+    defer { limit?.cancel() }
     do {
       let initialized = try await connection.request("initialize", .object([
         "protocolVersion": .integer(Int64(profile.protocolVersion)),
