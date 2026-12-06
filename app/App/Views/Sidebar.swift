@@ -276,8 +276,12 @@ struct SidebarNavigationPage: View {
                 moveButton
                 Spacer()
             }
-            Text("Woven Matter")
-                .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 8) {
+                WovenMark(height: 18)
+                Text("Woven Matter")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .accessibilityElement(children: .combine)
             if !mirrorsHeader {
                 Spacer()
                 moveButton
@@ -285,7 +289,10 @@ struct SidebarNavigationPage: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 68)
+        // Centered where the workspace rail's header is, with one section gap below.
+        .frame(height: 36)
+        .padding(.top, 16)
+        .padding(.bottom, 5)
     }
 
     @ViewBuilder
@@ -320,7 +327,7 @@ struct SidebarNavigationPage: View {
 
     /// New chat and New note, then the pages that open in the workspace rail.
     private var topActions: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 0) {
             RailRow(icon: .squarePen, title: "New chat", hoverID: "action:new-chat") {
                 actions.onCreateConversation()
             }
@@ -399,10 +406,10 @@ struct SidebarNavigationPage: View {
         .accessibilityAddTraits(destination == target ? .isSelected : [])
     }
 
-    /// All workspaces, New folder, the folders and Trash, under one heading that collapses like Recents.
+    /// All workspaces, New folder, the folders and Trash, under a Folders heading that collapses like Recents.
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DisclosureHeading(title: "All workspaces", expanded: agentSectionExpanded(AgentDisclosureKey.folders)) {
+            DisclosureHeading(title: "Folders", expanded: agentSectionExpanded(AgentDisclosureKey.folders)) {
                 AgentDisclosureStore.toggle(AgentDisclosureKey.folders, in: &agentDisclosureRaw)
             }
             if agentSectionExpanded(AgentDisclosureKey.folders) {
@@ -468,7 +475,6 @@ struct SidebarNavigationPage: View {
         RailRow(icon: .trash, title: "Trash", hoverID: "folder:trash") {
             actions.onShowTrash()
         }
-        .padding(.top, 8)
     }
 
     private func folderRow(

@@ -111,7 +111,7 @@ struct FolderDevicesPopover: View {
             list
         case .chooseDevice:
             DeviceChooser(
-                title: "Link device",
+                title: "Add device",
                 machines: machines.filter { !folder.machineIDs.contains($0.id) },
                 name: settings.deviceName(of:),
                 onCancel: { step = .list },
@@ -123,7 +123,7 @@ struct FolderDevicesPopover: View {
                 workspace: workspace,
                 machine: machine,
                 workspaceTitle: machine.map(settings.deviceName(of:)) ?? "",
-                title: step == .link(machineID) ? "Link \(folder.name)" : "Change folder",
+                title: step == .link(machineID) ? "Add device" : "Change folder",
                 name: folder.name,
                 onCancel: { step = .list },
                 onCreate: { name, machineID, root in
@@ -152,7 +152,7 @@ struct FolderDevicesPopover: View {
                 }
             }
             HStack {
-                Button("Link device…") { step = .chooseDevice }
+                Button("Add device…") { step = .chooseDevice }
                     .disabled(machines.allSatisfy { folder.machineIDs.contains($0.id) })
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)

@@ -148,8 +148,8 @@ when an intentional design change is accepted.
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
   that room. Only team members are indented, one step in
   under their manager; a group's bots are not. The list shows New bot, the Forum, the bots outside groups, then the groups,
-  which sit together like the workspaces under Folders, 8 points below the bot rows
-  above them, as under All workspaces. A
+  which sit together with no space between them, 8 points below the bot rows
+  above them. A
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
@@ -335,7 +335,7 @@ when an intentional design change is accepted.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
-  workspaces, New folder, Link device…, Pinned chats, Bot
+  workspaces, New folder, Add device…, Pinned chats, Bot
   settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
@@ -367,14 +367,14 @@ when an intentional design change is accepted.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   workspaces; do not add per-machine workspace permissions or
   execution-sharing switches.
-- **Folder sidebar:** one All workspaces heading, collapsing like Recents, holds the
+- **Folder sidebar:** one Folders heading, collapsing like Recents, holds the
   All workspaces row, New folder, every folder on every device, then Trash, all at
-  one level. There are no device sections. Pinned folders lead the list without a
+  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned folders lead the list without a
   separate Pinned section. Do not list agents in the sidebar. New folder asks for a
   device first, then creates a directory there or links an existing one. A folder's
   page shows its devices under its chat count; clicking them, or Devices… on the
   folder's menu, lists each device with its directory, marks the default, and offers
-  Link device…, Make default, Change folder…, Reference locations… and Unlink. A new
+  Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
   chat in a folder starts on its default device while that is online, else on its
   first online device; the composer shows the device beside the folder, and before
   the first message it can be changed to another of the folder's devices. Recents
@@ -382,7 +382,9 @@ when an intentional design change is accepted.
   Unassigned section: folderless chats appear in All workspaces and still have an
   execution owner. Folder hover cards match chat previews and show the chat count
   and each device with its root directory and additional reference directories.
-- **Navigation rail:** the header reads **Woven Matter**, with no count. The top actions
+- **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
+  with no count. The header and the top actions, Folders and Recents sections are one
+  section gap apart: 37 points from a heading's center to the first row's center. The top actions
   are New chat, New note, Inbox, Bots, Notes and Apps. Inbox, Bots, Notes and
   Apps open in the workspace rail, as a folder does; opening an item from them opens it
   in the workspace. The pages that fill the window sit along the bottom of the
