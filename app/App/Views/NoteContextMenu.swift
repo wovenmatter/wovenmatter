@@ -19,6 +19,8 @@ struct NoteContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Dragging the note onto a folder moves it there, as Move to folder does.
+            .movable(.note(note.id))
             .contextMenu {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }

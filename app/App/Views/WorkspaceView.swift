@@ -945,10 +945,10 @@ struct WorkspaceView: View {
         }
     }
 
-    private func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) {
+    private func moveFolder(id: String, move: WorkspaceFolderMove) {
         model.workspace.clearFolderMutationError()
         Task {
-            guard await model.workspace.moveFolder(id: id, direction: direction) else {
+            guard await model.workspace.moveFolder(id: id, move) else {
                 showNotice(model.workspace.folderMutationError ?? "The folder could not be moved.")
                 return
             }

@@ -291,6 +291,14 @@ struct BotsSidebarSection: View {
         DisclosureHeading(title: item.group.name, expanded: expanded) {
             AgentDisclosureStore.toggle(key, in: &disclosureRaw)
         }
+        .movable(.botGroup(item.group.id))
+        .moveDropTarget { dropped in groupDropZones(dropped, group: item.group) } perform: { dropped, placement in
+            switch dropped {
+            case .botGroup(let id): Task { await bots.moveGroup(id: id, to: item.group.id, placement) }
+            case .bot(let id): Task { await bots.setGroup(botID: id, groupID: item.group.id) }
+            default: break
+            }
+        }
         .contextMenu { groupMenu(item.group) }
         .popover(isPresented: Binding(get: { renamingGroupID == item.group.id },
                                       set: { if !$0, renamingGroupID == item.group.id { renamingGroupID = nil } }), arrowEdge: .trailing) {
@@ -322,6 +330,36 @@ struct BotsSidebarSection: View {
                         .padding(.vertical, 4)
                 }
             }
+        }
+    }
+
+    /// Another group reorders around it; a bot that can change group, as Move to group allows, moves into it.
+    private func groupDropZones(_ dropped: MovableItem, group: PiBotGroup) -> DropZones? {
+        switch dropped {
+        case .botGroup(let id):
+            return id == group.id ? nil : .reorder
+        case .bot(let id):
+            guard let bot = bots.bots.first(where: { $0.id == id }), bot.managerId == nil, bot.groupId != group.id else { return nil }
+            return .into
+        default:
+            return nil
+        }
+    }
+
+    /// Another bot reorders around it, moving to its list first when it can; dropped onto a
+    /// team's manager, a bot that can join that team joins it, as Move to team does.
+    private func botDropZones(_ dropped: MovableItem, target: PiBotSummary) -> DropZones? {
+        guard case .bot(let id) = dropped, id != target.id, let bot = bots.bots.first(where: { $0.id == id }) else { return nil }
+        let reorders = layout.order(moving: id, to: target.id, .before) != nil
+            || layout.order(moving: id, to: target.id, .after) != nil
+            || layout.dropGroup(moving: id, beside: target.id) != nil
+        let joins = (target.manager || target.orchestrator) && bot.managerId != target.id
+            && bot.teamLeads(in: bots.bots).contains { $0.id == target.id }
+        switch (reorders, joins) {
+        case (true, true): return .reorderOrInto
+        case (true, false): return .reorder
+        case (false, true): return .into
+        case (false, false): return nil
         }
     }
 
@@ -367,6 +405,17 @@ struct BotsSidebarSection: View {
                 .help(expanded ? "Hide threads" : "Show threads")
                 .accessibilityLabel(expanded ? "Hide \(bot.name) threads" : "Show \(bot.name) threads")
                 .accessibilityAddTraits(.isButton)
+            }
+            .movable(.bot(bot.id))
+            .moveDropTarget { dropped in botDropZones(dropped, target: bot) } perform: { dropped, placement in
+                guard case .bot(let id) = dropped else { return }
+                Task {
+                    if placement == .into {
+                        await bots.moveToTeam(botID: id, managerID: bot.id)
+                    } else {
+                        await bots.moveBot(id: id, to: bot.id, placement)
+                    }
+                }
             }
             .popover(isPresented: Binding(get: { renamingBotID == bot.id },
                                           set: { if !$0, renamingBotID == bot.id { renamingBotID = nil } }), arrowEdge: .trailing) {

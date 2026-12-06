@@ -99,6 +99,13 @@ enum RemoteWorkspaceSidebarStore {
         raw = encode(ids)
     }
 
+    /// Puts a dragged workspace on the other side of the one it was dropped on.
+    static func move(_ machineID: String, to target: String, _ placement: DropPlacement,
+                     among ordered: [Machine], in raw: inout String) {
+        guard let ids = ordered.map(\.id).moving(machineID, to: target, placement) else { return }
+        raw = encode(ids)
+    }
+
     private static func encode<Value: Encodable>(_ value: Value) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

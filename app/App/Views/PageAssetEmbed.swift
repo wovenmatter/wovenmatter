@@ -5,6 +5,7 @@ struct PageAssetEmbed: View {
     @Bindable var model: ApplicationModel
     @Binding var pageDocument: NoteDocument
     @Binding var viewState: CanvasViewState
+    let pageID: String
     let componentID: String
     let assetID: String
     let onOpenAsset: (String) -> Void
@@ -57,6 +58,7 @@ struct PageAssetEmbed: View {
                     .buttonStyle(WovenIconButtonStyle()).accessibilityLabel("Open original artifact").disabled(asset == nil)
                 PageComponentMenu(document: $pageDocument, viewState: $viewState, componentID: componentID)
             }.contentShape(Rectangle()).onTapGesture { viewState.selected = [componentID] }
+            .movable(.pageComponent(page: pageID, id: componentID))
             if let asset, let source {
                 if source.kind == .canvas {
                     Button { onOpenAsset(assetID) } label: {

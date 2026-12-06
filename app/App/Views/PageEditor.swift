@@ -55,6 +55,9 @@ struct PageEditor: View {
                                 segmentView(segment, isFirst: segment.id == segments.first?.id,
                                             isLast: segment.id == segments.last?.id)
                                     .padding(.leading, CGFloat(segment.depth) * 20)
+                                    .moveDropTarget { dropZones($0, on: segment) } perform: { item, placement in
+                                        moveComponent(item, onto: segment, placement)
+                                    }
                                     .id(segment.id)
                             }
                             // The rest of the Page is part of its last line: clicking puts
@@ -62,6 +65,15 @@ struct PageEditor: View {
                             Color.clear.frame(maxWidth: .infinity, minHeight: 240).contentShape(Rectangle())
                                 .onTapGesture { viewState.focusEndRequest += 1 }
                                 .contextMenu { inserter.menu { .init() } }
+                                // A component dropped below everything goes to the end of the Page.
+                                .moveDropTarget { item in
+                                    guard case let .pageComponent(pageID, id) = item, pageID == noteID,
+                                          page.pageChildren(of: nil).last != id else { return nil }
+                                    return .into
+                                } perform: { item, _ in
+                                    guard case let .pageComponent(_, id) = item else { return }
+                                    PageComponentActions(document: $document, viewState: $viewState, componentID: id).move(to: .init())
+                                }
                         }
                         .padding(.horizontal, 24).padding(.top, 8)
                     }.scrollIndicators(.never)
@@ -127,6 +139,7 @@ struct PageEditor: View {
                     if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
                 } label: { Image(systemName: collapsed.contains(id) ? "chevron.right" : "chevron.down").font(.system(size: 10)) }
                 .buttonStyle(WovenIconButtonStyle()).frame(width: 20)
+                .movable(.pageComponent(page: noteID, id: id))
                 .accessibilityLabel(collapsed.contains(id) ? "Expand section" : "Collapse section")
                 TextField("Section", text: Binding(get: { projection.blocks[id]?.plainText ?? "" }, set: { text in
                     update(.init(action: .update, id: id, expectedRevision: page.boardItemRevision(for: id), patch: .init(title: text)))
@@ -154,11 +167,12 @@ struct PageEditor: View {
         case let .image(id, _, _):
             PageImageView(image: page.canvas?[id]?.image)
                 .onTapGesture { viewState.selected = [id]; onSectionFocus?() }
+                .movable(.pageComponent(page: noteID, id: id))
                 .contextMenu { componentContextMenu(id) }
                 .padding(.vertical, 6)
         case let .asset(id, assetID, _, _):
             PageAssetEmbed(model: model, pageDocument: $document, viewState: $viewState,
-                componentID: id, assetID: assetID, onOpenAsset: onOpenAsset, onOpenSession: onOpenSession, onFocus: onFocus,
+                pageID: noteID, componentID: id, assetID: assetID, onOpenAsset: onOpenAsset, onOpenSession: onOpenSession, onFocus: onFocus,
                 onNonTextFocus: onSectionFocus)
                 .id(assetID)
                 .contextMenu {
@@ -176,6 +190,39 @@ struct PageEditor: View {
         Menu("Component actions") {
             PageMenuEntries(entries: PageComponentActions(document: $document, viewState: $viewState, componentID: id).entries)
         }
+    }
+
+    /// Another component of this Page moves above or below a component, as Move up and Move
+    /// down do, or into a section, as Move into section does. Text moves by editing it.
+    private func dropZones(_ item: MovableItem, on segment: PageSegment) -> DropZones? {
+        guard case let .pageComponent(pageID, id) = item, pageID == noteID else { return nil }
+        if case .flow = segment { return nil }
+        guard id != segment.id, !page.pageSubtreeIDs(of: id).contains(segment.id) else { return nil }
+        if case .section = segment { return .reorderOrInto }
+        return .reorder
+    }
+
+    private func moveComponent(_ item: MovableItem, onto segment: PageSegment, _ placement: DropPlacement) {
+        guard case let .pageComponent(_, id) = item else { return }
+        let target = segment.id
+        let parent = page.pageParentID(for: target)
+        let position: PagePosition
+        switch placement {
+        case .into:
+            position = .init(parentID: target)
+        case .before:
+            let siblings = page.pageChildren(of: parent).filter { $0 != id }
+            let index = siblings.firstIndex(of: target) ?? 0
+            position = .init(parentID: parent, afterID: index > 0 ? siblings[index - 1] : nil, atStart: index == 0)
+        case .after:
+            // Just below an open section's heading is the first place inside it.
+            if case .section = segment, !collapsed.contains(target), !page.pageChildren(of: target).isEmpty {
+                position = .init(parentID: target, atStart: true)
+            } else {
+                position = .init(parentID: parent, afterID: target)
+            }
+        }
+        PageComponentActions(document: $document, viewState: $viewState, componentID: id).move(to: position)
     }
 
     private func update(_ edit: PageEdit) { commitPage(document: $document, state: $viewState) { try $0.applyPageEdit(edit) } }

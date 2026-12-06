@@ -706,6 +706,17 @@ final class BotsStore {
         var ids = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id)
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
         ids.swapAt(index, index + offset)
+        await reorderGroups(ids)
+    }
+
+    /// Puts a dragged group on the other side of the one it was dropped on.
+    func moveGroup(id: String, to targetID: String, _ placement: DropPlacement) async {
+        let ids = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id)
+        guard let order = ids.moving(id, to: targetID, placement) else { return }
+        await reorderGroups(order)
+    }
+
+    private func reorderGroups(_ ids: [String]) async {
         await attempt { _ = try await call("groups.reorder", ["groupIds": .array(ids.map(JSONValue.string))]) }
         await loadGroups()
     }
@@ -725,6 +736,24 @@ final class BotsStore {
 
     private func reorder(moving id: String, by offset: Int) async throws {
         guard let ids = layout.order(moving: id, by: offset) else { return }
+        try await reorder(ids)
+    }
+
+    /// Puts a dragged bot on the other side of the bot it was dropped on. Dropped beside a
+    /// bot in another group, or outside any group, it moves to that list first.
+    func moveBot(id: String, to targetID: String, _ placement: DropPlacement) async {
+        await attempt {
+            if let group = layout.dropGroup(moving: id, beside: targetID) {
+                _ = try await call("bots.setGroup", ["botId": .string(id), "groupId": group.map { .string($0.id) } ?? .null])
+                await loadBots()
+            }
+            guard let ids = layout.order(moving: id, to: targetID, placement) else { return }
+            try await reorder(ids)
+        }
+        await loadBots()
+    }
+
+    private func reorder(_ ids: [String]) async throws {
         let list = try await call("bots.reorder", ["botIds": .array(ids.map(JSONValue.string))], as: BotsWire.BotsList.self)
         if isConnected { bots = list.bots.map(PiBotSummary.init) }
     }
