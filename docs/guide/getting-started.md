@@ -24,7 +24,7 @@ Agents**.
    own.
 3. Optionally choose **New workspace** in the sidebar to create a project or link
    an existing directory. See [Folders and storage](workspaces.md).
-4. Choose **New chat** or the plus beside a folder, choose the agent, and check
+4. Choose **New chat**, or open a folder and choose **New**, choose the agent, and check
    the folder in the composer before sending.
 
 Installing a harness and signing in are separate steps. See

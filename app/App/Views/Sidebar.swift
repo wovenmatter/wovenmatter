@@ -425,16 +425,6 @@ struct SidebarNavigationPage: View {
         AgentDisclosureStore.isExpanded(key, in: agentDisclosureRaw)
     }
 
-    private func newChatButton(label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            LucideIcon(glyph: .plus, size: 12)
-                .frame(width: 24, height: WovenMetrics.rowHeight)
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
     private var newFolderRow: some View {
         RailRow(icon: .plus, title: "New workspace", hoverID: "folder:create") {
             creatingFolder = true
@@ -454,13 +444,10 @@ struct SidebarNavigationPage: View {
     }
 
     private var allWorkspacesRow: some View {
-        HStack(spacing: 0) {
-            RailRow(
-                icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
-                selected: workspaceContent == .folder && selectedFolderID == nil
-            ) { actions.onSelectFolder(nil) }
-            newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
-        }
+        RailRow(
+            icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
+            selected: workspaceContent == .folder && selectedFolderID == nil
+        ) { actions.onSelectFolder(nil) }
     }
 
     private var trashRow: some View {
@@ -510,7 +497,6 @@ struct SidebarNavigationPage: View {
             ) {
                 actions.onSelectFolder(folder.id)
             }
-            newChatButton(label: "New chat in \(folder.name)") { actions.onCreateChatInFolder(folder.id) }
         }
         .popover(
             isPresented: Binding(
