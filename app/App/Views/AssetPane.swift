@@ -11,7 +11,6 @@ struct AssetPane: View {
     let newlyCreatedNoteID: String?
     let onNewNoteFocusHandled: (String) -> Void
     let onBack: () -> Void
-    var onOpenSession: ((String) -> Void)?
     @Environment(\.wovenTheme) private var theme
 
     private var notes: [WorkspaceNoteRecord] { model.workspace.workspaceOverview?.notes ?? [] }
@@ -54,14 +53,14 @@ struct AssetPane: View {
                 }.scrollIndicators(.never)
                 control("New browser tab", symbol: "plus") { assets.openBrowser() }
                 if !compact {
-                    control(noteOnLeft ? "Move artifacts right" : "Move artifacts left",
+                    control(noteOnLeft ? "Move tabs right" : "Move tabs left",
                             symbol: noteOnLeft ? "arrow.right" : "arrow.left") { noteOnLeft.toggle() }
-                    control(focused ? "Restore chat and artifacts" : "Focus artifacts",
+                    control(focused ? "Restore chat and tabs" : "Focus tabs",
                             symbol: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                         focused.toggle()
                     }
                 }
-                control("Hide artifacts", symbol: "rectangle.righthalf.inset.filled") { assets.tabs.hide() }
+                control("Hide tabs", symbol: "rectangle.righthalf.inset.filled") { assets.tabs.hide() }
             }
             .padding(.leading, reservesLeadingRailControlSpace ? 56 : 10)
             .padding(.trailing, reservesTrailingRailControlSpace ? 56 : 10)
@@ -75,12 +74,10 @@ struct AssetPane: View {
                         DesktopNotePane(
                             model: model, note: note,
                             focusesTitleOnAppear: note.id == newlyCreatedNoteID,
-                            onInitialFocusHandled: { onNewNoteFocusHandled(note.id) },
-                            onOpenNote: { assets.openNote($0) },
-                            onOpenSession: onOpenSession
+                            onInitialFocusHandled: { onNewNoteFocusHandled(note.id) }
                         ).id(id)
                     } else {
-                        ContentUnavailableView("Artifact unavailable", systemImage: "doc")
+                        ContentUnavailableView("Note unavailable", systemImage: "doc")
                     }
                 case .browser(let id):
                     if let page = assets.pages[id] {

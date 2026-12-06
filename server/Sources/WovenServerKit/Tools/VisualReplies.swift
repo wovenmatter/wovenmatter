@@ -13,7 +13,7 @@ struct PreparedVisualReply: Sendable, Hashable {
 
 /// The visual replies agents publish in a chat (`render_html`) and check
 /// first (`preview_html`), on the machine where the session runs. A visual
-/// reply is not a Page artifact.
+/// reply is not an app.
 enum VisualReplies {
   /// The most authored HTML may be, in UTF-16 code units.
   static let authoredLimit = 512_000

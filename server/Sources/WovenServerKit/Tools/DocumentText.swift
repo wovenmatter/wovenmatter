@@ -1,9 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// Artifacts as an agent reads and writes them: a note as plain lines, an
-/// app as its HTML, a page as an outline of components with their ids and
-/// revisions.
+/// Notes as an agent reads and writes them: plain lines.
 enum DocumentText {
   // MARK: Notes
 
@@ -77,48 +75,5 @@ enum DocumentText {
           .joined(separator: "\n")
       }
     }.joined(separator: "\n")
-  }
-
-  // MARK: Pages
-
-  /// A page as an outline: each component on its own line with its kind,
-  /// id and revision (and a section's subtree revision), indented by depth,
-  /// then its text.
-  static func outline(of document: NoteDocument) -> String {
-    let page = document.materializedPage()
-    var lines: [String] = []
-    if let purpose = page.boardPurpose, !purpose.isEmpty { lines.append("Purpose: \(purpose)") }
-    let blocks = Dictionary(page.blocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    func line(_ depth: Int, _ kind: String, _ id: String, _ text: String, subtree: Bool = false) {
-      let indent = String(repeating: "  ", count: depth)
-      let revisions = "revision=\(page.boardItemRevision(for: id))"
-        + (subtree ? " subtreeRevision=\(page.pageSubtreeRevision(for: id))" : "")
-      lines.append("\(indent)[\(kind) id=\(id) \(revisions)] \(text)")
-    }
-    for segment in page.pageSegments {
-      switch segment {
-      case .section(let id, _, let depth):
-        line(depth, "section", id, blocks[id]?.plainText ?? "", subtree: true)
-      case .task(let id, _, let depth):
-        let task = page.boardItems?[id]?.task
-        var text = blocks[id]?.plainText ?? ""
-        if let task {
-          text += " (status: \(task.status.rawValue))"
-          if !task.details.isEmpty { text += "\n" + String(repeating: "  ", count: depth + 1) + "details: " + task.details }
-          if !task.outcome.isEmpty { text += "\n" + String(repeating: "  ", count: depth + 1) + "outcome: " + task.outcome }
-        }
-        line(depth, "task", id, text)
-      case .asset(let id, let assetID, _, let depth):
-        line(depth, "artifact", id, "embeds artifact \(assetID)")
-      case .image(let id, _, let depth):
-        line(depth, "image", id, "")
-      case .flow(_, _, _, let depth, let ids):
-        for id in ids {
-          guard let block = blocks[id] else { continue }
-          if case .table = block { line(depth, "table", id, block.plainText) } else { line(depth, "text", id, block.plainText) }
-        }
-      }
-    }
-    return lines.isEmpty ? "(The page is empty.)" : lines.joined(separator: "\n")
   }
 }

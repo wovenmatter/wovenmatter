@@ -30,7 +30,7 @@ struct SettingsWorkspacesView: View {
     }
 
     private var pageTitle: String {
-        selectedMachine?.name ?? (addingMachine ? "Add Workspace" : "Workspaces")
+        selectedMachine?.name ?? (addingMachine ? "Add Device" : "Devices")
     }
 
     private var workspacePage: some View {
@@ -38,7 +38,7 @@ struct SettingsWorkspacesView: View {
             title: pageTitle,
             detail: selectedMachine.map(machineLocation),
             reservesRailControlSpace: reservesRailControlSpace,
-            backTitle: selectedMachine != nil || addingMachine ? "Workspaces" : "Settings",
+            backTitle: selectedMachine != nil || addingMachine ? "Devices" : "Settings",
             onBack: {
                 if selectedMachineID != nil {
                     selectedMachineID = nil
@@ -185,11 +185,11 @@ struct SettingsWorkspacesView: View {
     }
 
     @ViewBuilder private var machineList: some View {
-        SettingsSection(title: "This Mac", detail: "Create a blank project or link an existing directory from the sidebar.") {
+        SettingsSection(title: "This Mac", detail: "Link folders to it from the sidebar.") {
             if let thisMachine = model.thisMachine {
                 SettingsDestinationRow(
-                    title: "Local workspace",
-                    detail: thisMachine.name,
+                    title: thisMachine.name,
+                    detail: "This Mac",
                     status: localStatus.label,
                     statusTone: localStatus.tone,
                     icon: { MachineConnectionIcon(platform: thisMachine.platform, size: 15) },
@@ -197,20 +197,20 @@ struct SettingsWorkspacesView: View {
                 )
             } else {
                 // Until this Mac's server answers, there is no page to open.
-                SettingsRow(title: "Local workspace") {
+                SettingsRow(title: "This Mac") {
                     SettingsStatus(localStatus.label, tone: localStatus.tone)
                 }
             }
         }
-        SettingsSection(title: "Remote workspaces", detail: "Agents and files on your other machines.") {
+        SettingsSection(title: "Other devices", detail: "Agents and files on your other machines.") {
             if model.otherMachines.isEmpty {
-                SettingsEmpty("No remote workspaces yet.")
+                SettingsEmpty("No other devices yet.")
             } else {
                 VStack(spacing: 2) {
                     ForEach(model.otherMachines) { machine in machineRow(machine) }
                 }
             }
-            Button("Add workspace") { addingMachine = true }
+            Button("Add device") { addingMachine = true }
                 .buttonStyle(SettingsQuietButtonStyle())
         }
     }
@@ -229,7 +229,7 @@ struct SettingsWorkspacesView: View {
                 SettingsStatus(localStatus.label, tone: localStatus.tone)
             }
             WorkspaceNameRow(settings: application.settings, machine: machine,
-                             detail: "How this workspace appears under Remote workspaces on your other Macs.")
+                             detail: "How this device is named in the sidebar and chats on your other Macs.")
         }
     }
 
@@ -292,7 +292,7 @@ struct SettingsWorkspacesView: View {
                 .disabled(busy)
             }
             WorkspaceNameRow(settings: application.settings, machine: machine,
-                             detail: "How this workspace appears under Remote workspaces in the sidebar.")
+                             detail: "How this device is named in the sidebar and chats.")
             if maintaining {
                 SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this workspace waits until they finish.")
             }
@@ -501,7 +501,7 @@ struct SettingsWorkspacesView: View {
     }
 }
 
-/// What a workspace is called under Remote workspaces in every Mac's sidebar. The machine
+/// What another device is called in every Mac's sidebar and chats. The machine
 /// keeps its own name; an empty field goes back to it.
 private struct WorkspaceNameRow: View {
     let settings: SettingsStore

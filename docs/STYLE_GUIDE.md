@@ -4,7 +4,7 @@ Match the existing app and reuse its shared components. Keep this guide current
 when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
-  menu. File contains New Chat, New Artifact, New Browser Tab, Start/Stop Dictation,
+  menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
   and Refresh Workspace. Route creation through the active workspace's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
@@ -58,11 +58,10 @@ when an intentional design change is accepted.
   Chat comes first and the workspaces follow it, each once under its own name.
   A message sent to a Mac or Linux session shows at once with quiet caption
   progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders and New Chat list only
-  Mac and Linux workspaces that are reachable now; Settings → Workspaces keeps
-  every saved workspace with its connection state. Each workspace's page, the
-  local one included, shows its status, then **Appears as**: its name under
-  Remote workspaces in every Mac's sidebar, which leaves the machine's name as it
-  is. Never add an "Unavailable
+  Mac and Linux workspaces that are reachable now; Settings → Devices keeps
+  every saved device with its connection state. Each device's page, this Mac's
+  included, shows its status, then **Appears as**: its name in every Mac's sidebar
+  and composer, which leaves the machine's name as it is. Never add an "Unavailable
   workspace" group: folders whose workspace is not listed stay in All workspaces.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
@@ -137,7 +136,7 @@ when an intentional design change is accepted.
   one switch, which applies to the library. Change the page and the policy
   together.
 - **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
-  below New artifact and above Scheduled tasks. It opens the bot list where a folder's
+  below Inbox and above Notes. It opens the bot list where a folder's
   contents open, in its place, and changes the main area as opening a folder does;
   opening a folder replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
@@ -149,8 +148,8 @@ when an intentional design change is accepted.
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
   that room. Only team members are indented, one step in
   under their manager; a group's bots are not. The list shows New bot, the Forum, the bots outside groups, then the groups,
-  which sit together like the workspaces under Folders, 8 points below the bot rows
-  above them, as under All workspaces. A
+  which sit together with no space between them, 8 points below the bot rows
+  above them. A
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
@@ -336,9 +335,8 @@ when an intentional design change is accepted.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
-  workspaces, Local workspace, Remote workspaces, New folder, Pinned chats, Bot
-  settings…, Out of usage). Names keep their capitals: the Forum, Trash, artifact
-  kinds, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
+  workspaces, New workspace, Add device…, Pinned chats, Bot
+  settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
 - **Words:** use these the same way in the app, the docs, and everything an agent
@@ -347,39 +345,85 @@ when an intentional design change is accepted.
     Matter. Say machine when the text is about the thing itself: adding or
     removing it, updating, restarting, storage, the tailnet, sync, usage per
     machine.
-  - **Workspace:** the place you work on a machine: its agents, folders and
-    sessions. Each machine has one. **Local workspace** is the one on this Mac; a
-    **remote workspace** is one on any other machine, Mac or Linux. Say workspace
-    when the text is about working there: the sidebar, where a session, folder or
-    database lives, which agents are available. Add workspace picks and inspects
-    a machine, then creates the workspace on it.
+  - **Device:** a machine as the person works with it: what a folder is linked
+    to, what a chat runs on, and Settings → Devices. Add device picks and inspects
+    a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
+    devices** (Settings → Apple Devices).
+  - **Folder:** one name in the sidebar, linked to a directory on each of its
+    devices, with one device its default.
   - **Host:** only the machine the bots run on, "the bots' host". Never a machine
     in general, and never a verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
     Never a workspace.
-  - **Device:** only an iPhone or iPad (Settings → Apple Devices). Never a machine.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
   - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
     the no-folder choice.
-- **Workspaces:** one list with the local workspace as a status row and remote workspaces
+- **Devices:** Settings → Devices lists This Mac as a status row and the other devices
   as rows that open their detail. Forms for adding
-  a workspace open from Add workspace. A remote workspace shows status with a Manage
+  a device open from Add device. Another device shows status with a Manage
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
   Dev workspaces include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   workspaces; do not add per-machine workspace permissions or
   execution-sharing switches.
-- **Workspace sidebar:** each workspace lists only its folders, starting with New
-  folder, scoped to that workspace. Pinned folders lead the list without a separate
-  Pinned section. Do not list agents in the sidebar. Remote workspace names sit one
-  level in under Remote workspaces; every workspace's New folder row and folders
-  share that same single level, with no second level of nesting. One Folders
-  heading, collapsing like Recents, holds All workspaces above the
-  workspaces and Trash below them; the workspace headings sit at its level, not
-  indented under it. Recents remains global; its rows show the unread dot chat rows show. Never add an Unassigned workspace section: folderless
-  chats appear in All workspaces and still have an execution owner. Folder hover cards match chat previews and show the
-  workspace, chat/note counts, root directory, and additional reference directories.
+- **Folder sidebar:** one Workspaces heading, collapsing like Recents, holds the
+  All workspaces row, New workspace, every folder on every device, then Trash, all at
+  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned folders lead the list without a
+  separate Pinned section. Do not list agents in the sidebar. New workspace asks for a
+  device first, then creates a directory there or links an existing one. A folder's
+  page shows its devices under its chat count; clicking them, or Devices… on the
+  folder's menu, lists each device with its directory, marks the default, and offers
+  Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
+  chat in a folder starts on its default device while that is online, else on its
+  first online device; the composer shows the device beside the folder, and before
+  the first message it can be changed to another of the folder's devices. Recents
+  remains global; its rows show the unread dot chat rows show. Never add an
+  Unassigned section: folderless chats appear in All workspaces and still have an
+  execution owner. Folder hover cards match chat previews and show the chat count
+  and each device with its root directory and additional reference directories.
+- **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
+  with no count, level with a workspace-rail page's title and in its font (13-point
+  semibold). Beside the button that hides the sidebar, a New chat button starts a chat
+  in All workspaces, in no folder; it is the same button as a page's New. The header and the top actions, Workspaces and Recents
+  sections are one section gap apart: 30 points from the center of the row above to the
+  center of the next heading. Inbox's hover starts as far below the logo as the
+  Workspaces heading starts below Bots' hover (13 points). Both rails' headers share one
+  layout: 32-point buttons 16 points from the top and 12 from the side, 4 points apart,
+  8 points between a button or the logo and the title, and the titles' first lines level.
+  The logo sits on the rows' icon line. On a workspace-rail page, what follows the header
+  starts 8 points below its title and count; the switch, the search field (with 34-point
+  buttons beside it) and the list are 8 points apart. List headings (Pinned, Working,
+  Settled) are the 26-point headings with a trailing chevron; the line under pinned items
+  has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
+  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the workspace rail, as
+  a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
+  navigation rail as 36-point icon buttons with their names on hover, left to right:
+  Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation
+  rail, never on a folder, the Inbox or another workspace-rail page.
+- **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
+  the header's title and count, then **New** and the filter in its corner, then the
+  search field, then the list. When the header has a back button, New and the filter sit
+  beside the search field instead. A folder's page has a Chats / Notes / Apps switch, its
+  choices as tall as a sidebar row and the whole as tall as the search field, above the
+  search field, 8 points apart; the count, the search, the list and New (a new chat, note or app in
+  that folder) follow it, and the filter applies only to chats. All workspaces lists
+  every chat, note or app. Pinned items lead the list under a Pinned heading, with a
+  line below them and no heading over the rest; with nothing pinned there is no line.
+- **Inbox:** opens in the workspace rail as a folder does. Its header reads **Inbox** and
+  the number of chats in it. At the top, with no heading, are the threads to settle: every
+  chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
+  every workspace that is not settled and not working, pinned first, then newest first,
+  with the rows chats use. Below them, **Working** lists every thread with a turn running,
+  those waiting on the person first; it is gone while nothing runs. On hover a row's time
+  gives way to **Settle** (a check and the word), which is also in its context menu; settling
+  marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
+  default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
+  new in a settled thread brings it back. Settling the open thread opens the next one, and
+  settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
+  bots, chats or bots; Workspace and Folder for chats; Bot (the Forum among them), Group
+  and Team for bots, Group and Team hidden when there are none. Its rail row shows the
+  unread count only when there is one.
 - **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
   order when the sidebar moves to the right, and point the workspace back arrow
   toward the navigation rail. Keep titles and list content in normal reading order.
@@ -406,10 +450,7 @@ when an intentional design change is accepted.
   Preserve colored harness logos, webpages, and authored HTML; do not inject recoloring
   or inversion into their content.
 - **Notes:** keep the header controls in this order from left to right: Undo,
-  Redo, Version history, Database, Format note, Microphone. Pages use Undo, Redo,
-  Version history, Database, Add component (a plus), Format page, Microphone.
-  Sheets use Undo, Redo, Version history, Database, Format sheet, Microphone.
-  Apps, which agents edit, use Undo, Redo, Version history, Database; their
+  Redo, Version history, Database, Format note, Microphone. Apps, which agents edit, use Undo, Redo, Version history, Database; their
   Undo and Redo step through code changes. Use the same compact
   icon button style and frames for the microphone and adjacent controls, without
   a divider. The note-body count sits at the bottom right, starts with words, and
@@ -417,12 +458,15 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
-- **Artifacts:** call everything people create in the library an **artifact**:
-  Notes, Pages, Sheets and Apps. Never call them assets in the interface. Label the
-  creation picker **New Artifact**. Artifacts are not in the Library. New Artifact lists Note, Page, Sheet, App, each
-  with a one-line description that says what it is. Apps are interactive apps your
-  agent builds, usually on live data; data connections are optional. The Artifacts
-  sidebar filters these types. Preserve the existing HTML sandbox. Describe an App
+- **Notes and apps:** Woven is a workspace of chats and notes. A folder's Notes and Apps
+  switch lists the notes and apps filed in it, and New there creates one in that folder
+  at once. Right-click a note or app for Move to folder. Notes and apps are in the
+  library, not on a device, so a folder holds them whichever devices it is linked to. Apps are
+  interactive apps your agent builds, usually on live data; data connections are
+  optional.
+  Never call notes or apps assets or artifacts in the interface; the pane of tabs
+  beside the chat is **tabs**. Neither is in the Library. Preserve the existing
+  HTML sandbox. Describe an App
   connected to live data as a **Live App**. Keep **App** as the single creation
   option; Live is a description of the data connection, not another type. These
   experiences run inside Woven. An empty App shows **Ask an agent to build this**
@@ -445,32 +489,6 @@ when an intentional design change is accepted.
   the search field ends typing in it. Inside menus toggles use the native style, never the app's
   switches. A row offers Open for a link, Preview and Download for an image or
   file, and Show in conversation.
-- **Pages:** make the flowing document the primary experience. Reuse the native
-  Notes editor for contiguous text, lists, formatting and tables. Use one outer
-  scroll surface; text grows to fit rather than becoming a scroll box per
-  component. Keep editable paragraph positions before, between, and after
-  sections, tasks, images and embedded artifacts. Nest sections with quiet
-  indentation and disclosure controls. A Page never holds another Page. The plus
-  menu offers Task, Section, Table, Existing artifact, Image, and New Note, Sheet
-  or App; typing is how text is added, so there is no Text entry. List only image
-  sources available on the device. Grow tables directly: hover buttons at the
-  right and bottom edges and right-click insert and delete.
-  Show a task as one full-width line: a status circle, the title, the status
-  label, the **Assign** dropdown and the component's ⋯ menu. **Instructions**
-  appear beneath while the task is selected or once written. The status circle and
-  label are set by whoever has the task (In progress, Needs input, Done), never a
-  control, except a small status menu when it is assigned to the person; show what
-  the assignee wrote below the line. Assigning never sends; a primary **Send**
-  appears while someone waits to be sent. The Assign dropdown lists who has the
-  task with their actions, then Me, agents by machine,
-  then bots. A Mac Page has no component details panel. Agent dispatch uses the existing chat admission and permissions.
-  Mark embeds **Original**. Notes, Sheets and Apps edit the same library artifact
-  wherever it is embedded. Use the original editor and database-link refresh path.
-  App form inputs and custom state persist on that original, with a visible
-  save error and explicit retry after a conflict. Data refresh must not reload the
-  interface or erase input being entered. Preserve normal title, version
-  history, and draft recovery controls. Keep the existing sync limitations clear;
-  this is not distributed live editing.
 - **Conversation progress:** use the shared elapsed work header and static semantic
   icons with meaningful live text. Do not show busy spinners in tool-call rows,
   work-group headers, reasoning indicators, or tool-detail loading. A turn's
@@ -657,5 +675,5 @@ runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
 
 The iOS app keeps Dynamic Type and a 44-point minimum for shared touch controls;
 desktop sizing is unchanged. Dark uses the same shared palette on both platforms. Native sheets, pickers, switches, QR scanning and share controls retain
-iOS behavior. SF Symbols used by desktop for spreadsheet/HTML/file kinds, text
+iOS behavior. SF Symbols used by desktop for HTML/file kinds, text
 formatting, and status controls remain deliberate exceptions to Lucide.

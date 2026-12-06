@@ -93,7 +93,6 @@ struct WorkspaceView: View {
     @State private var notice: String?
     @State private var noticeTask: Task<Void, Never>?
     @State private var showsNewChatChooser = false
-    @State private var showsNewNoteChooser = false
     @State private var newlyCreatedNoteID: String?
 
     private var theme: WovenTheme {
@@ -112,6 +111,15 @@ struct WorkspaceView: View {
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
         (overview?.conversations ?? []).filter(\.hasMessages)
+    }
+
+    /// The notes the sidebar lists. Apps are on the Apps page.
+    private var listedNotes: [WorkspaceNoteRecord] {
+        (overview?.notes ?? []).filter { $0.kind == .note }
+    }
+
+    private var listedApps: [WorkspaceNoteRecord] {
+        (overview?.notes ?? []).filter { $0.kind == .html }
     }
 
     private var selectedConversationID: String? {
@@ -144,7 +152,7 @@ struct WorkspaceView: View {
         workspaceWithAttachments
         .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
             newChat: createConversation,
-            newNote: openNewNoteChooser,
+            newNote: { createNote() },
             newBrowserTab: openNewBrowserTab,
             refresh: { Task { await model.workspace.refresh() } }
         ))
@@ -181,7 +189,21 @@ struct WorkspaceView: View {
         // `bots` the bot list in the sidebar; `folder:ID` a folder (`folder:` All workspaces).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
-        .debugRequest("bots") { showBots() }
+        .debugRequest("bots") { showPage(.bots) }
+        .debugRequest("inbox") { showPage(.inbox) }
+        .debugRequest("navigation") { showSidebarNavigation() }
+        // The folder with the most chats, and its newest chat.
+        .debugRequest("folder") {
+            let chats = overview?.conversations ?? []
+            guard let folder = model.linkedFolders.max(by: { lhs, rhs in
+                chats.filter { $0.folderID.map(lhs.memberIDs.contains) ?? false }.count
+                    < chats.filter { $0.folderID.map(rhs.memberIDs.contains) ?? false }.count
+            }) else { return }
+            selectFolder(folder.id)
+            if let chat = chats.first(where: { $0.folderID.map(folder.memberIDs.contains) ?? false }) {
+                selectConversation(chat.id)
+            }
+        }
         .debugCommand("folder:") { selectFolder($0.isEmpty ? nil : $0) }
         // `settings-page:NAME` opens a Settings page, as `--settings-page` does at launch.
         .debugCommand("settings-page:") { model.navigation.pendingConnectionsScope = $0 }
@@ -222,28 +244,18 @@ struct WorkspaceView: View {
                     Button("OK") { model.sessions.defaultAgentFallbackNotice = nil }
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
 
-                if showsNewChatChooser || showsNewNoteChooser {
+                if showsNewChatChooser {
                     Color.black.opacity(0.20)
                         .ignoresSafeArea()
-                        .onTapGesture {
-                            closeNewChatChooser()
-                            closeNewNoteChooser()
-                        }
+                        .onTapGesture { closeNewChatChooser() }
                         .transition(.opacity)
                 }
                 if showsNewChatChooser {
                     NewChatDrawer(
                         model: model,
-                        folderMachineID: model.workspace.folder(id: selectedFolderID)?.machineID,
+                        folderMachineID: selectedLinkedFolder?.preferredMachineID(online: onlineMachineIDs),
                         onClose: closeNewChatChooser,
                         onSelect: { startChat(with: $0) }
-                    )
-                    .frame(width: min(440, max(360, geometry.size.width - 32)))
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if showsNewNoteChooser {
-                    NewNoteDrawer(
-                        onClose: closeNewNoteChooser,
-                        onSelect: createNote
                     )
                     .frame(width: min(440, max(360, geometry.size.width - 32)))
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -252,10 +264,6 @@ struct WorkspaceView: View {
             .animation(
                 reduceMotion ? nil : .snappy(duration: 0.3),
                 value: showsNewChatChooser
-            )
-            .animation(
-                reduceMotion ? nil : .snappy(duration: 0.3),
-                value: showsNewNoteChooser
             )
         }
         .environment(\.wovenTheme, theme)
@@ -364,7 +372,7 @@ struct WorkspaceView: View {
             }
         }
         .sheet(item: $noteToRename) { note in
-            RenameSheet(heading: "Rename artifact", placeholder: "Artifact name", initialTitle: note.title) { title in
+            RenameSheet(heading: "Rename \(note.kind.displayName.lowercased())", placeholder: "\(note.kind.displayName) name", initialTitle: note.title) { title in
                 try await model.workspace.mutateNote(id: note.id, mutation: .rename(title))
             }
         }
@@ -511,8 +519,10 @@ struct WorkspaceView: View {
             agents: allAgents,
             machines: model.machines.machines,
             folders: overview?.folders ?? [],
+            linkedFolders: model.linkedFolders,
             conversations: listedConversations,
-            notes: overview?.notes ?? [],
+            notes: listedNotes,
+            apps: listedApps,
             runningConversationIDs: model.workspace.runningConversationIDs,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
@@ -520,7 +530,7 @@ struct WorkspaceView: View {
             bots: model.bots,
             selectedBotTarget: chatPanels.activeBotTarget,
             workspaceContent: sidebarNavigation.content,
-            showsBots: sidebarNavigation.showsBots(style: sidebarStyle),
+            shownPage: sidebarNavigation.shownContent(style: sidebarStyle),
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             actions: SidebarActions(
@@ -535,10 +545,13 @@ struct WorkspaceView: View {
                     openUtility(.settings)
                 },
                 onCreateConversation: createConversation,
-                onCreateNote: openNewNoteChooser,
+                onCreateNote: { createNote(folderID: $0) },
+                onCreateApp: { createNote(kind: .html, folderID: $0) },
                 onCreateFolder: createFolder,
+                onLinkDevice: linkDevice,
+                onUnlinkDevice: unlinkDevice,
+                onSetDefaultDevice: setDefaultDevice,
                 onRenameFolder: renameFolder,
-                onRenameWorkspace: renameWorkspace,
                 onSetFolderPinned: setFolderPinned,
                 onMoveFolder: moveFolder,
                 onDeleteFolder: deleteFolder,
@@ -548,13 +561,10 @@ struct WorkspaceView: View {
                 onConversationAction: handleConversationAction,
                 onNoteAction: handleNoteAction,
                 onUnavailableMutation: showUnavailableMutation,
-                onShowBots: showBots,
+                onShowPage: showPage,
                 onSelectBot: selectBot,
                 onOpenBotSettings: openBotSettings
-            ),
-            onSurfaceProfileChange: {
-                model.settings.persistMacSurfaceProfileFromUserDefaults()
-            }
+            )
         )
     }
 
@@ -630,15 +640,12 @@ struct WorkspaceView: View {
                         onAddPanel: addPanel,
                         onClosePanel: closePanel,
                         onNavigatePanel: navigatePanel,
-                        onOpenBoardSession: { id in
-                            // A Page task's bot thread opens beside the chats.
-                            if let bot = BotTarget(pageTaskLink: id) { selectBot(bot) } else { selectConversation(id) }
-                        },
                         onSend: send,
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
                         onDropFiles: attachFiles,
                         onReplaceSession: startChat(replacing:),
+                        onMoveNewChat: moveNewChat,
                         startingChats: $startingChats,
                         onBotRoute: { target, panelID in
                             _ = chatPanels.setBot(target, in: panelID)
@@ -698,8 +705,8 @@ struct WorkspaceView: View {
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help(assets.tabs.selected == nil ? "Open browser" : "Show artifacts")
-                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show artifacts")
+                    .help(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
+                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
                 }
                 if showRightRailButton {
                     RevealRailButton(side: .right,
@@ -851,13 +858,12 @@ struct WorkspaceView: View {
 
     private func selectFolder(_ id: String?) {
         selectedFolderID = id
-        sidebarNavigation.selectFolder()
-        showWorkspacePage()
+        showPage(.folder)
     }
 
-    /// Opens the bot list where a folder's contents open, as a folder does.
-    private func showBots() {
-        sidebarNavigation.showBots()
+    /// Opens the Inbox, the bots, notes or apps where a folder's chats open.
+    private func showPage(_ content: SidebarWorkspaceContent) {
+        sidebarNavigation.show(content)
         showWorkspacePage()
     }
 
@@ -885,7 +891,8 @@ struct WorkspaceView: View {
         compactWorkspacePane = .note
     }
 
-    private func createNote(kind: NoteArtifactKind = .note) {
+    /// A new note or app, in a folder or in none.
+    private func createNote(kind: NoteArtifactKind = .note, folderID: String? = nil) {
         guard assets.tabs.noteIDs.count < WorkspaceAssetTabs.maximumNotes else {
             showNotice(WorkspaceAssetTabs.Capacity.notes.localizedDescription)
             return
@@ -893,7 +900,7 @@ struct WorkspaceView: View {
         model.workspace.clearNoteMutationError()
         Task {
             guard let noteID = await model.workspace.createNote(
-                folderID: selectedFolderID,
+                folderID: folderID,
                 kind: kind
             ) else {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")
@@ -915,24 +922,81 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Renames the directory's entry on every device it is linked on.
     private func renameFolder(id: String, name: String) {
         model.workspace.clearFolderMutationError()
+        let members = model.linkedFolder(containing: id)?.members.map(\.id) ?? [id]
         Task {
-            guard await model.workspace.renameFolder(id: id, name: name) else {
-                showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
-                return
+            for member in members {
+                guard await model.workspace.renameFolder(id: member, name: name) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be renamed.")
+                    return
+                }
             }
         }
     }
 
-    private func renameWorkspace(_ machine: Machine, to name: String) {
+    private var selectedLinkedFolder: LinkedFolder? {
+        model.linkedFolder(containing: selectedFolderID)
+    }
+
+    private var onlineMachineIDs: Set<String> {
+        Set(model.machines.onlineMachines.map(\.id))
+    }
+
+    private func saveFolderLinks(_ change: (inout FolderLinks) -> Void) async {
+        var links = model.settings.folderLinks
+        change(&links)
+        do {
+            try await model.settings.setFolderLinks(links)
+        } catch {
+            showNotice("The folder's devices could not be saved. \(error.localizedDescription)")
+        }
+    }
+
+    /// Links a directory on `machineID` to the folder: a new one, an existing one, or the
+    /// directory of a folder already in the sidebar there, which then joins this one.
+    /// A device already linked keeps its earlier directory's chats in the folder, and
+    /// its new chats use this one.
+    private func linkDevice(_ folder: LinkedFolder, machineID: String, name: String, externalRoot: URL?) {
+        model.workspace.clearFolderMutationError()
         Task {
-            do {
-                try await model.settings.setWorkspaceName(name, for: machine)
-            } catch {
-                showNotice("The workspace could not be renamed. \(error.localizedDescription)")
+            let existing = externalRoot.flatMap { root in
+                model.linkedFolders.first { other in
+                    other.id != folder.id && other.machineIDs == [machineID]
+                        && other.members.contains { $0.rootPath == root.path }
+                }
+            }
+            let linkedID: String
+            if let existing {
+                linkedID = existing.id
+            } else {
+                guard let created = await model.workspace.createFolder(name: name, machineID: machineID, externalRoot: externalRoot) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be linked.")
+                    return
+                }
+                linkedID = created
+            }
+            await saveFolderLinks { $0.link(linkedID, to: folder.id) }
+            if existing != nil, folder.name != existing?.name {
+                for member in existing?.members ?? [] { _ = await model.workspace.renameFolder(id: member.id, name: folder.name) }
             }
         }
+    }
+
+    private func unlinkDevice(_ folder: LinkedFolder, machineID: String) {
+        // Without its first directory, the folder goes by its next device's.
+        let next = folder.members.first { $0.machineID != machineID }
+        Task {
+            await saveFolderLinks { $0.unlink(machineID: machineID, from: folder) }
+            if selectedFolderID == folder.id, folder.anchor.machineID == machineID, let next {
+                selectedFolderID = next.id
+            }
+        }
+    }
+
+    private func setDefaultDevice(_ folder: LinkedFolder, machineID: String) {
+        Task { await saveFolderLinks { $0.defaults[folder.id] = machineID } }
     }
 
     private func setFolderPinned(id: String, isPinned: Bool) {
@@ -945,23 +1009,38 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Swaps the folder with its neighbour among the pinned or other folders.
     private func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) {
         model.workspace.clearFolderMutationError()
+        let ordered = LinkedFolder.ordered(model.linkedFolders)
+        guard let folder = model.linkedFolders.first(where: { $0.id == id }) else { return }
+        var group = folder.isPinned ? ordered.pinned : ordered.unpinned
+        guard let index = group.firstIndex(where: { $0.id == id }) else { return }
+        let target = direction == .up ? index - 1 : index + 1
+        guard group.indices.contains(target) else { return }
+        group.swapAt(index, target)
+        let shown = folder.isPinned ? group + ordered.unpinned : ordered.pinned + group
         Task {
-            guard await model.workspace.moveFolder(id: id, direction: direction) else {
+            guard await model.workspace.setFolderOrder(shown.map(\.anchor)) else {
                 showNotice(model.workspace.folderMutationError ?? "The folder could not be moved.")
                 return
             }
         }
     }
 
+    /// Removes the folder's entry on every device; `deleteRoot` also deletes the
+    /// directories Woven made for it.
     private func deleteFolder(id: String, deleteRoot: Bool) {
         model.workspace.clearFolderMutationError()
+        let members = model.linkedFolder(containing: id)?.members ?? model.workspace.folder(id: id).map { [$0] } ?? []
         Task {
-            guard await model.workspace.deleteFolder(id: id, deleteRoot: deleteRoot) else {
-                showNotice(model.workspace.folderMutationError ?? "The folder could not be removed.")
-                return
+            for member in members {
+                guard await model.workspace.deleteFolder(id: member.id, deleteRoot: deleteRoot && member.managedRoot) else {
+                    showNotice(model.workspace.folderMutationError ?? "The folder could not be removed.")
+                    return
+                }
             }
+            await saveFolderLinks { $0.remove(Set(members.map(\.id))) }
             if selectedFolderID == id {
                 selectFolder(nil)
             }
@@ -980,7 +1059,6 @@ struct WorkspaceView: View {
 
     private func createChatInFolder(_ id: String?) {
         selectFolder(id)
-        showsNewNoteChooser = false
         showsNewChatChooser = true
     }
 
@@ -1046,14 +1124,12 @@ struct WorkspaceView: View {
     private func openNewBrowserTab() {
         guard assets.openBrowser() != nil else { return }
         closeNewChatChooser()
-        closeNewNoteChooser()
         destination = .workspace
         compactWorkspacePane = .note
         chatPanels.presentAsset()
     }
 
     private func createConversation() {
-        showsNewNoteChooser = false
         showsNewChatChooser = true
     }
 
@@ -1118,11 +1194,33 @@ struct WorkspaceView: View {
     /// Starts a chat with `agent` on the machine that runs it, in the selected
     /// folder. The new chat is shown at once and replaced if the start fails.
     private func startChat(with agent: WorkspaceAgent) {
-        let requestedFolderID = selectedFolderID
+        let requestedFolderID = selectedLinkedFolder?.current(on: agent.machineID)?.id
         let selection = beginChatCreation(agentID: agent.id, folderID: requestedFolderID)
         Task {
             do {
                 let conversationID = try await model.workspace.startSession(agent: agent, folderID: requestedFolderID)
+                finishChatCreation(selection, conversationID: conversationID)
+            } catch {
+                finishChatCreation(selection, conversationID: nil)
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Starts a chat that has no messages yet again on another device of its folder,
+    /// with the same harness and what was typed, in place of the first.
+    private func moveNewChat(_ conversation: WorkspaceConversationRecord, to machineID: String) {
+        guard conversation.machineID != machineID,
+              let agent = model.workspace.agents(on: machineID).first(where: {
+                  $0.runtimeKind == conversation.runtimeKind && ($0.status == .ready || $0.status == .running)
+              }) else { return }
+        let folderID = model.linkedFolder(containing: conversation.folderID)?.current(on: machineID)?.id
+        let draft = draftsByConversationID[conversation.id]
+        let selection = beginChatCreation(agentID: agent.id, folderID: folderID)
+        Task {
+            do {
+                let conversationID = try await model.workspace.startSession(agent: agent, folderID: folderID)
+                if let draft { draftsByConversationID[conversationID] = draft }
                 finishChatCreation(selection, conversationID: conversationID)
             } catch {
                 finishChatCreation(selection, conversationID: nil)
@@ -1166,15 +1264,6 @@ struct WorkspaceView: View {
 
     private func closeNewChatChooser() {
         showsNewChatChooser = false
-    }
-
-    private func openNewNoteChooser() {
-        showsNewChatChooser = false
-        showsNewNoteChooser = true
-    }
-
-    private func closeNewNoteChooser() {
-        showsNewNoteChooser = false
     }
 
     private func openUtility(_ next: WindowDestination) {
@@ -1417,7 +1506,6 @@ struct WorkspaceSurface: View {
     let onAddPanel: (ChatPanelID) -> Void
     let onClosePanel: (ChatPanelID) -> Void
     let onNavigatePanel: (ChatPanelDirection) -> Bool
-    let onOpenBoardSession: (String) -> Void
     /// Sends from a panel, naming the chat it shows.
     let onSend: (ChatPanelID, String?) -> Void
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
@@ -1425,6 +1513,8 @@ struct WorkspaceSurface: View {
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Starts a new chat in place of one whose native session is gone.
     let onReplaceSession: (WorkspaceConversationRecord) -> Void
+    /// Starts a chat with no messages yet again on another device.
+    let onMoveNewChat: (WorkspaceConversationRecord, String) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
     let onBotRoute: (BotTarget, ChatPanelID) -> Void
@@ -1490,7 +1580,7 @@ struct WorkspaceSurface: View {
             reservesLeadingRailControlSpace: reservesLeadingRailControlSpace,
             reservesTrailingRailControlSpace: reservesTrailingRailControlSpace,
             newlyCreatedNoteID: newlyCreatedNoteID, onNewNoteFocusHandled: onNewNoteFocusHandled,
-            onBack: { compactPane = .chat }, onOpenSession: onOpenBoardSession
+            onBack: { compactPane = .chat }
         )
     }
 
@@ -1506,7 +1596,7 @@ struct WorkspaceSurface: View {
         _ = assets.pageRevision
         var labels: [String] = []
         let count = assets.tabs.noteIDs.count
-        if count > 0 { labels.append("\(count) open artifact\(count == 1 ? "" : "s")") }
+        if count > 0 { labels.append("\(count) open \(count == 1 ? "note or app" : "notes and apps")") }
         let pageCount = assets.tabs.browserIDs.compactMap { assets.pages[$0] }
             .filter { $0.url.hasPrefix("https://") || $0.url.hasPrefix("http://") }.count
         if pageCount > 0 { labels.append("\(pageCount) browser URL\(pageCount == 1 ? "" : "s")") }
@@ -1584,7 +1674,7 @@ struct WorkspaceSurface: View {
         Button {
             compactPane = .note
         } label: {
-            Label("Artifacts", systemImage: "rectangle.on.rectangle")
+            Label("Tabs", systemImage: "rectangle.on.rectangle")
                 .font(.system(size: 12, weight: .medium))
                 .padding(.horizontal, 10)
                 .frame(height: 32)
@@ -1637,7 +1727,11 @@ struct WorkspaceSurface: View {
                 onRemoveAttachment: { onRemoveAttachment($0, panelID) },
                 onDropFiles: { onDropFiles($0, panelID) },
                 onCommandNavigation: handleComposerNavigation,
-                onNewSession: conversation.map { gone in { onReplaceSession(gone) } }
+                onNewSession: conversation.map { gone in { onReplaceSession(gone) } },
+                onMoveToDevice: { conversation, machineID in
+                    onActivatePanel(panelID)
+                    onMoveNewChat(conversation, machineID)
+                }
             )
             if showNoteButton { compactAssetsButton }
         }

@@ -6,8 +6,8 @@ kept in your library; project files stay in the folder's directory.
 
 ## Create a folder
 
-In the sidebar, choose **New folder** in the section of the machine that should
-own it. That machine must be online.
+In the sidebar, choose **New workspace**, then the device that should own it.
+That device must be online.
 
 - **Create New** makes an empty directory with the folder's name in
   `~/Woven Matter` on that machine. A number is added when the name is taken.

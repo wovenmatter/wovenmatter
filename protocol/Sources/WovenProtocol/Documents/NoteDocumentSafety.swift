@@ -39,15 +39,6 @@ extension NoteDocument {
   /// reject ragged structures instead of trimming writing or manufacturing IDs.
   public func validateEditableShape() throws {
     guard blocks.count <= 10_000 else { throw NoteDocumentSafetyError.tooLarge }
-    if let canvas {
-      guard kind == .canvas,
-            canvas.values.allSatisfy(\.isValid),
-            Set(canvas.keys).isSubset(of: Set(blocks.map(\.id))) else {
-        throw NoteDocumentSafetyError.unsupportedFormat
-      }
-    }
-    try validateCanvasStructure()
-    try validatePageStructure()
     try validateArtifactState()
     var totalCells = 0
     var ids = Set<String>()

@@ -8,22 +8,13 @@ struct DesktopNotePane: View {
     let note: WorkspaceNoteRecord
     let focusesTitleOnAppear: Bool
     let onInitialFocusHandled: () -> Void
-    let onOpenNote: (String) -> Void
-    var onOpenSession: ((String) -> Void)?
-    var embedded = false
-    var onEditorFocus: ((NoteEditorController) -> Void)?
     @State private var titleFocused = false
     @State private var titleFocusRequest = 0
-    @State private var sheetFocusRequest = 0
     @State private var editorController = NoteEditorController()
-    @State private var activePageEditor: NoteEditorController?
     @State private var dictationEditor = DictationEditor()
     @State private var documentCache = NoteDocumentCache()
-    @State private var canvasViewState = CanvasViewState()
     @State private var showsFormatting = false
-    @State private var sheetHistory = SheetUndoHistory()
     @State private var artifactHistory = ArtifactCodeHistory()
-    @State private var sheetDictation = DictationEditor()
     @State private var showsVersionHistory = false
     @State private var showsCharacterCount = false
     @State private var linkedDataJSON: String?
@@ -64,22 +55,11 @@ struct DesktopNotePane: View {
         )
     }
 
-    /// The Sheet's document, recording each local edit for undo.
-    private var sheetDocument: Binding<NoteDocument> {
-        Binding(get: { document.wrappedValue }, set: { updated in
-            let before = document.wrappedValue
-            document.wrappedValue = updated
-            sheetHistory.recordLocal(from: before, to: document.wrappedValue)
-        })
-    }
-
     private var artifactCode: String? { currentDocument.kind == .html ? currentDocument.html : nil }
 
     private func canUndo(_ kind: NoteArtifactKind) -> Bool {
         switch kind {
         case .note: editorController.canUndo
-        case .canvas: activePageEditor?.canUndo == true || !canvasViewState.undoStack.isEmpty
-        case .spreadsheet: sheetHistory.canUndo
         case .html: artifactHistory.canUndo
         }
     }
@@ -87,8 +67,6 @@ struct DesktopNotePane: View {
     private func canRedo(_ kind: NoteArtifactKind) -> Bool {
         switch kind {
         case .note: editorController.canRedo
-        case .canvas: activePageEditor?.canRedo == true || !canvasViewState.redoStack.isEmpty
-        case .spreadsheet: sheetHistory.canRedo
         case .html: artifactHistory.canRedo
         }
     }
@@ -96,10 +74,6 @@ struct DesktopNotePane: View {
     private func undo(_ kind: NoteArtifactKind) {
         switch kind {
         case .note: editorController.undo()
-        case .canvas:
-            if activePageEditor?.canUndo == true { activePageEditor?.undo() }
-            else { var value = document.wrappedValue; canvasViewState.undo(&value); document.wrappedValue = value }
-        case .spreadsheet: if let value = sheetHistory.undo(current: document.wrappedValue) { document.wrappedValue = value }
         case .html: restoreArtifactCode(artifactHistory.undo(current: currentDocument.html))
         }
     }
@@ -107,10 +81,6 @@ struct DesktopNotePane: View {
     private func redo(_ kind: NoteArtifactKind) {
         switch kind {
         case .note: editorController.redo()
-        case .canvas:
-            if activePageEditor?.canRedo == true { activePageEditor?.redo() }
-            else { var value = document.wrappedValue; canvasViewState.redo(&value); document.wrappedValue = value }
-        case .spreadsheet: if let value = sheetHistory.redo(current: document.wrappedValue) { document.wrappedValue = value }
         case .html: restoreArtifactCode(artifactHistory.redo(current: currentDocument.html))
         }
     }
@@ -124,36 +94,12 @@ struct DesktopNotePane: View {
         document.wrappedValue = value
     }
 
-    private func bindSheetDictation() {
-        if let window = NSApp.keyWindow, let field = window.firstResponder as? NSTextView, field.isFieldEditor {
-            sheetDictation.bind(field, identity: "sheet:\(note.id)")
-        } else {
-            sheetDictation.unbind()
-        }
-    }
-
-    /// Starts Page dictation at the end of the text when no text has the cursor yet.
-    private func startPageDictation() {
-        canvasViewState.focusEndRequest += 1
-        Task { @MainActor in
-            for _ in 0..<20 {
-                if let dictation = activePageEditor?.boundDictationEditor {
-                    DictationModel.shared.toggle(editor: dictation)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(25))
-            }
-        }
-    }
-
-    /// Return in the title goes on to the artifact's first line or cell. An
-    /// App has nothing to type in, so its title just stops being edited.
+    /// Return in the title goes on to the note's first line. An App has
+    /// nothing to type in, so its title just stops being edited.
     private func submitTitle(kind: NoteArtifactKind) {
         guard documentIsEditable else { NSApp.keyWindow?.makeFirstResponder(nil); return }
         switch kind {
         case .note: editorController.focusStart()
-        case .canvas: canvasViewState.focusStartRequest += 1
-        case .spreadsheet: sheetFocusRequest += 1
         case .html: NSApp.keyWindow?.makeFirstResponder(nil)
         }
     }
@@ -197,7 +143,6 @@ struct DesktopNotePane: View {
     var body: some View {
         let currentDocument = self.currentDocument
         VStack(spacing: 0) {
-            if !embedded {
             HStack(spacing: 8) {
                 ArtifactTitleField(
                     placeholder: currentDocument.kind == .note
@@ -209,7 +154,6 @@ struct DesktopNotePane: View {
                     accessibilityLabel: "\(currentDocument.kind.displayName) title",
                     onSubmit: { submitTitle(kind: currentDocument.kind) }
                 )
-                    .frame(minWidth: currentDocument.kind == .canvas ? 100 : nil)
                     .layoutPriority(1)
                 Spacer()
                 if documentIsEditable {
@@ -250,56 +194,25 @@ struct DesktopNotePane: View {
                     .help("Refresh linked data")
                     .disabled(isRefreshingLinkedData)
                 }
-                if currentDocument.kind == .canvas && documentIsEditable {
-                    PageAddComponentButton(inserter: PageComponentInserter(model: model, document: document,
-                        viewState: $canvasViewState, folderID: note.folderID))
-                }
-                if currentDocument.kind != .html && documentIsEditable {
+                if currentDocument.kind == .note && documentIsEditable {
                     Button {
                         showsFormatting.toggle()
-                        // Formatting applies to Page text; start in it when none is active.
-                        if currentDocument.kind == .canvas, showsFormatting, activePageEditor == nil { canvasViewState.focusEndRequest += 1 }
                     } label: {
                         Image(systemName: "textformat")
                             .font(.system(size: 14, weight: .medium))
                             .frame(width: 32, height: 32)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help("Format \(currentDocument.kind.displayName.lowercased())")
-                    .accessibilityLabel("Format \(currentDocument.kind.displayName.lowercased())")
-                    switch currentDocument.kind {
-                    case .note:
-                        DictationMicrophone(editor: dictationEditor, usesNoteToolbarStyle: true)
-                    case .canvas:
-                        if let dictation = activePageEditor?.boundDictationEditor {
-                            DictationMicrophone(editor: dictation, usesNoteToolbarStyle: true)
-                        } else {
-                            Button { startPageDictation() } label: {
-                                Image(systemName: "mic").font(.system(size: 14)).frame(width: 32, height: 32)
-                            }
-                            .buttonStyle(WovenIconButtonStyle()).help("Dictate on this Mac").accessibilityLabel("Start dictation")
-                        }
-                    case .spreadsheet:
-                        // Dictation goes into the cell being edited when recording stops.
-                        DictationMicrophone(editor: sheetDictation, onActivate: bindSheetDictation, usesNoteToolbarStyle: true)
-                    case .html:
-                        EmptyView()
-                    }
+                    .help("Format note")
+                    .accessibilityLabel("Format note")
+                    DictationMicrophone(editor: dictationEditor, usesNoteToolbarStyle: true)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 56)
 
-            }
-
-            if showsFormatting && (currentDocument.kind == .note || currentDocument.kind == .canvas) && documentIsEditable {
-                NoteFormattingBar(controller: currentDocument.kind == .canvas ? (activePageEditor ?? editorController) : editorController)
-                    .disabled(currentDocument.kind == .canvas && (activePageEditor == nil || titleFocused))
-                    .padding(.horizontal, 32).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if showsFormatting && currentDocument.kind == .spreadsheet && documentIsEditable {
-                SpreadsheetFormattingBar(document: sheetDocument)
+            if showsFormatting && currentDocument.kind == .note && documentIsEditable {
+                NoteFormattingBar(controller: editorController)
                     .padding(.horizontal, 32).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -323,16 +236,8 @@ struct DesktopNotePane: View {
                         switch currentDocument.kind {
                         case .note:
                             NoteEditor(document: document, controller: editorController,
-                                dictationEditor: dictationEditor, dictationIdentity: note.id,
-                                sizesToContent: embedded, onFocus: onEditorFocus)
+                                dictationEditor: dictationEditor, dictationIdentity: note.id)
                                 .accessibilityLabel("Note body")
-                        case .canvas:
-                            PageEditor(model: model, document: document, viewState: $canvasViewState,
-                                noteID: note.id, folderID: note.folderID, onOpenAsset: onOpenNote,
-                                onOpenSession: onOpenSession, onFocus: { activePageEditor = $0 }, onSectionFocus: { activePageEditor = nil })
-                        case .spreadsheet:
-                            SpreadsheetEditor(document: sheetDocument, focusFirstCellRequest: sheetFocusRequest)
-                                .accessibilityLabel("Sheet")
                         case .html where currentDocument.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                             AppBuildPrompt()
                         case .html:
@@ -383,10 +288,10 @@ struct DesktopNotePane: View {
                 alignment: .leading
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.horizontal, embedded || currentDocument.kind == .canvas ? 0 : 32)
-            .padding(.bottom, currentDocument.kind == .canvas || currentDocument.kind == .note ? 0 : 24)
+            .padding(.horizontal, 32)
+            .padding(.bottom, currentDocument.kind == .note ? 0 : 24)
 
-            if !embedded && (currentDocument.kind == .note || currentDocument.kind == .canvas) {
+            if currentDocument.kind == .note {
                 let statistics = NoteTextStatistics(document: currentDocument)
                 Button { showsCharacterCount.toggle() } label: {
                     Text(showsCharacterCount
@@ -422,7 +327,7 @@ struct DesktopNotePane: View {
         .onChange(of: note) { _, updated in model.documents.open(updated) }
         .onChange(of: note.id) { _, _ in
             unsavedReason = nil
-            sheetHistory = SheetUndoHistory(); artifactHistory = ArtifactCodeHistory(); sheetDictation.unbind()
+            artifactHistory = ArtifactCodeHistory()
         }
         // Each change to an Artifact's code, usually by an agent, is one undo step.
         .onChange(of: artifactCode) { old, new in
@@ -442,7 +347,6 @@ struct DesktopNotePane: View {
             }
             await refreshLinkedData()
         }
-        .onDisappear { sheetDictation.unbind() }
     }
 
     private func refreshLinkedData() async {
@@ -469,29 +373,7 @@ struct DesktopNotePane: View {
                           currentDocument.databaseLink == link else { return }
                     linkedDataJSON = data.json
                 }
-            case .spreadsheet:
-                if let link = snapshot.databaseLink {
-                    let original = snapshot.blocks.compactMap { block -> NoteTableBlock? in
-                        guard case .table(let table) = block else { return nil }
-                        return table
-                    }.first
-                    let data = try await model.documents.linkedData(for: link)
-                    guard !Task.isCancelled,
-                          activeLinkedDataRefreshID == refreshID else { return }
-                    var latest = currentDocument
-                    guard latest.kind == .spreadsheet,
-                          latest.databaseLink == link,
-                          let original,
-                          let index = latest.blocks.firstIndex(where: { $0.id == original.id }),
-                          case .table(let existing) = latest.blocks[index],
-                          existing == original else {
-                        linkedDataError = linkedDataChangedMessage
-                        return
-                    }
-                    latest.blocks[index] = .table(data.applying(to: existing))
-                    if latest != currentDocument { document.wrappedValue = latest }
-                }
-            case .note, .canvas:
+            case .note:
                 var loaded: [(table: NoteTableBlock, data: DatabaseTabularData)] = []
                 for block in snapshot.blocks {
                     guard case .table(let table) = block,
@@ -783,7 +665,7 @@ struct SplitSeparator: View {
             .focusable()
             .focusEffectDisabled()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Resize chat and artifact panes")
+            .accessibilityLabel("Resize chat and tab panes")
             .accessibilityValue("Chat \(chatWidthPercent, specifier: "%.1f") percent")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -806,50 +688,6 @@ struct SplitSeparator: View {
     private func commit(_ proposed: Double) {
         let bounds = chatWidthBounds(totalWidth: totalWidth)
         chatWidthPercent = (min(max(proposed, bounds.lowerBound), bounds.upperBound) * 10).rounded() / 10
-    }
-}
-
-/// Sheet undo: each local edit is a step, with typing in quick succession
-/// merged into one. A change from elsewhere clears the history, so undo never
-/// restores an old Sheet over someone else's work.
-@MainActor @Observable final class SheetUndoHistory {
-    private var undoStack: [NoteDocument] = []
-    private var redoStack: [NoteDocument] = []
-    @ObservationIgnored private var current: NoteDocument?
-    @ObservationIgnored private var lastEdit = Date.distantPast
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
-
-    func recordLocal(from before: NoteDocument, to after: NoteDocument, at now: Date = .now) {
-        guard before.normalized() != after.normalized() else { return }
-        // Creating the Sheet's grid when it first opens is not an edit.
-        guard before.blocks.contains(where: { if case .table = $0 { true } else { false } }) else { current = after; return }
-        if !matches(before) { undoStack.removeAll(); redoStack.removeAll() }
-        if undoStack.isEmpty || now.timeIntervalSince(lastEdit) > 1 {
-            undoStack.append(before)
-            if undoStack.count > 50 { undoStack.removeFirst() }
-        }
-        lastEdit = now
-        redoStack.removeAll()
-        current = after
-    }
-
-    func undo(current document: NoteDocument) -> NoteDocument? {
-        guard matches(document) else { undoStack.removeAll(); redoStack.removeAll(); return nil }
-        guard let previous = undoStack.popLast() else { return nil }
-        redoStack.append(document); current = previous; lastEdit = .distantPast
-        return previous
-    }
-
-    func redo(current document: NoteDocument) -> NoteDocument? {
-        guard matches(document) else { undoStack.removeAll(); redoStack.removeAll(); return nil }
-        guard let next = redoStack.popLast() else { return nil }
-        undoStack.append(document); current = next; lastEdit = .distantPast
-        return next
-    }
-
-    private func matches(_ document: NoteDocument) -> Bool {
-        current.map { $0.normalized() == document.normalized() } ?? true
     }
 }
 

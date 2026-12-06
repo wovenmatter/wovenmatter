@@ -44,6 +44,7 @@ struct LucideGlyph: Hashable, Sendable {
     static let compass = Self("compass")
     static let panelTop = Self("panel-top")
     static let panelsTopLeft = Self("panels-top-left")
+    static let appWindow = Self("app-window")
     static let container = Self("container")
     static let flame = Self("flame")
     static let rocket = Self("rocket")
@@ -52,6 +53,7 @@ struct LucideGlyph: Hashable, Sendable {
     static let upload = Self("upload")
     static let mic = Self("mic")
     static let check = Self("check")
+    static let inbox = Self("inbox")
 
     static let close = Self("x", stroke: "s175")
     static let chevronDown = Self("chevron-down", stroke: "s175")
@@ -521,6 +523,8 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     var accentSelection = false
+    /// For the rails: each choice as tall as a sidebar row, the whole as tall as the search field.
+    var compact = false
     /// A spoken name when the visible label is abbreviated.
     var accessibilityLabel: ((Option) -> String)?
     let label: (Option) -> String
@@ -540,7 +544,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                                 : WovenPalette.mutedForeground)
                         )
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: WovenControlMetrics.segmentHeight)
+                        .frame(minHeight: compact ? WovenMetrics.rowHeight : WovenControlMetrics.segmentHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(WovenSegmentButtonStyle(isSelected: isSelected, accentSelection: accentSelection))
@@ -548,7 +552,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(compact ? 3 : 4)
         .background(theme.palette.themeWhisper)
         .clipShape(
             RoundedRectangle(

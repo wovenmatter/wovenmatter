@@ -39,6 +39,8 @@ struct CloudConversation: View {
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     /// Starts a new chat in this one's place, when its native session is gone.
     var onNewSession: (() -> Void)? = nil
+    /// Starts the chat, before its first message, again on another device.
+    var onMoveToDevice: ((WorkspaceConversationRecord, String) -> Void)? = nil
     @State private var scrollState = ConversationScrollState()
     @State private var transcriptOwnsScroll = false
     /// Older rows are being paged in, or are settling under the held row.
@@ -569,12 +571,25 @@ struct CloudConversation: View {
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
             } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
-            availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
+            // The folders linked on the chat's device, each by its directory there.
+            availableFolders: conversation.map { current in
+                LinkedFolder.ordered(model.linkedFolders).pinned.compactMap { $0.current(on: current.machineID) }
+                    + LinkedFolder.ordered(model.linkedFolders).unpinned.compactMap { $0.current(on: current.machineID) }
+            } ?? [],
             selectedFolderID: conversation?.folderID,
             folderMachineID: conversation?.machineID,
             // This Mac's server moves it, once its library holds the chat.
             folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
                 || arriving,
+            deviceLabel: deviceLabel,
+            devices: composerDevices,
+            selectedDeviceID: conversation?.machineID ?? startingAgent?.machineID,
+            deviceSelectionDisabled: conversation == nil || isReadOnly || sendInProgress
+                || session?.hasUserMessage != false || arriving || onMoveToDevice == nil,
+            onSelectDevice: { machineID in
+                guard let conversation else { return }
+                onMoveToDevice?(conversation, machineID)
+            },
             onSelectFolder: { folderID in
                 guard let session, !isReadOnly, !choosingFolder else { return }
                 choosingFolder = true
@@ -592,6 +607,28 @@ struct CloudConversation: View {
             set: { if !$0 { folderSelectionError = nil } }
         )) { Button("OK") { folderSelectionError = nil } } message: {
             Text(folderSelectionError ?? "")
+        }
+    }
+
+    /// The device the chat runs on.
+    private var deviceLabel: String? {
+        guard let machineID = conversation?.machineID ?? startingAgent?.machineID,
+              let machine = model.machines.machine(id: machineID) else { return nil }
+        return model.settings.deviceName(of: machine)
+    }
+
+    /// The devices the chat's folder is linked to (every device for All workspaces),
+    /// each available while it is online with the chat's harness ready.
+    private var composerDevices: [ComposerDevice] {
+        guard let conversation else { return [] }
+        let ids = model.linkedFolder(containing: conversation.folderID)?.machineIDs
+            ?? model.machines.machines.map(\.id)
+        return ids.compactMap { id in
+            guard let machine = model.machines.machine(id: id) else { return nil }
+            let ready = machine.isOnline && model.workspace.agents(on: id).contains {
+                $0.runtimeKind == conversation.runtimeKind && ($0.status == .ready || $0.status == .running)
+            }
+            return ComposerDevice(id: id, name: model.settings.deviceName(of: machine), available: ready)
         }
     }
 

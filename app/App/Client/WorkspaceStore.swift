@@ -174,7 +174,7 @@ final class WorkspaceStore {
             async let listedNotes = try? server.call(ListArtifacts())
             let folders = try await listedFolders
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces.
+            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
@@ -229,7 +229,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
+            isPinned: session.pinned, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
@@ -292,6 +292,28 @@ final class WorkspaceStore {
         guard try await server(for: machineID).call(SessionItems(sessionID: id, limit: 1)).isEmpty else { return false }
         try await mutateConversation(id: id, mutation: .delete)
         return true
+    }
+
+    /// Settles a chat or bot chat, which leaves the Inbox until something newer
+    /// comes, and marks it read; or brings it back. It moves at once.
+    func setSettled(id: String, settled: Bool) {
+        guard let server = try? server(for: nil) else { return }
+        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.conversations[index].isSettled = settled
+            if settled { workspaceOverview?.conversations[index].unread = false }
+        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.botChats[index].isSettled = settled
+            if settled { workspaceOverview?.botChats[index].unread = false }
+        } else {
+            return
+        }
+        Task {
+            do {
+                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+            } catch {
+                await refresh()
+            }
+        }
     }
 
     /// Records that the person has seen everything in the session so far,
@@ -495,22 +517,12 @@ final class WorkspaceStore {
         await folderMutation(id, onOwner: false) { try await $0.call(UpdateFolder(folderID: id, pinned: isPinned)) }
     }
 
-    /// Swaps the folder with its neighbour among its machine's pinned or other
-    /// folders, then numbers that machine's folders in the order shown.
-    func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) async -> Bool {
-        guard let folder = folder(id: id) else { return false }
-        let sections = FolderSections(folders: folders(on: folder.machineID))
-        var pinned = sections.pinned, unpinned = sections.unpinned
-        func swap(_ group: inout [WorkspaceFolderRecord]) -> Bool {
-            guard let index = group.firstIndex(where: { $0.id == id }) else { return false }
-            let target = direction == .up ? index - 1 : index + 1
-            guard group.indices.contains(target) else { return false }
-            group.swapAt(index, target)
-            return true
-        }
-        guard folder.isPinned ? swap(&pinned) : swap(&unpinned) else { return false }
-        let moves = (pinned + unpinned).enumerated().filter { $1.position != $0 }
-        return await folderMutation(id, onOwner: false) { server in
+    /// Numbers folders in the order shown. Order is the person's, so this Mac's
+    /// server writes it whichever device owns each folder.
+    func setFolderOrder(_ ordered: [WorkspaceFolderRecord]) async -> Bool {
+        let moves = ordered.enumerated().filter { $1.position != $0 }
+        guard let first = moves.first else { return true }
+        return await folderMutation(first.element.id, onOwner: false) { server in
             for (position, folder) in moves {
                 _ = try await server.call(UpdateFolder(folderID: folder.id, position: position))
             }

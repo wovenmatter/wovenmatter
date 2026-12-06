@@ -2,30 +2,32 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
+/// What a folder's page lists.
 enum WorkspaceListMode: String, CaseIterable {
     case chats
     case notes
+    case apps
+
+    var title: String {
+        switch self {
+        case .chats: "Chats"
+        case .notes: "Notes"
+        case .apps: "Apps"
+        }
+    }
+
+    var noun: String {
+        switch self {
+        case .chats: "chat"
+        case .notes: "note"
+        case .apps: "app"
+        }
+    }
 }
 
 enum CompactWorkspacePane: Equatable {
     case chat
     case note
-}
-
-struct FolderSections {
-    let pinned: [WorkspaceFolderRecord]
-    let unpinned: [WorkspaceFolderRecord]
-
-    init(folders: [WorkspaceFolderRecord]) {
-        let sorted = folders.sorted {
-            if $0.position != $1.position { return $0.position < $1.position }
-            let nameComparison = $0.name.localizedCaseInsensitiveCompare($1.name)
-            if nameComparison != .orderedSame { return nameComparison == .orderedAscending }
-            return $0.id < $1.id
-        }
-        pinned = sorted.filter(\.isPinned)
-        unpinned = sorted.filter { !$0.isPinned }
-    }
 }
 
 struct SidebarActions {
@@ -38,12 +40,17 @@ struct SidebarActions {
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
     let onCreateConversation: () -> Void
-    let onCreateNote: () -> Void
-    /// Name, the machine that will own the folder, and an existing directory to link.
+    /// A new note or app, in a folder or in none.
+    let onCreateNote: (String?) -> Void
+    let onCreateApp: (String?) -> Void
+    /// Name, the device the directory is on, and an existing directory to link.
     let onCreateFolder: (String, String, URL?) -> Void
+    /// A folder, a device, and a new directory's name or an existing directory there.
+    /// A device already linked gets the new directory for its new chats.
+    let onLinkDevice: (LinkedFolder, String, String, URL?) -> Void
+    let onUnlinkDevice: (LinkedFolder, String) -> Void
+    let onSetDefaultDevice: (LinkedFolder, String) -> Void
     let onRenameFolder: (String, String) -> Void
-    /// A remote workspace and its new sidebar name, which syncs to every Mac.
-    let onRenameWorkspace: (Machine, String) -> Void
     let onSetFolderPinned: (String, Bool) -> Void
     let onMoveFolder: (String, WorkspaceFolderMoveDirection) -> Void
     let onDeleteFolder: (String, Bool) -> Void
@@ -53,7 +60,8 @@ struct SidebarActions {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let onUnavailableMutation: (String) -> Void
-    let onShowBots: () -> Void
+    /// Opens the Inbox or the bots where a folder's contents open.
+    let onShowPage: (SidebarWorkspaceContent) -> Void
     let onSelectBot: (BotTarget) -> Void
     let onOpenBotSettings: () -> Void
 }
@@ -68,22 +76,24 @@ struct SidebarRail: View {
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
+    /// The folders as the sidebar lists them, each linked to directories on its devices.
+    let linkedFolders: [LinkedFolder]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
+    let apps: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
     let selectedConversationID: String?
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
-    /// What the workspace page lists: a folder's contents or the bots.
+    /// What the workspace page lists: a folder's contents, the Inbox or the bots.
     let workspaceContent: SidebarWorkspaceContent
-    /// The bot list is open, so the Bots row is selected.
-    let showsBots: Bool
+    /// The workspace page on screen, whose row is selected.
+    let shownPage: SidebarWorkspaceContent?
     let destination: WindowDestination
     @Binding var agentDisclosureRaw: String
     let actions: SidebarActions
-    let onSurfaceProfileChange: () -> Void
 
     var body: some View {
         Group {
@@ -92,7 +102,8 @@ struct SidebarRail: View {
                 navigationPage
             case .workspace:
                 switch workspaceContent {
-                case .folder: workspacePage
+                case .folder: folderPage
+                case .inbox: inboxPage
                 case .bots: botsPage
                 }
             }
@@ -108,13 +119,14 @@ struct SidebarRail: View {
             side: side,
             machines: machines,
             folders: folders,
+            linkedFolders: linkedFolders,
             conversations: conversations,
             notes: notes,
             runningConversationIDs: runningConversationIDs,
             selectedFolderID: selectedFolderID,
             selectedConversationID: selectedConversationID,
             workspaceContent: workspaceContent,
-            showsBots: showsBots,
+            shownPage: shownPage,
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             onCollapse: adaptiveExpanded ? nil : { actions.onCollapse(side) },
@@ -123,25 +135,61 @@ struct SidebarRail: View {
         )
     }
 
-    private var workspacePage: some View {
-        SidebarWorkspacePage(
+    private var onBack: (() -> Void)? { style == .split ? nil : actions.onShowNavigation }
+    private var onMove: (() -> Void)? { style == .single ? actions.onMoveSingleRail : nil }
+
+    private var selectedFolder: LinkedFolder? {
+        linkedFolders.first { $0.id == selectedFolderID }
+    }
+
+    private var folderPage: some View {
+        let folderID = selectedFolder?.id
+        return SidebarWorkspacePage(
+            model: model,
+            folder: selectedFolder,
             side: side,
+            title: selectedFolder?.name ?? "All workspaces",
+            onNew: { mode in
+                switch mode {
+                case .chats: actions.onCreateChatInFolder(folderID)
+                case .notes: actions.onCreateNote(folderID)
+                case .apps: actions.onCreateApp(folderID)
+                }
+            },
             conversations: scopedConversations,
-            notes: scopedNotes,
+            notes: scoped(notes),
+            apps: scoped(apps),
+            linkedFolders: linkedFolders,
+            selectedNoteID: selectedNoteID,
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
             folders: folders,
             contentScopeID: selectedFolderID,
             selectedConversationID: selectedConversationID,
-            selectedNoteID: selectedNoteID,
-            selectedFolderName: folders.first(where: { $0.id == selectedFolderID })?.name,
             onCollapse: { actions.onCollapse(side) },
-            onBack: style == .split ? nil : actions.onShowNavigation,
-            onMove: style == .single ? actions.onMoveSingleRail : nil,
-            showsQuickActions: !adaptiveExpanded,
-            actions: actions,
-            onSurfaceProfileChange: onSurfaceProfileChange
+            onBack: onBack,
+            onMove: onMove,
+            actions: actions
+        )
+    }
+
+    private var inboxPage: some View {
+        SidebarInboxPage(
+            model: model,
+            side: side,
+            conversations: conversations,
+            bots: bots,
+            runningConversationIDs: runningConversationIDs,
+            agents: agents,
+            machines: machines,
+            folders: folders,
+            selectedConversationID: selectedConversationID,
+            selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
+            onCollapse: { actions.onCollapse(side) },
+            onBack: onBack,
+            onMove: onMove,
+            actions: actions
         )
     }
 
@@ -153,23 +201,25 @@ struct SidebarRail: View {
             isWorkspaceDestination: destination == .workspace,
             disclosureRaw: $agentDisclosureRaw,
             onCollapse: { actions.onCollapse(side) },
-            onBack: style == .split ? nil : actions.onShowNavigation,
-            onMove: style == .single ? actions.onMoveSingleRail : nil,
+            onBack: onBack,
+            onMove: onMove,
             actions: actions
         )
     }
 
     private var scopedConversations: [WorkspaceConversationRecord] {
-        conversations.filter { conversation in
-            return selectedFolderID == nil || conversation.folderID == selectedFolderID
-        }
+        guard selectedFolderID != nil else { return conversations }
+        let members = selectedFolder?.memberIDs ?? []
+        return conversations.filter { $0.folderID.map(members.contains) ?? false }
     }
 
-    private var scopedNotes: [WorkspaceNoteRecord] {
-        notes.filter { note in
-            selectedFolderID == nil || note.folderID == selectedFolderID
-        }
+    /// A folder's notes or apps; All workspaces lists every one.
+    private func scoped(_ documents: [WorkspaceNoteRecord]) -> [WorkspaceNoteRecord] {
+        guard selectedFolderID != nil else { return documents }
+        let members = selectedFolder?.memberIDs ?? []
+        return documents.filter { $0.folderID.map(members.contains) ?? false }
     }
+
 }
 
 struct SidebarNavigationPage: View {
@@ -179,45 +229,28 @@ struct SidebarNavigationPage: View {
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
+    let linkedFolders: [LinkedFolder]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
     let selectedConversationID: String?
     let workspaceContent: SidebarWorkspaceContent
-    let showsBots: Bool
+    let shownPage: SidebarWorkspaceContent?
     let destination: WindowDestination
     @Binding var agentDisclosureRaw: String
     let onCollapse: (() -> Void)?
     let onMove: (() -> Void)?
     let actions: SidebarActions
 
-    @AppStorage(WorkspaceSidebarVisibility.localWorkspace.storageKey)
-    private var showsLocalWorkspace = true
-    @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey)
-    private var showsRemoteWorkspaces = true
-    @AppStorage(RemoteWorkspaceSidebarStore.orderKey)
-    private var remoteWorkspaceOrderRaw = ""
-
     @State private var presentedFolderID: String?
     @State private var recentsOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
-    @State private var creatingFolderWorkspaceKey: String?
+    @State private var creatingFolder = false
     @State private var renamingFolderID: String?
     @State private var renamedFolderName = ""
-    @State private var deletingFolder: WorkspaceFolderRecord?
-    @State private var editingReferenceFolderID: String?
-    @State private var renamingMachineID: String?
-    @State private var renamedMachineName = ""
-    /// The workspace's name when Rename opened: committing it unchanged writes nothing.
-    @State private var renameStartName = ""
-
-    private var thisMachine: Machine? { machines.first(where: \.isThisMachine) }
-
-    /// The remote workspaces in the order the person set in the sidebar.
-    private var otherMachines: [Machine] {
-        RemoteWorkspaceSidebarStore.ordered(machines.filter { !$0.isThisMachine }, in: remoteWorkspaceOrderRaw)
-    }
+    @State private var deletingFolder: LinkedFolder?
+    @State private var editingDevicesFolderID: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -236,6 +269,7 @@ struct SidebarNavigationPage: View {
             .onScrollPhaseChange { _, phase in
                 scrollHoverCoordinator.setScrolling(phase.isScrolling)
             }
+            utilityBar
         }
     }
 
@@ -243,29 +277,48 @@ struct SidebarNavigationPage: View {
         side == .right && onMove != nil
     }
 
+    /// Laid out as a workspace-rail page's header: the buttons in the same band, the
+    /// title on the same line. Inbox starts right below the band, as far below the logo
+    /// as Workspaces starts below Bots.
     private var railHeader: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: SidebarHeaderMetrics.titleGap) {
             if mirrorsHeader {
-                collapseButton
-                moveButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    collapseButton
+                    newChatButton
+                    moveButton
+                }
                 Spacer()
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Workspaces")
+            HStack(spacing: SidebarHeaderMetrics.titleGap) {
+                // Overhangs the title's 16-point line rather than making it taller.
+                WovenMark(height: 18)
+                    .padding(.vertical, -1)
+                Text("Woven Matter")
                     .font(.system(size: 13, weight: .semibold))
-                let workspaceCount = otherMachines.count + 1
-                Text("\(workspaceCount) \(workspaceCount == 1 ? "workspace" : "workspaces")")
-                .font(.system(size: 11))
-                .foregroundStyle(WovenPalette.foreground)
             }
+            .accessibilityElement(children: .combine)
+            // Its line where a page title's is; the logo on the rows' icon line.
+            .padding(.top, SidebarHeaderMetrics.titleTop)
+            .padding(.leading, mirrorsHeader ? 0 : 8)
             if !mirrorsHeader {
                 Spacer()
-                moveButton
-                collapseButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    moveButton
+                    newChatButton
+                    collapseButton
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 68)
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, SidebarHeaderMetrics.top)
+        // 13 points of clear space from the logo to Inbox, as from Bots to Workspaces.
+        .padding(.bottom, 1)
+    }
+
+    /// A new chat in All workspaces, in no folder: the same button as a page's New.
+    private var newChatButton: some View {
+        RailHeaderNewButton(help: "New chat") { actions.onCreateChatInFolder(nil) }
     }
 
     @ViewBuilder
@@ -273,10 +326,7 @@ struct SidebarNavigationPage: View {
         if let onMove {
             Button(action: onMove) {
                 LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(
-                        width: onCollapse == nil ? 36 : 32,
-                        height: onCollapse == nil ? 36 : 32
-                    )
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help(side == .left ? "Move sidebar right" : "Move sidebar left")
@@ -291,246 +341,113 @@ struct SidebarNavigationPage: View {
                     glyph: side == .left ? .leftCollapse : .rightCollapse,
                     size: 18
                 )
-                .frame(width: 36, height: 36)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Hide sidebar")
         }
     }
 
+    /// The pages that open in the workspace rail.
     private var topActions: some View {
-        VStack(spacing: 1) {
-            RailRow(icon: .squarePen, title: "New chat", hoverID: "action:new-chat") {
-                actions.onCreateConversation()
+        VStack(spacing: 0) {
+            RailRow(
+                icon: .inbox,
+                title: "Inbox",
+                hoverID: "page:inbox",
+                trailing: inboxCount > 0 ? "\(inboxCount)" : nil,
+                selected: shownPage == .inbox
+            ) {
+                actions.onShowPage(.inbox)
             }
-            NewArtifactButton(action: actions.onCreateNote)
             RailRow(
                 icon: .bot,
                 title: "Bots",
-                hoverID: "destination:bots",
-                selected: showsBots,
-                action: actions.onShowBots
-            )
+                hoverID: "page:bots",
+                selected: shownPage == .bots
+            ) {
+                actions.onShowPage(.bots)
+            }
             .modifier(BotsMenu(bots: model.bots, onOpenSettings: actions.onOpenBotSettings))
-            RailRow(
-                icon: .calendarClock,
-                title: "Scheduled tasks",
-                hoverID: "destination:scheduled-tasks",
-                selected: destination == .scheduledTasks
-            ) {
-                actions.onUtility(.scheduledTasks)
-            }
-            RailRow(
-                icon: .libraryBig,
-                title: "Library",
-                hoverID: "destination:library",
-                selected: destination == .library
-            ) {
-                actions.onUtility(.library)
-            }
-            RailRow(
-                icon: .database,
-                title: "Databases",
-                hoverID: "destination:databases",
-                selected: destination == .databases
-            ) {
-                actions.onUtility(.databases)
-            }
-            RailRow(
-                icon: .barChart,
-                title: "Usage",
-                hoverID: "destination:usage",
-                selected: destination == .usage
-            ) {
-                actions.onUtility(.usage)
-            }
-            RailRow(
-                icon: .settings,
-                title: "Settings",
-                hoverID: "destination:settings",
-                selected: destination == .settings,
-                iconColor: WovenPalette.foreground
-            ) {
-                actions.onUtility(.settings)
-            }
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 3)
     }
 
-    /// All workspaces, each workspace and Trash, under one heading that collapses like Recents.
+    /// Chats and bot chats with a reply the person has not seen.
+    private var inboxCount: Int {
+        conversations.filter(\.unread).count + model.bots.chatSummaries.filter(\.unread).count
+    }
+
+    /// The pages that fill the window, as icons along the bottom of the rail.
+    private var utilityBar: some View {
+        HStack(spacing: 4) {
+            utilityButton(.settings, glyph: .settings, title: "Settings")
+            utilityButton(.library, glyph: .libraryBig, title: "Library")
+            utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
+            utilityButton(.databases, glyph: .database, title: "Databases")
+            utilityButton(.usage, glyph: .barChart, title: "Usage")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
+        Button {
+            actions.onUtility(target)
+        } label: {
+            LucideIcon(glyph: glyph, size: 16)
+                .frame(width: 36, height: 36)
+                .background(
+                    destination == target ? theme.palette.themeSoft : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(destination == target ? .isSelected : [])
+    }
+
+    /// All workspaces, New workspace, the folders and Trash, under a Workspaces heading that collapses like Recents.
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            agentDisclosureHeading(title: "Folders", key: AgentDisclosureKey.folders)
+            DisclosureHeading(title: "Workspaces", expanded: agentSectionExpanded(AgentDisclosureKey.folders)) {
+                AgentDisclosureStore.toggle(AgentDisclosureKey.folders, in: &agentDisclosureRaw)
+            }
             if agentSectionExpanded(AgentDisclosureKey.folders) {
                 allWorkspacesRow
-                workspacesSection
+                newFolderRow
+                let ordered = LinkedFolder.ordered(linkedFolders)
+                let counts = folderContentCounts
+                ForEach(ordered.pinned) { folder in
+                    folderRow(folder, sectionFolders: ordered.pinned, counts: counts[folder.id, default: .init()])
+                }
+                ForEach(ordered.unpinned) { folder in
+                    folderRow(folder, sectionFolders: ordered.unpinned, counts: counts[folder.id, default: .init()])
+                }
                 trashRow
             }
         }
-        .padding(.bottom, 10)
-    }
-
-    private var workspacesSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if showsLocalWorkspace {
-                let key = AgentDisclosureKey.localWorkspace
-                agentDisclosureHeading(title: WorkspaceSidebarVisibility.localWorkspace.title, key: key)
-                if agentSectionExpanded(key) {
-                    workspaceContents(key: key, title: WorkspaceSidebarVisibility.localWorkspace.title, machine: thisMachine)
-                        .padding(.leading, 8)
-                }
-            }
-            if showsRemoteWorkspaces {
-                let key = AgentDisclosureKey.remoteWorkspaces
-                agentDisclosureHeading(title: WorkspaceSidebarVisibility.remoteWorkspaces.title, key: key)
-                if agentSectionExpanded(key) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if otherMachines.isEmpty {
-                            agentEmptyLabel("No remote workspaces yet")
-                        }
-                        let ordered = otherMachines
-                        ForEach(ordered) { machine in
-                            machineSection(machine, ordered: ordered)
-                        }
-                    }
-                    .padding(.leading, 8)
-                }
-            }
-        }
-    }
-
-    /// One machine's folders. A new folder is created by that machine on its own disk.
-    @ViewBuilder
-    private func workspaceContents(
-        key: String,
-        title: String,
-        machine: Machine?
-    ) -> some View {
-        let sections = FolderSections(folders: machine.map { machine in folders.filter { $0.machineID == machine.id } } ?? [])
-        let counts = folderContentCounts
-        let workspaceTitle = machine.map { $0.isThisMachine ? $0.name : model.settings.sidebarName(of: $0) } ?? title
-        VStack(alignment: .leading, spacing: 0) {
-            newFolderRow(key: key, machine: machine, workspaceTitle: workspaceTitle)
-            ForEach(sections.pinned) { folder in
-                folderRow(folder, sectionFolders: sections.pinned,
-                          counts: counts[folder.id, default: .init()], workspaceTitle: workspaceTitle)
-            }
-            ForEach(sections.unpinned) { folder in
-                folderRow(folder, sectionFolders: sections.unpinned,
-                          counts: counts[folder.id, default: .init()], workspaceTitle: workspaceTitle)
-            }
-        }
+        .padding(.bottom, 3)
     }
 
     private func agentSectionExpanded(_ key: String) -> Bool {
         AgentDisclosureStore.isExpanded(key, in: agentDisclosureRaw)
     }
 
-    private func agentDisclosureHeading(
-        title: String,
-        key: String
-    ) -> some View {
-        DisclosureHeading(
-            title: title,
-            expanded: agentSectionExpanded(key)
-        ) {
-            AgentDisclosureStore.toggle(key, in: &agentDisclosureRaw)
+    private var newFolderRow: some View {
+        RailRow(icon: .plus, title: "New workspace", hoverID: "folder:create") {
+            creatingFolder = true
         }
-    }
-
-    /// Another machine, online or offline, titled by its workspace name, which
-    /// syncs to every Mac. The machine keeps its own name.
-    @ViewBuilder
-    private func machineSection(_ machine: Machine, ordered: [Machine]) -> some View {
-        let key = AgentDisclosureKey.machine(machine.id)
-        let name = model.settings.sidebarName(of: machine)
-        let index = ordered.firstIndex(where: { $0.id == machine.id })
-        agentDisclosureHeading(title: name, key: key)
-            .contextMenu {
-                Button {
-                    RemoteWorkspaceSidebarStore.move(machine.id, by: -1, among: ordered, in: &remoteWorkspaceOrderRaw)
-                } label: {
-                    Label {
-                        Text("Move up")
-                    } icon: {
-                        LucideIcon(glyph: .arrowUp, size: 12)
-                    }
-                }
-                .disabled(index.map { $0 == 0 } ?? true)
-                Button {
-                    RemoteWorkspaceSidebarStore.move(machine.id, by: 1, among: ordered, in: &remoteWorkspaceOrderRaw)
-                } label: {
-                    Label {
-                        Text("Move down")
-                    } icon: {
-                        LucideIcon(glyph: .arrowDown, size: 12)
-                    }
-                }
-                .disabled(index.map { $0 == ordered.count - 1 } ?? true)
-                Button("Rename") {
-                    renamedMachineName = name
-                    renameStartName = name
-                    renamingMachineID = machine.id
-                }
-            }
-            .popover(
-                isPresented: Binding(
-                    get: { renamingMachineID == machine.id },
-                    set: { if !$0, renamingMachineID == machine.id { renamingMachineID = nil } }
-                ),
-                arrowEdge: .trailing
-            ) {
-                FolderNamePopover(
-                    title: "Rename workspace",
-                    placeholder: machine.name,
-                    actionTitle: "Rename",
-                    name: $renamedMachineName,
-                    allowsEmpty: true,
-                    onCancel: { renamingMachineID = nil },
-                    onCommit: {
-                        renamingMachineID = nil
-                        if renamedMachineName != renameStartName { actions.onRenameWorkspace(machine, renamedMachineName) }
-                    }
-                )
-            }
-        if agentSectionExpanded(key) {
-            workspaceContents(key: key, title: name, machine: machine)
-        }
-    }
-
-    private func agentEmptyLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-    }
-
-    private func newChatButton(label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            LucideIcon(glyph: .plus, size: 12)
-                .frame(width: 24, height: WovenMetrics.rowHeight)
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
-    private func newFolderRow(key: String, machine: Machine?, workspaceTitle: String) -> some View {
-        RailRow(icon: .plus, title: "New folder", hoverID: "folder:create:" + key) {
-            creatingFolderWorkspaceKey = key
-        }
-        .popover(isPresented: Binding(
-            get: { creatingFolderWorkspaceKey == key },
-            set: { if !$0 { creatingFolderWorkspaceKey = nil } }
-        ), arrowEdge: .trailing) {
-            NewFolderPopover(
+        .popover(isPresented: $creatingFolder, arrowEdge: .trailing) {
+            NewLinkedFolderPopover(
                 workspace: model.workspace,
-                machine: machine,
-                workspaceTitle: workspaceTitle,
-                onCancel: { creatingFolderWorkspaceKey = nil },
+                settings: model.settings,
+                machines: machines,
+                onCancel: { creatingFolder = false },
                 onCreate: { name, machineID, externalRoot in
-                    creatingFolderWorkspaceKey = nil
+                    creatingFolder = false
                     actions.onCreateFolder(name, machineID, externalRoot)
                 }
             )
@@ -538,40 +455,35 @@ struct SidebarNavigationPage: View {
     }
 
     private var allWorkspacesRow: some View {
-        HStack(spacing: 0) {
-            RailRow(
-                icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
-                selected: workspaceContent == .folder && selectedFolderID == nil
-            ) { actions.onSelectFolder(nil) }
-            newChatButton(label: "New chat in All workspaces") { actions.onCreateChatInFolder(nil) }
-        }
-        .padding(.bottom, 8)
+        RailRow(
+            icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
+            selected: workspaceContent == .folder && selectedFolderID == nil
+        ) { actions.onSelectFolder(nil) }
     }
 
     private var trashRow: some View {
         RailRow(icon: .trash, title: "Trash", hoverID: "folder:trash") {
             actions.onShowTrash()
         }
-        .padding(.top, 8)
     }
 
     private func folderRow(
-        _ folder: WorkspaceFolderRecord,
-        sectionFolders: [WorkspaceFolderRecord],
-        counts: FolderContentCounts,
-        workspaceTitle: String
+        _ folder: LinkedFolder,
+        sectionFolders: [LinkedFolder],
+        counts: FolderContentCounts
     ) -> some View {
         let index = sectionFolders.firstIndex(where: { $0.id == folder.id })
         let canMoveUp = index.map { $0 > 0 } ?? false
         let canMoveDown = index.map { $0 < sectionFolders.count - 1 } ?? false
+        let selected = workspaceContent == .folder && selectedFolderID == folder.id
         return HStack(spacing: 0) {
             RailRow(
-                icon: .folder,
+                icon: selected ? .folderOpen : .folder,
                 title: folder.name,
                 hoverID: "folder:\(folder.id)",
                 trailing: "\(counts.total)",
                 showsPin: folder.isPinned,
-                selected: workspaceContent == .folder && selectedFolderID == folder.id,
+                selected: selected,
                 pinMenuTitle: folder.isPinned ? "Unpin" : "Pin",
                 onTogglePin: { actions.onSetFolderPinned(folder.id, !folder.isPinned) },
                 moveUpTitle: "Move up",
@@ -587,18 +499,15 @@ struct SidebarNavigationPage: View {
                 },
                 exportMenuTitle: "Export content",
                 onExport: { actions.onUnavailableMutation("Folder export") },
-                referenceMenuTitle: "Reference locations…",
-                onManageReferences: { editingReferenceFolderID = folder.id },
+                referenceMenuTitle: "Devices…",
+                onManageReferences: { editingDevicesFolderID = folder.id },
                 destructiveMenuTitle: "Remove folder…",
                 onDelete: { deletingFolder = folder },
-                folderDetails: FolderHoverDetails(
-                    folder: folder, workspaceTitle: workspaceTitle, counts: counts
-                ),
+                folderDetails: FolderHoverDetails(folder: folder, machines: machines, settings: model.settings, counts: counts),
                 presentedFolderID: $presentedFolderID
             ) {
                 actions.onSelectFolder(folder.id)
             }
-            newChatButton(label: "New chat in \(folder.name)") { actions.onCreateChatInFolder(folder.id) }
         }
         .popover(
             isPresented: Binding(
@@ -627,14 +536,19 @@ struct SidebarNavigationPage: View {
             )
         }
         .popover(isPresented: Binding(
-            get: { editingReferenceFolderID == folder.id },
-            set: { if !$0 { editingReferenceFolderID = nil } }
+            get: { editingDevicesFolderID == folder.id },
+            set: { if !$0, editingDevicesFolderID == folder.id { editingDevicesFolderID = nil } }
         ), arrowEdge: .trailing) {
-            FolderReferencesPopover(
+            FolderDevicesPopover(
                 folder: folder,
-                isOnThisMac: folder.machineID == thisMachine?.id,
-                onClose: { editingReferenceFolderID = nil },
-                onChange: { actions.onSetFolderReferencePaths(folder.id, $0) }
+                workspace: model.workspace,
+                settings: model.settings,
+                machines: machines,
+                onClose: { editingDevicesFolderID = nil },
+                onLink: { actions.onLinkDevice(folder, $0, $1, $2) },
+                onUnlink: { actions.onUnlinkDevice(folder, $0) },
+                onMakeDefault: { actions.onSetDefaultDevice(folder, $0) },
+                onSetReferencePaths: actions.onSetFolderReferencePaths
             )
         }
         .confirmationDialog(
@@ -649,18 +563,20 @@ struct SidebarNavigationPage: View {
                 deletingFolder = nil
                 actions.onDeleteFolder(folder.id, false)
             }
-            if folder.managedRoot {
-                Button("Delete folder and directory", role: .destructive) {
+            if folder.members.contains(where: \.managedRoot) {
+                Button(folder.members.count > 1 ? "Delete folder and directories" : "Delete folder and directory",
+                       role: .destructive) {
                     deletingFolder = nil
                     actions.onDeleteFolder(folder.id, true)
                 }
             }
             Button("Cancel", role: .cancel) { deletingFolder = nil }
         } message: {
-            if folder.managedRoot, let rootPath = folder.rootPath {
-                Text("Remove the folder from Woven, or also delete its directory and every file in it: \(rootPath). Chats and notes remain in Woven.")
+            let made = folder.members.filter(\.managedRoot).compactMap(\.rootPath)
+            if made.isEmpty {
+                Text("Remove the folder from Woven. Its directories, files, chats and notes are preserved.")
             } else {
-                Text("Remove the folder from Woven. Its directory, files, chats and notes are preserved.")
+                Text("Remove the folder from Woven, or also delete the directories Woven made for it and every file in them: \(made.joined(separator: ", ")). Linked directories are preserved. Chats and notes remain in Woven.")
             }
         }
     }
@@ -716,16 +632,14 @@ struct SidebarNavigationPage: View {
         }
     }
 
+    /// Chats in each folder, by the folder's id, whichever device's directory they are in.
     private var folderContentCounts: [String: FolderContentCounts] {
+        let folderOf = Dictionary(linkedFolders.flatMap { folder in folder.members.map { ($0.id, folder.id) } },
+                                  uniquingKeysWith: { first, _ in first })
         var counts: [String: FolderContentCounts] = [:]
         for conversation in conversations {
-            if let folderID = conversation.folderID {
+            if let folderID = conversation.folderID.flatMap({ folderOf[$0] }) {
                 counts[folderID, default: .init()].chats += 1
-            }
-        }
-        for note in notes {
-            if let folderID = note.folderID {
-                counts[folderID, default: .init()].notes += 1
             }
         }
         return counts
@@ -784,16 +698,29 @@ enum RecentItem: Identifiable {
 
 struct NewFolderPopover: View {
     let workspace: WorkspaceStore
-    /// The machine that will own the folder.
+    /// The device the directory is on.
     let machine: Machine?
+    /// The device's name.
     let workspaceTitle: String
+    var title = "New workspace"
     let onCancel: () -> Void
     let onCreate: (String, String, URL?) -> Void
-    @State private var name = ""
+    @State private var name: String
     @State private var linksExistingDirectory = false
     @State private var externalRoot: URL?
     @State private var browsingMachine = false
     @FocusState private var nameFocused: Bool
+
+    init(workspace: WorkspaceStore, machine: Machine?, workspaceTitle: String, title: String = "New workspace",
+         name: String = "", onCancel: @escaping () -> Void, onCreate: @escaping (String, String, URL?) -> Void) {
+        self.workspace = workspace
+        self.machine = machine
+        self.workspaceTitle = workspaceTitle
+        self.title = title
+        self.onCancel = onCancel
+        self.onCreate = onCreate
+        _name = State(initialValue: name)
+    }
 
     private var ownerIsAvailable: Bool {
         machine?.isOnline == true
@@ -838,7 +765,7 @@ struct NewFolderPopover: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New folder").font(.system(size: 14, weight: .semibold))
+            Text(title).font(.system(size: 14, weight: .semibold))
             Text(workspaceTitle)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
@@ -864,12 +791,12 @@ struct NewFolderPopover: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
             } else {
-                Text("Creates a blank directory in this workspace. Later renaming changes only its name in Woven.")
+                Text("Creates a blank directory on this device. Later renaming changes only its name in Woven.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
             }
             if !ownerIsAvailable {
-                Text("Connect this workspace before creating a folder.")
+                Text("Connect this device before creating a folder.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.danger)
             }
@@ -1203,50 +1130,6 @@ struct NewChatDrawer: View {
     }
 }
 
-struct NewNoteDrawer: View {
-    let onClose: () -> Void
-    let onSelect: (NoteArtifactKind) -> Void
-
-    var body: some View {
-        DrawerChrome(onClose: onClose) {
-            Text("New Artifact")
-                .font(.system(size: 18, weight: .semibold))
-        } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                // Each kind uses the same icon as its asset rows.
-                artifactButton("Note", detail: "A rich text note with lists, tables and links", icon: .fileText, kind: .note)
-                artifactButton("Page", detail: "A fluid document for your work with agents", icon: .panelsTopLeft, kind: .canvas)
-                artifactButton("Sheet", detail: "Rows and columns for data and calculations", systemImage: "tablecells", kind: .spreadsheet)
-                artifactButton("App", detail: "Interactive apps your agent builds on live data",
-                    systemImage: "chevron.left.forwardslash.chevron.right", kind: .html)
-            }
-            .padding(20)
-        }
-    }
-
-    private func artifactButton(
-        _ title: String,
-        detail: String? = nil,
-        icon: LucideGlyph = .fileText,
-        systemImage: String? = nil,
-        kind: NoteArtifactKind
-    ) -> some View {
-        Button {
-            onClose()
-            onSelect(kind)
-        } label: {
-            NewChatOptionCard(
-                icon: icon,
-                systemImage: systemImage,
-                title: title,
-                detail: detail
-            )
-        }
-        .buttonStyle(WovenQuietButtonStyle())
-        .accessibilityLabel(title)
-    }
-}
-
 struct NewChatSection<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let source: NewChatSource
@@ -1371,132 +1254,89 @@ struct NewChatEmptyCard: View {
     }
 }
 
+/// A folder's chats: a header with New chat and the filter, the search field,
+/// then the list.
 struct SidebarWorkspacePage: View {
     @Environment(\.wovenTheme) private var theme
+    let model: ApplicationModel
+    /// The folder shown, nil for All workspaces.
+    let folder: LinkedFolder?
     let side: SidebarSide
+    let title: String
+    /// A new chat, note or app, as the switch shows.
+    let onNew: (WorkspaceListMode) -> Void
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
+    let apps: [WorkspaceNoteRecord]
+    /// The folders Move to folder offers for a note or app.
+    let linkedFolders: [LinkedFolder]
+    let selectedNoteID: String?
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
     let selectedConversationID: String?
-    let selectedNoteID: String?
-    let selectedFolderName: String?
-    @AppStorage("wovenmatter.layout.workspace-mode") private var modeRawValue = WorkspaceListMode.chats.rawValue
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let onMove: (() -> Void)?
-    let showsQuickActions: Bool
     let actions: SidebarActions
-    let onSurfaceProfileChange: () -> Void
 
+    @AppStorage("wovenmatter.layout.workspace-mode") private var modeRaw = WorkspaceListMode.chats.rawValue
     @State private var query = ""
     @State private var readFilter: ReadFilter?
-    @State private var filterHovered = false
-    @State private var showsReadFilterMenu = false
     @State private var pinnedOpen = true
-    @State private var recentsOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var content = RightRailContent.empty
-    @State private var assetKind: NoteArtifactKind?
     @State private var conversationDetailCardState = ConversationDetailCardState()
-
-    private var mode: WorkspaceListMode {
-        get { WorkspaceListMode(rawValue: modeRawValue) ?? .chats }
-        nonmutating set { modeRawValue = newValue.rawValue }
-    }
-
-    private var modeBinding: Binding<WorkspaceListMode> {
-        Binding(
-            get: { mode },
-            set: { mode = $0 }
-        )
-    }
+    @State private var editingDevices = false
 
     var body: some View {
         VStack(spacing: 0) {
-            railHeader
-            if showsQuickActions {
-                quickActions
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+                if let folder {
+                    // The devices it is linked to; clicking them manages them.
+                    Button { editingDevices = true } label: {
+                        SidebarPageTitle(title: title, subtitle: subtitle, detail: deviceNames(folder))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Devices")
+                    .popover(isPresented: $editingDevices, arrowEdge: .bottom) {
+                        FolderDevicesPopover(
+                            folder: folder,
+                            workspace: model.workspace,
+                            settings: model.settings,
+                            machines: machines,
+                            onClose: { editingDevices = false },
+                            onLink: { actions.onLinkDevice(folder, $0, $1, $2) },
+                            onUnlink: { actions.onUnlinkDevice(folder, $0) },
+                            onMakeDefault: { actions.onSetDefaultDevice(folder, $0) },
+                            onSetReferencePaths: actions.onSetFolderReferencePaths
+                        )
+                    }
+                } else {
+                    SidebarPageTitle(title: title, subtitle: subtitle)
+                }
+            } accessory: {
+                headerButtons(inSearchRow: false)
             }
             VStack(spacing: 8) {
-                modePicker
+                WovenSegmentedSelector(options: WorkspaceListMode.allCases, selection: modeBinding, compact: true) { $0.title }
                 HStack(spacing: 8) {
-                    searchField
-                    if mode == .notes {
-                        Menu {
-                            Button("All artifacts") { assetKind = nil }
-                            ForEach(NoteArtifactKind.allCases, id: \.self) { kind in
-                                Button(kind.displayName + "s") { assetKind = kind }
-                            }
-                        } label: {
-                            Image(systemName: assetKind == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                                .frame(width: 28, height: 28)
-                        }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .accessibilityLabel("Artifact type: \(assetKind.map { $0.displayName + "s" } ?? "All artifacts")")
-                        .help("Filter by Notes, Pages, Sheets, or Apps")
-                    }
+                    WovenSearchField(text: $query, prompt: "Search \(mode.noun)s")
                     if onBack != nil {
-                        filterMenu(inSearchRow: true)
+                        headerButtons(inSearchRow: true)
                     }
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if mode == .chats {
-                        if !content.pinnedChats.isEmpty {
-                            ListSectionHeader(title: "Pinned chats", expanded: pinnedOpen) {
-                                pinnedOpen.toggle()
-                            }
-                            if pinnedOpen {
-                                ForEach(content.pinnedChats) { presentation in
-                                    conversationRow(presentation)
-                                }
-                            }
-                        }
-
-                        ListSectionHeader(title: "Recents", expanded: recentsOpen) {
-                            recentsOpen.toggle()
-                        }
-                        if recentsOpen {
-                            if content.recentChats.isEmpty {
-                                EmptyListRow(text: "No recent chats")
-                            } else {
-                                ForEach(content.recentChats) { presentation in
-                                    conversationRow(presentation)
-                                }
-                            }
-                        }
-                    } else {
-                        let pinnedNotes = content.pinnedNotes.filter { assetKind == nil || $0.kind == assetKind }
-                        if !pinnedNotes.isEmpty {
-                            ListSectionHeader(title: "Pinned artifacts", expanded: pinnedOpen) {
-                                pinnedOpen.toggle()
-                            }
-                            if pinnedOpen {
-                                ForEach(pinnedNotes) { presentation in
-                                    noteRow(presentation)
-                                }
-                            }
-                        }
-
-                        ListSectionHeader(title: "Artifacts", expanded: recentsOpen) {
-                            recentsOpen.toggle()
-                        }
-                        if recentsOpen {
-                            if content.notes.filter({ assetKind == nil || $0.kind == assetKind }).isEmpty {
-                                EmptyListRow(text: "No artifacts")
-                            } else {
-                                ForEach(content.notes.filter { assetKind == nil || $0.kind == assetKind }) { presentation in
-                                    noteRow(presentation)
-                                }
-                            }
-                        }
+                    switch mode {
+                    case .chats: chatList
+                    case .notes: documentList(notes)
+                    case .apps: documentList(apps)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -1510,7 +1350,6 @@ struct SidebarWorkspacePage: View {
         }
         .task(id: contentTaskID) {
             let conversations = conversations
-            let notes = notes
             let agents = agents
             let machines = machines
             let folders = folders
@@ -1520,7 +1359,7 @@ struct SidebarWorkspacePage: View {
             let buildTask = Task.detached(priority: .userInitiated) {
                 let next = RightRailContent(
                     conversations: conversations,
-                    notes: notes,
+                    notes: [],
                     agents: agents,
                     machines: machines,
                     folders: folders,
@@ -1537,15 +1376,113 @@ struct SidebarWorkspacePage: View {
             guard !Task.isCancelled, let update else { return }
             content = update
         }
-        .onChange(of: modeRawValue) { _, _ in
-            onSurfaceProfileChange()
+    }
+
+    private var mode: WorkspaceListMode {
+        WorkspaceListMode(rawValue: modeRaw) ?? .chats
+    }
+
+    private var modeBinding: Binding<WorkspaceListMode> {
+        Binding(get: { mode }, set: { modeRaw = $0.rawValue })
+    }
+
+    private var subtitle: String {
+        let count = switch mode {
+        case .chats: conversations.count
+        case .notes: notes.count
+        case .apps: apps.count
+        }
+        return count == 1 ? "1 \(mode.noun)" : "\(count) \(mode.noun)s"
+    }
+
+    private func deviceNames(_ folder: LinkedFolder) -> String {
+        folder.machineIDs.compactMap { id in machines.first { $0.id == id }.map(model.settings.deviceName(of:)) }
+            .joined(separator: ", ")
+    }
+
+    /// Pinned chats, a line, then the rest.
+    @ViewBuilder
+    private var chatList: some View {
+        if !content.pinnedChats.isEmpty {
+            DisclosureHeading(title: "Pinned", expanded: pinnedOpen) {
+                pinnedOpen.toggle()
+            }
+            if pinnedOpen {
+                ForEach(content.pinnedChats) { presentation in
+                    conversationRow(presentation)
+                }
+            }
+            pinnedSeparator
+        }
+        if content.recentChats.isEmpty {
+            if content.pinnedChats.isEmpty {
+                EmptyListRow(text: query.isEmpty ? "No chats" : "No chats match")
+            }
+        } else {
+            ForEach(content.recentChats) { presentation in
+                conversationRow(presentation)
+            }
+        }
+    }
+
+    /// Pinned notes or apps, a line, then the rest.
+    @ViewBuilder
+    private func documentList(_ documents: [WorkspaceNoteRecord]) -> some View {
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = words.isEmpty ? documents : documents.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(words)
+                || ($0.kind == .note && $0.preview.localizedCaseInsensitiveContains(words))
+        }
+        let pinned = matching.filter(\.isPinned)
+        let rest = matching.filter { !$0.isPinned }
+        if !pinned.isEmpty {
+            DisclosureHeading(title: "Pinned", expanded: pinnedOpen) {
+                pinnedOpen.toggle()
+            }
+            if pinnedOpen {
+                ForEach(pinned) { document in documentRow(document) }
+            }
+            pinnedSeparator
+        }
+        if matching.isEmpty {
+            EmptyListRow(text: words.isEmpty ? "No \(mode.noun)s" : "No \(mode.noun)s match")
+        } else {
+            ForEach(rest) { document in documentRow(document) }
+        }
+    }
+
+    private var pinnedSeparator: some View {
+        Rectangle()
+            .fill(theme.palette.border)
+            .frame(height: 1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+    }
+
+    private func documentRow(_ document: WorkspaceNoteRecord) -> some View {
+        let ordered = LinkedFolder.ordered(linkedFolders)
+        return NoteRow(
+            presentation: document.kind == .html
+                ? NoteRowPresentation(
+                    note: document, kind: document.kind, title: document.displayTitle,
+                    preview: document.updatedAt.map { "Updated \($0.formatted(.relative(presentation: .named)))" } ?? ""
+                )
+                : ListPresentationCache.shared.presentation(for: document),
+            selected: selectedNoteID == document.id,
+            folders: [],
+            pageFolders: ordered.pinned + ordered.unpinned,
+            pageFolderID: document.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.id },
+            onMoveToPageFolder: { actions.onNoteAction(document, .moveToFolder($0)) },
+            onNoteAction: actions.onNoteAction
+        ) {
+            actions.onSelectNote(document.id)
         }
     }
 
     private var contentTaskID: RightRailContentTaskID {
         RightRailContentTaskID(
             conversations: conversations,
-            notes: notes,
+            notes: [],
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
@@ -1556,96 +1493,18 @@ struct SidebarWorkspacePage: View {
         )
     }
 
-    private var railHeader: some View {
-        SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
-            SidebarPageTitle(
-                title: selectedFolderName ?? "All workspaces",
-                subtitle: "\(conversations.count) chats · \(notes.count) artifacts"
-            )
-        } accessory: {
-            filterMenu(inSearchRow: false)
-        }
-    }
-
-    private func filterMenu(inSearchRow: Bool) -> some View {
-        Button {
-            showsReadFilterMenu.toggle()
-        } label: {
-            LucideIcon(glyph: .listFilter, size: 14)
-                .foregroundStyle(
-                    WovenPalette.foreground
-                )
-                .frame(width: 36, height: 36)
-                .background(
-                    filterHovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { filterHovered = $0 }
-        .popover(isPresented: $showsReadFilterMenu, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                readFilterButton(.read, title: "Read")
-                readFilterButton(.unread, title: "Unread")
+    /// New (a chat, note or app, as the switch shows), then the filter: in the header,
+    /// or beside the search field when the header has a back button and no room.
+    private func headerButtons(inSearchRow: Bool) -> some View {
+        HStack(spacing: inSearchRow ? SidebarHeaderMetrics.titleGap : SidebarHeaderMetrics.buttonGap) {
+            RailHeaderNewButton(help: "New \(mode.noun) in \(title)", inSearchRow: inSearchRow) { onNew(mode) }
+            RailFilterButton(isFiltering: readFilter != nil, inSearchRow: inSearchRow, help: "Filter") {
+                RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
+                RailFilterChoice(title: "Unread", chosen: readFilter == .unread) { readFilter = .unread }
+                RailFilterChoice(title: "Read", chosen: readFilter == .read) { readFilter = .read }
             }
-            .padding(6)
-            .frame(width: 132)
+            .disabled(mode != .chats)
         }
-        .accessibilityLabel("Filter")
-        .help("Filter")
-    }
-
-    private func readFilterButton(_ value: ReadFilter, title: String) -> some View {
-        Button {
-            readFilter = value
-            showsReadFilterMenu = false
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark")
-                    .frame(width: 12)
-                    .opacity(readFilter == value ? 1 : 0)
-                Text(title)
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var quickActions: some View {
-        VStack(spacing: 1) {
-            RailRow(
-                icon: .squarePen,
-                title: "New chat",
-                hoverID: "folder-action:new-chat",
-                action: actions.onCreateConversation
-            )
-            NewArtifactButton(
-                hoverID: "folder-action:new-note",
-                action: actions.onCreateNote
-            )
-        }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
-    }
-
-    private var modePicker: some View {
-        WovenSegmentedSelector(
-            options: WorkspaceListMode.allCases,
-            selection: modeBinding
-        ) { value in
-            value == .chats ? "Chats" : "Artifacts"
-        }
-    }
-
-    private var searchField: some View {
-        WovenSearchField(
-            text: $query,
-            prompt: mode == .chats ? "Search chats" : "Search artifacts"
-        )
     }
 
     private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
@@ -1660,16 +1519,119 @@ struct SidebarWorkspacePage: View {
             actions.onSelectConversation(presentation.id)
         }
     }
+}
 
-    private func noteRow(_ presentation: NoteRowPresentation) -> some View {
-        NoteRow(
-            presentation: presentation,
-            selected: selectedNoteID == presentation.id,
-            folders: folders,
-            onNoteAction: actions.onNoteAction
-        ) {
-            actions.onSelectNote(presentation.id)
+/// The New button in a rail page's header: a new chat, note or app.
+struct RailHeaderNewButton: View {
+    @Environment(\.wovenTheme) private var theme
+    let help: String
+    var inSearchRow = false
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            LucideIcon(glyph: .squarePen, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(
+                    width: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button,
+                    height: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
+                )
+                .background(
+                    hovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// The filter button of a rail page's header: it opens
+/// a popover of choices, each a row with a check while it is chosen.
+struct RailFilterButton<Content: View>: View {
+    @Environment(\.wovenTheme) private var theme
+    let isFiltering: Bool
+    /// Beside the search field, where the header has no room for it.
+    let inSearchRow: Bool
+    let help: String
+    @ViewBuilder let content: () -> Content
+    @State private var hovered = false
+    @State private var presented = false
+
+    var body: some View {
+        Button {
+            presented.toggle()
+        } label: {
+            LucideIcon(glyph: .listFilter, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(
+                    width: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button,
+                    height: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
+                )
+                .background(
+                    hovered || isFiltering ? theme.palette.themeSoft
+                        : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .popover(isPresented: $presented, arrowEdge: .top) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) { content() }
+                    .padding(6)
+            }
+            .frame(width: 200)
+            .frame(maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(isFiltering ? "Filtered" : "Not filtered")
+        .help(help)
+    }
+}
+
+/// A heading in a filter popover.
+struct RailFilterSection: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(WovenPalette.mutedForeground)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A choice in a filter popover, with a check while it is chosen.
+struct RailFilterChoice: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .frame(width: 12)
+                    .opacity(chosen ? 1 : 0)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -2019,31 +1981,39 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         side == .right && onBack != nil
     }
 
+    /// The buttons in one band at the top, the title's first line level with the
+    /// navigation rail's, and what follows starting 8 points below the heading.
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: SidebarHeaderMetrics.titleGap) {
             if mirrorsHeader {
-                collapseButton
-                moveButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    collapseButton
+                    moveButton
+                }
                 Spacer()
             } else {
                 navigationButton
             }
             heading
+                .padding(.top, SidebarHeaderMetrics.titleTop)
+                .padding(.bottom, SidebarHeaderMetrics.belowHeading)
             if mirrorsHeader {
                 navigationButton
             } else {
                 Spacer()
-                if onBack == nil {
-                    accessory
-                }
-                moveButton
-                if onBack != nil {
-                    collapseButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    if onBack == nil {
+                        accessory
+                    }
+                    moveButton
+                    if onBack != nil {
+                        collapseButton
+                    }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 68)
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, SidebarHeaderMetrics.top)
     }
 
     @ViewBuilder
@@ -2054,7 +2024,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                     glyph: side == .left ? .arrowLeft : .arrowRight,
                     size: 16
                 )
-                .frame(width: 32, height: 32)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Back to workspace")
@@ -2062,7 +2032,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         } else {
             Button(action: onCollapse) {
                 LucideIcon(glyph: .rightCollapse, size: 18)
-                    .frame(width: 36, height: 36)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Hide workspace")
@@ -2074,7 +2044,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         if let onMove {
             Button(action: onMove) {
                 LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: 32, height: 32)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help(side == .left ? "Move sidebar right" : "Move sidebar left")
@@ -2087,7 +2057,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                 glyph: side == .left ? .leftCollapse : .rightCollapse,
                 size: 18
             )
-            .frame(width: 36, height: 36)
+            .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
         }
         .buttonStyle(WovenIconButtonStyle())
         .help("Hide sidebar")
@@ -2111,6 +2081,8 @@ extension SidebarPageHeader where Accessory == EmptyView {
 struct SidebarPageTitle: View {
     let title: String
     let subtitle: String
+    /// A third line: a folder's devices.
+    var detail: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -2121,6 +2093,34 @@ struct SidebarPageTitle: View {
                 .font(.system(size: 11))
                 .foregroundStyle(WovenPalette.foreground)
                 .lineLimit(1)
+            if let detail {
+                HStack(spacing: 4) {
+                    LucideIcon(glyph: .monitor, size: 10)
+                    Text(detail).lineLimit(1)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(WovenPalette.mutedForeground)
+            }
         }
     }
+}
+
+/// The spacing both rails' headers share.
+enum SidebarHeaderMetrics {
+    /// From the card's top to the button band.
+    static let top: CGFloat = 16
+    /// From the card's side to the outermost button.
+    static let side: CGFloat = 12
+    /// A header button, and the band it sits in.
+    static let button: CGFloat = 32
+    /// A button beside the search field, as tall as the field.
+    static let searchButton: CGFloat = 34
+    /// Between adjacent header buttons.
+    static let buttonGap: CGFloat = 4
+    /// Between a button or the logo and the title, and between the search field and its buttons.
+    static let titleGap: CGFloat = 8
+    /// From the band's top to the title's line: its first line level in both rails.
+    static let titleTop: CGFloat = 3
+    /// From the heading's last line to what follows the header.
+    static let belowHeading: CGFloat = 8
 }

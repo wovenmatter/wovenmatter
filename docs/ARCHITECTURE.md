@@ -77,7 +77,7 @@ run on. The **library** is the synced database, never a workspace. A
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
-- **Add workspace** lists Linux machines on the tailnet without a server and
+- **Add device** lists Linux machines on the tailnet without a server and
   installs and starts one over SSH. The SSH host and user given at install
   are passed to the new server, which keeps them on its own machine row from
   its first start, so any Mac reaches it later exactly as the person's SSH
@@ -213,7 +213,7 @@ fetched by digest when needed.
   Only the owning machine writes its `schedules` and `usage_hours` rows; a
   request about another machine's schedule entry is refused with the owner's
   name, so the caller can send it there.
-- **Newest write wins, loser kept**: notes, pages, sheets and apps. Each write records
+- **Newest write wins, loser kept**: notes and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
   becomes current and the other is saved in that artifact's version history.
@@ -289,7 +289,7 @@ behind one adapter interface in the server and are treated alike:
   512,000 characters, given as its text or as an HTML file the agent wrote on
   the machine the session runs on (never from a bot), with its absolute local
   image paths embedded (each a real image of at most 10 MiB, the whole at most
-  25 MiB) on that machine. A visual reply is not a Page: it belongs to its chat only, is not in
+  25 MiB) on that machine. A visual reply is not an app: it belongs to its chat only, is not in
   the Library and is never edited. Its HTML is stored once, in the content
   store; the session gets one small item, `visualReply` (title, starting
   height, the width it asked for if any, digest, and whether the page starts
@@ -482,7 +482,7 @@ release run stay in a local table. Only a release server sends. See
 
 The Library page is one stream of the links, images and files the person and
 their agents sent each other, in every chat, bot chat and the Forum. Notes,
-pages, sheets, apps and visual replies are not in it.
+apps and visual replies are not in it.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -504,15 +504,30 @@ pages, sheets, apps and visual replies are not in it.
 
 ## Folders and the sidebar
 
-A folder is a name plus a directory on one machine. It belongs to that machine.
-A chat's folder is chosen before its first message and stays after that.
+In the library, a folder is a name plus a directory on one machine. It belongs
+to that machine, and a new one is created by the machine that will own it. A
+chat's folder is chosen before its first message and stays after that.
 
-The sidebar shows this machine first, then one section for each other machine,
-online or offline, titled by its workspace name: what Settings → Workspaces
-sets as "Appears as", a setting that syncs, or else the machine's name. The
-machine keeps its own name everywhere else. Each section lists that
-machine's folders. A chat started in a folder runs on that folder's machine.
-A new folder is created by the machine that will own it.
+The sidebar lists one set of folders across every device. A sidebar folder links
+library folders on one or more devices, at most one current directory per
+device, and names one device its default. Which library folders are linked
+together, and each folder's default device, is the synced setting
+`mac.folderLinks`; a library folder linked to no other is a sidebar folder on its
+own. A device's earlier directory stays linked when its directory is changed, so
+its chats stay in the folder. A chat started in a folder runs on the default
+device while that is online, else the first online one, in that device's
+directory. Devices go by what Settings → Devices sets as "Appears as", a setting
+that syncs, or else the machine's name.
+
+Notes and apps are filed under any of a sidebar folder's library folders: they
+are in the library, not on a device.
+
+The Inbox lists every chat, bot chat and Forum room the person has not
+settled, from every workspace. It is drawn from what the UI already reads
+and has no request of its own. Settling is
+a session's `settled_at`, synced like `read_at`: the newest item when it was
+settled. The session reads as settled until a newer item is shown, so new
+activity brings it back to the Inbox.
 
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,
@@ -520,18 +535,18 @@ was stopped, or was cut short because its server stopped. Nothing in between
 moves a chat: its notes, tool calls and approvals do not. Several chats can run
 at once and keep their places until one is sent a message or finishes.
 
-## Notes, pages, sheets and apps
+## Notes and apps
 
 These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases.
+of the app's document, and it can read from databases. A folder in the
+sidebar lists the notes and apps filed in it, beside its chats.
 
 ## Databases
 
-A database is a named SQLite file that notes, pages, sheets and apps link to
-for live data. It is separate from the library.
+A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
 
 - It lives on one owning machine. That machine's server is its only writer.
 - Any machine can write to it: the write goes to the owner's server through the

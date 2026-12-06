@@ -60,9 +60,6 @@ func noteWrittenByTwoWritersOnOneServerKeepsTheNewerAndTheOtherInHistory() async
   document.html = "<p>kept</p>"
   #expect(try encoder.encode(document) == document.encoded())
 
-  let page = NoteDocument(kind: .canvas, blocks: [.richText(NoteRichTextBlock(id: "a", text: "Task"))],
-                          boardItems: ["a": BoardItem(task: BoardTask())])
-  #expect(try encoder.encode(page) == page.encoded())
   var app = NoteDocument(kind: .html, html: "<b>x</b>")
   app.artifactState = [:]
   #expect(try encoder.encode(app) == app.encoded())

@@ -212,37 +212,6 @@ struct FolderNamePopover: View {
     }
 }
 
-struct NewArtifactButton: View {
-    @Environment(\.wovenTheme) private var theme
-    @State private var hovered = false
-    var hoverID = "action:new-note"
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                LucideIcon(glyph: .fileText, size: 13)
-                    .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: 15, height: 15)
-                Text("New artifact")
-                    .lineLimit(1)
-                Spacer()
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 12)
-            .frame(height: WovenMetrics.rowHeight)
-            .background(
-                hovered ? theme.palette.themeSoft : .clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(RailButtonStyle())
-        .scrollAwareHover($hovered, token: hoverID)
-    }
-}
-
 struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -343,7 +312,7 @@ struct RailRow: View {
                 folderHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedFolderID.wrappedValue = folderDetails.folder.id
+                    presentedFolderID.wrappedValue = folderDetails.id
                 }
             } else {
                 dismissFolderDetails()
@@ -352,7 +321,7 @@ struct RailRow: View {
         .background {
             if let folderDetails {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedFolderID.wrappedValue == folderDetails.folder.id },
+                    get: { presentedFolderID.wrappedValue == folderDetails.id },
                     set: { if !$0 { dismissFolderDetails() } }
                 )) {
                     FolderHoverCard(details: folderDetails)
@@ -405,7 +374,7 @@ struct RailRow: View {
     private func dismissFolderDetails() {
         folderHoverTask?.cancel()
         folderHoverTask = nil
-        if let folderDetails, presentedFolderID.wrappedValue == folderDetails.folder.id {
+        if let folderDetails, presentedFolderID.wrappedValue == folderDetails.id {
             presentedFolderID.wrappedValue = nil
         }
     }
@@ -434,29 +403,6 @@ struct DisclosureHeading: View {
     }
 }
 
-struct ListSectionHeader: View {
-    let title: String
-    let expanded: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                LucideIcon(glyph: .chevronDown, size: 12)
-                    .rotationEffect(.degrees(expanded ? 0 : -90))
-                Spacer()
-            }
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct EmptyListRow: View {
     let text: String
 
@@ -465,7 +411,7 @@ struct EmptyListRow: View {
             .font(.system(size: 12))
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(minHeight: WovenMetrics.rowHeight)
     }
 }
 
@@ -480,6 +426,8 @@ struct ConversationRow: View {
     @Binding var detailCardState: ConversationDetailCardState
     let folders: [WorkspaceFolderRecord]
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
+    /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
+    var inboxAction: InboxRowAction? = nil
     let action: () -> Void
 
     var body: some View {
@@ -505,58 +453,30 @@ struct ConversationRow: View {
             detailCardState.completePrimaryAction()
             action()
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(presentation.title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    WorkspaceSessionIndicators(sessionID: conversation.id)
-                    if conversation.unread { UnreadDot() }
-                    Text(presentation.time)
-                        .font(.system(size: 11))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .monospacedDigit()
-                }
-                HStack(spacing: 5) {
-                    Group {
-                        if let harnessLogo {
-                            HarnessLogoIcon(logo: harnessLogo, size: 13)
-                        } else {
-                            LucideIcon(glyph: agentGlyph, size: 12)
-                                .foregroundStyle(
-                                    WovenPalette.foreground
-                                )
-                        }
-                    }
-                    .frame(width: 13, height: 13)
-                    Text(meta.agentLabel)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(WovenPalette.foreground)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 54)
-            .background {
-                ActiveConversationRowBackground(
-                    presentation: activityPresentation,
-                    selected: selected,
-                    hovered: hovered,
-                    cornerRadius: WovenMetrics.controlRadius
-                )
-            }
-            .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+            ConversationRowLabel(
+                title: presentation.title,
+                subtitle: meta.agentLabel,
+                time: presentation.time,
+                glyph: agentGlyph,
+                harnessLogo: harnessLogo,
+                sessionID: conversation.id,
+                unread: conversation.unread,
+                selected: selected,
+                hovered: hovered,
+                activity: activityPresentation,
+                showsSettle: hovered && inboxAction != nil
+            )
         }
         .buttonStyle(RailButtonStyle())
+        .overlay(alignment: .topTrailing) {
+            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
+        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
         .scrollAwareHover($hovered, token: "conversation:\(conversation.id)")
         .onChange(of: hovered) { _, isHovered in
             hoverCardTask?.cancel()
@@ -580,6 +500,7 @@ struct ConversationRow: View {
             conversation: conversation,
             folders: folders,
             isRunning: isRunning,
+            inboxAction: inboxAction,
             onAction: onConversationAction
         ))
         .onDisappear {
@@ -629,6 +550,160 @@ struct UnreadDot: View {
             .fill(WovenPalette.foreground)
             .frame(width: 6, height: 6)
             .accessibilityLabel("Unread")
+    }
+}
+
+/// A chat row's two lines and background: the title with its indicators, unread dot
+/// and time, then the agent or bot under it. Chat rows and bot chat rows share it.
+struct ConversationRowLabel: View {
+    let title: String
+    let subtitle: String
+    let time: String
+    let glyph: LucideGlyph
+    var harnessLogo: HarnessLogo? = nil
+    /// The session whose timers show beside the title.
+    var sessionID: String? = nil
+    let unread: Bool
+    let selected: Bool
+    let hovered: Bool
+    let activity: ConversationActivityPresentation
+    /// The time gives its place to the settle button laid over the row.
+    var showsSettle = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
+                if unread { UnreadDot() }
+                Text(time)
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .monospacedDigit()
+                    .opacity(showsSettle ? 0 : 1)
+            }
+            HStack(spacing: 5) {
+                Group {
+                    if let harnessLogo {
+                        HarnessLogoIcon(logo: harnessLogo, size: 13)
+                    } else {
+                        LucideIcon(glyph: glyph, size: 12)
+                            .foregroundStyle(WovenPalette.foreground)
+                    }
+                }
+                .frame(width: 13, height: 13)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 54)
+        .background {
+            ActiveConversationRowBackground(
+                presentation: activity,
+                selected: selected,
+                hovered: hovered,
+                cornerRadius: WovenMetrics.controlRadius
+            )
+        }
+        .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+    }
+}
+
+/// A bot's main channel or own thread, the Forum or a Forum thread, listed like a chat.
+struct BotChatRow: View {
+    @State private var hovered = false
+    let chat: BotChatSummary
+    let selected: Bool
+    /// Settle or Un-settle, from a button that replaces the time on hover.
+    var inboxAction: InboxRowAction? = nil
+    /// Pins or unpins it.
+    var onTogglePin: (() -> Void)? = nil
+    let action: () -> Void
+
+    var body: some View {
+        let (subtitle, glyph, untitled): (String, LucideGlyph, String) = switch chat.kind {
+        case .main: ("Main channel", .bot, "Bot")
+        case .thread: (chat.botName ?? "Bot", .messageSquare, "Untitled thread")
+        case .forum: ("Bots", .messageSquareReply, "Forum")
+        case .forumThread: ("Forum", .messageSquare, "Untitled thread")
+        }
+        let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
+        Button(action: action) {
+            ConversationRowLabel(
+                title: title,
+                subtitle: subtitle,
+                time: shortTime(chat.lastActivityAt),
+                glyph: glyph,
+                unread: chat.unread,
+                selected: selected,
+                hovered: hovered,
+                activity: .inactive,
+                showsSettle: hovered && inboxAction != nil
+            )
+        }
+        .buttonStyle(RailButtonStyle())
+        .overlay(alignment: .topTrailing) {
+            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+        }
+        .contextMenu {
+            if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
+            if let onTogglePin { Button(chat.isPinned ? "Unpin" : "Pin", action: onTogglePin) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
+            .compactMap { $0 }).joined(separator: ". "))
+        .accessibilityHint("Press to open the chat.")
+        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
+        .scrollAwareHover($hovered, token: "bot-chat:\(chat.sessionID)")
+    }
+}
+
+/// What an Inbox row's hover button does: Settle, which takes it out of the list
+/// until something new comes, or Un-settle, which brings it back.
+struct InboxRowAction {
+    let title: String
+    let glyph: LucideGlyph
+    let action: () -> Void
+
+    static func settle(_ action: @escaping () -> Void) -> Self { Self(title: "Settle", glyph: .check, action: action) }
+    static func unsettle(_ action: @escaping () -> Void) -> Self { Self(title: "Un-settle", glyph: .rotate, action: action) }
+}
+
+/// An Inbox row's hover button, an icon and its word in the place of the row's time.
+struct InboxRowActionButton: View {
+    @Environment(\.wovenTheme) private var theme
+    @State private var hovered = false
+    let rowAction: InboxRowAction
+
+    var body: some View {
+        Button(action: rowAction.action) {
+            HStack(spacing: 4) {
+                LucideIcon(glyph: rowAction.glyph, size: 12)
+                Text(rowAction.title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(WovenPalette.foreground)
+            .padding(.horizontal, 6)
+            .frame(height: 22)
+            .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(rowAction.title)
+        .padding(.top, 6)
+        .padding(.trailing, 6)
     }
 }
 
@@ -716,6 +791,10 @@ struct NoteRow: View {
     let presentation: NoteRowPresentation
     let selected: Bool
     let folders: [WorkspaceFolderRecord]
+    /// The folders Move to folder offers on a folder's page.
+    var pageFolders: [LinkedFolder] = []
+    var pageFolderID: String? = nil
+    var onMoveToPageFolder: ((String?) -> Void)? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -728,11 +807,6 @@ struct NoteRow: View {
                     switch presentation.kind {
                     case .note:
                         LucideIcon(glyph: .fileText, size: 18)
-                    case .spreadsheet:
-                        Image(systemName: "tablecells")
-                            .font(.system(size: 15, weight: .medium))
-                    case .canvas:
-                        LucideIcon(glyph: .panelsTopLeft, size: 18)
                     case .html:
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 14, weight: .medium))
@@ -751,8 +825,8 @@ struct NoteRow: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .frame(height: 48)
+            .padding(.horizontal, 12)
+            .frame(height: 54)
             .background(
                 selected ? theme.palette.themeStrong : hovered ? theme.palette.themeSoft : .clear,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
@@ -761,7 +835,8 @@ struct NoteRow: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
-        .modifier(NoteContextMenu(note: note, folders: folders, onAction: onNoteAction))
+        .modifier(NoteContextMenu(note: note, folders: folders, pageFolders: pageFolders, pageFolderID: pageFolderID,
+                                  onMoveToPageFolder: onMoveToPageFolder, onAction: onNoteAction))
     }
 }
 
@@ -937,23 +1012,51 @@ func shortTime(_ date: Date?) -> String {
 }
 
 
+/// A folder holds only chats; notes and apps have their own pages.
 struct FolderContentCounts: Equatable {
     var chats = 0
-    var notes = 0
-    var total: Int { chats + notes }
+    var total: Int { chats }
     var summary: String {
-        "\(chats) \(chats == 1 ? "chat" : "chats") · \(notes) \(notes == 1 ? "asset" : "assets")"
+        "\(chats) \(chats == 1 ? "chat" : "chats")"
     }
 }
 
 struct FolderHoverDetails {
-    let folder: WorkspaceFolderRecord
-    let workspaceTitle: String
+    /// One device the folder is linked to, and its directory there.
+    struct Device: Hashable {
+        let name: String
+        let rootPath: String?
+        let referencePaths: [String]
+        let isDefault: Bool
+    }
+
+    let id: String
+    let name: String
+    let devices: [Device]
     let counts: FolderContentCounts
 
+    @MainActor
+    init(folder: LinkedFolder, machines: [Machine], settings: SettingsStore, counts: FolderContentCounts) {
+        id = folder.id
+        name = folder.name
+        self.counts = counts
+        let multiple = folder.machineIDs.count > 1
+        devices = folder.machineIDs.map { machineID in
+            let directory = folder.current(on: machineID)
+            return Device(
+                name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
+                rootPath: directory?.rootPath,
+                referencePaths: directory?.referencePaths ?? [],
+                isDefault: multiple && folder.defaultMachine == machineID
+            )
+        }
+    }
+
     var accessibilityValue: String {
-        ([workspaceTitle, counts.summary, "Root folder: " + (folder.rootPath ?? "Not linked")]
-            + folder.referencePaths.map { "Additional folder: " + $0 }).joined(separator: ", ")
+        ([counts.summary] + devices.flatMap { device in
+            [device.name + (device.isDefault ? ", default" : ""), "Root folder: " + (device.rootPath ?? "Not linked")]
+                + device.referencePaths.map { "Additional folder: " + $0 }
+        }).joined(separator: ", ")
     }
 }
 
@@ -962,22 +1065,17 @@ struct FolderHoverCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(details.folder.name)
+            Text(details.name)
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                LucideIcon(glyph: .panelsTopLeft, size: 13)
-                    .foregroundStyle(WovenPalette.mutedForeground)
-                Text(details.workspaceTitle).font(.system(size: 12.5))
-            }
             Text(details.counts.summary)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             Divider().opacity(0.35)
             ViewThatFits(in: .vertical) {
-                paths
-                ScrollView { paths }
+                devices
+                ScrollView { devices }
                     .scrollIndicators(.never)
             }
             .frame(maxHeight: 280, alignment: .top)
@@ -988,16 +1086,24 @@ struct FolderHoverCard: View {
         .frame(width: 260, alignment: .leading)
     }
 
-    private var paths: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Root folder").font(.system(size: 11.5, weight: .medium))
-            path(details.folder.rootPath ?? "Not linked")
-            if !details.folder.referencePaths.isEmpty {
-                Text(details.folder.referencePaths.count == 1 ? "Additional folder" : "Additional folders")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.top, 3)
-                ForEach(Array(details.folder.referencePaths.enumerated()), id: \.offset) { _, reference in
-                    path(reference)
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(details.devices.enumerated()), id: \.offset) { _, device in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        LucideIcon(glyph: .monitor, size: 13)
+                            .foregroundStyle(WovenPalette.mutedForeground)
+                        Text(device.name).font(.system(size: 12.5, weight: .medium))
+                        if device.isDefault {
+                            Text("Default")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                        }
+                    }
+                    path(device.rootPath ?? "Not linked")
+                    ForEach(Array(device.referencePaths.enumerated()), id: \.offset) { _, reference in
+                        path(reference)
+                    }
                 }
             }
         }
@@ -1080,5 +1186,32 @@ struct FlowLayout: Layout {
         let size = subview.sizeThatFits(.unspecified)
         guard width.isFinite, size.width > width else { return size }
         return subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+}
+
+/// The Woven Matter cube, as on the app icon.
+struct WovenMark: View {
+    let height: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: x * size.width, y: y * size.height)
+            }
+            let top = point(0.5, 0), upperRight = point(1, 0.255), lowerRight = point(1, 0.711)
+            let bottom = point(0.5, 1), lowerLeft = point(0, 0.711), upperLeft = point(0, 0.255)
+            let center = point(0.5, 0.447)
+            func face(_ corners: [CGPoint], _ color: Color) {
+                var path = Path()
+                path.addLines(corners)
+                path.closeSubpath()
+                context.fill(path, with: .color(color))
+            }
+            face([top, upperLeft, lowerLeft, center], Color(red: 0.937, green: 0.961, blue: 0.937))
+            face([top, upperRight, lowerRight, center], Color(red: 0.361, green: 0.580, blue: 0.467))
+            face([center, lowerRight, bottom, lowerLeft], Color(red: 0, green: 0.369, blue: 0.235))
+        }
+        .frame(width: height * 0.79, height: height)
+        .accessibilityHidden(true)
     }
 }

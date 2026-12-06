@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-// Typed reads and writes for notes, pages, sheets and apps, and their version
+// Typed reads and writes for notes and apps, and their version
 // history. Rows travel by the newest-wins-loser-kept rule; a local write that
 // replaces a version its writer had not seen keeps that version the same way.
 
@@ -12,7 +12,8 @@ extension Library {
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
       try db.query("SELECT id, kind, title, folder_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
-                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id").map(Self.artifact)
+                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
+        .filter { NoteArtifactKind(rawValue: $0.text("kind") ?? "") != nil }.map(Self.artifact)
     }
   }
 
@@ -148,21 +149,6 @@ extension Library {
     }
   }
 
-  /// Changes an artifact's document with `change`, against its current
-  /// version, as one write. For the server's own edits, such as recording
-  /// the session a page task runs in.
-  public func changeArtifact(_ id: String, _ change: @escaping @Sendable (inout NoteDocument) throws -> Void) async throws {
-    try await write { writer in
-      let current = try Self.liveArtifact(writer, id)
-      var document = try NoteDocument.editableDocument(from: current.text("body") ?? "")
-      let before = document
-      try change(&document)
-      guard document != before else { return }
-      let body = try document.encoded()
-      try writer.put("artifacts", id: id, ["body": .text(body), "preview": .text(Self.preview(body))])
-    }
-  }
-
   // MARK: Helpers
 
   private static func liveArtifact(_ writer: Writer, _ id: String) throws -> Row {
@@ -190,7 +176,6 @@ extension Library {
   private static func isBlank(_ row: Row) -> Bool {
     let document = NoteDocument.decode(row.text("body") ?? "")
     return document.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && document.html.isEmpty
-      && (document.kind != .canvas || document.blocks.isEmpty)
   }
 
   /// One line under the title.
@@ -201,12 +186,6 @@ extension Library {
       let line = document.plainText.split(whereSeparator: \.isNewline)
         .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
       return String((line ?? "").trimmingCharacters(in: .whitespaces).prefix(160))
-    case .spreadsheet:
-      guard case .table(let table)? = document.blocks.first else { return "" }
-      return "\(table.rows.count) × \(table.columns.count)"
-    case .canvas:
-      let count = document.blocks.count
-      return count == 1 ? "1 component" : "\(count) components"
     case .html:
       return ""
     }
