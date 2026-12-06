@@ -141,7 +141,7 @@ public final class WovenServer: Sendable {
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     await sessions.settle(on: { await peers.firstRoundDone })
-    if options.learnsRuntimeOptions { Task { await sessions.learnMissing() } }
+    if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }

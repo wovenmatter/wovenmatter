@@ -284,25 +284,33 @@ actor SessionManager {
   var allRuntimes: [any Runtime] { Array(runtimes.values) }
   func runtime(_ kind: RuntimeKind) -> (any Runtime)? { runtimes[kind] }
 
-  /// What `kind` offers a new chat on this machine. One that has not
-  /// reported here yet is asked first (`learn`), so a machine where no chat
-  /// has run still offers its models and their thinking levels.
+  /// What `kind` offers a new chat on this machine, read again once each
+  /// time this server starts (`learn`), so an updated runtime's lists and
+  /// slash commands reach new chats. One that has not reported here yet is
+  /// read before the answer, so a machine where no chat has run still offers
+  /// its models and their thinking levels; otherwise the last report answers
+  /// while it is read.
   func offers(_ kind: RuntimeKind) async -> SessionConfiguration? {
-    if configurations.own(kind) == nil { await learn(kind) }
+    if !learned.contains(kind) {
+      if configurations.own(kind) == nil { await learn(kind) } else { Task { await learn(kind) } }
+    }
     await configurations.refresh(kind)
     return configurations.configuration(kind)
   }
 
-  /// Asks every ready runtime that has not reported here yet what it offers.
-  func learnMissing() async {
+  /// Reads what every ready runtime offers, as this server starts.
+  func learnAll() async {
     await withTaskGroup(of: Void.self) { group in
-      for kind in runtimes.keys where configurations.own(kind) == nil {
-        group.addTask { await self.learn(kind) }
-      }
+      for kind in runtimes.keys { group.addTask { await self.learn(kind) } }
     }
   }
 
-  private var learning: [RuntimeKind: Task<Bool, Never>] = [:]
+  /// Runtimes read since this server started.
+  private var learned: Set<RuntimeKind> = []
+
+  /// Reads under way: whether each reported anything, nil for a runtime
+  /// not installed or signed in, which is read once it is.
+  private var learning: [RuntimeKind: Task<Bool?, Never>] = [:]
   /// Whether this machine's first sync with the others is done. What a read
   /// reports is written over every machine's options and last choices, so it
   /// waits for that, at most a minute, not to win over newer ones it has not
@@ -317,33 +325,36 @@ actor SessionManager {
   /// Opens `kind` with no chat, in a scratch directory of its own, to read
   /// its models, each model's thinking levels, its permission modes and
   /// slash commands, then closes it. One at a time per runtime; a runtime
-  /// that is not installed or signed in is left alone, and one that failed
-  /// is tried again only after a while.
+  /// that is not installed or signed in is left alone until it is, and one
+  /// that failed is tried again only after a while.
   private func learn(_ kind: RuntimeKind) async {
     if let running = learning[kind] {
       _ = await running.value
       return
     }
-    guard let runtime = runtimes[kind] else { return }
+    guard let runtime = runtimes[kind], !learned.contains(kind) else { return }
     if let last = failed[kind], ContinuousClock.now - last < .seconds(600) { return }
     let directory = scratch.appendingPathComponent("options", isDirectory: true)
     let configurations = configurations
     let settled = settled
-    let task = Task {
+    let task = Task { () async -> Bool? in
       let deadline = ContinuousClock.now + .seconds(60)
       while !(await settled()), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(500)) }
       let status = await runtime.status()
-      guard status.installed, status.signedIn != false else { return true }
+      guard status.installed, status.signedIn != false else { return nil }
       return await Self.learn(runtime, in: directory, into: configurations)
     }
     learning[kind] = task
-    let learned = await task.value
+    let read = await task.value
     learning[kind] = nil
-    failed[kind] = learned ? nil : ContinuousClock.now
+    guard let read else { return }
+    if read { learned.insert(kind) }
+    failed[kind] = read ? nil : ContinuousClock.now
   }
 
-  /// Whether it reported anything. Opening may take 30 seconds and the
-  /// whole read a minute; past that its process is stopped.
+  /// Whether it reported anything. Opening a runtime spoken to over ACP may
+  /// take 30 seconds, and the whole read a minute; past that its process is
+  /// stopped.
   private static func learn(_ runtime: any Runtime, in directory: URL, into configurations: RuntimeConfigurations) async -> Bool {
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let start = RuntimeStart(sessionID: "options", directory: directory.path, nativeHandle: nil, openLimit: .seconds(30))

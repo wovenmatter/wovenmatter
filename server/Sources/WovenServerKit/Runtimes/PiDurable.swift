@@ -80,6 +80,7 @@ public final class PiDurableRuntime: Runtime {
       const { DatabaseSync } = require('node:sqlite');
       const [path, prefix] = process.argv.slice(1);
       const database = new DatabaseSync(path);
+      database.exec('PRAGMA busy_timeout = 10000');
       // Twice, since a full-text table's own tables go with it but cannot go before it.
       for (let pass = 0; pass < 2; pass++) {
         for (const { name } of database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {

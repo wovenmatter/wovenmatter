@@ -356,9 +356,10 @@ behind one adapter interface in the server and are treated alike:
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
   new chat's from what its machine says its runtime offers there.
-- A server learns what each ready runtime offers before any chat runs it:
-  once its first sync with the other machines is done after it starts, and
-  when asked about a runtime that has not reported there yet. It opens the
+- A server reads what each ready runtime offers, before any chat runs it
+  and again each time it starts: once its first sync with the other
+  machines is done, and when asked about a runtime not read since it
+  started (one that has not reported there yet is read before the answer). It opens the
   runtime with no chat in a scratch folder, reads its models, chooses each
   model once for that model's thinking levels, reads its permission modes
   and slash commands, and closes it, deleting the native session from the

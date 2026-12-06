@@ -37,16 +37,21 @@ extension SettingsStore {
     /// A new chat's settings with what was chosen in it before its first
     /// message, worked out as its owner's server will start it: a model
     /// chosen takes the place of the defaults' with the level that goes with
-    /// it, and a last model the machine does not offer is left to the runtime.
+    /// it, and a last model or mode the machine does not offer is left to the runtime.
     func newSessionSettings(runtime: RuntimeKind, machineID: String, chosen: SessionSettingsChange) -> SessionSettings? {
         let options = newChatOptions(runtime, on: machineID)
         var machineDefaults = RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)])
         if let model = chosen.model { machineDefaults.model = model }
         var last = RuntimeChoices(values[RuntimeChoices.lastUsedSetting(runtime)])
-        if let model = last.model, let models = machineOptions[Self.machineKey(runtime, machineID)]?.models,
+        let here = machineOptions[Self.machineKey(runtime, machineID)]
+        if let model = last.model, let models = here?.models,
            runtime.modelsDependOnMachine || !models.isEmpty, !models.contains(where: { $0.id == model }) {
             last.model = nil
             last.thinking = nil
+        }
+        if let permission = last.permission, let modes = here?.permissionModes, !modes.isEmpty,
+           !modes.contains(where: { $0.id == permission }) {
+            last.permission = nil
         }
         var choices = RuntimeChoices.newSession(runtime, machineDefaults: machineDefaults,
                                                 defaults: RuntimeChoices(values[RuntimeChoices.defaultsSetting(runtime)]),
