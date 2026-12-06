@@ -6,7 +6,7 @@ import WovenProtocol
 
 /// One selectable text surface and one copy action for the complete response.
 struct ConversationResponse: View {
-    enum Style: Equatable {
+    enum Style: Hashable {
         case reply
         /// Commentary in the work lane: the lane's size, a step below the reply's ink.
         case commentary
@@ -174,8 +174,8 @@ private struct ConversationResponseText: NSViewRepresentable {
         let textView = viewport.textView
         textView.onOpenLink = onOpenLink
         textView.onOpenFile = onOpenFile
-        textView.onPressWhileGrowing = isStreaming ? transcriptInteraction : nil
-        textView.onSelect = transcriptInteraction
+        textView.onPressWhileGrowing = isStreaming ? transcriptInteraction.perform : nil
+        textView.onSelect = transcriptInteraction.perform
         viewport.onPlaced = onPlaced
         if textView.apply(content: content, isStreaming: isStreaming, style: style, colorScheme: colorScheme) {
             viewport.invalidateIntrinsicContentSize()
@@ -293,9 +293,16 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     private var appliedStreaming: Bool?
     private var appliedColorScheme: ColorScheme?
     private var appliedStyle: ConversationResponse.Style?
-    /// Sizes measured for the current text, by width: the placed width's on
-    /// the displayed text, any other width's on a detached copy.
-    private var measuredSizes: [(width: CGFloat, size: CGSize)] = []
+    /// Sizes measured for the current text, by exact width: the placed
+    /// width's on the displayed text, any other width's on a detached copy.
+    /// SwiftUI asks a reply about half a dozen widths each pass (its stacks
+    /// probe the least and the most room before placing it), so this holds
+    /// more than that and a pass never lays the text out again for a width it
+    /// has already answered.
+    private var measuredSizes = MeasuredSizes()
+    /// The settled reply's parse, renderings and sizes, shared with every
+    /// other view of the same reply; nil while it streams.
+    private var prepared: PreparedReply?
     /// The width the displayed text is laid out for: the width it is placed
     /// at. Only placement changes it; measuring another width never does.
     private var layoutWidth = ConversationMetrics.column
@@ -358,6 +365,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         // through the last chunk when it settles.
         var kept: Stable = (0, 0, nil, 0)
         var tail: (text: NSAttributedString, pieces: [(block: ConversationMarkdownDocument.Block, length: Int)])
+        prepared = nil
         if let stable, samePresentation, let appliedContent,
            content.utf8.starts(with: appliedContent.utf8), stable.length <= textStorage.length, stable.pieces <= pieces.count {
             kept = stable
@@ -372,10 +380,11 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
             tail = renderStreaming(content, keeping: kept, style: style)
         } else {
             stable = nil
-            let blocks = ConversationMarkdownDocument(content).blocks
-            let rendered = ConversationResponseAttributedText.renderPieces(blocks, after: nil, endsResponse: true,
-                                                                           style: style, width: layoutWidth)
-            tail = (rendered.text, Array(zip(blocks, rendered.lengths)).map { (block: $0.0, length: $0.1) })
+            // A settled reply another view has shown is neither parsed nor rendered again.
+            let prepared = PreparedReply.of(content, style: style, colorScheme: colorScheme)
+            let rendered = prepared.rendering(at: layoutWidth)
+            tail = (rendered.text, Array(zip(prepared.blocks, rendered.lengths)).map { (block: $0.0, length: $0.1) })
+            self.prepared = prepared
         }
         textStorage.replaceCharacters(in: NSRange(location: kept.length, length: textStorage.length - kept.length), with: tail.text)
         pieces.removeSubrange(kept.pieces...)
@@ -470,7 +479,14 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         defer { applying = false }
         let selection = selectedRange()
         let before = textStorage.string
-        render(textStorage, at: layoutWidth, recordingPieces: true)
+        if let prepared {
+            // A settled reply's rendering for this width is shared by every view of it.
+            let rendered = prepared.rendering(at: layoutWidth)
+            textStorage.setAttributedString(rendered.text)
+            pieces = Array(zip(prepared.blocks, rendered.lengths)).map { (block: $0.0, length: $0.1) }
+        } else {
+            render(textStorage, at: layoutWidth, recordingPieces: true)
+        }
         if let kept = stable {
             stable?.length = pieces.prefix(kept.pieces).reduce(0) { $0 + $1.length }
         }
@@ -526,7 +542,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     /// answer for a width is the same whatever was asked before.
     func fittingSize(width: CGFloat) -> CGSize {
         let width = max(1, width)
-        if let known = measuredSizes.first(where: { $0.width == width }) { return known.size }
+        if let known = prepared?.sizes[width] ?? measuredSizes[width] { return known }
         let size: CGSize
         if width == layoutWidth, let textContainer, let layoutManager, let textStorage {
             if textContainer.size.width != width {
@@ -536,8 +552,8 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         } else {
             size = detachedSize(width: width)
         }
-        measuredSizes.append((width, size))
-        if measuredSizes.count > 4 { measuredSizes.removeFirst() }
+        // A settled reply's size at a width is the same in every view of it.
+        if let prepared { prepared.sizes.insert(size, for: width) } else { measuredSizes.insert(size, for: width) }
         return size
     }
 
@@ -546,6 +562,12 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         let width = max(1, width)
         guard let textContainer else { return }
         if width != layoutWidth {
+            // The sizes measured on the displayed text were for the width it
+            // was placed at, and the new placed width is measured on it from
+            // now on: every size kept is a detached copy's, or the displayed
+            // text's at the width it is placed at now.
+            measuredSizes.forget(layoutWidth)
+            measuredSizes.forget(width)
             layoutWidth = width
             followWidth()
         }
@@ -1943,4 +1965,77 @@ enum ConversationUserBubbleMeasure {
         let font = ResponseFont.systemFont(ofSize: 12.5, weight: .medium)
         return ceil(["Show full message", "Show less"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0)
     }()
+}
+
+/// A reply's sizes by exact width, only sizes and never a layout; past its
+/// limit the oldest width is forgotten.
+private struct MeasuredSizes {
+    private static let limit = 16
+    private var sizes: [CGFloat: CGSize] = [:]
+    /// The widths in `sizes`, oldest first.
+    private var widths: [CGFloat] = []
+
+    subscript(width: CGFloat) -> CGSize? { sizes[width] }
+
+    mutating func insert(_ size: CGSize, for width: CGFloat) {
+        if sizes.updateValue(size, forKey: width) != nil { return }
+        if widths.count >= Self.limit { sizes[widths.removeFirst()] = nil }
+        widths.append(width)
+    }
+
+    mutating func forget(_ width: CGFloat) {
+        guard sizes.removeValue(forKey: width) != nil else { return }
+        widths.removeAll { $0 == width }
+    }
+
+    mutating func removeAll() {
+        sizes.removeAll(keepingCapacity: true)
+        widths.removeAll(keepingCapacity: true)
+    }
+}
+
+/// A settled reply as every view of it shares it: its blocks, its rendering
+/// at the widths it was last laid out for, and its size at each width it was
+/// asked about. A reply shown again (its chat opened again, its row drawn
+/// again, the same chat in another panel) takes these instead of parsing,
+/// rendering and laying its text out to measure it again. The replies shown
+/// most recently are kept, up to a budget of text.
+@MainActor private final class PreparedReply {
+    let blocks: [ConversationMarkdownDocument.Block]
+    private let style: ConversationResponse.Style
+    private var renderings: [(width: CGFloat, text: NSAttributedString, lengths: [Int])] = []
+    var sizes = MeasuredSizes()
+
+    private init(blocks: [ConversationMarkdownDocument.Block], style: ConversationResponse.Style) {
+        self.blocks = blocks
+        self.style = style
+    }
+
+    /// The reply's text rendered for `width`, with each block's length in it.
+    func rendering(at width: CGFloat) -> (text: NSAttributedString, lengths: [Int]) {
+        if let known = renderings.first(where: { $0.width == width }) { return (known.text, known.lengths) }
+        let rendered = ConversationResponseAttributedText.renderPieces(blocks, after: nil, endsResponse: true,
+                                                                       style: style, width: width)
+        renderings.append((width, rendered.text, rendered.lengths))
+        if renderings.count > 2 { renderings.removeFirst() }
+        return rendered
+    }
+
+    private struct Key: Hashable {
+        let content: WorkTimelineExactText
+        let style: ConversationResponse.Style
+        let colorScheme: ColorScheme
+    }
+
+    /// Counted in bytes of source text; their renderings take a few times that.
+    private static var kept = WorkTimelineGenerations<Key, PreparedReply>(limit: 1_024, costLimit: 8 << 20)
+
+    /// `content` in `style`, as shown before, or parsed now.
+    static func of(_ content: String, style: ConversationResponse.Style, colorScheme: ColorScheme) -> PreparedReply {
+        let key = Key(content: WorkTimelineExactText(content), style: style, colorScheme: colorScheme)
+        if let known = kept.value(key) { return known }
+        let prepared = PreparedReply(blocks: ConversationMarkdownDocument(content).blocks, style: style)
+        kept.insert(key, prepared, cost: content.utf8.count)
+        return prepared
+    }
 }

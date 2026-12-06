@@ -18,25 +18,80 @@ struct ConversationWorkPresentation {
 
 
 private struct ConversationTranscriptInteractionKey: EnvironmentKey {
-    static let defaultValue: @MainActor () -> Void = {}
+    static let defaultValue = ConversationTranscriptInteraction.none
+}
+
+/// What the reader's own action in a transcript does (opening, folding or
+/// selecting something): the transcript stops following the newest reply.
+/// A closure in the environment reads as changed whenever the environment
+/// passes over the views that take it, and each of them, every reply's text
+/// among them, would be updated again for nothing. This value is equal while
+/// it is the same owner's, and the owner's action always calls the owner's
+/// newest one, so an equal value never acts for a past transcript.
+struct ConversationTranscriptInteraction: Equatable, Sendable {
+    /// Kept while the value is, so no other owner can take its identity.
+    private let owner: (any AnyObject & Sendable)?
+    let perform: @MainActor () -> Void
+
+    /// An owner's action: `perform` must call what the owner does now.
+    init(owner: any AnyObject & Sendable, perform: @escaping @MainActor () -> Void) {
+        self.owner = owner
+        self.perform = perform
+    }
+
+    /// An action no owner keeps the same: never equal to another value.
+    init(_ perform: @escaping @MainActor () -> Void) {
+        owner = nil
+        self.perform = perform
+    }
+
+    @MainActor func callAsFunction() { perform() }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.owner != nil && lhs.owner === rhs.owner
+    }
+
+    /// Nothing happens: outside a transcript.
+    static let none = ConversationTranscriptInteraction(owner: NoOwner.shared) {}
+    private final class NoOwner: Sendable { static let shared = NoOwner() }
 }
 
 /// Loads one activity's complete record when compact records omit details.
 /// The activity ID is `AgentRunActivity.id`, not the activity record ID.
 private struct ConversationActivityDetailsKey: EnvironmentKey {
-    static let defaultValue: (@MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity?)? = nil
+    static let defaultValue: ConversationActivityLoader? = nil
+}
+
+/// Loads one activity's complete record, for a transcript's owner. Equal
+/// while it is the same owner's, for the reason `ConversationTranscriptInteraction`
+/// gives; `load` must call what the owner does now.
+struct ConversationActivityLoader: Equatable, Sendable {
+    private let owner: any AnyObject & Sendable
+    let load: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity?
+
+    init(owner: any AnyObject & Sendable,
+         load: @escaping @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity?) {
+        self.owner = owner
+        self.load = load
+    }
+
+    @MainActor func callAsFunction(_ runID: String, _ activityID: String) async throws -> AgentRunActivity? {
+        try await load(runID, activityID)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.owner === rhs.owner }
 }
 
 extension EnvironmentValues {
     /// The session's folder: tool rows show paths inside it relative to it.
     @Entry var conversationFolder: String?
 
-    var conversationTranscriptInteraction: @MainActor () -> Void {
+    var conversationTranscriptInteraction: ConversationTranscriptInteraction {
         get { self[ConversationTranscriptInteractionKey.self] }
         set { self[ConversationTranscriptInteractionKey.self] = newValue }
     }
 
-    var conversationActivityDetails: (@MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity?)? {
+    var conversationActivityDetails: ConversationActivityLoader? {
         get { self[ConversationActivityDetailsKey.self] }
         set { self[ConversationActivityDetailsKey.self] = newValue }
     }
@@ -463,7 +518,7 @@ struct ConversationWorkTranscript: View {
         return conversationDisclosure(transcriptState, runID: run.id,
             itemID: running ? "turn:running" : "turn",
             local: running ? $localRunningOpened : $localWorkExpanded,
-            interaction: transcriptInteraction)
+            interaction: transcriptInteraction.perform)
     }
 
     /// The elapsed label, after an alert icon when the turn failed.
@@ -702,7 +757,7 @@ private struct ConversationThinkingBlock: View {
 
     private func disclosure(label: String, systemImage: String, isRecord: Bool) -> some View {
         let expanded = conversationDisclosure(transcriptState, runID: runID, itemID: "thinking:" + activity.id,
-            keepsRunningTurnOpen: runStatus == .running, local: $localExpanded, interaction: transcriptInteraction)
+            keepsRunningTurnOpen: runStatus == .running, local: $localExpanded, interaction: transcriptInteraction.perform)
         return VStack(alignment: .leading, spacing: 0) {
             Button { expanded.wrappedValue.toggle() } label: {
                 HStack(spacing: ConversationMetrics.labelGap) {
@@ -821,7 +876,7 @@ private struct ConversationReasonedCommentary: View {
 
     var body: some View {
         let expanded = conversationDisclosure(transcriptState, runID: runID, itemID: "thinking:" + thought.id,
-            keepsRunningTurnOpen: runStatus == .running, local: $localExpanded, interaction: transcriptInteraction)
+            keepsRunningTurnOpen: runStatus == .running, local: $localExpanded, interaction: transcriptInteraction.perform)
         VStack(alignment: .leading, spacing: 0) {
             // Drawn as the commentary it is, at the lane's text inset; the
             // chevron after the sentence opens the reasoning that led to it.
@@ -913,7 +968,7 @@ private struct ConversationWorkGroupRow: View {
                 showsProgress: group.showsProgress(single))
         } else {
             let disclosure = conversationDisclosure(transcriptState, runID: runID, itemID: group.id,
-                keepsRunningTurnOpen: runIsActive, local: $localExpanded, interaction: transcriptInteraction)
+                keepsRunningTurnOpen: runIsActive, local: $localExpanded, interaction: transcriptInteraction.perform)
             // A tool the reader opened while the list was live keeps the list open around it.
             let memberKeys = group.activities.map {
                 ConversationTranscriptState.disclosureKey(runID: runID, itemID: "activity:\($0.id)")
@@ -1159,7 +1214,7 @@ private struct ConversationActivityRow: View {
                     itemID: "activity:\(activity.id)",
                     keepsRunningTurnOpen: runStatus == .running,
                     local: $localExpanded,
-                    interaction: transcriptInteraction
+                    interaction: transcriptInteraction.perform
                 )
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
