@@ -474,6 +474,10 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
+  ⌘F opens a Find row under a note's header: the compact search field, the
+  "2 of 5" count, previous and next, and close. Matches are drawn behind the
+  text and never saved into it; the current one is stronger than the rest.
+  Find adds no header button.
 - **Notes and apps:** a project's Notes and Apps
   switch lists the notes and apps filed in it, and New there creates one in that project
   at once. Right-click a note or app for Move to project. Notes and apps are in the

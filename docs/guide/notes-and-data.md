@@ -23,6 +23,13 @@ chat. Closing a tab keeps the saved item.
 Agents work with notes and apps through the Woven tools: they can find, read,
 create and edit both. You see their changes in the editor.
 
+## Find
+
+Press **⌘F** in a note to find text in it. Every match is highlighted and the
+count shows which one you are on. Press **Return** or **⌘G** for the next match
+and **Shift-Return** or **Shift-⌘G** for the previous one. **Esc** closes Find
+and leaves the match selected.
+
 ## Version history
 
 Choose **Version history** in the toolbar to preview an earlier version and

@@ -14,6 +14,8 @@ struct DesktopNotePane: View {
     @State private var dictationEditor = DictationEditor()
     @State private var documentCache = NoteDocumentCache()
     @State private var showsFormatting = false
+    @State private var find = NoteFindSession()
+    @State private var findFocusRequest = 0
     @State private var artifactHistory = ArtifactCodeHistory()
     @State private var showsVersionHistory = false
     @State private var showsCharacterCount = false
@@ -102,6 +104,11 @@ struct DesktopNotePane: View {
         case .note: editorController.focusStart()
         case .html: NSApp.keyWindow?.makeFirstResponder(nil)
         }
+    }
+
+    /// Find searches a note's text; an App has none.
+    private var findsText: Bool {
+        documentIsEditable && currentDocument.kind == .note
     }
 
     private var documentIsEditable: Bool {
@@ -211,6 +218,12 @@ struct DesktopNotePane: View {
             .padding(.horizontal, 12)
             .frame(height: 56)
 
+            if find.isShown && findsText {
+                NoteFindBar(session: find, prompt: "Find in note", focusRequest: findFocusRequest)
+                    .padding(.horizontal, 32).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             if showsFormatting && currentDocument.kind == .note && documentIsEditable {
                 NoteFormattingBar(controller: editorController)
                     .padding(.horizontal, 32).padding(.vertical, 6)
@@ -235,7 +248,7 @@ struct DesktopNotePane: View {
                     } else {
                         switch currentDocument.kind {
                         case .note:
-                            NoteEditor(document: document, controller: editorController,
+                            NoteEditor(document: document, controller: editorController, findSession: find,
                                 dictationEditor: dictationEditor, dictationIdentity: note.id)
                                 .accessibilityLabel("Note body")
                         case .html where currentDocument.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
@@ -315,6 +328,17 @@ struct DesktopNotePane: View {
         }
         .disabled(model.workspace.noteActionIDs.contains(note.id))
         .background(theme.palette.workspace)
+        .background {
+            if findsText {
+                Group {
+                    Button("") { find.show(); findFocusRequest += 1 }.keyboardShortcut("f", modifiers: .command)
+                    if find.isShown {
+                        Button("") { find.next() }.keyboardShortcut("g", modifiers: .command)
+                        Button("") { find.previous() }.keyboardShortcut("g", modifiers: [.command, .shift])
+                    }
+                }.hidden().accessibilityHidden(true)
+            }
+        }
         .sheet(isPresented: $showsVersionHistory) { NoteVersionHistory(model: model, noteID: note.id) }
         .debugRequest("history") { showsVersionHistory = true }
         .onAppear {
@@ -327,6 +351,7 @@ struct DesktopNotePane: View {
         .onChange(of: note) { _, updated in model.documents.open(updated) }
         .onChange(of: note.id) { _, _ in
             unsavedReason = nil
+            find.isShown = false
             artifactHistory = ArtifactCodeHistory()
         }
         // Each change to an Artifact's code, usually by an agent, is one undo step.
