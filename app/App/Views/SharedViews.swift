@@ -403,29 +403,6 @@ struct DisclosureHeading: View {
     }
 }
 
-struct ListSectionHeader: View {
-    let title: String
-    let expanded: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                LucideIcon(glyph: .chevronDown, size: 12)
-                    .rotationEffect(.degrees(expanded ? 0 : -90))
-                Spacer()
-            }
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct EmptyListRow: View {
     let text: String
 
@@ -434,7 +411,7 @@ struct EmptyListRow: View {
             .font(.system(size: 12))
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(minHeight: WovenMetrics.rowHeight)
     }
 }
 
@@ -625,7 +602,7 @@ struct ConversationRowLabel: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: 54)
@@ -848,8 +825,8 @@ struct NoteRow: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .frame(height: 48)
+            .padding(.horizontal, 12)
+            .frame(height: 54)
             .background(
                 selected ? theme.palette.themeStrong : hovered ? theme.palette.themeSoft : .clear,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)

@@ -277,34 +277,43 @@ struct SidebarNavigationPage: View {
         side == .right && onMove != nil
     }
 
+    /// Laid out as a workspace-rail page's header: the buttons in the same band, the
+    /// title on the same line. Inbox starts right below the band, as far below the logo
+    /// as Workspaces starts below Bots.
     private var railHeader: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: SidebarHeaderMetrics.titleGap) {
             if mirrorsHeader {
-                collapseButton
-                newChatButton
-                moveButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    collapseButton
+                    newChatButton
+                    moveButton
+                }
                 Spacer()
             }
-            HStack(spacing: 8) {
+            HStack(spacing: SidebarHeaderMetrics.titleGap) {
+                // Overhangs the title's 16-point line rather than making it taller.
                 WovenMark(height: 18)
+                    .padding(.vertical, -1)
                 Text("Woven Matter")
                     .font(.system(size: 13, weight: .semibold))
             }
             .accessibilityElement(children: .combine)
+            // Its line where a page title's is; the logo on the rows' icon line.
+            .padding(.top, SidebarHeaderMetrics.titleTop)
+            .padding(.leading, mirrorsHeader ? 0 : 8)
             if !mirrorsHeader {
                 Spacer()
-                moveButton
-                newChatButton
-                collapseButton
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                    moveButton
+                    newChatButton
+                    collapseButton
+                }
             }
         }
-        .padding(.horizontal, 16)
-        // The title level with a workspace-rail page's title, and one section gap
-        // (30 points, center to center) above the first row.
-        .frame(height: 32)
-        .padding(.top, 11)
-        // Inbox's hover starts as far below the logo as Workspaces starts below Bots.
-        .padding(.bottom, 4)
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, SidebarHeaderMetrics.top)
+        // 13 points of clear space from the logo to Inbox, as from Bots to Workspaces.
+        .padding(.bottom, 1)
     }
 
     /// A new chat in All workspaces, in no folder: the same button as a page's New.
@@ -317,7 +326,7 @@ struct SidebarNavigationPage: View {
         if let onMove {
             Button(action: onMove) {
                 LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: 32, height: 32)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help(side == .left ? "Move sidebar right" : "Move sidebar left")
@@ -332,7 +341,7 @@ struct SidebarNavigationPage: View {
                     glyph: side == .left ? .leftCollapse : .rightCollapse,
                     size: 18
                 )
-                .frame(width: 32, height: 32)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Hide sidebar")
@@ -1395,7 +1404,7 @@ struct SidebarWorkspacePage: View {
     @ViewBuilder
     private var chatList: some View {
         if !content.pinnedChats.isEmpty {
-            ListSectionHeader(title: "Pinned", expanded: pinnedOpen) {
+            DisclosureHeading(title: "Pinned", expanded: pinnedOpen) {
                 pinnedOpen.toggle()
             }
             if pinnedOpen {
@@ -1427,7 +1436,7 @@ struct SidebarWorkspacePage: View {
         let pinned = matching.filter(\.isPinned)
         let rest = matching.filter { !$0.isPinned }
         if !pinned.isEmpty {
-            ListSectionHeader(title: "Pinned", expanded: pinnedOpen) {
+            DisclosureHeading(title: "Pinned", expanded: pinnedOpen) {
                 pinnedOpen.toggle()
             }
             if pinnedOpen {
@@ -1447,7 +1456,7 @@ struct SidebarWorkspacePage: View {
             .fill(theme.palette.border)
             .frame(height: 1)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
     }
 
     private func documentRow(_ document: WorkspaceNoteRecord) -> some View {
@@ -1487,7 +1496,7 @@ struct SidebarWorkspacePage: View {
     /// New (a chat, note or app, as the switch shows), then the filter: in the header,
     /// or beside the search field when the header has a back button and no room.
     private func headerButtons(inSearchRow: Bool) -> some View {
-        HStack(spacing: inSearchRow ? 8 : 2) {
+        HStack(spacing: inSearchRow ? SidebarHeaderMetrics.titleGap : SidebarHeaderMetrics.buttonGap) {
             RailHeaderNewButton(help: "New \(mode.noun) in \(title)", inSearchRow: inSearchRow) { onNew(mode) }
             RailFilterButton(isFiltering: readFilter != nil, inSearchRow: inSearchRow, help: "Filter") {
                 RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
@@ -1524,7 +1533,10 @@ struct RailHeaderNewButton: View {
         Button(action: action) {
             LucideIcon(glyph: .squarePen, size: 14)
                 .foregroundStyle(WovenPalette.foreground)
-                .frame(width: inSearchRow ? 36 : 32, height: inSearchRow ? 36 : 32)
+                .frame(
+                    width: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button,
+                    height: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
+                )
                 .background(
                     hovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1556,7 +1568,10 @@ struct RailFilterButton<Content: View>: View {
         } label: {
             LucideIcon(glyph: .listFilter, size: 14)
                 .foregroundStyle(WovenPalette.foreground)
-                .frame(width: inSearchRow ? 36 : 32, height: inSearchRow ? 36 : 32)
+                .frame(
+                    width: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button,
+                    height: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
+                )
                 .background(
                     hovered || isFiltering ? theme.palette.themeSoft
                         : inSearchRow ? theme.palette.themeWhisper : .clear,
@@ -1966,29 +1981,27 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         side == .right && onBack != nil
     }
 
-    /// The buttons sit in a 36-point band 16 points from the top. The title's first line
-    /// is level with the navigation rail's title, and what follows the header starts
-    /// 8 points below the heading, as Inbox does below Woven Matter.
+    /// The buttons in one band at the top, the title's first line level with the
+    /// navigation rail's, and what follows starting 8 points below the heading.
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: SidebarHeaderMetrics.titleGap) {
             if mirrorsHeader {
-                Group {
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
                     collapseButton
                     moveButton
                 }
-                .frame(height: 36)
                 Spacer()
             } else {
-                navigationButton.frame(height: 36)
+                navigationButton
             }
             heading
-                .padding(.top, 3)
-                .padding(.bottom, 8)
+                .padding(.top, SidebarHeaderMetrics.titleTop)
+                .padding(.bottom, SidebarHeaderMetrics.belowHeading)
             if mirrorsHeader {
-                navigationButton.frame(height: 36)
+                navigationButton
             } else {
                 Spacer()
-                Group {
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
                     if onBack == nil {
                         accessory
                     }
@@ -1997,11 +2010,10 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                         collapseButton
                     }
                 }
-                .frame(height: 36)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 16)
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, SidebarHeaderMetrics.top)
     }
 
     @ViewBuilder
@@ -2012,7 +2024,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                     glyph: side == .left ? .arrowLeft : .arrowRight,
                     size: 16
                 )
-                .frame(width: 32, height: 32)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Back to workspace")
@@ -2020,7 +2032,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         } else {
             Button(action: onCollapse) {
                 LucideIcon(glyph: .rightCollapse, size: 18)
-                    .frame(width: 36, height: 36)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Hide workspace")
@@ -2032,7 +2044,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         if let onMove {
             Button(action: onMove) {
                 LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: 32, height: 32)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help(side == .left ? "Move sidebar right" : "Move sidebar left")
@@ -2045,7 +2057,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                 glyph: side == .left ? .leftCollapse : .rightCollapse,
                 size: 18
             )
-            .frame(width: 36, height: 36)
+            .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
         }
         .buttonStyle(WovenIconButtonStyle())
         .help("Hide sidebar")
@@ -2091,4 +2103,24 @@ struct SidebarPageTitle: View {
             }
         }
     }
+}
+
+/// The spacing both rails' headers share.
+enum SidebarHeaderMetrics {
+    /// From the card's top to the button band.
+    static let top: CGFloat = 16
+    /// From the card's side to the outermost button.
+    static let side: CGFloat = 12
+    /// A header button, and the band it sits in.
+    static let button: CGFloat = 32
+    /// A button beside the search field, as tall as the field.
+    static let searchButton: CGFloat = 34
+    /// Between adjacent header buttons.
+    static let buttonGap: CGFloat = 4
+    /// Between a button or the logo and the title, and between the search field and its buttons.
+    static let titleGap: CGFloat = 8
+    /// From the band's top to the title's line: its first line level in both rails.
+    static let titleTop: CGFloat = 3
+    /// From the heading's last line to what follows the header.
+    static let belowHeading: CGFloat = 8
 }

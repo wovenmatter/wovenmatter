@@ -388,9 +388,15 @@ when an intentional design change is accepted.
   in All workspaces, in no folder; it is the same button as a page's New. The header and the top actions, Workspaces and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
   center of the next heading. Inbox's hover starts as far below the logo as the
-  Workspaces heading starts below Bots' hover (13 points). On a workspace-rail page, what
-  follows the header starts 8 points below its title and count, and the two rails' titles
-  are level. The top actions are Inbox and Bots, which open in the workspace rail, as
+  Workspaces heading starts below Bots' hover (13 points). Both rails' headers share one
+  layout: 32-point buttons 16 points from the top and 12 from the side, 4 points apart,
+  8 points between a button or the logo and the title, and the titles' first lines level.
+  The logo sits on the rows' icon line. On a workspace-rail page, what follows the header
+  starts 8 points below its title and count; the switch, the search field (with 34-point
+  buttons beside it) and the list are 8 points apart. List headings (Pinned, Working,
+  Settled) are the 26-point headings with a trailing chevron; the line under pinned items
+  has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
+  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the workspace rail, as
   a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 36-point icon buttons with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation

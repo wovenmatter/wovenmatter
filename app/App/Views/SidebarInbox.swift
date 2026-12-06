@@ -101,7 +101,7 @@ struct SidebarInboxPage: View {
                 if onBack != nil { headerButtons(inSearchRow: true) }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if order.isEmpty {
@@ -109,7 +109,7 @@ struct SidebarInboxPage: View {
                     }
                     ForEach(attention) { item in row(item, order: order) }
                     if !working.isEmpty {
-                        ListSectionHeader(title: "Working · \(working.count)", expanded: workingOpen) { workingOpen.toggle() }
+                        DisclosureHeading(title: "Working · \(working.count)", expanded: workingOpen) { workingOpen.toggle() }
                         if workingOpen {
                             ForEach(working) { item in row(item, order: order) }
                         }
@@ -134,7 +134,7 @@ struct SidebarInboxPage: View {
     /// New chat, then the filter: in the header, or beside the search field when the
     /// header has a back button and no room.
     private func headerButtons(inSearchRow: Bool) -> some View {
-        HStack(spacing: inSearchRow ? 8 : 2) {
+        HStack(spacing: inSearchRow ? SidebarHeaderMetrics.titleGap : SidebarHeaderMetrics.buttonGap) {
             RailHeaderNewButton(help: "New chat", inSearchRow: inSearchRow, action: actions.onCreateConversation)
             filterMenu(inSearchRow: inSearchRow)
         }
@@ -163,7 +163,7 @@ struct SidebarInboxPage: View {
     /// while it is collapsed.
     @ViewBuilder
     private func settledShelf(_ settled: [InboxItem]) -> some View {
-        ListSectionHeader(title: "Settled · \(settled.count)", expanded: settledOpen) {
+        DisclosureHeading(title: "Settled · \(settled.count)", expanded: settledOpen) {
             settledOpen.toggle()
             settledLimit = 10
         }
@@ -182,7 +182,7 @@ struct SidebarInboxPage: View {
                     .font(.system(size: 12))
                     .foregroundStyle(WovenPalette.foreground)
                     .padding(.horizontal, 12)
-                    .frame(height: 30)
+                    .frame(height: WovenMetrics.rowHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
