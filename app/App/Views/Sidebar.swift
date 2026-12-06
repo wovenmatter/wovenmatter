@@ -487,14 +487,15 @@ struct SidebarNavigationPage: View {
         let index = sectionFolders.firstIndex(where: { $0.id == folder.id })
         let canMoveUp = index.map { $0 > 0 } ?? false
         let canMoveDown = index.map { $0 < sectionFolders.count - 1 } ?? false
+        let selected = workspaceContent == .folder && selectedFolderID == folder.id
         return HStack(spacing: 0) {
             RailRow(
-                icon: .folder,
+                icon: selected ? .folderOpen : .folder,
                 title: folder.name,
                 hoverID: "folder:\(folder.id)",
                 trailing: "\(counts.total)",
                 showsPin: folder.isPinned,
-                selected: workspaceContent == .folder && selectedFolderID == folder.id,
+                selected: selected,
                 pinMenuTitle: folder.isPinned ? "Unpin" : "Pin",
                 onTogglePin: { actions.onSetFolderPinned(folder.id, !folder.isPinned) },
                 moveUpTitle: "Move up",
