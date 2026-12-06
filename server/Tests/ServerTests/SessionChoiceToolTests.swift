@@ -463,16 +463,24 @@ func aFirstMessageThatSetsAGoalStartsTheChatTowardIt() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aRuntimesSlashCommandsReachWhatItOffersBeforeAChatStarts() async throws {
-  let runtime = ChooserRuntime()
-  await runtime.release.open()
-  let (server, client) = try await startMachine(runtime)
+func aRuntimeThatHasNeverRunOffersItsModelsLevelsAndCommandsBeforeAnyChat() async throws {
+  let (server, client) = try await startMachine(ChooserRuntime())
   defer { server.stopLater() }
-  _ = try await client.call(CreateSession(runtime: ChooserRuntime.kind, title: "Chat"))
 
+  let offered = try await client.call(GetRuntimeConfiguration(runtime: ChooserRuntime.kind))
+  #expect(offered?.models == ChooserRuntime.models)
+  #expect(offered?.model == "small")
+  #expect(offered?.commands == ChooserRuntime.commands)
+  // Every model's own thinking levels reach the synced options, and no chat was made.
   let key = RuntimeOptions.setting(ChooserRuntime.kind)
   #expect(try await eventually {
-    ((try? await server.library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }?.commands == ChooserRuntime.commands
+    ((try? await server.library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }?.modelThinkingLevels
+      == ChooserRuntime.levels
   })
-  #expect(try await client.call(GetRuntimeConfiguration(runtime: ChooserRuntime.kind))?.commands == ChooserRuntime.commands)
+  #expect(try await server.library.sessions(machineID: nil, includeArchived: true).isEmpty)
+  // A new chat starts with what the runtime opened with until one is chosen.
+  #expect(try await eventually {
+    RuntimeChoices((try? await server.library.setting(RuntimeChoices.lastUsedSetting(ChooserRuntime.kind)))?.value)
+      == RuntimeChoices(model: "small", thinking: "low", permission: "ask")
+  })
 }

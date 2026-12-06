@@ -21,6 +21,7 @@ struct CloudConversation: View {
     var startingFolderID: String? = nil
     /// The panel's new chat, shown while it has no chat.
     var newChat: NewChatPresentation? = nil
+    @State private var newChatOptionsLoading = false
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -542,8 +543,8 @@ struct CloudConversation: View {
             supportsGoals: newChat.runtimeKind.map { WorkspaceGoal.supports($0) } ?? false,
             showsSessionControls: true,
             showsPermissionControl: true,
-            // Nothing is on its way: what its harness has not reported shows as its default.
-            sessionMetadataLoading: false,
+            // Its harness is asked on its machine for what it offers when that is not known yet.
+            sessionMetadataLoading: newChatOptionsLoading,
             sessionMetadata: newChat.settings,
             harnessLogo: newChat.runtimeKind.map(HarnessLogo.init(runtimeKind:)),
             sessionControlsDisabled: sendInProgress,
@@ -572,6 +573,18 @@ struct CloudConversation: View {
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
         )
+        .task(id: "\(newChat.draft.machineID) \(newChat.draft.runtime.rawValue)") { await learnOptions(of: newChat) }
+    }
+
+    /// Asks the new chat's machine what its harness offers. A harness that
+    /// has not reported there yet is asked by that machine's server, which
+    /// keeps the answer with every machine's options.
+    private func learnOptions(of newChat: NewChatPresentation) async {
+        guard let runtimeKind = newChat.runtimeKind else { return }
+        newChatOptionsLoading = newChat.settings?.modelOptions.isEmpty ?? true
+        defer { newChatOptionsLoading = false }
+        _ = try? await model.settings.sessionOptions(runtime: runtimeKind, machineID: newChat.draft.machineID,
+                                                     machines: model.machines, model: nil)
     }
 
     private var chatComposer: some View {

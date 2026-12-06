@@ -280,6 +280,64 @@ actor SessionManager {
   var allRuntimes: [any Runtime] { Array(runtimes.values) }
   func runtime(_ kind: RuntimeKind) -> (any Runtime)? { runtimes[kind] }
 
+  /// What `kind` offers a new chat on this machine. One that has not
+  /// reported here yet is asked first (`learn`), so a machine where no chat
+  /// has run still offers its models and their thinking levels.
+  func offers(_ kind: RuntimeKind) async -> SessionConfiguration? {
+    if configurations.own(kind) == nil { await learn(kind) }
+    await configurations.refresh(kind)
+    return configurations.configuration(kind)
+  }
+
+  /// Asks every ready runtime that has not reported here yet what it offers.
+  func learnMissing() async {
+    await withTaskGroup(of: Void.self) { group in
+      for kind in runtimes.keys where configurations.own(kind) == nil {
+        group.addTask { await self.learn(kind) }
+      }
+    }
+  }
+
+  private var learning: [RuntimeKind: Task<Void, Never>] = [:]
+
+  /// Opens `kind` with no chat, in a scratch directory of its own, to read
+  /// its models, each model's thinking levels, its permission modes and
+  /// slash commands, then closes it. One at a time per runtime; a runtime
+  /// that is not installed or signed in, or does not answer, is left alone.
+  private func learn(_ kind: RuntimeKind) async {
+    if let running = learning[kind] { return await running.value }
+    guard let runtime = runtimes[kind] else { return }
+    let directory = scratch.appendingPathComponent("options", isDirectory: true)
+    let configurations = configurations
+    let task = Task {
+      let status = await runtime.status()
+      guard status.installed, status.signedIn != false else { return }
+      _ = await firstOf(seconds: 60, or: ()) { await Self.learn(runtime, in: directory, into: configurations) }
+    }
+    learning[kind] = task
+    await task.value
+    learning[kind] = nil
+  }
+
+  private static func learn(_ runtime: any Runtime, in directory: URL, into configurations: RuntimeConfigurations) async {
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let start = RuntimeStart(sessionID: "options-" + UUID().uuidString.lowercased(), directory: directory.path, nativeHandle: nil)
+    guard let session = try? await runtime.open(start) else { return }
+    let opened = await session.configuration
+    configurations.set(runtime.kind, opened)
+    // A model's thinking levels are its own, so each model is chosen once.
+    for model in opened.models where model.id != opened.model {
+      guard !Task.isCancelled else { break }
+      if let configured = try? await session.configure(SessionChoices(model: model.id)) {
+        configurations.set(runtime.kind, configured)
+      }
+    }
+    configurations.set(runtime.kind, opened)
+    // What it opened with is what a new chat starts with until one is chosen.
+    configurations.seed(runtime.kind, RuntimeChoices(model: opened.model, thinking: opened.thinking, permission: opened.permission))
+    await runtime.discard(session)
+  }
+
   /// Says in each chat whose turn was cut short by the last stop that it was,
   /// then watches the library for sessions deleted elsewhere.
   func start() async {

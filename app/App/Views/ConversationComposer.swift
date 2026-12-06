@@ -936,7 +936,7 @@ struct ConversationComposer: View {
                     showsDescriptions: kind == .permission,
                     emptyMessage: kind == .permission
                         ? "This harness has not reported native permission choices."
-                        : kind == .model ? "This harness lists its models once it has run." : nil,
+                        : kind == .model ? (sessionMetadataLoading ? "Loading models…" : "This harness has not reported any models.") : nil,
                     harnesses: kind == .model ? harnesses : [],
                     onSelectHarness: { harness in
                         if case .available = harness.state {} else { openMenu = nil }

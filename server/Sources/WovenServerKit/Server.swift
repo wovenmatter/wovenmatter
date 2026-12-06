@@ -50,6 +50,9 @@ public final class WovenServer: Sendable {
     public var instance: String?
     /// It offers the stand-in runtime, and so do servers it installs.
     public var offersStandIn = false
+    /// As it starts, it asks each ready runtime that has not reported here
+    /// what it offers, so a new chat lists its models before any has run.
+    public var learnsRuntimeOptions = false
     /// How a Mac reaches this machine over SSH, for a Linux server a Mac
     /// installed: written onto this machine's row before anything can read it.
     public var sshRoute: (host: String, user: String?)?
@@ -133,6 +136,7 @@ public final class WovenServer: Sendable {
                                   scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true),
                                   toolKeys: toolKeys)
     await sessions.start()
+    if options.learnsRuntimeOptions { Task { await sessions.learnMissing() } }
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)

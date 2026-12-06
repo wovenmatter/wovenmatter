@@ -166,9 +166,13 @@ public protocol Runtime: Sendable {
   /// One Woven MCP bridge serves all its sessions, and it names the session
   /// in each call (OpenCode), rather than one bridge per session.
   var sharesToolBridge: Bool { get }
+  /// Ends a session opened only to read what the runtime offers, leaving
+  /// nothing of it in the runtime's own history.
+  func discard(_ session: any RuntimeSession) async
 }
 
 extension Runtime {
+  public func discard(_ session: any RuntimeSession) async { await session.stop() }
   public func status() async -> RuntimeStatus {
     RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true)
   }
