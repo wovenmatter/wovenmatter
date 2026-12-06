@@ -21,7 +21,8 @@ when an intentional design change is accepted.
   surface treatments consistent with adjacent screens; keep exact values in code.
 - **Typography:** use the macOS system font and the existing size/weight
   hierarchy. Use monospaced text for code and monospaced digits for aligned
-  numeric displays.
+  numeric displays. Note text is the exception: it is set in Inter by default,
+  and the note font menu offers the families in `NoteFonts`.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
   Markdown links and SwiftUI external-link labels so they stand out against the
   body text. The shared token supplies lighter green in Dark.

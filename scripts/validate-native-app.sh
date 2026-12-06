@@ -49,6 +49,7 @@ test -f "$app/Contents/Resources/BrowserLicenses/LICENSE.txt"
 test -f "$app/Contents/Resources/BrowserLicenses/CREDITS.html"
 resources="${app}/Contents/Resources"
 cmp "$repo_root/docs/assets/LUCIDE_LICENSE.txt" "$resources/LUCIDE_LICENSE.txt"
+for font in "$repo_root"/app/App/Fonts/*; do cmp "$font" "$resources/$(basename "$font")"; done
 test -x "${resources}/Cua/cua-driver"
 test -f "${resources}/Cua/LICENSE.txt"
 test -f "${resources}/Cua/THIRD-PARTY-NOTICES.md"

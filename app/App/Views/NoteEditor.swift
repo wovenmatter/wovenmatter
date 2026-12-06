@@ -44,6 +44,9 @@ final class NoteEditorController {
     @ObservationIgnored private var undoObservers: [NSObjectProtocol] = []
     private(set) var canUndo = false
     private(set) var canRedo = false
+    /// The font where the selection starts, or the caret's typing font.
+    private(set) var selectionFontFamily = NoteFonts.defaultFamily
+    private(set) var selectionFontSize = Double(NoteFonts.bodySize)
 
     isolated deinit {
         for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
@@ -80,6 +83,7 @@ final class NoteEditorController {
         documentText = NSAttributedString(attributedString: textView.attributedString())
         self.onChange = onChange
         refreshUndoState()
+        refreshSelectionFont()
     }
 
     func unbind(_ textView: NSTextView) {
@@ -110,6 +114,17 @@ final class NoteEditorController {
     func refreshUndoState() {
         canUndo = textView?.isEditable == true && textView?.undoManager?.canUndo == true
         canRedo = textView?.isEditable == true && textView?.undoManager?.canRedo == true
+    }
+
+    func refreshSelectionFont() {
+        guard let textView, let storage = textView.textStorage else { return }
+        let range = textView.selectedRange()
+        let font = (range.length > 0 && range.location < storage.length
+            ? storage.attribute(.font, at: range.location, effectiveRange: nil)
+            : textView.typingAttributes[.font]) as? NSFont ?? NoteFonts.font(family: nil)
+        let family = font.familyName ?? NoteFonts.defaultFamily
+        if selectionFontFamily != family { selectionFontFamily = family }
+        if selectionFontSize != Double(font.pointSize) { selectionFontSize = Double(font.pointSize) }
     }
 
     private func didUndoOrRedo() {
@@ -315,7 +330,7 @@ final class NoteEditorController {
             }
             if let headingSize = style.headingSize {
                 storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
-                    let font = (value as? NSFont) ?? NSFont.systemFont(ofSize: 14)
+                    let font = (value as? NSFont) ?? NoteFonts.font(family: nil)
                     let resized = NSFontManager.shared.convert(font, toSize: headingSize)
                     let bold = NSFontManager.shared.convert(resized, toHaveTrait: .boldFontMask)
                     storage.addAttribute(.font, value: bold, range: subrange)
@@ -584,16 +599,17 @@ final class NoteEditorController {
     private func applyFont(_ transform: (NSFont) -> NSFont) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = editableRange(in: textView)
-        guard textView.shouldChangeText(in: range, replacementString: nil) else { return }
+        defer { refreshSelectionFont() }
         if range.length == 0 {
             let font = (textView.typingAttributes[.font] as? NSFont)
-                ?? NSFont.systemFont(ofSize: 14)
+                ?? NoteFonts.font(family: nil)
             textView.typingAttributes[.font] = transform(font)
         } else {
+            guard textView.shouldChangeText(in: range, replacementString: nil) else { return }
             storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
                 storage.addAttribute(
                     .font,
-                    value: transform((value as? NSFont) ?? NSFont.systemFont(ofSize: 14)),
+                    value: transform((value as? NSFont) ?? NoteFonts.font(family: nil)),
                     range: subrange
                 )
             }
@@ -1189,7 +1205,7 @@ struct NoteEditor: NSViewRepresentable {
                     let moved = NSRange(location: range.location, length: max(0, NSMaxRange(joined) - range.location))
                     if let headingSize = keptStyle.headingSize {
                         storage.enumerateAttribute(.font, in: joined) { value, subrange, _ in
-                            let font = NSFontManager.shared.convert((value as? NSFont) ?? NSFont.systemFont(ofSize: 14), toSize: headingSize)
+                            let font = NSFontManager.shared.convert((value as? NSFont) ?? NoteFonts.font(family: nil), toSize: headingSize)
                             storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: subrange)
                         }
                     } else if movedStyle.headingSize != nil, moved.length > 0 {
@@ -1398,6 +1414,7 @@ struct NoteEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !applying, let textView = notification.object as? NSTextView else { return }
             restoreTypingAttributes(in: textView)
+            parent.controller.refreshSelectionFont()
             if textView.window?.firstResponder === textView { parent.onFocus?(parent.controller) }
         }
 
@@ -1809,10 +1826,9 @@ private struct NoteParseIndex {
 @MainActor
 private enum NoteAttributedDocument {
     static let defaultAttributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 14),
+        .font: NoteFonts.font(family: nil),
         .foregroundColor: WovenColors.noteForeground(),
     ]
-    private static let systemFontFamily = NSFont.systemFont(ofSize: 14).familyName
     private static let defaultForegroundHex = WovenColors.documentColorHex(WovenColors.noteForeground(.labelColor))
 
     static func render(_ document: NoteDocument) -> NSAttributedString {
@@ -2241,7 +2257,7 @@ private enum NoteAttributedDocument {
                 for run in runs {
                     var attributes = attributes(for: run, style: .paragraph)
                     if rowIndex < table.headerRowCount {
-                        let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
+                        let font = attributes[.font] as? NSFont ?? NoteFonts.font(family: nil)
                         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
                     }
                     result.append(NSAttributedString(string: run.text, attributes: attributes.merging(base) { first, _ in first }))
@@ -2256,8 +2272,7 @@ private enum NoteAttributedDocument {
         style: NoteParagraphStyle
     ) -> [NSAttributedString.Key: Any] {
         let size = run.fontSize ?? style.headingSize ?? 14
-        var font = NSFont(name: run.fontFamily ?? "", size: size)
-            ?? NSFont.systemFont(ofSize: size)
+        var font = NoteFonts.font(family: run.fontFamily, size: size)
         if run.bold || style.headingSize != nil {
             font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
         }
@@ -2292,12 +2307,12 @@ private enum NoteAttributedDocument {
                 try? JSONDecoder().decode(DatabaseArtifactLink.self, from: $0)
             }
             guard !raw.isEmpty || databaseLink != nil else { return }
-            let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
+            let font = attributes[.font] as? NSFont ?? NoteFonts.font(family: nil)
             let traits = NSFontManager.shared.traits(of: font)
             let foreground = WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor)
             result.append(NoteTextRun(
                 text: raw,
-                fontFamily: font.familyName == systemFontFamily ? nil : font.familyName,
+                fontFamily: font.familyName == NoteFonts.defaultFamily ? nil : font.familyName,
                 fontSize: font.pointSize == defaultSize ? nil : font.pointSize,
                 bold: !boldByStyle && traits.contains(.boldFontMask),
                 italic: traits.contains(.italicFontMask),
@@ -2414,7 +2429,7 @@ private func trailingBreakLength(_ range: NSRange, in string: NSString) -> Int {
 /// Body text's size and weight, keeping the font's family and other traits.
 private func bodyFont(from font: NSFont?) -> NSFont {
     let manager = NSFontManager.shared
-    return manager.convert(manager.convert(font ?? NSFont.systemFont(ofSize: 14), toSize: 14), toNotHaveTrait: .boldFontMask)
+    return manager.convert(manager.convert(font ?? NoteFonts.font(family: nil), toSize: NoteFonts.bodySize), toNotHaveTrait: .boldFontMask)
 }
 
 private extension Array where Element == NSTextList {
@@ -2497,31 +2512,22 @@ private extension NSTextStorage {
 
 struct NoteFormattingBar: View {
     let controller: NoteEditorController
-    @State private var fontFamily = "System"
-    @State private var fontSize = 14.0
     @State private var link = ""
     @State private var highlightColor = NoteHighlightColor.yellow
     @State private var showsLinkEditor = false
 
-    private let fontFamilies = ["System", "Helvetica Neue", "Avenir Next", "Georgia", "Menlo"]
+    private let fontFamilies = NoteFonts.families
     private let fontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
 
     var body: some View {
         FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             Menu {
                 ForEach(fontFamilies, id: \.self) { family in
-                    Button(family) {
-                        fontFamily = family
-                        controller.setFontFamily(
-                            family == "System"
-                                ? NSFont.systemFont(ofSize: 14).familyName ?? ".AppleSystemUIFont"
-                                : family
-                        )
-                    }
+                    Button(family) { controller.setFontFamily(family) }
                 }
             } label: {
                 NoteFormattingLabel(
-                    title: fontFamily,
+                    title: controller.selectionFontFamily,
                     accessibilityLabel: "Font"
                 )
             }
@@ -2533,14 +2539,11 @@ struct NoteFormattingBar: View {
 
             Menu {
                 ForEach(fontSizes, id: \.self) { size in
-                    Button("\(Int(size)) pt") {
-                        fontSize = size
-                        controller.setFontSize(size)
-                    }
+                    Button("\(Int(size)) pt") { controller.setFontSize(size) }
                 }
             } label: {
                 NoteFormattingLabel(
-                    title: "\(Int(fontSize))",
+                    title: "\(Int(controller.selectionFontSize.rounded()))",
                     accessibilityLabel: "Font size"
                 )
             }
