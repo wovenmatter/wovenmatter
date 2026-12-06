@@ -290,8 +290,6 @@ struct SidebarNavigationPage: View {
                 Text("Woven Matter")
                     .font(.system(size: 13, weight: .semibold))
             }
-            // Level with a page title, which sits above its count line (13 points plus 1).
-            .padding(.bottom, 14)
             .accessibilityElement(children: .combine)
             if !mirrorsHeader {
                 Spacer()
@@ -301,17 +299,17 @@ struct SidebarNavigationPage: View {
             }
         }
         .padding(.horizontal, 16)
-        // Buttons centered where the workspace rail's are; one section gap below the title.
-        .frame(height: 36)
-        .padding(.top, 16)
-        .padding(.bottom, -2)
+        // The title level with a workspace-rail page's title, and one section gap
+        // (30 points, center to center) above the first row.
+        .frame(height: 32)
+        .padding(.top, 11)
     }
 
     /// A new chat in All workspaces, in no folder.
     private var newChatButton: some View {
         Button { actions.onCreateChatInFolder(nil) } label: {
             LucideIcon(glyph: .squarePen, size: 16)
-                .frame(width: 36, height: 36)
+                .frame(width: 32, height: 32)
         }
         .buttonStyle(WovenIconButtonStyle())
         .help("New chat")
@@ -323,10 +321,7 @@ struct SidebarNavigationPage: View {
         if let onMove {
             Button(action: onMove) {
                 LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(
-                        width: onCollapse == nil ? 36 : 32,
-                        height: onCollapse == nil ? 36 : 32
-                    )
+                    .frame(width: 32, height: 32)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help(side == .left ? "Move sidebar right" : "Move sidebar left")
@@ -341,7 +336,7 @@ struct SidebarNavigationPage: View {
                     glyph: side == .left ? .leftCollapse : .rightCollapse,
                     size: 18
                 )
-                .frame(width: 36, height: 36)
+                .frame(width: 32, height: 32)
             }
             .buttonStyle(WovenIconButtonStyle())
             .help("Hide sidebar")
@@ -370,7 +365,7 @@ struct SidebarNavigationPage: View {
             }
             .modifier(BotsMenu(bots: model.bots, onOpenSettings: actions.onOpenBotSettings))
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 3)
     }
 
     /// Chats and bot chats with a reply the person has not seen.
@@ -429,7 +424,7 @@ struct SidebarNavigationPage: View {
                 trashRow
             }
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 3)
     }
 
     private func agentSectionExpanded(_ key: String) -> Bool {
@@ -1335,16 +1330,16 @@ struct SidebarWorkspacePage: View {
                 headerButtons(inSearchRow: false)
             }
             VStack(spacing: 8) {
+                WovenSegmentedSelector(options: WorkspaceListMode.allCases, selection: modeBinding, compact: true) { $0.title }
                 HStack(spacing: 8) {
                     WovenSearchField(text: $query, prompt: "Search \(mode.noun)s")
                     if onBack != nil {
                         headerButtons(inSearchRow: true)
                     }
                 }
-                WovenSegmentedSelector(options: WorkspaceListMode.allCases, selection: modeBinding) { $0.title }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     switch mode {

@@ -386,8 +386,8 @@ when an intentional design change is accepted.
   with no count, level with a workspace-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, a New chat button starts a chat
   in All workspaces, in no folder. The header and the top actions, Workspaces and Recents
-  sections are one section gap apart: 37 points from a heading's center to the first
-  row's center. The top actions are Inbox and Bots, which open in the workspace rail, as
+  sections are one section gap apart: 30 points from the center of the title or row
+  above to the center of the next section's first line. The top actions are Inbox and Bots, which open in the workspace rail, as
   a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 36-point icon buttons with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation
@@ -395,8 +395,8 @@ when an intentional design change is accepted.
 - **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
   the header's title and count, then **New** and the filter in its corner, then the
   search field, then the list. When the header has a back button, New and the filter sit
-  beside the search field instead. A folder's page has a Chats / Notes / Apps switch below
-  the search field; the count, the search, the list and New (a new chat, note or app in
+  beside the search field instead. A folder's page has a 28-point Chats / Notes / Apps
+  switch above the search field, 8 points apart; the count, the search, the list and New (a new chat, note or app in
   that folder) follow it, and the filter applies only to chats. All workspaces lists
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.

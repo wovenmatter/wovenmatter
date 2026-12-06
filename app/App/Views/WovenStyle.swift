@@ -523,6 +523,8 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     var accentSelection = false
+    /// 28 points tall, a sidebar row's height, for the rails.
+    var compact = false
     /// A spoken name when the visible label is abbreviated.
     var accessibilityLabel: ((Option) -> String)?
     let label: (Option) -> String
@@ -542,7 +544,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                                 : WovenPalette.mutedForeground)
                         )
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: WovenControlMetrics.segmentHeight)
+                        .frame(minHeight: compact ? 22 : WovenControlMetrics.segmentHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(WovenSegmentButtonStyle(isSelected: isSelected, accentSelection: accentSelection))
@@ -550,7 +552,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(compact ? 3 : 4)
         .background(theme.palette.themeWhisper)
         .clipShape(
             RoundedRectangle(
