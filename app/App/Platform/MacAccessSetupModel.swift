@@ -205,7 +205,12 @@ final class MacAccessSetupModel {
     /// The user came back to the app, typically from System Settings. A
     /// permission asked for this launch that still reads as off may only need
     /// the app to be reopened.
-    func appDidResignActive() { leftApp = true }
+    func appDidResignActive() {
+        leftApp = true
+        // Checked again on the person's return, not while they are elsewhere.
+        sessionRecheck?.cancel()
+        sessionRecheck = nil
+    }
 
     func appDidBecomeActive() {
         checkSessionAccess()
@@ -339,8 +344,9 @@ final class MacAccessSetupModel {
     /// System Settings can take a moment to reach this app), and then, or
     /// at once otherwise, every few seconds while a chat could show a
     /// notice, so one granted or revoked without leaving the app is seen too.
+    /// Only while the app is active: a return to it checks at once.
     private func recheckSessionAccess(afterReturn: Bool) {
-        guard followsSessionAccess else { return }
+        guard followsSessionAccess, afterReturn || NSApp?.isActive == true else { return }
         sessionRecheck?.cancel()
         sessionRecheck = nil
         guard afterReturn || sessionNoticeShows else { return }
@@ -351,7 +357,7 @@ final class MacAccessSetupModel {
                 self.checkSessionAccess()
             }
             while true {
-                guard let self, self.sessionNoticeShows else { return }
+                guard let self, self.sessionNoticeShows, NSApp?.isActive == true else { return }
                 do { try await Task.sleep(for: Self.sessionRecheckInterval) } catch { return }
                 self.checkSessionAccess()
             }

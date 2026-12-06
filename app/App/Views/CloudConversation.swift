@@ -753,7 +753,9 @@ struct CloudConversation: View {
         // After a refused write-back, what is stored may be older than what
         // the scroll view last applied, and a target made from it could carry
         // a request it has already handled. Made from the last one it wrote
-        // back and asked twice, it is newer than both targets it held.
+        // back and asked twice, it is newer than both targets it held. Asked
+        // twice is the same as once: every change sets a target outright
+        // (an edge, an offset, a row), never one relative to the last.
         if let refused = measured.refused {
             measured.refused = nil
             if refused.identity == identity {

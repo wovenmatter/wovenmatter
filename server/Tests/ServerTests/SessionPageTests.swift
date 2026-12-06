@@ -67,12 +67,19 @@ private func page(_ sequences: ClosedRange<Int>, _ text: String = "held") -> Ses
 /// it, takes its place.
 @Test func aHeldBlockReachingBelowANewerPageKeepsItsWholeTurn() {
   let held = SessionPage(items: [message(1), message(3), message(5)], work: [block(2...4)], start: 1, end: 5)
-  var cut = block(4...4)
-  cut.id = "item-2"
+  // Named after its first item in the newer page, as the library names it.
+  let cut = block(4...4)
   let newer = SessionPage(items: [message(3), message(5), message(6)], work: [cut], start: 3, end: 6)
   let joined = held.joined(withNewer: newer)
   #expect(joined.work == [block(2...4)])
   #expect(joined.items.map(\.sequence) == [1, 3, 5, 6] && joined.start == 1 && joined.end == 6)
+  // A later turn's block within that turn's range (a call that finished
+  // after the later turn's work) is that turn's own, and stays.
+  let wide = SessionPage(items: [message(1), message(3), message(5), message(7), message(8)],
+                         work: [block(2...9), block(6...6)], start: 1, end: 9)
+  let later = SessionPage(items: [message(5), message(7), message(8), message(10)],
+                          work: [block(6...6), block(9...9)], start: 5, end: 10)
+  #expect(wide.joined(withNewer: later).work == [block(2...9), block(6...6)])
 }
 
 /// Opening a turn puts its range's whole items in place of the block, and

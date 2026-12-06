@@ -216,11 +216,15 @@ public struct SessionPage: Codable, Sendable, Hashable {
     joined.items = items.filter { $0.sequence < newer.start && !ids.contains($0.id) } + joined.items
     // A block that reaches into the newer page stays: what it stands for
     // below the newer page is in no other. The newer page's block of the
-    // same turn stands for only its part from the newer page's start, so
-    // the held one takes its place.
+    // same turn stands for only its part from the newer page's start, and
+    // is named after its own first item there; it ends on the same last
+    // item, which no other turn's block does, so the held one takes its place.
     let reaching = work.filter { $0.sequences.lowerBound < newer.start }
     let reachingIDs = Set(reaching.map(\.id))
-    joined.work = reaching + joined.work.filter { !reachingIDs.contains($0.id) }
+    let across = reaching.filter { $0.sequences.upperBound >= newer.start }
+    joined.work = reaching + joined.work.filter { block in
+      !reachingIDs.contains(block.id) && !across.contains { $0.sequences.upperBound == block.sequences.upperBound }
+    }
     joined.start = start
     return joined
   }
@@ -331,6 +335,7 @@ public struct SessionWorkBlock: Codable, Sendable, Hashable, Identifiable {
     self.sequences = sequences
   }
 }
+
 /// A session's items in the order they started. Items are numbered in the
 /// order they finish, so a call that ran while others finished (a tool a
 /// reply was written beside, a script whose visual reply was saved first)

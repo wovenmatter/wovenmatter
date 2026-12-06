@@ -56,9 +56,9 @@ public struct RenameMachine: Request {
 
 // MARK: Sessions
 
-/// Sessions in the library, newest first. `machineID` limits them to one machine.
-/// Sessions, most recently active first. With `ids`, only those of them
-/// the library holds, archived or not.
+/// Sessions in the library, most recently active first. `machineID` limits
+/// them to one machine. With `ids`, only those of them the library holds,
+/// archived or not.
 public struct ListSessions: Request {
   public static let method = "sessions.list"
   public typealias Reply = [Session]

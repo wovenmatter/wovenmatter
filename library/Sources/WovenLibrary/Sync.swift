@@ -2,11 +2,6 @@ import Foundation
 import WovenProtocol
 
 extension Library {
-  /// Rows of every synced table whose `changed` is above `after`, in
-  /// `changed` order: what another machine asks for when it pulls. At most
-  /// `limit` rows, and no more after their size reaches `byteBudget`.
-  /// The synced tables with a row whose `changed` is above `after`, read
-  /// through each table's `changed` index.
   /// The sessions whose rows or items were written after `after`, unless
   /// there are more than `limit` of them.
   public func sessionsChanged(after: Int64, limit: Int) async throws -> [String]? {
@@ -19,6 +14,8 @@ extension Library {
     }
   }
 
+  /// The synced tables with a row whose `changed` is above `after`, read
+  /// through each table's `changed` index.
   public func tablesChanged(after: Int64) async throws -> [String] {
     try await read { db in
       try Schema.synced.filter { table in
@@ -27,6 +24,9 @@ extension Library {
     }
   }
 
+  /// Rows of every synced table whose `changed` is above `after`, in
+  /// `changed` order: what another machine asks for when it pulls. At most
+  /// `limit` rows, and no more after their size reaches `byteBudget`.
   public func pull(after: Int64, limit: Int = 500, byteBudget: Int = 8 << 20) async throws -> SyncPage {
     let limit = max(1, limit)
     return try await read { db in

@@ -232,8 +232,10 @@ final class SessionStore {
     /// Reads the newest saved page from this Mac's library, before the chat
     /// is followed, so it shows the moment it is opened (`SessionsStore.prefetch`).
     func prefetch() async {
+        // Nothing saved here yet (an owner this Mac has not synced with) is
+        // not what the chat holds: it waits for the owner's live view.
         guard !hasLoaded, let server, let saved = try? await server.call(SessionTranscript(sessionID: sessionID)),
-              !hasLoaded else { return }
+              !saved.isEmpty, !hasLoaded else { return }
         held = held.joined(withNewer: saved)
         project()
         hasLoaded = true
@@ -262,12 +264,21 @@ final class SessionStore {
     /// Shows the saved items unless the owner's snapshot comes first: at once
     /// for a chat the lists show idle, whose live view would add nothing to
     /// them but its settings, and after a moment for one running, whose
-    /// snapshot brings what is in progress.
+    /// snapshot brings what is in progress. When this Mac has saved nothing
+    /// of a chat the lists show with messages, its owner has them: they show
+    /// once its snapshot comes, or after a second, not an empty chat at once.
     private func showSavedUnlessLive() async {
-        let running = workspace?.conversation(id: sessionID)?.activity == .working
-        let deadline = ContinuousClock.now + (running ? .milliseconds(150) : .zero)
+        let began = ContinuousClock.now
+        let shown = workspace?.conversation(id: sessionID)
         let saved = try? await server?.call(SessionTranscript(sessionID: sessionID))
-        try? await Task.sleep(until: deadline)
+        let wait: Duration = if saved?.isEmpty != false && shown?.hasMessages != false {
+            .seconds(1)
+        } else if shown?.activity == .working {
+            .milliseconds(150)
+        } else {
+            .zero
+        }
+        try? await Task.sleep(until: began + wait)
         guard !hasLoaded else { return }
         if !isFollowing, let saved {
             held = held.joined(withNewer: saved)
@@ -276,7 +287,9 @@ final class SessionStore {
         hasLoaded = true
     }
 
-    /// Reads the newest finished items again.
+    /// Reads the newest finished items again. Nothing saved here of a chat
+    /// the lists show with messages leaves it loading: its owner's snapshot,
+    /// or `showSavedUnlessLive` within a second, shows it instead.
     func refresh() async {
         guard let server else { return }
         do {
@@ -285,10 +298,11 @@ final class SessionStore {
             guard !isFollowing else { return }
             held = held.joined(withNewer: saved)
             project()
+            guard !held.isEmpty || workspace?.conversation(id: sessionID)?.hasMessages == false else { return }
         } catch {
             self.error = error.localizedDescription
         }
-        hasLoaded = true
+        if !hasLoaded { hasLoaded = true }
     }
 
     /// Pages in older messages from the owner's server while it can be

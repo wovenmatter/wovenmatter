@@ -100,6 +100,9 @@ final class SidebarActionsForwarder {
         current = actions
         return self.actions
     }
+
+    /// Lets go of the window's closures, which hold the view that holds this box.
+    func forget() { current = nil }
 }
 
 /// The chat the window shows, as the sidebar's rows see it: each row asks

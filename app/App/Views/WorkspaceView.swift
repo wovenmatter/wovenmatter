@@ -96,6 +96,14 @@ extension EnvironmentValues {
         self.menu = menu
         return forwardedMenu
     }
+
+    /// Lets go of the window's closures, which hold the view that holds this box.
+    func forget() {
+        openDocumentPreview = { _, _ in }
+        openConversation = { _ in }
+        openURL = { _ in .systemAction }
+        menu = nil
+    }
 }
 
 struct WorkspaceView: View {
@@ -368,6 +376,11 @@ struct WorkspaceView: View {
         workspaceLayout
         .onAppear {
             selectDefaults()
+        }
+        // The boxes hold the window's closures, and so this view, which holds them: let go when it leaves.
+        .onDisappear {
+            windowActions.forget()
+            sidebarActions.forget()
         }
         .overlay(alignment: .top) { DictationFeedback().background(ConversationReaderCover()).padding(.top, 12) }
         .onChange(of: destination) { _, value in
