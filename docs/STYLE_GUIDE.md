@@ -385,9 +385,11 @@ when an intentional design change is accepted.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a workspace-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, a New chat button starts a chat
-  in All workspaces, in no folder. The header and the top actions, Workspaces and Recents
+  in All workspaces, in no folder; it is the same button as a page's New. The header and the top actions, Workspaces and Recents
   sections are one section gap apart: 30 points from the center of the title or row
-  above to the center of the next section's first line. The top actions are Inbox and Bots, which open in the workspace rail, as
+  above to the center of the next section's first line. In both rails, what follows a
+  header starts 8 points below its title (and a page's count), and the titles' first
+  lines are level. The top actions are Inbox and Bots, which open in the workspace rail, as
   a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 36-point icon buttons with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation

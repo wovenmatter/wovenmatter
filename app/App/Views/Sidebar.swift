@@ -305,15 +305,9 @@ struct SidebarNavigationPage: View {
         .padding(.top, 11)
     }
 
-    /// A new chat in All workspaces, in no folder.
+    /// A new chat in All workspaces, in no folder: the same button as a page's New.
     private var newChatButton: some View {
-        Button { actions.onCreateChatInFolder(nil) } label: {
-            LucideIcon(glyph: .squarePen, size: 16)
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help("New chat")
-        .accessibilityLabel("New chat")
+        RailHeaderNewButton(help: "New chat") { actions.onCreateChatInFolder(nil) }
     }
 
     @ViewBuilder
@@ -1984,31 +1978,42 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         side == .right && onBack != nil
     }
 
+    /// The buttons sit in a 36-point band 16 points from the top. The title's first line
+    /// is level with the navigation rail's title, and what follows the header starts
+    /// 8 points below the heading, as Inbox does below Woven Matter.
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             if mirrorsHeader {
-                collapseButton
-                moveButton
+                Group {
+                    collapseButton
+                    moveButton
+                }
+                .frame(height: 36)
                 Spacer()
             } else {
-                navigationButton
+                navigationButton.frame(height: 36)
             }
             heading
+                .padding(.top, 3)
+                .padding(.bottom, 8)
             if mirrorsHeader {
-                navigationButton
+                navigationButton.frame(height: 36)
             } else {
                 Spacer()
-                if onBack == nil {
-                    accessory
+                Group {
+                    if onBack == nil {
+                        accessory
+                    }
+                    moveButton
+                    if onBack != nil {
+                        collapseButton
+                    }
                 }
-                moveButton
-                if onBack != nil {
-                    collapseButton
-                }
+                .frame(height: 36)
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 68)
+        .padding(.top, 16)
     }
 
     @ViewBuilder
