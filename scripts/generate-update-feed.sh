@@ -9,10 +9,7 @@ output="${4:?}"
 bases="${5:-}"
 : "${WOVENMATTER_SPARKLE_PRIVATE_KEY:?Update feeds require a release signing key file}"
 # How long the generator may spend building the delta before the release falls
-# back to full-only. On a maintainer Mac, 0.5.7 to 0.5.8 took under 5 minutes
-# and 0.5.6 to 0.5.7, across a Chromium update, about 11; the release runner is
-# about half as fast, so a Chromium update may ship full-only. The limit keeps a
-# slow patch from holding up a release.
+# back to full-only, so a slow patch never holds up a release.
 delta_limit="${WOVENMATTER_DELTA_TIME_LIMIT:-1200}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
@@ -61,22 +58,25 @@ if [ -n "$base" ]; then
   status=0
   generate 1 "$delta_limit" || status=$?
   elapsed=$((SECONDS - started))
-  if [ "$status" -eq 0 ]; then
-    # Gives the delta its immutable release name; prints nothing if the
-    # generator left it out (for example, one not much smaller than the DMG).
-    delta="$(python3 "$repo_root/scripts/name-update-delta.py" "$archives" "$version" "$build")"
-    if [ -n "$delta" ]; then
-      echo "Generated update feed and $delta ($(stat -f %z "$archives/$delta") bytes) in ${elapsed}s."
-    else
-      echo "The generator offered no delta after ${elapsed}s; this release ships full-only."
-      status=1
-    fi
-  elif [ "$status" -eq 124 ]; then
+  if [ "$status" -eq 124 ]; then
     echo "Delta generation passed its ${delta_limit}s limit; this release ships full-only."
-  else
+  elif [ "$status" -ne 0 ]; then
     echo "generate_appcast with a delta failed with status $status after ${elapsed}s; this release ships full-only."
+  # Gives the delta its immutable release name; prints nothing if the
+  # generator left it out (for example, one not much smaller than the DMG).
+  elif ! delta="$(python3 "$repo_root/scripts/name-update-delta.py" "$archives" "$version" "$build")"; then
+    echo "The generated delta could not be named; this release ships full-only."
+    delta=''
+  elif [ -z "$delta" ]; then
+    echo "The generator offered no delta after ${elapsed}s; this release ships full-only."
+  # Reconstructs the full update and applies the delta to the published base.
+  # A delta that does not rebuild the exact signed app is dropped, not shipped.
+  elif ! python3 "$repo_root/scripts/verify-update-paths.py" "$archives" --bases "$bases" --tools "$tools"; then
+    echo "$delta failed verification against its base; this release ships full-only."
+    delta=''
+  else
+    echo "Generated and verified $delta ($(stat -f %z "$archives/$delta") bytes) in $((SECONDS - started))s."
   fi
-  [ "$status" -eq 0 ] || delta=''
 fi
 
 if [ -z "$delta" ]; then
@@ -95,8 +95,12 @@ if [ -z "$delta" ]; then
     echo "generate_appcast produced a delta for a full-only release." >&2
     exit 1
   fi
+  # Reconstructs the full update exactly as an installer would.
+  python3 "$repo_root/scripts/verify-update-paths.py" "$archives"
 fi
 
+# The verified files are copied byte for byte; the signature and checksum checks
+# below bind the published copies to them.
 "$tools/bin/sign_update" --ed-key-file "$WOVENMATTER_SPARKLE_PRIVATE_KEY" "$archives/appcast.xml"
 "$tools/bin/sign_update" --verify --ed-key-file "$WOVENMATTER_SPARKLE_PRIVATE_KEY" "$archives/appcast.xml"
 cp "$archives/$asset" "$archives/appcast.xml" "$output/"
@@ -104,6 +108,3 @@ if [ -n "$delta" ]; then cp "$archives/$delta" "$output/"; fi
 # Writes release-build.json and SHA256SUMS.txt, then checks the exact inventory.
 swift "$repo_root/scripts/verify-update-signatures.swift" "$output"
 python3 "$repo_root/scripts/release-assets.py" prepare "$output" "$version" "$(git -C "$repo_root" rev-parse HEAD)" --build "$build"
-
-# Applies the delta to the published base and requires the exact signed app.
-python3 "$repo_root/scripts/verify-update-paths.py" "$output" ${bases:+--bases "$bases"} --tools "$tools"

@@ -171,8 +171,9 @@ See [desktop updates](../../../docs/DESKTOP_UPDATES.md).
   packaging cost.
 - Generate the feed once from the final notarized DMG plus the latest
   published release's DMG as the one delta base, with `--maximum-deltas 1`
-  under the delta time limit. A delta that passes the limit, fails, or is left
-  out ships the release full-only; never retry it by hand or add more bases.
+  under the delta time limit. A delta that passes the limit, fails, is left
+  out, or does not rebuild the signed app ships the release full-only; never
+  retry it by hand or add more bases.
 - Build the DMG in two steps (uncompressed image, then LZMA `ULMO`); no size cap
   or compression retries.
 - Keep both notarization submissions: the app's own stapled ticket is required

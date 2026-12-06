@@ -12,7 +12,7 @@ dmg="${2:?STAGING OUTPUT}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/wovenmatter-dmg.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 started=$SECONDS
-hdiutil create -quiet -volname 'Woven Matter' -srcfolder "$staging" -format UDRW "$work/uncompressed.dmg"
-hdiutil convert -quiet "$work/uncompressed.dmg" -format ULMO -o "$dmg"
+hdiutil create -volname 'Woven Matter' -srcfolder "$staging" -format UDRW "$work/uncompressed.dmg"
+hdiutil convert "$work/uncompressed.dmg" -format ULMO -o "$dmg"
 bytes="$(stat -f %z "$dmg")"
 printf 'DMG LZMA compression: %s seconds, %s bytes\n' "$((SECONDS-started))" "$bytes"

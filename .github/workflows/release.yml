@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The repository is public; later steps get a token only where they need one.
+          persist-credentials: false
 
       - name: Verify accepted release source
         id: source
@@ -55,6 +57,13 @@ jobs:
             --arg sha "$(shasum -a 256 "$input/WovenMatter-unsigned.zip" | cut -d' ' -f1)" \
             '.version == $version and .source_revision == $revision and .build == $build and .sha256 == $sha' \
             "$input/unsigned-input.json"
+
+      # The latest published release is the one delta base. Fetched before any
+      # signing or update key reaches the runner, and failing fast.
+      - name: Download the published delta base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare-delta-base.py "$RUNNER_TEMP/delta-base" "$(git rev-list --count HEAD)"
 
       - name: Import Developer ID identity
         env:
@@ -122,14 +131,6 @@ jobs:
           WOVENMATTER_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           WOVENMATTER_NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/build-release.sh "$VERSION" notarize-dmg
-
-      # The latest published release is the one delta base. Fetched here, not
-      # in the feed phase, so the phase that holds the update key has no token.
-      - name: Download the published delta base
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/prepare-delta-base.py "$RUNNER_TEMP/delta-base" "$(git rev-list --count HEAD)"
 
       - name: 'Release 6/6: signed feed and delta, checksums, reconstruction'
         env:

@@ -2,10 +2,10 @@
 """Download the latest published release's signed update disk image as the one
 delta base for a new release. Never a draft or prerelease.
 
-Prints the base's build number on success. Exits 0 with no output when there
-is no usable base (no published release, an older release record, or a build
-not older than the new one), so the release ships full-only. A base whose
-bytes do not match its published checksum stops the release."""
+Leaves the folder empty when there is no usable base (no published release,
+an older release record, or a build not older than the new one), so the
+release ships full-only. A base whose bytes do not match its published
+checksum stops the release."""
 import argparse
 import hashlib
 import json
@@ -73,7 +73,6 @@ def main(folder, build):
     (folder / 'release-build.json').unlink()
     (folder / 'SHA256SUMS.txt').unlink()
     print(f'Prepared delta base {asset}.', file=sys.stderr)
-    print(base)
 
 
 if __name__ == '__main__':

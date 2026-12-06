@@ -9,9 +9,9 @@ installs updates; checks are manual.
 Each release offers two signed downloads: the full disk image, and at most one
 binary delta from the release before it. An app on the previous build
 downloads only the delta; any other app, or one whose delta fails to apply,
-downloads the full image. Downloaded updates are kept when installation is postponed. The release
-pipeline signs the archive and the feed with a dedicated Ed25519 key. The
-public key is in Info.plist; the private key is the `SPARKLE_PRIVATE_KEY`
+downloads the full image. Downloaded updates are kept when installation is
+postponed. The release pipeline signs the archive and the feed with a
+dedicated Ed25519 key. The public key is in Info.plist; the private key is the `SPARKLE_PRIVATE_KEY`
 secret in the `release` environment. Keep a secure offline backup of it and
 never rotate it casually: installed apps trust that public key.
 
@@ -65,12 +65,12 @@ already notarized image would change the image's bytes.
 
 The disk image is built in two steps: the staging folder is copied into an
 uncompressed image, which is then converted to LZMA (`ULMO`)
-(`scripts/create-release-dmg.sh`). Compressing straight from the folder left
-about 150 MB per image that the block map never referenced; for 0.5.7 the two
-steps give 251 MB instead of 473 MB from the same app.
+(`scripts/create-release-dmg.sh`). Compressing straight from the folder
+leaves data the image's block map never references, about a third of the
+image.
 
-Before the feed phase, `scripts/prepare-delta-base.py` downloads the signed
-disk image of the latest published release, never a draft or prerelease, and
+Before any signing key reaches the runner, `scripts/prepare-delta-base.py`
+downloads the signed disk image of the latest published release, never a draft or prerelease, and
 checks it against that release's `SHA256SUMS.txt`; a mismatch stops the
 release. With no published release record, or no older build, there is no
 base and the release is full-only.
@@ -78,11 +78,13 @@ base and the release is full-only.
 The feed is generated once, after the disk image is signed, notarized and
 stapled, with that image and the base in the generator's input folder and
 `--maximum-deltas 1`. The generator has `WOVENMATTER_DELTA_TIME_LIMIT` seconds
-(1200 by default). If it passes the limit, fails, or leaves the delta out
-because it is not much smaller than the image, the feed is generated again
-full-only with `--maximum-deltas 0`, so a slow patch never holds up a release;
-the start, elapsed time and outcome are logged. The delta is renamed
-`WovenMatter_VERSION_BUILD_from_BASE_arm64.delta` before the feed is signed.
+(1200 by default). The delta is renamed
+`WovenMatter_VERSION_BUILD_from_BASE_arm64.delta` and applied to the base's app
+with Sparkle's `BinaryDelta` before the feed is signed. If the generator passes
+the limit, fails, or leaves the delta out because it is not much smaller than
+the image, or the delta does not rebuild the signed app, the feed is generated
+again full-only with `--maximum-deltas 0`, so a delta never holds up a release;
+the start, elapsed time and outcome are logged.
 
 The exact asset inventory is the two names of the disk image (one with the
 build number for the feed, one without for the download link), the delta
