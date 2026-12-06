@@ -14,6 +14,28 @@ private enum HarnessSettingsOrigin: Equatable {
     }
 }
 
+/// A harness's page in Settings for one machine, as
+/// `pendingConnectionsScope` names it (`harness:KIND:MACHINE`).
+struct SettingsHarnessScope: Equatable {
+    let runtimeKind: AgentRuntimeKind
+    let machineID: String
+    private static let prefix = "harness:"
+
+    init(runtimeKind: AgentRuntimeKind, machineID: String) {
+        self.runtimeKind = runtimeKind
+        self.machineID = machineID
+    }
+
+    init?(scope: String) {
+        guard scope.hasPrefix(Self.prefix) else { return nil }
+        let parts = scope.dropFirst(Self.prefix.count).split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = AgentRuntimeKind(rawValue: parts[0]) else { return nil }
+        self.init(runtimeKind: kind, machineID: parts[1])
+    }
+
+    var scope: String { Self.prefix + runtimeKind.rawValue + ":" + machineID }
+}
+
 /// Pages other pages link to. Each returns to the page that opened it.
 private enum CrossLinkedPage: Hashable {
     case accounts, permissions, wovenMCP, bots, updates
@@ -237,6 +259,14 @@ struct SettingsView: View {
     /// open keeps the origin its notification recorded.
     private func openPendingConnections() {
         guard let scope = model.navigation.pendingConnectionsScope else { return }
+        if let harness = SettingsHarnessScope(scope: scope) {
+            // This Mac's harness opens as Agents does; another machine's on that machine's page.
+            route = harness.machineID == model.thisMachineID
+                ? harnessRoute(harness.runtimeKind, machineID: nil, origin: .agents)
+                : harnessRoute(harness.runtimeKind, machineID: harness.machineID, origin: .machine(harness.machineID))
+            model.navigation.pendingConnectionsScope = nil
+            return
+        }
         switch scope {
         case "general": route = .general
         #if DEBUG

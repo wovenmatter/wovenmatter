@@ -19,6 +19,10 @@ struct CloudConversation: View {
     var startingAgent: WorkspaceAgent? = nil
     /// The folder a chat being started is started in, which its composer shows until it exists.
     var startingFolderID: String? = nil
+    /// The panel's new chat, shown while it has no chat.
+    var newChat: NewChatPresentation? = nil
+    /// The machine and harness whose options the new chat is waiting for.
+    @State private var newChatOptionsLoading: String?
     let attachedNoteTitle: String?
     @Binding var draft: String
     let attachments: [AgentMessageAttachmentDraft]
@@ -117,6 +121,8 @@ struct CloudConversation: View {
                     VStack(spacing: 0) {
                         if let startingAgent, session?.hasLoaded != true {
                             newChatEmptyState(runtimeKind: startingAgent.runtimeKind)
+                        } else if conversation == nil, let newChat {
+                            newChatEmptyState(runtimeKind: newChat.runtimeKind, name: newChat.harnessName)
                         } else if conversation == nil {
                             ConversationEmptyState(
                                 icon: .messageSquare,
@@ -225,10 +231,11 @@ struct CloudConversation: View {
                             action == "open")
                     }
                 }
-                // `send:TEXT` sends TEXT from this chat's composer.
+                // `send:TEXT` sends TEXT from this chat's composer, or the new chat's.
                 .debugCommand("send:") { text in
                     // Only the active panel's chat, and only if it is still that chat.
-                    guard isActivePanel, let target = conversation?.id else { return }
+                    guard isActivePanel, conversation != nil || newChat != nil else { return }
+                    let target = conversation?.id
                     draft = text
                     Task { @MainActor in
                         await Task.yield()
@@ -516,7 +523,74 @@ struct CloudConversation: View {
         }
     }
 
-    private var composer: some View {
+    @ViewBuilder private var composer: some View {
+        if conversation == nil, startingAgent == nil, let newChat {
+            newChatComposer(newChat)
+        } else {
+            chatComposer
+        }
+    }
+
+    /// A new chat's composer: everything it will start with, any of it
+    /// changed here, until its first Send starts it.
+    private func newChatComposer(_ newChat: NewChatPresentation) -> some View {
+        ConversationComposer(
+            placeholder: "Message \(newChat.harnessName)…",
+            draft: $draft,
+            attachedNoteTitle: attachedNoteTitle,
+            attachments: attachments,
+            agentTools: model.agentTools,
+            sessionID: nil,
+            supportsGoals: newChat.runtimeKind.map { WorkspaceGoal.supports($0) } ?? false,
+            showsSessionControls: true,
+            showsPermissionControl: true,
+            // Its harness is asked on its machine for what it offers when that is not known yet.
+            sessionMetadataLoading: newChatOptionsLoading == Self.optionsKey(newChat),
+            sessionMetadata: newChat.settings,
+            harnessLogo: newChat.runtimeKind.map(HarnessLogo.init(runtimeKind:)),
+            sessionControlsDisabled: sendInProgress,
+            sendDisabled: sendInProgress,
+            startsCollapsed: startsComposerCollapsed,
+            collapseOverride: $composerCollapseOverride,
+            focusRequestGeneration: focusRequestGeneration,
+            onActivate: onActivatePanel,
+            onSelectModel: { newChat.onChange(SessionSettingsChange(model: $0)) },
+            onSelectThinking: { newChat.onChange(SessionSettingsChange(thinking: $0)) },
+            onSelectPermission: { newChat.onChange(SessionSettingsChange(permission: $0)) },
+            onAttachmentAction: onAttachmentAction,
+            onRemoveAttachment: onRemoveAttachment,
+            onOpenAttachment: { file in
+                openAttachment(contentHash: file.contentHash, fileName: file.fileName, mimeType: file.mimeType)
+            },
+            onDropFiles: onDropFiles,
+            onCommandNavigation: onCommandNavigation,
+            onSend: { sendFromComposer() },
+            folderLabel: newChat.folderName ?? "All workspaces",
+            folderGroups: newChat.folderGroups,
+            selectedFolderID: newChat.draft.folderID,
+            folderSelectionDisabled: sendInProgress,
+            onSelectFolder: newChat.onSelectFolder,
+            harnesses: newChat.harnesses,
+            onSelectHarness: newChat.onSelectHarness,
+            newChatTools: newChat.tools
+        )
+        .task(id: Self.optionsKey(newChat)) { await loadOptions(of: newChat) }
+    }
+
+    private static func optionsKey(_ newChat: NewChatPresentation) -> String {
+        newChat.draft.machineID + " " + newChat.draft.runtime.rawValue
+    }
+
+    /// Asks the new chat's machine what its harness offers there.
+    private func loadOptions(of newChat: NewChatPresentation) async {
+        let key = Self.optionsKey(newChat)
+        if newChat.settings?.modelOptions.isEmpty ?? true { newChatOptionsLoading = key }
+        await model.settings.loadNewChatOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
+                                                machines: model.machines)
+        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+    }
+
+    private var chatComposer: some View {
         // A chat being started shows its controls from the start, with what
         // its owner will start it with, until it exists.
         let starting = conversation == nil ? startingAgent : nil
@@ -569,9 +643,13 @@ struct CloudConversation: View {
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
             } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
-            availableFolders: conversation.map { model.workspace.folders(on: $0.machineID) } ?? [],
+            folderGroups: conversation.map { current in
+                [ComposerFolderGroup(id: current.machineID,
+                                     title: model.machines.machine(id: current.machineID).map { model.settings.sidebarName(of: $0) } ?? "",
+                                     folders: model.workspace.folders(on: current.machineID))]
+            } ?? [],
             selectedFolderID: conversation?.folderID,
-            folderMachineID: conversation?.machineID,
+            folderSelectionHelp: "Choose a folder in this agent's workspace",
             // This Mac's server moves it, once its library holds the chat.
             folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
                 || arriving,
@@ -584,7 +662,11 @@ struct CloudConversation: View {
                     catch { folderSelectionError = error.localizedDescription }
                     choosingFolder = false
                 }
-            }
+            },
+            // Its harness is fixed: the others on its machine show dimmed.
+            harnesses: conversation.map { current in
+                ComposerHarness.list(model.workspace.agents(on: current.machineID), current: current.runtime, locked: true)
+            } ?? []
         )
         .disabled(conversation?.isArchived == true)
         .alert("Folder could not be changed", isPresented: Binding(
@@ -732,11 +814,15 @@ struct CloudConversation: View {
 
     /// A harness chat with no messages: its logo, and whom a message goes to.
     private func newChatEmptyState(runtimeKind: AgentRuntimeKind) -> some View {
+        newChatEmptyState(runtimeKind: runtimeKind, name: agent.map(agentDisplayName) ?? runtimeKind.displayName)
+    }
+
+    private func newChatEmptyState(runtimeKind: AgentRuntimeKind?, name: String) -> some View {
         ConversationEmptyState(
             icon: .terminal,
-            harnessLogo: HarnessLogo(runtimeKind: runtimeKind),
+            harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),
             title: conversation?.title ?? "New Chat",
-            detail: "Send a message to \(agent.map(agentDisplayName) ?? runtimeKind.displayName) to start this chat."
+            detail: "Send a message to \(name) to start this chat."
         )
     }
 

@@ -70,6 +70,29 @@ public final class PiDurableRuntime: Runtime {
     return try await ACPSession.open(profile: profile, start: start)
   }
 
+  /// Its tables are dropped from the shared store, where each session keeps
+  /// its own under a prefix made from its id.
+  public func discard(_ session: any RuntimeSession) async {
+    await session.stop()
+    guard let node = Resources.node else { return }
+    let prefix = "s" + session.nativeHandle.replacingOccurrences(of: "-", with: "").lowercased() + "_"
+    let script = """
+      const { DatabaseSync } = require('node:sqlite');
+      const [path, prefix] = process.argv.slice(1);
+      const database = new DatabaseSync(path);
+      database.exec('PRAGMA busy_timeout = 10000');
+      // Twice, since a full-text table's own tables go with it but cannot go before it.
+      for (let pass = 0; pass < 2; pass++) {
+        for (const { name } of database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+          if (!name.startsWith(prefix)) continue;
+          try { database.exec(`DROP TABLE IF EXISTS "${name.replaceAll('"', '""')}"`); } catch {}
+        }
+      }
+      database.close();
+      """
+    await ChildProcess.run(node, ["-e", script, data.appendingPathComponent("pi-durable.sqlite").path, prefix], timeout: .seconds(20))
+  }
+
   public func status() async -> RuntimeStatus {
     let name = "Pi Durable"
     guard Resources.node != nil else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Node is not installed.") }
