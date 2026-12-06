@@ -771,7 +771,7 @@ private let artifactTools: [WovenTool] = [
     name: "create_artifact",
     description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
     input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
-                   "text": text("A note's text: `# ` headings, `- ` and `1. ` lists, a paragraph per line."),
+                   "text": text("A note's text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, a paragraph per line."),
                    "html": text("An app's whole HTML document."), "projectID": text("File it in this project."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["kind", "title"]),

@@ -122,7 +122,7 @@ enum WovenInstructions {
     - Read before you write. `read_artifact` returns a `basedOn` stamp; pass it to `edit_artifact`. If someone \
     changed the artifact since you read it, your write still wins and their version is kept in its history; read \
     it again when that matters.
-    - Notes take plain text: `# ` headings, `- ` and `1. ` lists, one paragraph per line. Apps take a \
+    - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take a \
     whole HTML document.
     - To show a chart, table, diagram or anything interactive in the chat, call `render_html` with a \
     self-contained HTML document (it may load libraries, such as a charting or diagram library, over HTTPS). \
