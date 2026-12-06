@@ -11,9 +11,10 @@ binary delta from the release before it. An app on the previous build
 downloads only the delta; any other app, or one whose delta fails to apply,
 downloads the full image. Downloaded updates are kept when installation is
 postponed. The release pipeline signs the archive and the feed with a
-dedicated Ed25519 key. The public key is in Info.plist; the private key is the `SPARKLE_PRIVATE_KEY`
-secret in the `release` environment. Keep a secure offline backup of it and
-never rotate it casually: installed apps trust that public key.
+dedicated Ed25519 key. The public key is in Info.plist; the private key is the
+`SPARKLE_PRIVATE_KEY` secret in the `release` environment. Keep a secure
+offline backup of it and never rotate it casually: installed apps trust that
+public key.
 
 The disk image on each release page installs the app by hand. Source maps are
 left out of packaging; executable code, licenses and vendor signatures stay
@@ -48,10 +49,10 @@ The tag starts `.github/workflows/release.yml`. It compiles nothing: it
 downloads the app, checks the record against the tag, and runs six visible
 phases: import; re-sign with Developer ID and validate; notarize the app;
 create and sign the disk image; notarize the disk image; and generate the
-signed feed and delta, the provenance record (`release-build.json`), checksums and the
-reconstruction check. Re-signing replaces every ad-hoc signature, innermost
-code first, keeping each item's identifier and entitlements; vendor Developer
-ID signatures are left as they are, and Sparkle is signed by
+signed feed and delta, the provenance record (`release-build.json`), checksums
+and the reconstruction check. Re-signing replaces every ad-hoc signature,
+innermost code first, keeping each item's identifier and entitlements; vendor
+Developer ID signatures are left as they are, and Sparkle is signed by
 `scripts/sign-release-updater.sh`. The signed app's entitlements must match
 their source files before anything reaches Apple. Each step receives only the
 secrets it uses and repeats the source, tag and clean-tree checks, and each
@@ -70,10 +71,10 @@ leaves data the image's block map never references, about a third of the
 image.
 
 Before any signing key reaches the runner, `scripts/prepare-delta-base.py`
-downloads the signed disk image of the latest published release, never a draft or prerelease, and
-checks it against that release's `SHA256SUMS.txt`; a mismatch stops the
-release. With no published release record, or no older build, there is no
-base and the release is full-only.
+downloads the signed disk image of the latest published release, never a draft
+or prerelease, and checks it against that release's `SHA256SUMS.txt`; a
+mismatch stops the release. With no published release record, or no older
+build, there is no base and the release is full-only.
 
 The feed is generated once, after the disk image is signed, notarized and
 stapled, with that image and the base in the generator's input folder and

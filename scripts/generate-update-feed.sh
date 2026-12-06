@@ -49,6 +49,12 @@ reset_archives() {
   cp "$dmg" "$archives/$asset"
 }
 
+# A generator bug, not a slow patch: annotated so a green release run shows it.
+warn() {
+  echo "$1"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$1"; fi
+}
+
 delta=''
 if [ -n "$base" ]; then
   reset_archives
@@ -65,14 +71,14 @@ if [ -n "$base" ]; then
   # Gives the delta its immutable release name; prints nothing if the
   # generator left it out (for example, one not much smaller than the DMG).
   elif ! delta="$(python3 "$repo_root/scripts/name-update-delta.py" "$archives" "$version" "$build")"; then
-    echo "The generated delta could not be named; this release ships full-only."
+    warn "The generated delta could not be named; this release ships full-only."
     delta=''
   elif [ -z "$delta" ]; then
     echo "The generator offered no delta after ${elapsed}s; this release ships full-only."
   # Reconstructs the full update and applies the delta to the published base.
   # A delta that does not rebuild the exact signed app is dropped, not shipped.
   elif ! python3 "$repo_root/scripts/verify-update-paths.py" "$archives" --bases "$bases" --tools "$tools"; then
-    echo "$delta failed verification against its base; this release ships full-only."
+    warn "$delta failed verification against its base; this release ships full-only."
     delta=''
   else
     echo "Generated and verified $delta ($(stat -f %z "$archives/$delta") bytes) in $((SECONDS - started))s."

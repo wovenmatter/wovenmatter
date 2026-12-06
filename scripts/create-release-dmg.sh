@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the full download image in two steps: copy the staging folder into an
 # uncompressed image, then compress that image. Compressing straight from the
-# folder (`create -srcfolder -format UDZO`) leaves about 150 MB of data the
-# image's block map never references; the converted image carries only the
-# app. LZMA (ULMO) is the smallest format hdiutil writes and mounts on every
+# folder (`create -srcfolder -format UDZO`) leaves data the image's block map
+# never references, about a third of the image; the converted image carries
+# only the app. LZMA (ULMO) is the smallest format hdiutil writes and mounts on every
 # macOS the app supports.
 set -euo pipefail
 staging="${1:?STAGING OUTPUT}"
