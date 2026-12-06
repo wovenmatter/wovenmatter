@@ -232,8 +232,9 @@ phase_notarize_dmg() {
 }
 
 phase_feed() {
-  release_status 'Generating the signed full-only update feed and checksums'
-  scripts/generate-update-feed.sh "$version" "$build_number" "$dmg" "$output_dir"
+  release_status 'Generating the signed update feed, delta and checksums'
+  scripts/generate-update-feed.sh "$version" "$build_number" "$dmg" "$output_dir" \
+    "${WOVENMATTER_DELTA_BASES:-}"
   release_status 'Distribution artifacts ready'
   printf 'Release artifacts ready in %s\n' "$output_dir"
 }
