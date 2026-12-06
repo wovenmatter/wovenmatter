@@ -541,9 +541,8 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. The sidebar lists every
-note on the Notes page and every app on the Apps page, each under the sidebar's
-folders.
+of the app's document, and it can read from databases. A folder in the
+sidebar lists the notes and apps filed in it, beside its chats.
 
 ## Databases
 

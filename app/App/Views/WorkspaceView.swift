@@ -191,8 +191,6 @@ struct WorkspaceView: View {
         .debugRequest("bots-settings") { openBotSettings() }
         .debugRequest("bots") { showPage(.bots) }
         .debugRequest("inbox") { showPage(.inbox) }
-        .debugRequest("notes") { showPage(.notes) }
-        .debugRequest("apps") { showPage(.apps) }
         .debugRequest("navigation") { showSidebarNavigation() }
         // The folder with the most chats, and its newest chat.
         .debugRequest("folder") {
@@ -547,8 +545,8 @@ struct WorkspaceView: View {
                     openUtility(.settings)
                 },
                 onCreateConversation: createConversation,
-                onCreateNote: { createNote() },
-                onCreateApp: { createNote(kind: .html) },
+                onCreateNote: { createNote(folderID: $0) },
+                onCreateApp: { createNote(kind: .html, folderID: $0) },
                 onCreateFolder: createFolder,
                 onLinkDevice: linkDevice,
                 onUnlinkDevice: unlinkDevice,
@@ -893,8 +891,8 @@ struct WorkspaceView: View {
         compactWorkspacePane = .note
     }
 
-    /// Notes and apps are not filed in folders; each has its own page.
-    private func createNote(kind: NoteArtifactKind = .note) {
+    /// A new note or app, in a folder or in none.
+    private func createNote(kind: NoteArtifactKind = .note, folderID: String? = nil) {
         guard assets.tabs.noteIDs.count < WorkspaceAssetTabs.maximumNotes else {
             showNotice(WorkspaceAssetTabs.Capacity.notes.localizedDescription)
             return
@@ -902,7 +900,7 @@ struct WorkspaceView: View {
         model.workspace.clearNoteMutationError()
         Task {
             guard let noteID = await model.workspace.createNote(
-                folderID: nil,
+                folderID: folderID,
                 kind: kind
             ) else {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")

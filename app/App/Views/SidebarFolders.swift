@@ -71,7 +71,7 @@ struct NewLinkedFolderPopover: View {
             )
         } else {
             DeviceChooser(
-                title: "New folder",
+                title: "New workspace",
                 machines: machines,
                 name: settings.deviceName(of:),
                 onCancel: onCancel,

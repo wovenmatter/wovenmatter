@@ -6,9 +6,9 @@ without an agent, or open one beside a chat and work on it together.
 
 ## Notes
 
-Choose **New note** in the sidebar. A note is rich writing: headings, lists,
-tables and links. A folder's **Notes** list, beside its **Chats**, shows the
-notes filed in it.
+Open a folder, or **All workspaces**, in the sidebar, choose **Notes**, then
+**New**. A note is rich writing: headings, lists, tables and links. A folder's
+**Notes** list, beside its **Chats** and **Apps**, shows the notes filed in it.
 
 ## Apps
 

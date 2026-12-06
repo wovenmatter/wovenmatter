@@ -335,7 +335,7 @@ when an intentional design change is accepted.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
-  workspaces, New folder, Add device…, Pinned chats, Bot
+  workspaces, New workspace, Add device…, Pinned chats, Bot
   settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
@@ -367,10 +367,10 @@ when an intentional design change is accepted.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   workspaces; do not add per-machine workspace permissions or
   execution-sharing switches.
-- **Folder sidebar:** one Folders heading, collapsing like Recents, holds the
-  All workspaces row, New folder, every folder on every device, then Trash, all at
+- **Folder sidebar:** one Workspaces heading, collapsing like Recents, holds the
+  All workspaces row, New workspace, every folder on every device, then Trash, all at
   one level and row height apart, with no extra space before Trash. There are no device sections. Pinned folders lead the list without a
-  separate Pinned section. Do not list agents in the sidebar. New folder asks for a
+  separate Pinned section. Do not list agents in the sidebar. New workspace asks for a
   device first, then creates a directory there or links an existing one. A folder's
   page shows its devices under its chat count; clicking them, or Devices… on the
   folder's menu, lists each device with its directory, marks the default, and offers
@@ -384,20 +384,22 @@ when an intentional design change is accepted.
   and each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a workspace-rail page's title and in its font (13-point
-  semibold). The header and the top actions, Folders and Recents sections are one
-  section gap apart: 37 points from a heading's center to the first row's center. The top actions
-  are New chat, New note, Inbox, Bots, Notes and Apps. Inbox, Bots, Notes and
-  Apps open in the workspace rail, as a folder does; opening an item from them opens it
-  in the workspace. The pages that fill the window sit along the bottom of the
+  semibold). Beside the button that hides the sidebar, a New chat button starts a chat
+  in All workspaces, in no folder. The header and the top actions, Workspaces and Recents
+  sections are one section gap apart: 37 points from a heading's center to the first
+  row's center. The top actions are Inbox and Bots, which open in the workspace rail, as
+  a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 36-point icon buttons with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage. The icon bar is only on the navigation
   rail, never on a folder, the Inbox or another workspace-rail page.
-- **Workspace rail pages:** a folder (or All workspaces), the Inbox, Notes and Apps share
-  one shape: the header's title and count, then **New** (a new chat, note or app) and the
-  filter in its corner, then the search field, then the list. When the header has a back
-  button, New and the filter sit beside the search field instead. There is no Chats /
-  Notes switch and no New chat or New note rows. A folder lists only chats; notes and
-  apps are not filed in folders.
+- **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
+  the header's title and count, then **New** and the filter in its corner, then the
+  search field, then the list. When the header has a back button, New and the filter sit
+  beside the search field instead. A folder's page has a Chats / Notes / Apps switch below
+  the search field; the count, the search, the list and New (a new chat, note or app in
+  that folder) follow it, and the filter applies only to chats. All workspaces lists
+  every chat, note or app. Pinned items lead the list under a Pinned heading, with a
+  line below them and no heading over the rest; with nothing pinned there is no line.
 - **Inbox:** opens in the workspace rail as a folder does. Its header reads **Inbox** and
   the number of chats in it. At the top, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
@@ -446,13 +448,10 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
-- **Notes and apps:** Woven is a workspace of chats and notes. **New note** in the
-  rail creates a note at once. Every note is on the **Notes** page and every app on the
-  **Apps** page, which open in the workspace rail. Both pages list the sidebar's
-  folders: New folder leads the list, folder rows look like the navigation rail's, and
-  clicking one opens or closes its contents in place, several at once. Right-click a
-  note or app for Move to folder. Notes and apps are in the library, not on a device,
-  so a folder holds them whichever devices it is linked to. Apps are
+- **Notes and apps:** Woven is a workspace of chats and notes. A folder's Notes and Apps
+  switch lists the notes and apps filed in it, and New there creates one in that folder
+  at once. Right-click a note or app for Move to folder. Notes and apps are in the
+  library, not on a device, so a folder holds them whichever devices it is linked to. Apps are
   interactive apps your agent builds, usually on live data; data connections are
   optional.
   Never call notes or apps assets or artifacts in the interface; the pane of tabs

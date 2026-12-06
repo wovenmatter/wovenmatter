@@ -12,7 +12,7 @@ A machine joins by itself. Each server looks for the others on your tailnet
 and starts syncing with every one that answers. Changes made while a machine
 is offline sync when it is back.
 
-The sidebar lists your folders once, across every machine. **New folder** asks
+The sidebar lists your folders once, across every machine. **New workspace** asks
 which device to put it on, then makes a new directory there or links one you
 have. A folder can be linked to a directory on more than one device; its page
 lists them, and one is the default. A new chat in a folder runs on the default

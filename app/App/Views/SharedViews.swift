@@ -212,37 +212,6 @@ struct FolderNamePopover: View {
     }
 }
 
-struct NewNoteButton: View {
-    @Environment(\.wovenTheme) private var theme
-    @State private var hovered = false
-    var hoverID = "action:new-note"
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                LucideIcon(glyph: .fileText, size: 13)
-                    .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: 15, height: 15)
-                Text("New note")
-                    .lineLimit(1)
-                Spacer()
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 12)
-            .frame(height: WovenMetrics.rowHeight)
-            .background(
-                hovered ? theme.palette.themeSoft : .clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(RailButtonStyle())
-        .scrollAwareHover($hovered, token: hoverID)
-    }
-}
-
 struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -845,7 +814,7 @@ struct NoteRow: View {
     let presentation: NoteRowPresentation
     let selected: Bool
     let folders: [WorkspaceFolderRecord]
-    /// The folders Move to folder offers on the Notes and Apps pages.
+    /// The folders Move to folder offers on a folder's page.
     var pageFolders: [LinkedFolder] = []
     var pageFolderID: String? = nil
     var onMoveToPageFolder: ((String?) -> Void)? = nil

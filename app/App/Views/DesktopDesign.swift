@@ -116,14 +116,12 @@ enum SidebarPage: Hashable, Sendable {
     case workspace
 }
 
-/// What the workspace page lists: the selected folder's chats, the Inbox, the
-/// bots, every note or every app.
+/// What the workspace page lists: the selected folder's chats, notes and apps,
+/// the Inbox or the bots.
 enum SidebarWorkspaceContent: Hashable, Sendable {
     case folder
     case inbox
     case bots
-    case notes
-    case apps
 }
 
 struct SidebarNavigationState: Equatable, Sendable {
@@ -131,8 +129,8 @@ struct SidebarNavigationState: Equatable, Sendable {
     private(set) var adaptiveWorkspaceVisible = false
     private(set) var content = SidebarWorkspaceContent.folder
 
-    /// A folder's chats, the Inbox, the bots, notes or apps, each in the
-    /// workspace page in place of the others.
+    /// A folder's contents, the Inbox or the bots, each in the workspace page in
+    /// place of the others.
     mutating func show(_ next: SidebarWorkspaceContent) {
         open(next)
     }
