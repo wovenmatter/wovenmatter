@@ -281,6 +281,8 @@ struct SidebarNavigationPage: View {
                 Text("Woven Matter")
                     .font(.system(size: 13, weight: .semibold))
             }
+            // Level with a page title, which sits above its count line (13 points plus 1).
+            .padding(.bottom, 14)
             .accessibilityElement(children: .combine)
             if !mirrorsHeader {
                 Spacer()
@@ -289,10 +291,10 @@ struct SidebarNavigationPage: View {
             }
         }
         .padding(.horizontal, 16)
-        // Centered where the workspace rail's header is, with one section gap below.
+        // Buttons centered where the workspace rail's are; one section gap below the title.
         .frame(height: 36)
         .padding(.top, 16)
-        .padding(.bottom, 5)
+        .padding(.bottom, -2)
     }
 
     @ViewBuilder

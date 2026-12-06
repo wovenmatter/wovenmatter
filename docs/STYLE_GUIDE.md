@@ -383,7 +383,8 @@ when an intentional design change is accepted.
   execution owner. Folder hover cards match chat previews and show the chat count
   and each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
-  with no count. The header and the top actions, Folders and Recents sections are one
+  with no count, level with a workspace-rail page's title and in its font (13-point
+  semibold). The header and the top actions, Folders and Recents sections are one
   section gap apart: 37 points from a heading's center to the first row's center. The top actions
   are New chat, New note, Inbox, Bots, Notes and Apps. Inbox, Bots, Notes and
   Apps open in the workspace rail, as a folder does; opening an item from them opens it
