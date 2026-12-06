@@ -303,6 +303,8 @@ struct SidebarNavigationPage: View {
         // (30 points, center to center) above the first row.
         .frame(height: 32)
         .padding(.top, 11)
+        // Inbox's hover starts as far below the logo as Workspaces starts below Bots.
+        .padding(.bottom, 4)
     }
 
     /// A new chat in All workspaces, in no folder: the same button as a page's New.
