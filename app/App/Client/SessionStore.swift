@@ -296,22 +296,8 @@ final class SessionStore {
             applyGoal(try await owner.call(SetGoal(sessionID: sessionID, goal: String(text.dropFirst(6)))).goal)
             return
         }
-        var attachments: [Attachment] = []
-        for draft in input.attachments {
-            switch draft {
-            case .file(let file):
-                if owner !== server {
-                    let data = try await Task.detached { try Data(contentsOf: file.localURL) }.value
-                    _ = try await owner.call(PutContent(data: data))
-                }
-                attachments.append(Attachment(name: file.fileName, mimeType: file.mimeType, digest: file.contentHash, size: file.sizeBytes))
-            case .reference(let reference):
-                guard let workspace else { throw ClientError.notConnected }
-                let (data, attachment) = try await workspace.referenceAttachment(reference)
-                if owner !== server { _ = try await owner.call(PutContent(data: data)) }
-                attachments.append(attachment)
-            }
-        }
+        guard let workspace else { throw ClientError.notConnected }
+        let attachments = try await workspace.attachments(input.attachments, on: owner)
         error = nil
         // This Mac, so the turn's browser calls use its window.
         _ = try await owner.call(SendTurn(sessionID: sessionID, text: input.text, attachments: attachments,

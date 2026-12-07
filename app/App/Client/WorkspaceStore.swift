@@ -246,12 +246,6 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
-    /// Starts a session with `agent` on the machine that runs it, in `folderID`
-    /// (which must belong to that machine), and returns the new session's id.
-    func startSession(agent: WorkspaceAgent, folderID: String?) async throws -> String {
-        try await startSession(runtime: agent.runtimeKind.runtime, on: agent.machineID, folderID: folderID)
-    }
-
     /// Starts a session with any runtime the machine's server offers. It
     /// shows at once, from the owner's reply, and the overview is read again
     /// meanwhile.
@@ -263,6 +257,47 @@ final class WorkspaceStore {
         }
         Task { await refresh() }
         return session.id
+    }
+
+    /// Starts a new chat with its first message on its machine, with what
+    /// was chosen in it, and returns its id. It shows at once, from the
+    /// owner's reply. Nothing is left on the owner when it could not start.
+    func startChat(_ draft: NewChatDraft, input: AgentMessageInput) async throws -> String {
+        let owner = try server(for: draft.machineID)
+        let session = try await owner.call(StartSession(
+            runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
+            model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
+            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            context: input.visibleWorkspace?.promptContext,
+            // This Mac, so the turn's browser calls use its window.
+            fromMachine: server?.remote?.machine.id))
+        if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
+            unlistedSessions.insert((session, Date()), at: 0)
+            workspaceOverview?.conversations.insert(record(session), at: 0)
+        }
+        Task { await refresh() }
+        return session.id
+    }
+
+    /// A message's attachments as `owner` takes them, each one's content put
+    /// in its content store first when it is not this Mac's server.
+    func attachments(_ drafts: [AgentMessageAttachmentDraft], on owner: ServerConnection) async throws -> [Attachment] {
+        var attachments: [Attachment] = []
+        for draft in drafts {
+            switch draft {
+            case .file(let file):
+                if owner !== server {
+                    let data = try await Task.detached { try Data(contentsOf: file.localURL) }.value
+                    _ = try await owner.call(PutContent(data: data))
+                }
+                attachments.append(Attachment(name: file.fileName, mimeType: file.mimeType, digest: file.contentHash, size: file.sizeBytes))
+            case .reference(let reference):
+                let (data, attachment) = try await referenceAttachment(reference)
+                if owner !== server { _ = try await owner.call(PutContent(data: data)) }
+                attachments.append(attachment)
+            }
+        }
+        return attachments
     }
 
     /// Sessions sync newest-wins, so this Mac's server writes these whichever

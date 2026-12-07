@@ -50,7 +50,6 @@ struct WorkspaceSessionToolsMenu: View {
     let sessionID: String
     @State private var confirmsTimerPause = false
     @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
 
     private func set(_ group: WorkspaceToolGroup, enabled: Bool, confirmed: Bool = false) {
         Task {
@@ -63,21 +62,54 @@ struct WorkspaceSessionToolsMenu: View {
     }
 
     var body: some View {
+        ToolsMenuLayout(enabled: tools.policy(for: sessionID).enabled, set: { set($0, enabled: $1) }) {
+            WorkspaceSessionManagementControls(tools: tools, sessionID: sessionID)
+            if let error = error ?? tools.error { Text(error).font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground) }
+        }
+        .alert("Disable timers?", isPresented: $confirmsTimerPause) {
+            Button("Cancel", role: .cancel) { }
+            Button("Disable and pause") { set(.timers, enabled: false, confirmed: true) }
+        } message: { Text("Disabling timers will pause this session’s active timers.") }
+    }
+}
+
+/// A new chat's tools before its first message, which starts it with them.
+struct NewChatTools {
+    let enabled: Set<WorkspaceToolGroup>
+    let set: (WorkspaceToolGroup, Bool) -> Void
+}
+
+/// A new chat has no timers or wake-ups yet: only its tools.
+struct NewChatToolsMenu: View {
+    let tools: NewChatTools
+
+    var body: some View {
+        ToolsMenuLayout(enabled: tools.enabled, set: tools.set) { EmptyView() }
+    }
+}
+
+/// The Tools popover: one switch per group, then what belongs to the session.
+private struct ToolsMenuLayout<Footer: View>: View {
+    let enabled: Set<WorkspaceToolGroup>
+    let set: (WorkspaceToolGroup, Bool) -> Void
+    @ViewBuilder let footer: Footer
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 Text("Tools").font(.system(size: 13, weight: .semibold))
                 SettingsNote("Woven MCP tools for this session.")
                 ForEach(WorkspaceToolGroup.allCases) { group in
                     HStack(spacing: 12) {
-                        Toggle(group.title, isOn: Binding(get: { tools.policy(for: sessionID).enabled.contains(group) }, set: { set(group, enabled: $0) }))
+                        Toggle(group.title, isOn: Binding(get: { enabled.contains(group) }, set: { set(group, $0) }))
                         Spacer(minLength: 0)
                     }
                     if group == .computer {
                         WorkspaceComputerUseExplanation { MacAccessSetupModel.openSettings(); dismiss() }
                     }
                 }
-                WorkspaceSessionManagementControls(tools: tools, sessionID: sessionID)
-                if let error = error ?? tools.error { Text(error).font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground) }
+                footer
             }.padding(16)
         }.scrollIndicators(.never)
         .frame(maxHeight: 520)
@@ -86,10 +118,6 @@ struct WorkspaceSessionToolsMenu: View {
         .foregroundStyle(WovenPalette.foreground)
         .toggleStyle(CompactSwitchToggleStyle())
         .frame(width: 330)
-        .alert("Disable timers?", isPresented: $confirmsTimerPause) {
-            Button("Cancel", role: .cancel) { }
-            Button("Disable and pause") { set(.timers, enabled: false, confirmed: true) }
-        } message: { Text("Disabling timers will pause this session’s active timers.") }
     }
 }
 
