@@ -633,7 +633,9 @@ extension Library {
 
   /// The session a runtime's native session serves, by the runtime's handle.
   public func session(runtime: RuntimeKind, nativeHandle: String) async throws -> String? {
-    try await read { db in
+    // A continued chat waiting for its new native session has an empty handle.
+    guard !nativeHandle.isEmpty else { return nil }
+    return try await read { db in
       try db.query("SELECT session_id FROM native_sessions WHERE runtime = ? AND handle = ?",
                    [.text(runtime.rawValue), .text(nativeHandle)]).first?.text("session_id")
     }

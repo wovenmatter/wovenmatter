@@ -780,6 +780,11 @@ func aContinuedChatWithoutHistoryToolsIsToldItCannotReadTheSavedConversation() a
     _ = try await client.call(SendTurn(sessionID: session.id, text: "two"))
   }
   _ = try await client.call(ContinueSession(sessionID: session.id))
+  // The new native session opens before the first turn, and its runtime
+  // drops it unused: the next open starts another instead of losing the chat.
+  _ = try await client.call(ConfigureSession(sessionID: session.id))
+  _ = try await client.call(StopSession(sessionID: session.id))
+  store.forgetAll()
   try await turn(client, session.id, "two")
   let reply = assistantTexts(try await client.call(SessionItems(sessionID: session.id))).last ?? ""
   #expect(reply.contains("session \(session.id)") && reply.contains("turned off") && !reply.contains("read_session"))

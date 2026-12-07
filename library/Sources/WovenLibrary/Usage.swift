@@ -316,6 +316,8 @@ extension Library {
   /// session; the first by identifier is it.
   private static func wovenSession(runtime: String, nativeSession: String, machine: String, _ db: Connection) throws -> String? {
     guard runtime == RuntimeKind.bots.rawValue else {
+      // A continued chat waiting for its new native session has an empty handle.
+      guard !nativeSession.isEmpty else { return nil }
       return try db.query("""
         SELECT MIN(session_id) AS id FROM (
           SELECT session_id FROM native_sessions WHERE runtime = ? AND handle = ?

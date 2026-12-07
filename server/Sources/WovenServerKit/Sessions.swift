@@ -804,7 +804,8 @@ actor SessionHost {
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
-    let pointing = pointsToSaved
+    // A command such as `/compact` goes as it is; the next message is pointed instead.
+    let pointing = pointsToSaved && !delivered.hasPrefix("/")
     let turn = Turn(text: pointing ? await savedConversationNote() + "\n\n" + delivered : delivered, attachments: files)
     if run == .running {
       if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) {
@@ -1267,7 +1268,7 @@ actor SessionHost {
     "Stopped working toward the goal: the last three turns did nothing. Send a message to resume."
 
   private static let goneError = ProtocolError(
-    .nativeSessionGone, "The runtime no longer has this chat's session. Continue the chat to pick it up in a new one.")
+    .nativeSessionGone, "The runtime no longer has this chat's session. The person can continue the chat to pick it up in a new one.")
 
   private static let goneText = "The runtime no longer has this chat's session."
 
@@ -1326,7 +1327,8 @@ actor SessionHost {
     let native = try await library.nativeSession(for: sessionID)
     // A continued chat has no handle until its new native session opens.
     let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
-    pointsToSaved = native?.continued == true
+    let continued = native?.continued == true
+    pointsToSaved = continued
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     var directory = session.directory
     if directory.isEmpty, let folderID = session.folderID { directory = try await library.folder(folderID)?.path ?? "" }
@@ -1341,8 +1343,9 @@ actor SessionHost {
       do {
         return try await runtime.open(start)
       } catch RuntimeError.nativeSessionGone {
-        // Nothing was ever said in this chat, so a new native session loses nothing.
-        guard try await library.hasItems(sessionID) == false else { throw RuntimeError.nativeSessionGone }
+        // Nothing was ever said in this chat, or in the native session a
+        // continued chat opened before its first turn, so a new one loses nothing.
+        if !continued, try await library.hasItems(sessionID) { throw RuntimeError.nativeSessionGone }
         var fresh = start
         fresh.nativeHandle = nil
         return try await runtime.open(fresh)
