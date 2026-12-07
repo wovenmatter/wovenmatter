@@ -98,8 +98,8 @@ func installSendsTheServerWithThisMacsResources() async throws {
   }
   let server = bundle.appendingPathComponent("linux-x86_64")
   try FileManager.default.createDirectory(at: server, withIntermediateDirectories: true)
-  #expect(await ChildProcess.run("/usr/bin/tar", ["-cJf", server.appendingPathComponent("woven-server.tar.xz").path,
-                                                  "-C", folder.path, "woven-server"]).status == 0)
+  try FileManager.default.moveItem(at: folder.appendingPathComponent("woven-server"),
+                                   to: server.appendingPathComponent("woven-server"))
 
   let install = LinuxInstall(bundle: bundle, instance: nil, port: 0, appVersion: "0", standIn: false, resources: resources)
   let staging = folder.appendingPathComponent("staging")

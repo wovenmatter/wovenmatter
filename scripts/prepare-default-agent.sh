@@ -77,7 +77,8 @@ cp "$cache/LICENSE" "$output/bin/NODE-LICENSE"
 # SDK maintenance runs npm with the signed bundled Node, without relying on a system install.
 mkdir -p "$output/lib/npm"
 rsync -a --delete "${private_npm%/bin/npm}/lib/node_modules/npm/" "$output/lib/npm/"
-cp "$npm_provenance" "$output/lib/npm/woven-provenance.json"
+# The private copy is owner-only; the bundle's copy is readable like every other file.
+install -m 0644 "$npm_provenance" "$output/lib/npm/woven-provenance.json"
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
   timestamp=--timestamp=none
   if [ "${CONFIGURATION:-Debug}" = Release ] && [ "$EXPANDED_CODE_SIGN_IDENTITY" != - ]; then timestamp=--timestamp; fi

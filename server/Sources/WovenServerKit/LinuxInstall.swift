@@ -13,7 +13,7 @@ import Glibc
 ///
 /// The release is put together at install from this Mac: the static
 /// `woven-server` for the target's architecture, which the app carries in
-/// `bundle` (`linux-<arch>/woven-server.tar.xz`), and this Mac's own copy of
+/// `bundle` (`linux-<arch>/woven-server`), and this Mac's own copy of
 /// the resources, without its Node and npm. The target downloads the official
 /// Linux Node that `bundle/node.json` names from nodejs.org and checks it
 /// against the SHA-256 recorded there.
@@ -195,19 +195,17 @@ struct LinuxInstall: Sendable {
   /// without this Mac's Node and npm, the bots runtime and the harness files.
   /// No Claude engine package and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
-    let server = bundle.appendingPathComponent("linux-\(arch)/woven-server.tar.xz")
-    guard FileManager.default.fileExists(atPath: server.path) else {
+    let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
+    guard FileManager.default.fileExists(atPath: server.appendingPathComponent("woven-server").path) else {
       throw Failure(description: "This Mac does not carry the Linux server for \(arch).")
     }
-    let unpacked = await ChildProcess.run("/usr/bin/tar", ["-xf", server.path, "-C", staging.path, "woven-server"])
-    guard unpacked.status == 0 else { throw Failure(description: "Could not unpack the Linux server: \(unpacked.output)") }
     let upload = staging.appendingPathComponent("release.tar.gz")
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
     let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^bots/test",
                     "@anthropic-ai/claude-agent-sdk-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }
-                                          + ["-C", staging.path, "woven-server", "-C", resources.path, "default-agent", "bots", "harnesses"],
+                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "bots", "harnesses"],
                                         timeout: .seconds(600))
     guard packed.status == 0 else { throw Failure(description: "Could not pack the Linux server: \(packed.output)") }
     return upload
