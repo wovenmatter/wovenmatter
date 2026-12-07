@@ -1268,6 +1268,10 @@ struct WorkspaceView: View {
                 // The next new chat starts from what this one started with.
                 newChatDrafts[panelID] = nil
                 if chatPanels.panel(id: panelID)?.conversationID == nil, chatPanels.panel(id: panelID)?.botTarget == nil {
+                    // It shows at once, as the new chat it is, until its first view arrives.
+                    startingChats[conversationID] = model.workspace.agents
+                        .first { $0.machineID == draft.machineID && $0.runtimeKind.runtime == draft.runtime }
+                        .map { StartingChat(agent: $0, folderID: draft.folderID) }
                     _ = chatPanels.setConversation(conversationID, in: panelID)
                     if chatPanels.activePanelID == panelID { synchronizeSelectionToActivePanel() }
                 }
