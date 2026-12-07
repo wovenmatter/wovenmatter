@@ -138,3 +138,13 @@ struct NewChatPresentation {
     let onSelectHarness: (ComposerHarness) -> Void
     let onChange: (SessionSettingsChange) -> Void
 }
+
+extension NewChatPresentation: Equatable {
+    /// What it shows. Its actions are not compared: each changes the panel's
+    /// new chat as it is when it runs, so an older one does the same.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.draft == rhs.draft && lhs.runtimeKind == rhs.runtimeKind && lhs.harnessName == rhs.harnessName
+            && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.folderName == rhs.folderName
+            && lhs.folderGroups == rhs.folderGroups && lhs.tools.enabled == rhs.tools.enabled
+    }
+}

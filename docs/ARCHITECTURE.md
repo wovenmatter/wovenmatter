@@ -315,20 +315,27 @@ behind one adapter interface in the server and are treated alike:
   the reader's own server from a machine that holds the file. The Library
   lists the attachments of both sides' messages, and never takes a path in a
   message's text for a file, since it opens only on the machine that has it.
-- A client that subscribes gets the newest finished items, back to the start
-  of the turn of the 40th newest message, notice or visual reply (a turn's
-  end not counted), the item in progress if there is one, then live events.
-  A turn starts at the person's message, or after the turn before it ended.
-  Older items are fetched
-  a page of the same size at a time as the person scrolls back, from the
-  owning machine's server while it can be reached and from this machine's
-  library while it cannot. In those pages a tool call comes abridged: its
-  name, title, kind, plan, questions, how it ended and where it started,
-  without its input, output or a script's calls; a thought comes whole (a
-  task handed to a subagent is a call, even where its runtime reports it as
-  thinking), and live events carry every call whole. A turn's work shows
-  folded, and opening it fetches all its calls whole by id, from the same
-  place as the pages.
+- A client that subscribes gets the newest page of finished items, the item
+  in progress if there is one, then live events. A page reaches back to the
+  start of the turn of the 40th newest message, notice or visual reply (a
+  turn's end not counted); a turn starts at the person's message, or after
+  the turn before it ended. A page carries a chat's messages, notices and
+  visual replies, and in place of each finished turn's tool calls and
+  thoughts one block that says where they show, when they ran and the range
+  of items they lie in. Only the calls that decide what shows come: plans,
+  calls after a turn's last words, and a running turn's. They come abridged
+  (name, title, kind, plan, questions, how it ended and where it started,
+  without input, output or a script's calls), except a thought, which comes
+  whole (a task handed to a subagent is a call, even where its runtime
+  reports it as thinking). Live events carry every call whole.
+  Older pages are fetched as the person scrolls back, from the owning
+  machine's server while it can be reached and from this machine's library
+  while it cannot. A turn's work shows folded, and opening it fetches its
+  blocks' ranges whole, and its abridged calls by id, from the same place.
+  The UI draws only the rows near what shows, and keeps the chats it opened
+  or read ahead lately, so opening one again shows it at once while its
+  live view resumes. A chat whose row is pressed is read and made ready
+  while the press lasts, so letting go shows it the same way.
 - A new chat is only the UI's own until its first message: nothing is
   saved or started on any machine while its harness, folder, choices and
   tools are picked. Its first Send is one request to the owner

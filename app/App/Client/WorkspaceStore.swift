@@ -10,7 +10,15 @@ import WovenProtocol
 @Observable
 final class WorkspaceStore {
     /// Folders, sessions and notes of every machine; nil until the server has answered.
-    private(set) var workspaceOverview: WorkspaceOverview?
+    private(set) var workspaceOverview: WorkspaceOverview? {
+        didSet {
+            let folders = workspaceOverview?.folders ?? []
+            if folders != folderList { folderList = folders }
+        }
+    }
+    /// The overview's folders, observed apart from it: a chat that looks up its
+    /// folder is not drawn again when another chat's preview or activity changes.
+    private var folderList: [WorkspaceFolderRecord] = []
     /// Every machine's agents. Each belongs to the machine that runs it.
     var agents: [WorkspaceAgent] { machines?.agents ?? [] }
     private(set) var folderMutationError: String?
@@ -136,11 +144,11 @@ final class WorkspaceStore {
 
     func folder(id: String?) -> WorkspaceFolderRecord? {
         guard let id else { return nil }
-        return workspaceOverview?.folders.first { $0.id == id }
+        return folderList.first { $0.id == id }
     }
 
     func folders(on machineID: String) -> [WorkspaceFolderRecord] {
-        workspaceOverview?.folders.filter { $0.machineID == machineID } ?? []
+        folderList.filter { $0.machineID == machineID }
     }
 
     func conversation(id: String?) -> WorkspaceConversationRecord? {
@@ -160,9 +168,10 @@ final class WorkspaceStore {
     }
 
     /// Asks the server for the whole overview again (File > Refresh Workspace).
-    /// Of reads that overlap, each shows unless one started after it already
-    /// has, and only when it differs from what shows, so a late answer never
-    /// replaces a newer one and an unchanged list redraws nothing.
+    /// Of whole reads that overlap, each shows unless one started after it
+    /// already has, and only when it differs from what shows, so a late answer
+    /// never replaces a newer one and an unchanged list redraws nothing. A
+    /// chat read on its own after this read began is read again once it shows.
     func refresh() async {
         guard let server else { return }
         refreshes += 1
@@ -178,17 +187,31 @@ final class WorkspaceStore {
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
-            guard number > shownRefresh else { return }
-            shownRefresh = number
+            guard number > shownFullRefresh else { return }
+            shownFullRefresh = number
             let listedIDs = Set(sessions.map(\.id))
             // Kept until listed, or for a minute while its machine syncs with
             // this one: one trashed or deleted on its machine before it reached
             // this Mac is never listed. One whose machine can't sync right now
             // stays, served by its owner.
             let kept = Date().addingTimeInterval(-60)
-            unlistedSessions.removeAll { unlisted in
-                listedIDs.contains(unlisted.session.id)
-                    || (unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
+            let stillUnlisted = unlistedSessions.filter { unlisted in
+                !listedIDs.contains(unlisted.session.id)
+                    && !(unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
+            }
+            // Changed only when one is gone: every chat reads it (`isArriving`).
+            if stillUnlisted.count != unlistedSessions.count { unlistedSessions = stillUnlisted }
+            var conversations = (unlistedSessions.map(\.session) + sessions).map(record)
+            var botRecords = botChats.map(record)
+            // Chats read on their own after this read began are newer as they
+            // show than here: they stay as they show, and are read again.
+            let newer = Set(chatReadsShown.filter { $0.value > number }.keys)
+            chatReadsShown = [:]
+            if !newer.isEmpty, let shown = workspaceOverview {
+                conversations.removeAll { newer.contains($0.id) }
+                conversations += shown.conversations.filter { newer.contains($0.id) }
+                botRecords.removeAll { newer.contains($0.id) }
+                botRecords += shown.botChats.filter { newer.contains($0.id) }
             }
             let overview = WorkspaceOverview(
                 folders: folders.map { folder in
@@ -196,18 +219,76 @@ final class WorkspaceStore {
                                           isPinned: folder.pinned, machineID: folder.machineID, rootPath: folder.path,
                                           managedRoot: folder.managed, referencePaths: folder.references)
                 },
-                conversations: (unlistedSessions.map(\.session) + sessions).map(record),
+                conversations: conversations,
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
-                botChats: botChats.map(record))
+                botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
+            if !newer.isEmpty { await refresh(sessions: newer) }
         } catch {
-            guard number > shownRefresh else { return }
+            guard number > shownFullRefresh else { return }
             folderMutationError = error.localizedDescription
         }
     }
-    /// Reads of the overview started so far, and the newest one shown.
+    /// Reads these chats again and puts them in place in the overview, so
+    /// a turn running in one chat reads that chat, not every chat. A chat
+    /// not listed yet, or one gone from its folder or the list, reads the
+    /// whole overview instead.
+    func refresh(sessions ids: Set<String>) async {
+        guard !ids.isEmpty else { return }
+        guard let server, workspaceOverview != nil else { return await refresh() }
+        refreshes += 1
+        let number = refreshes
+        let listed: [Session]
+        do {
+            listed = try await server.call(ListSessions(ids: Array(ids)))
+        } catch {
+            return await refresh()
+        }
+        // A whole read begun later and already shown has these, as does a
+        // newer read of a chat; what changed meanwhile (run states, a chat read) stays.
+        guard number > shownFullRefresh, let current = workspaceOverview else { return }
+        let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var conversations = current.conversations
+        var botChats = current.botChats
+        for id in ids where chatReadsShown[id, default: 0] < number {
+            chatReadsShown[id] = number
+            guard let session = byID[id], !session.archived else {
+                // Deleted or trashed: gone from the lists.
+                conversations.removeAll { $0.id == id }
+                botChats.removeAll { $0.id == id }
+                continue
+            }
+            if session.runtime == .bots {
+                guard let index = botChats.firstIndex(where: { $0.id == id }) else { return await refresh() }
+                botChats[index] = record(session)
+            } else {
+                guard let index = conversations.firstIndex(where: { $0.id == id }) else { return await refresh() }
+                conversations[index] = record(session)
+            }
+        }
+        // In the order the server lists them: most recently active first.
+        func ordered(_ records: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+            let unlisted = Set(unlistedSessions.map(\.session.id))
+            return records.filter { unlisted.contains($0.id) } + records.filter { !unlisted.contains($0.id) }.sorted {
+                ($0.lastMessageAt ?? .distantPast, $1.id) > ($1.lastMessageAt ?? .distantPast, $0.id)
+            }
+        }
+        // A chat started here that this Mac's library lists now has arrived.
+        // Changed only when one has: every chat reads it (`isArriving`).
+        if unlistedSessions.contains(where: { byID[$0.session.id] != nil }) {
+            unlistedSessions.removeAll { byID[$0.session.id] != nil }
+        }
+        var updated = current
+        updated.conversations = ordered(conversations)
+        updated.botChats = ordered(botChats)
+        if updated != current { workspaceOverview = updated }
+    }
+
+    /// Reads of the overview started so far, whole or of some chats, the
+    /// newest whole one shown, and the newest read of each chat shown since.
     @ObservationIgnored private var refreshes = 0
-    @ObservationIgnored private var shownRefresh = 0
+    @ObservationIgnored private var shownFullRefresh = 0
+    @ObservationIgnored private var chatReadsShown: [String: Int] = [:]
 
     /// Sessions started here that this Mac's library does not list yet,
     /// newest first: one on another machine reaches it by sync. Each shows
