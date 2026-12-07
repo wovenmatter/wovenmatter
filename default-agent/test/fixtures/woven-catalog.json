@@ -576,7 +576,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained HTML document, given as `html` or as the `path` of an HTML file you wrote.\nStyles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays in the chat. It is not a page or an app: it is not in the library and cannot be edited. It fills the chat's width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the document's own <title>. The chat shows `title` above it, so do not repeat it inside the document. The chat gives the body a little padding; draw no outer card or border of your own. Absolute paths to local images in it are embedded; every one must be there. Heights in vh, vmin or vmax are refused, since the frame fits its content. It runs sandboxed, with no access to Woven Matter, your tools or this chat. For something the person wants to keep and change, make an app with `create_artifact` instead.",
+    "description" : "Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained HTML document, given as `html` or as the `path` of an HTML file you wrote.\nStyles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays in the chat. It is not a note or an app: it is not in the library and cannot be edited. It fills the chat's width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the document's own <title>. The chat shows `title` above it, so do not repeat it inside the document. The chat gives the body a little padding; draw no outer card or border of your own. Absolute paths to local images in it are embedded; every one must be there. Heights in vh, vmin or vmax are refused, since the frame fits its content. It runs sandboxed, with no access to Woven Matter, your tools or this chat. For something the person wants to keep and change, make an app with `create_artifact` instead.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -690,7 +690,7 @@
     "readOnly" : false
   },
   {
-    "description" : "List notes, pages, sheets and apps, most recently changed first: id, kind, title, a preview.",
+    "description" : "List notes and apps, most recently changed first: id, kind, title, a preview.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -699,8 +699,6 @@
           "description" : "Only this kind.",
           "enum" : [
             "note",
-            "page",
-            "sheet",
             "app"
           ],
           "type" : "string"
@@ -727,9 +725,7 @@
               "kind" : {
                 "enum" : [
                   "app",
-                  "note",
-                  "page",
-                  "sheet"
+                  "note"
                 ],
                 "type" : "string"
               },
@@ -756,7 +752,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Read a note, page, sheet or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, a page's components with their ids and revisions as `text`, a sheet's rows of cells as `text`, or an app's `html` and saved `state`.",
+    "description" : "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -786,9 +782,7 @@
         "kind" : {
           "enum" : [
             "app",
-            "note",
-            "page",
-            "sheet"
+            "note"
           ],
           "type" : "string"
         },
@@ -811,7 +805,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Create a note (plain text), a page (empty, then add components with `edit_artifact`) or an app (a whole HTML document); a sheet cannot be created here.\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    "description" : "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -832,7 +826,6 @@
           "description" : "What to create.",
           "enum" : [
             "note",
-            "page",
             "app"
           ],
           "type" : "string"
@@ -878,7 +871,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Change a note, page or app you have read, or rename a sheet, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html`; `appState` edits; or `pageEdits` for a page. Each page edit is an object with `action` (add, update, move, remove, setPurpose), `id` and `expectedRevision` from the outline (for update, move and remove), `kind` (text, task or section, for add), `patch` (`text`, and for a task `status` todo|doing|blocked|done, `outcome`, `details`), `position` (`parentID`, `afterID` or `atStart`; add appends when omitted), `removal` (for a section: promoteChildren, or removeSubtree with the outline's `subtreeRevision` as `expectedSubtreeRevision`), `purpose`. `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
+    "description" : "Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.\nGive any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -905,13 +898,6 @@
         "html" : {
           "description" : "An app's whole new HTML.",
           "type" : "string"
-        },
-        "pageEdits" : {
-          "description" : "Page component edits, applied in order.",
-          "items" : {
-            "type" : "object"
-          },
-          "type" : "array"
         },
         "query" : {
           "description" : "The SELECT whose rows an app reads.",
@@ -1127,7 +1113,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Create an empty database that notes, pages, sheets and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
+    "description" : "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,

@@ -140,18 +140,21 @@ public struct UpdateSession: Request {
   public var pinned: Bool?
   /// True marks everything in it read; false marks it unread again.
   public var read: Bool?
+  /// True settles it until something newer comes; false brings it back.
+  public var settled: Bool?
   public var folderID: String?
   /// Takes the session out of its folder; wins over `folderID`.
   public var removeFromFolder: Bool?
   /// The groups of Woven tools it may use from now on.
   public var tools: Set<ToolGroup>?
   public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, read: Bool? = nil,
-              folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
+              settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
     self.sessionID = sessionID
     self.title = title
     self.archived = archived
     self.pinned = pinned
     self.read = read
+    self.settled = settled
     self.folderID = folderID
     self.removeFromFolder = removeFromFolder
     self.tools = tools

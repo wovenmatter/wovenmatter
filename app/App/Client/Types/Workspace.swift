@@ -50,6 +50,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var folderID: String?
     var isPinned: Bool
     var isArchived: Bool
+    /// The person settled it in the Inbox, and nothing newer has come since.
+    var isSettled: Bool = false
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
@@ -61,7 +63,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
 }
 
-/// A note, page or app as the sidebar lists it. The document itself is opened
+/// A note or app as the sidebar and the Apps page list it. The document itself is opened
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String
@@ -71,8 +73,8 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     var isPinned: Bool
     var createdAt: Date?
     var updatedAt: Date?
-    /// One line the sidebar shows under the title: the start of a note's text,
-    /// a sheet's size, a page's component count. The server derives it.
+    /// One line the sidebar shows under the title: the start of a note's text.
+    /// The server derives it.
     var preview: String = ""
 
     /// The title, or what an untitled one of its kind is called.
@@ -80,7 +82,7 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
 }
 
 extension NoteArtifactKind {
-    /// "Untitled note", "Untitled page", "Untitled sheet" or "Untitled app".
+    /// "Untitled note" or "Untitled app".
     var untitledTitle: String { "Untitled \(displayName.lowercased())" }
 }
 
@@ -90,7 +92,7 @@ struct WorkspaceOverview: Equatable, Sendable {
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
     /// Bot chats and Forum rooms on every machine, which show only in the
-    /// bots' own surfaces.
+    /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 
     static let empty = WorkspaceOverview(folders: [], conversations: [], notes: [])

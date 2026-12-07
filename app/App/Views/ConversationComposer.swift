@@ -128,6 +128,11 @@ struct ConversationComposer: View {
     var selectedFolderID: String? = nil
     var folderSelectionHelp = "Choose a folder"
     var folderSelectionDisabled = true
+    var deviceLabel: String? = nil
+    var devices: [ComposerDevice] = []
+    var selectedDeviceID: String? = nil
+    var deviceSelectionDisabled = true
+    var onSelectDevice: ((String) -> Void)? = nil
     var onSelectFolder: ((String?) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
     var harnesses: [ComposerHarness] = []
@@ -187,6 +192,30 @@ struct ConversationComposer: View {
                     .disabled(folderSelectionDisabled || onSelectFolder == nil)
                     .help(folderSelectionDisabled ? "The folder is fixed after the first message." : folderSelectionHelp)
                     .accessibilityLabel("Chat folder: \(folderLabel)")
+                    if let deviceLabel {
+                        Menu {
+                            ForEach(devices) { device in
+                                Button { onSelectDevice?(device.id) } label: {
+                                    if device.id == selectedDeviceID {
+                                        Label(device.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(device.name)
+                                    }
+                                }
+                                .disabled(device.id == selectedDeviceID || !device.available)
+                            }
+                        } label: {
+                            Label(deviceLabel, systemImage: "desktopcomputer")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(deviceSelectionDisabled ? .hidden : .visible)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .disabled(deviceSelectionDisabled)
+                        .help(deviceSelectionDisabled ? "The device is fixed after the first message." : "Choose the device this chat runs on")
+                        .accessibilityLabel("Chat device: \(deviceLabel)")
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -1524,4 +1553,12 @@ extension View {
 
 func sessionThinkingLabel(_ value: String) -> String {
     value.replacingOccurrences(of: "_", with: " ").capitalized
+}
+
+/// A device the composer offers a new chat: one its folder is linked to.
+struct ComposerDevice: Identifiable, Hashable {
+    let id: String
+    let name: String
+    /// Online, with the chat's harness ready.
+    let available: Bool
 }

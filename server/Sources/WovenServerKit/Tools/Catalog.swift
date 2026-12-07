@@ -520,7 +520,7 @@ private let visualReplyTools: [WovenTool] = [
       Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained \
       HTML document, given as `html` or as the `path` of an HTML file you wrote.
       Styles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays \
-      in the chat. It is not a page or an app: it is not in the library and cannot be edited. It fills the chat's \
+      in the chat. It is not a note or an app: it is not in the library and cannot be edited. It fills the chat's \
       width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table \
       (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the \
       document's own <title>. The chat shows `title` \
@@ -637,9 +637,9 @@ private let handedFileTools: [WovenTool] = [
 private let handedShape = Shape(["sentIn": Field.choice(["chat", "forum"]), "name": Field.string, "mimeType": Field.string,
                                "size": Field.integer], required: ["sentIn", "name"])
 
-// MARK: Notes, pages, sheets and apps
+// MARK: Notes and apps
 
-private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "page": .canvas, "sheet": .spreadsheet, "app": .html]
+private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "app": .html]
 
 private func kindName(_ kind: NoteArtifactKind) -> String {
   artifactKinds.first { $0.value == kind }?.key ?? kind.rawValue
@@ -651,7 +651,6 @@ private func checked(_ document: NoteDocument) throws -> String {
   do { _ = try NoteDocument.editableDocument(from: body) } catch {
     throw ToolFailure("That content cannot be saved: \(error.localizedDescription)")
   }
-  if document.kind == .canvas, body.utf8.count > DocumentLimits.maximumBoardBytes { throw ToolFailure("The page would be too large.") }
   return body
 }
 
@@ -660,8 +659,8 @@ private let artifactListing = Listing(name: "artifacts", item: Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "preview": Field.string,
 ], required: ["id"]))
 
-/// An artifact as `read_artifact` shows it: a note's or sheet's `text`, a
-/// page's outline as `text`, or an app's `html` and saved `state`.
+/// An artifact as `read_artifact` shows it: a note's `text`, or an app's
+/// `html` and saved `state`.
 private let artifactShape = Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "basedOn": Field.string,
   "text": Field.string, "html": Field.string, "state": Field.object,
@@ -679,15 +678,15 @@ private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": 
 private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "list_artifacts",
-    description: "List notes, pages, sheets and apps, most recently changed first: id, kind, title, a preview.",
-    input: schema(["kind": choice(["note", "page", "sheet", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
+    description: "List notes and apps, most recently changed first: id, kind, title, a preview.",
+    input: schema(["kind": choice(["note", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
     output: artifactListing.shape.schema,
     readOnly: true,
     groups: [.notes],
     run: { call in
       var artifacts = try await call.tools.library.artifacts()
       if let kind = call.arguments.optionalString("kind") {
-        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note, page, sheet or app.") }
+        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note or app.") }
         artifacts = artifacts.filter { $0.kind == wanted }
       }
       if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
@@ -700,7 +699,7 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "read_artifact",
-    description: "Read a note, page, sheet or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, a page's components with their ids and revisions as `text`, a sheet's rows of cells as `text`, or an app's `html` and saved `state`.",
+    description: "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
     input: schema(["artifactID": text("The artifact.")], required: ["artifactID"]),
     output: artifactShape.schema,
     readOnly: true,
@@ -712,8 +711,7 @@ private let artifactTools: [WovenTool] = [
       var fields: [String: JSONValue?] = ["id": .string(artifact.id), "kind": .string(kindName(artifact.kind)),
                                           "title": .text(artifact.title), "basedOn": .string(artifact.stamp)]
       switch artifact.kind {
-      case .note, .spreadsheet: fields["text"] = .string(DocumentText.text(of: body))
-      case .canvas: fields["text"] = .string(DocumentText.outline(of: body))
+      case .note: fields["text"] = .string(DocumentText.text(of: body))
       case .html:
         fields["html"] = .string(body.html)
         if let state = body.artifactState, !state.isEmpty { fields["state"] = try? JSONValue(encoding: state) }
@@ -722,8 +720,8 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_artifact",
-    description: "Create a note (plain text), a page (empty, then add components with `edit_artifact`) or an app (a whole HTML document); a sheet cannot be created here.\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
-    input: schema(["kind": choice(["note", "page", "app"], "What to create."), "title": text("Its title."),
+    description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
                    "text": text("A note's text: `# ` headings, `- ` and `1. ` lists, a paragraph per line."),
                    "html": text("An app's whole HTML document."), "folderID": text("File it in this folder."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
@@ -731,8 +729,8 @@ private let artifactTools: [WovenTool] = [
     output: createdArtifactShape.schema,
     groups: [.notes],
     run: { call in
-      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }), kind != .spreadsheet else {
-        throw ToolFailure("kind is note, page or app.")
+      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }) else {
+        throw ToolFailure("kind is note or app.")
       }
       var document = NoteDocument(kind: kind)
       if kind == .note, let text = call.arguments.optionalString("text") { document = DocumentText.note(text) }
@@ -747,22 +745,14 @@ private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "edit_artifact",
     description: """
-      Change a note, page or app you have read, or rename a sheet, with the `basedOn` stamp from `read_artifact`.
-      Give any of: `title`; \
-      a note's whole new `text`; an app's whole new `html`; `appState` edits; or `pageEdits` for a page. Each page \
-      edit is an object with `action` (add, update, move, remove, setPurpose), `id` and `expectedRevision` from the \
-      outline (for update, move and remove), `kind` (text, task or section, for add), `patch` (`text`, and for a \
-      task `status` todo|doing|blocked|done, `outcome`, `details`), `position` (`parentID`, `afterID` or `atStart`; \
-      add appends when omitted), `removal` (for a section: promoteChildren, or removeSubtree with the outline's \
-      `subtreeRevision` as `expectedSubtreeRevision`), `purpose`. \
+      Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.
+      Give any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. \
       `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` \
       change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, \
       and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.
       """,
     input: schema(["artifactID": text("The artifact."), "basedOn": text("The stamp from when you read it."),
                    "title": text("A new title."), "text": text("A note's whole new text."), "html": text("An app's whole new HTML."),
-                   "pageEdits": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
-                                         "description": .string("Page component edits, applied in order.")]),
                    "appState": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
                                         "description": .string("Edits to an app's saved state.")]),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
@@ -772,8 +762,7 @@ private let artifactTools: [WovenTool] = [
     run: { call in
       let library = call.tools.library
       let id = try call.arguments.string("artifactID")
-      let current = try await library.artifact(id)
-      let kind = current.artifact.kind
+      let kind = try await library.artifact(id).artifact.kind
       if let edits = call.arguments["appState"], edits != .array([]) {
         guard kind == .html else { throw ToolFailure("Only an app has saved state.") }
         do { _ = try await library.editAppState(id, edits: try edits.decode([ArtifactStateEdit].self)) } catch {
@@ -790,18 +779,6 @@ private let artifactTools: [WovenTool] = [
         var document = try NoteDocument.editableDocument(from: (try await library.artifact(id)).body)
         if let html = call.arguments.optionalString("html") { document.html = html }
         try await linkDatabase(call, into: &document)
-        body = try checked(document)
-      }
-      if let edits = call.arguments["pageEdits"], edits != .array([]) {
-        guard kind == .canvas else { throw ToolFailure("`pageEdits` change a page; this is a \(kindName(kind)).") }
-        var document = try NoteDocument.editableDocument(from: current.body)
-        let decoded: [PageEdit]
-        do { decoded = try edits.decode([PageEdit].self) } catch { throw ToolFailure("A page edit could not be read: \(error)") }
-        for (index, edit) in decoded.enumerated() {
-          do { try document.applyPageEdit(edit) } catch {
-            throw ToolFailure("Page edit \(index + 1) failed, so nothing was changed: \(error.localizedDescription) Read the page again.")
-          }
-        }
         body = try checked(document)
       }
       let title = call.arguments.optionalString("title")
@@ -910,7 +887,7 @@ private let databaseTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_database",
-    description: "Create an empty database that notes, pages, sheets and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
+    description: "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
     input: schema(["name": text("Its name."), "description": text("What it holds."),
                    "machineID": text("The machine that owns it.")], required: ["name"]),
     output: createdDatabaseShape.schema,

@@ -11,7 +11,7 @@ model and account access. Pi Durable is included with Woven Matter; see
 ## Set up a harness
 
 1. Open **Settings → Agents** and choose the harness. For another machine, open
-   it in **Settings → Workspaces** and choose the harness under **Agents**, or
+   it in **Settings → Devices** and choose the harness under **Agents**, or
    choose **Set up harnesses** there.
 2. If the harness is missing, choose **Install** and review the installer before
    confirming.

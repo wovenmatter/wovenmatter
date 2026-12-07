@@ -32,8 +32,13 @@ struct NewChatDraft: Equatable {
     /// is dropped with it.
     mutating func move(to folder: WorkspaceFolderRecord?, thisMachineID: String,
                        harness: (_ machineID: String, _ preferred: RuntimeKind) -> RuntimeKind) {
+        move(to: folder, on: folder?.machineID ?? thisMachineID, harness: harness)
+    }
+
+    /// Moves it to `machine`, into `folder` there or into none, as above.
+    mutating func move(to folder: WorkspaceFolderRecord?, on machine: String,
+                       harness: (_ machineID: String, _ preferred: RuntimeKind) -> RuntimeKind) {
         folderID = folder?.id
-        let machine = folder?.machineID ?? thisMachineID
         guard machine != machineID else { return }
         machineID = machine
         runtime = harness(machine, runtime)
@@ -133,8 +138,12 @@ struct NewChatPresentation {
     /// Its folder's name; nil without one.
     let folderName: String?
     let folderGroups: [ComposerFolderGroup]
+    /// The device it runs on, and those it can move to.
+    let deviceName: String?
+    let devices: [ComposerDevice]
     let tools: NewChatTools
     let onSelectFolder: (String?) -> Void
+    let onSelectDevice: (String) -> Void
     let onSelectHarness: (ComposerHarness) -> Void
     let onChange: (SessionSettingsChange) -> Void
 }
@@ -145,6 +154,7 @@ extension NewChatPresentation: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.draft == rhs.draft && lhs.runtimeKind == rhs.runtimeKind && lhs.harnessName == rhs.harnessName
             && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.folderName == rhs.folderName
-            && lhs.folderGroups == rhs.folderGroups && lhs.tools.enabled == rhs.tools.enabled
+            && lhs.folderGroups == rhs.folderGroups && lhs.deviceName == rhs.deviceName && lhs.devices == rhs.devices
+            && lhs.tools.enabled == rhs.tools.enabled
     }
 }

@@ -1,11 +1,15 @@
 {
   "package": "lucide-static",
-  "version": "1.88.0",
-  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.88.0.tgz",
-  "integrity": "sha512-/E43zb8yw9O9PKXZQjH9lxf/5Bqq5FhRgVx23y+b+WlHhLsMxjUMo6N59L6A18DVjBx31GRGek303JI4Ia+/2A==",
-  "source": "https://github.com/lucide-icons/lucide/tree/1.88.0",
+  "version": "1.87.0",
+  "tarball": "https://registry.npmjs.org/lucide-static/-/lucide-static-1.87.0.tgz",
+  "integrity": "sha512-PqBn/aXv1MQLE18HqRO9iBzaH7nehke0Yu9B1Js/PFv0penav2j7LcyHr7lf30ssB1cNjW13OkuYmFfOwYGj+g==",
+  "source": "https://github.com/lucide-icons/lucide/tree/1.87.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
+    "app/App/SharedAssets.xcassets/Lucide/lucide-app-window-s15.imageset/lucide-app-window-s15.svg": {
+      "upstream": "app-window.svg",
+      "sha256": "fb32835433e163f2ee75b9916aaac4d5357b6600727b7c08598e75e99b3b2c2c"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
       "upstream": "arrow-down.svg",
       "sha256": "a9bde5591a14128dea903414b3501e3859d26e752aa858f250f297842d3f6854"
@@ -98,6 +102,10 @@
       "upstream": "external-link.svg",
       "sha256": "a092450f416d1c5652ce44e465ff2f2d1b1846206270991ae9b3ea26c96ceeb8"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-file-pen-line-s15.imageset/lucide-file-pen-line-s15.svg": {
+      "upstream": "file-pen-line.svg",
+      "sha256": "0f9a89b4b1505e5b897ce7796eb39adda198c3251f37fd9c8c398a2a4309b609"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-file-text-s15.imageset/lucide-file-text-s15.svg": {
       "upstream": "file-text.svg",
       "sha256": "b7b7b8b74cd3335257b56ca38ac6675a3657d81d07b2df1b24dc322d01b9fa6a"
@@ -121,6 +129,10 @@
     "app/App/SharedAssets.xcassets/Lucide/lucide-house-s15.imageset/lucide-house-s15.svg": {
       "upstream": "house.svg",
       "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-inbox-s15.imageset/lucide-inbox-s15.svg": {
+      "upstream": "inbox.svg",
+      "sha256": "60c415c87dfd63d804f5f46fb8157daea65a67521a062f6115e3282b32d87839"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-key-round-s15.imageset/lucide-key-round-s15.svg": {
       "upstream": "key-round.svg",
@@ -225,6 +237,10 @@
     "app/App/SharedAssets.xcassets/Lucide/lucide-terminal-s15.imageset/lucide-terminal-s15.svg": {
       "upstream": "terminal.svg",
       "sha256": "07d410927107d6d52df6019f9d423eb2b1c15a8708267e6e845fce5e437910ff"
+    },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-text-pen-s15.imageset/lucide-text-pen-s15.svg": {
+      "upstream": "text-pen.svg",
+      "sha256": "0280a2d0543bc8c99014a40884fd3a05de415df095e764fb2f3c3a6ecfb1a5c6"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-trash-2-s15.imageset/lucide-trash-2-s15.svg": {
       "upstream": "trash-2.svg",

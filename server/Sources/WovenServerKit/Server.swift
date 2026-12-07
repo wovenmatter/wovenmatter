@@ -151,7 +151,7 @@ public final class WovenServer: Sendable {
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
-    registerArtifacts(&routes, library: library, sessions: sessions)
+    registerArtifacts(&routes, library: library)
     registerLibraryItems(&routes, library: library)
     registerSchedules(&routes, library: library, sessions: sessions)
     registerGoals(&routes, library: library, sessions: sessions)
@@ -476,7 +476,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
-                                           pinned: request.pinned, read: request.read, folderID: folder)
+                                           pinned: request.pinned, read: request.read, settled: request.settled,
+                                           folderID: folder)
   }
   router.on(DeleteSession.self) { request, _ in
     await sessions.close(request.sessionID)

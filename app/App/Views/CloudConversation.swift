@@ -635,6 +635,11 @@ struct CloudConversation: View {
             folderGroups: newChat.folderGroups,
             selectedFolderID: newChat.draft.folderID,
             folderSelectionDisabled: sendInProgress,
+            deviceLabel: newChat.deviceName,
+            devices: newChat.devices,
+            selectedDeviceID: newChat.draft.machineID,
+            deviceSelectionDisabled: sendInProgress || newChat.devices.count < 2,
+            onSelectDevice: newChat.onSelectDevice,
             onSelectFolder: newChat.onSelectFolder,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
@@ -709,16 +714,23 @@ struct CloudConversation: View {
             folderLabel: conversation.map { current in
                 model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
             } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
+            // The folders linked on the chat's device, each by its directory there.
             folderGroups: conversation.map { current in
-                [ComposerFolderGroup(id: current.machineID,
-                                     title: model.machines.machine(id: current.machineID).map { model.settings.sidebarName(of: $0) } ?? "",
-                                     folders: model.workspace.folders(on: current.machineID))]
+                let ordered = LinkedFolder.ordered(model.linkedFolders)
+                return [ComposerFolderGroup(
+                    id: current.machineID,
+                    title: model.machines.machine(id: current.machineID).map { model.settings.sidebarName(of: $0) } ?? "",
+                    folders: (ordered.pinned + ordered.unpinned).compactMap { $0.current(on: current.machineID) }
+                )]
             } ?? [],
             selectedFolderID: conversation?.folderID,
-            folderSelectionHelp: "Choose a folder in this agent's workspace",
+            folderSelectionHelp: "Choose a folder on this device",
             // This Mac's server moves it, once its library holds the chat.
             folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
                 || arriving,
+            // Its device is fixed once it is started.
+            deviceLabel: deviceLabel,
+            selectedDeviceID: conversation?.machineID ?? startingAgent?.machineID,
             onSelectFolder: { folderID in
                 guard let session, !isReadOnly, !choosingFolder else { return }
                 choosingFolder = true
@@ -741,6 +753,13 @@ struct CloudConversation: View {
         )) { Button("OK") { folderSelectionError = nil } } message: {
             Text(folderSelectionError ?? "")
         }
+    }
+
+    /// The device the chat runs on.
+    private var deviceLabel: String? {
+        guard let machineID = conversation?.machineID ?? startingAgent?.machineID,
+              let machine = model.machines.machine(id: machineID) else { return nil }
+        return model.settings.deviceName(of: machine)
     }
 
     /// The chat's choices can be changed: it is not in Trash or gone, and

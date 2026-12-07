@@ -22,19 +22,15 @@ public struct DatabaseArtifactLink: Codable, Equatable, Sendable {
   }
 }
 
-/// Cases are in the order New Asset offers them.
+/// A note, or an app: an HTML document an agent builds.
 public enum NoteArtifactKind: String, Codable, CaseIterable, Sendable {
   case note
-  case canvas
-  case spreadsheet
   case html
 
   public var displayName: String {
     switch self {
     case .note: "Note"
-    case .spreadsheet: "Sheet"
     case .html: "App"
-    case .canvas: "Page"
     }
   }
 }
