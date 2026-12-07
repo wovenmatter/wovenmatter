@@ -263,7 +263,7 @@ private struct ForumPane: View {
             .scrollIndicators(.never)
             // Opening or selecting something is the reader taking over: the
             // newest reply no longer pulls the view down.
-            .environment(\.conversationTranscriptInteraction) { following = false }
+            .environment(\.conversationTranscriptInteraction, ConversationTranscriptInteraction { following = false })
             .defaultScrollAnchor(isNewThread ? .top : .bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .sizeChanges)
             .onScrollPhaseChange { _, phase in

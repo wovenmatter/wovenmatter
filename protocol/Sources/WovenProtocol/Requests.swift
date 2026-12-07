@@ -56,15 +56,19 @@ public struct RenameMachine: Request {
 
 // MARK: Sessions
 
-/// Sessions in the library, newest first. `machineID` limits them to one machine.
+/// Sessions in the library, most recently active first. `machineID` limits
+/// them to one machine. With `ids`, only those of them the library holds,
+/// archived or not.
 public struct ListSessions: Request {
   public static let method = "sessions.list"
   public typealias Reply = [Session]
   public var machineID: String?
   public var includeArchived: Bool
-  public init(machineID: String? = nil, includeArchived: Bool = false) {
+  public var ids: [String]?
+  public init(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil) {
     self.machineID = machineID
     self.includeArchived = includeArchived
+    self.ids = ids
   }
 }
 
@@ -79,6 +83,49 @@ public struct CreateSession: Request {
     self.runtime = runtime
     self.title = title
     self.folderID = folderID
+  }
+}
+
+/// Starts a chat the person wrote in the app, with its first message, on the
+/// machine of the server asked: the session is saved with its choices and
+/// tools in one write, each choice checked against what the runtime offers once it is
+/// open, and the message goes as `SendTurn` sends one; `/goal OBJECTIVE`
+/// without attachments sets its goal as `SetGoal` does instead. A choice or
+/// tools left nil is what a new chat takes. Replies once the message is saved
+/// and the runtime took it. If a choice is refused or the message cannot go,
+/// the session is removed while nothing was said in it, and the error says
+/// why. Each attachment's content is already in the server's content store.
+public struct StartSession: Request {
+  public static let method = "sessions.start"
+  public typealias Reply = Session
+  public var runtime: RuntimeKind
+  public var title: String
+  public var folderID: String?
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
+  /// The groups of Woven tools it may use.
+  public var tools: Set<ToolGroup>?
+  public var text: String
+  public var attachments: [Attachment]
+  /// What the person had open beside the chat, as `SendTurn.context`.
+  public var context: String?
+  /// The machine whose app the person sent it from, as `SendTurn.fromMachine`.
+  public var fromMachine: String?
+  public init(runtime: RuntimeKind, title: String, folderID: String? = nil, model: String? = nil, thinking: String? = nil,
+              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
+              context: String? = nil, fromMachine: String? = nil) {
+    self.runtime = runtime
+    self.title = title
+    self.folderID = folderID
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
+    self.tools = tools
+    self.text = text
+    self.attachments = attachments
+    self.context = context
+    self.fromMachine = fromMachine
   }
 }
 
@@ -122,36 +169,43 @@ public struct DeleteSession: Request {
 /// A session's saved items from the library, in order. Any server can answer
 /// for any machine's session. With `beforeSequence`, the newest items before
 /// it instead, for paging back. A page also stops once its size is large, so
-/// it may hold fewer than `limit`.
-///
-/// With `messages`, a page is sized by what a reader sees rather than by
-/// items: the newest that many items before `beforeSequence` (or of all)
-/// other than tool calls and a turn's end, and every item from the start of
-/// the oldest one's turn on (the person's message, or the item after the
-/// turn before it ended), each tool call abridged (`ToolCall.abridged`). With `ids`, those
-/// items whole, in order, and nothing else; a reply that stops at its size
-/// leaves the rest to ask for again.
+/// it may hold fewer than `limit`. With `ids`, those items whole, in order,
+/// and nothing else; a reply that stops at its size leaves the rest to ask
+/// for again.
 public struct SessionItems: Request {
   public static let method = "sessions.items"
   public typealias Reply = [SessionItem]
-  /// The messages a subscriber's snapshot holds, and each page back a chat
-  /// asks for. Every reply is a native text view drawn at once, and work
-  /// is folded, so this bounds what opening a chat draws.
-  public static let pageMessages = 40
   public var sessionID: String
   public var afterSequence: Int
   public var beforeSequence: Int?
   public var limit: Int?
-  public var messages: Int?
   public var ids: [String]?
   public init(sessionID: String, afterSequence: Int = 0, beforeSequence: Int? = nil, limit: Int? = nil,
-              messages: Int? = nil, ids: [String]? = nil) {
+              ids: [String]? = nil) {
     self.sessionID = sessionID
     self.afterSequence = afterSequence
     self.beforeSequence = beforeSequence
     self.limit = limit
-    self.messages = messages
     self.ids = ids
+  }
+}
+
+/// A page of a session as a reader sees it (`SessionPage`), from the
+/// library: the newest `messages` items before `beforeSequence` (or of
+/// all) other than tool calls and a turn's end, from the start of the
+/// oldest one's turn (the person's message, or the item after the turn
+/// before it ended), each finished turn's work in a block. Any server can
+/// answer for any machine's session.
+public struct SessionTranscript: Request {
+  public static let method = "sessions.transcript"
+  public typealias Reply = SessionPage
+  public var sessionID: String
+  public var beforeSequence: Int?
+  public var messages: Int
+  public init(sessionID: String, beforeSequence: Int? = nil, messages: Int = SessionPage.messages) {
+    self.sessionID = sessionID
+    self.beforeSequence = beforeSequence
+    self.messages = messages
   }
 }
 

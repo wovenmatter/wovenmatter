@@ -50,6 +50,9 @@ public final class WovenServer: Sendable {
     public var instance: String?
     /// It offers the stand-in runtime, and so do servers it installs.
     public var offersStandIn = false
+    /// As it starts, it asks each ready runtime that has not reported here
+    /// what it offers, so a new chat lists its models before any has run.
+    public var learnsRuntimeOptions = false
     /// How a Mac reaches this machine over SSH, for a Linux server a Mac
     /// installed: written onto this machine's row before anything can read it.
     public var sshRoute: (host: String, user: String?)?
@@ -137,6 +140,8 @@ public final class WovenServer: Sendable {
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    await sessions.settle(on: { await peers.firstRoundDone })
+    if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }
@@ -441,10 +446,32 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
 
   router.on(ListSessions.self) { request, _ in
-    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived)
+    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids)
   }
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
+  }
+  router.on(StartSession.self) { request, _ in
+    let delivered = try deliveredText(request.text, context: request.context)
+    // `/goal OBJECTIVE` sets the session's goal, as the app does in a chat already started.
+    let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let goal = request.attachments.isEmpty && text.lowercased().hasPrefix("/goal ") ? String(text.dropFirst(6)) : nil
+    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    do {
+      return try await sessions.start(runtime: request.runtime, title: request.title, folderID: request.folderID, given: given,
+                                      tools: request.tools, byPerson: true) { host in
+        if let goal {
+          _ = try await Goals.set(host.sessionID, goal: goal, sessions: sessions, library: library)
+        } else {
+          try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine)
+        }
+      }.session
+    } catch let failure as SessionNotStarted {
+      if failure.kept != nil {
+        throw ProtocolError(.failed, "The chat was kept, since a message reached it. \(failure.reason)")
+      }
+      throw ProtocolError(.failed, "The chat was not started. \(failure.reason)")
+    }
   }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
@@ -458,13 +485,13 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(SessionItems.self) { request, _ in
     if let ids = request.ids { return try await library.items(sessionID: request.sessionID, ids: ids) }
-    if let messages = request.messages {
-      return try await library.page(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
-                                    messages: messages)
-    }
     // Every page stops once its size is large, with or without a limit.
     return try await library.items(sessionID: request.sessionID, afterSequence: request.afterSequence,
                                    beforeSequence: request.beforeSequence, limit: request.limit ?? .max)
+  }
+  router.on(SessionTranscript.self) { request, _ in
+    try await library.transcript(sessionID: request.sessionID, beforeSequence: request.beforeSequence ?? .max,
+                                 messages: request.messages)
   }
   router.subscription(SubscribeSession.self) { request, _ in
     try await sessions.host(for: request.sessionID).subscribe()
@@ -474,13 +501,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     return (current, changes.throwing)
   }
   router.on(SendTurn.self) { request, _ in
-    // The person's open artifacts and tabs reach the runtime only; the text alone is saved.
-    let context = request.context.flatMap { $0.isEmpty ? nil : $0 }
-    if let context, context.utf16.count > SendTurn.maximumContextLength {
-      throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
-    }
-    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments,
-                                                         delivered: context.map { "\($0)\n\n\(request.text)" },
+    let delivered = try deliveredText(request.text, context: request.context)
+    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments, delivered: delivered,
                                                          fromMachine: request.fromMachine)
     return Done()
   }
@@ -531,8 +553,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       var last = first
       for await changed in changes {
         let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
+        let named = tables.contains("sessions") || tables.contains("session_items")
+          ? try? await library.sessionsChanged(after: last, limit: LibraryEvent.fewSessions) : []
         last = changed
-        deliver(LibraryEvent(changed: changed, tables: tables), to: continuation)
+        deliver(LibraryEvent(changed: changed, tables: tables, sessions: named), to: continuation)
       }
       continuation.finish()
     }
@@ -564,6 +588,17 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   return router
 }
 
+/// What the runtime is given for a message the person sent with `context`,
+/// what they had open beside the chat, such as artifacts and tabs; the text
+/// alone is saved. Nil without one.
+private func deliveredText(_ text: String, context: String?) throws -> String? {
+  guard let context, !context.isEmpty else { return nil }
+  guard context.utf16.count <= SendTurn.maximumContextLength else {
+    throw ProtocolError(.badRequest, "The message context is longer than \(SendTurn.maximumContextLength) characters.")
+  }
+  return "\(context)\n\n\(text)"
+}
+
 /// Hands a library event to a subscriber that holds only the newest one. An
 /// event that replaces one not yet taken carries that one's tables too, so
 /// no change is lost to the subscriber.
@@ -571,5 +606,9 @@ func deliver(_ event: LibraryEvent, to continuation: AsyncStream<LibraryEvent>.C
   guard case .dropped(let replaced) = continuation.yield(event), replaced != event else { return }
   var merged = event
   merged.tables = Array(Set(replaced.tables).union(event.tables)).sorted()
+  // Both events' sessions, unless either named none in particular or together they are many.
+  merged.sessions = replaced.sessions.flatMap { earlier in
+    event.sessions.map { Array(Set(earlier).union($0)).sorted() }
+  }.flatMap { $0.count > LibraryEvent.fewSessions ? nil : $0 }
   continuation.yield(merged)
 }

@@ -28,17 +28,24 @@ final class MachinesStore {
 
     /// This machine first, then the others by name, each with its connection state.
     var machines: [Machine] {
-        statuses.map { status in
-            let connection = status.isThisMachine ? server : connections?.remotes[status.machine.id]
-            let runtimes = machineRuntimes[status.machine.id] ?? []
-            return Machine(id: status.machine.id, name: status.machine.name,
-                           platform: status.machine.platform == .linux ? .linux : .mac,
-                           isThisMachine: status.isThisMachine,
-                           connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,
-                           appVersion: (status.isThisMachine ? nil : connection?.remote?.appVersion) ?? status.appVersion,
-                           runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) })
-        }.sorted { ($0.isThisMachine ? 0 : 1, $0.name.localizedLowercase, $0.id)
-            < ($1.isThisMachine ? 0 : 1, $1.name.localizedLowercase, $1.id) }
+        statuses.map(machine).sorted(by: Self.listsBefore)
+    }
+
+    /// The order `machines` lists them in.
+    private static func listsBefore(_ lhs: Machine, _ rhs: Machine) -> Bool {
+        (lhs.isThisMachine ? 0 : 1, lhs.name.localizedLowercase, lhs.id) < (rhs.isThisMachine ? 0 : 1, rhs.name.localizedLowercase, rhs.id)
+    }
+
+    /// One machine as the views show it.
+    private func machine(_ status: MachineStatus) -> Machine {
+        let connection = status.isThisMachine ? server : connections?.remotes[status.machine.id]
+        let runtimes = machineRuntimes[status.machine.id] ?? []
+        return Machine(id: status.machine.id, name: status.machine.name,
+                       platform: status.machine.platform == .linux ? .linux : .mac,
+                       isThisMachine: status.isThisMachine,
+                       connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,
+                       appVersion: (status.isThisMachine ? nil : connection?.remote?.appVersion) ?? status.appVersion,
+                       runtimes: runtimes.filter(\.installed).compactMap { AgentRuntimeKind(runtime: $0.runtime) })
     }
 
     /// Online while the UI is connected to its server. Starting while this UI
@@ -140,7 +147,7 @@ final class MachinesStore {
         var connected = Set(connections.remotes.filter { $0.value.isConnected }.map(\.key))
         if connections.local.isConnected, let thisID = connections.thisMachineID { connected.insert(thisID) }
         for machineID in connected.subtracting(connectedMachineIDs) {
-            joiningMachineIDs[machineID] = nil
+            if joiningMachineIDs[machineID] != nil { joiningMachineIDs[machineID] = nil }
             Task { await readRuntimes(on: machineID, checkForUpdates: false) }
             Task { await refreshProviderSignIns(on: machineID) }
             Task { await readStorage(on: machineID) }
@@ -252,11 +259,14 @@ final class MachinesStore {
 
     // MARK: Machines
 
-    var thisMachine: Machine? { machines.first(where: \.isThisMachine) }
+    /// The first of `machines` that is this one, found without listing every
+    /// machine: chats ask for it on every pass.
+    var thisMachine: Machine? { statuses.filter(\.isThisMachine).map(machine).min(by: Self.listsBefore) }
     var otherMachines: [Machine] { machines.filter { !$0.isThisMachine } }
     var onlineMachines: [Machine] { machines.filter(\.isOnline) }
 
-    func machine(id: String) -> Machine? { machines.first { $0.id == id } }
+    /// The first of `machines` with that id, found without listing every machine.
+    func machine(id: String) -> Machine? { statuses.filter { $0.machine.id == id }.map(machine).min(by: Self.listsBefore) }
 
     /// Whether a session with this runtime can start on that machine now.
     func isRuntimeReady(_ runtime: AgentRuntimeKind, on machineID: String) -> Bool {
@@ -321,7 +331,7 @@ final class MachinesStore {
     func readStorage(on machineID: String) async {
         guard let connection = connection(for: machineID),
               let storage = try? await connection.call(ReadStorage()) else { return }
-        machineStorage[machineID] = storage
+        if machineStorage[machineID] != storage { machineStorage[machineID] = storage }
     }
 
     /// This Mac's server through launchd; a Linux machine's over SSH, through

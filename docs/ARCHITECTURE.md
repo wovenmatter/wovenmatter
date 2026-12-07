@@ -253,7 +253,12 @@ behind one adapter interface in the server and are treated alike:
   runtime that gives none, after a few seconds without output. Should an
   end report never come, it ends after two minutes without output with no
   tool call open and no question waiting. A goal does not count such a turn
-  or continue after it.
+  or continue after it. Claude Code's adapter starts one to compact a
+  session left idle for most of its prompt cache's hour: ACP runtimes are
+  asked for ACP's own compaction updates, a compaction shows as a step of
+  its own, and a turn that a compaction ends finishes a few seconds after it.
+  A report about a tool call or compaction that already ended neither opens
+  it again nor starts a turn.
 - When an item finishes (a user message, an assistant message, a tool call with
   its result) the server writes it once to `session_items`, in the same step as
   it announces it. Partial text is never written while it streams. When a
@@ -310,20 +315,34 @@ behind one adapter interface in the server and are treated alike:
   the reader's own server from a machine that holds the file. The Library
   lists the attachments of both sides' messages, and never takes a path in a
   message's text for a file, since it opens only on the machine that has it.
-- A client that subscribes gets the newest finished items, back to the start
-  of the turn of the 40th newest message, notice or visual reply (a turn's
-  end not counted), the item in progress if there is one, then live events.
-  A turn starts at the person's message, or after the turn before it ended.
-  Older items are fetched
-  a page of the same size at a time as the person scrolls back, from the
-  owning machine's server while it can be reached and from this machine's
-  library while it cannot. In those pages a tool call comes abridged: its
-  name, title, kind, plan, questions, how it ended and where it started,
-  without its input, output or a script's calls; a thought comes whole (a
-  task handed to a subagent is a call, even where its runtime reports it as
-  thinking), and live events carry every call whole. A turn's work shows
-  folded, and opening it fetches all its calls whole by id, from the same
-  place as the pages.
+- A client that subscribes gets the newest page of finished items, the item
+  in progress if there is one, then live events. A page reaches back to the
+  start of the turn of the 40th newest message, notice or visual reply (a
+  turn's end not counted); a turn starts at the person's message, or after
+  the turn before it ended. A page carries a chat's messages, notices and
+  visual replies, and in place of each finished turn's tool calls and
+  thoughts one block that says where they show, when they ran and the range
+  of items they lie in. Only the calls that decide what shows come: plans,
+  calls after a turn's last words, and a running turn's. They come abridged
+  (name, title, kind, plan, questions, how it ended and where it started,
+  without input, output or a script's calls), except a thought, which comes
+  whole (a task handed to a subagent is a call, even where its runtime
+  reports it as thinking). Live events carry every call whole.
+  Older pages are fetched as the person scrolls back, from the owning
+  machine's server while it can be reached and from this machine's library
+  while it cannot. A turn's work shows folded, and opening it fetches its
+  blocks' ranges whole, and its abridged calls by id, from the same place.
+  The UI draws only the rows near what shows, and keeps the chats it opened
+  or read ahead lately, so opening one again shows it at once while its
+  live view resumes. A chat whose row is pressed is read and made ready
+  while the press lasts, so letting go shows it the same way.
+- A new chat is only the UI's own until its first message: nothing is
+  saved or started on any machine while its harness, folder, choices and
+  tools are picked. Its first Send is one request to the owner
+  (`sessions.start`), which saves the session with its choices and tools in
+  one write, checks the choices once its runtime opens and sends the
+  message; a choice refused or a message that cannot go removes the
+  session while it is still empty, and the UI keeps the text.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
@@ -348,7 +367,18 @@ behind one adapter interface in the server and are treated alike:
   is in; a message sent meanwhile goes once it has opened. Only servers
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
-  new chat's before its owner has replied.
+  new chat's from what its machine says its runtime offers there.
+- A server reads what each ready runtime offers, before any chat runs it
+  and again each time it starts: once its first sync with the other
+  machines is done, and when asked about a runtime not read since it
+  started (one that has not reported there yet is read before the answer). It opens the
+  runtime with no chat in a scratch folder, reads its models, chooses each
+  model once for that model's thinking levels, reads its permission modes
+  and slash commands, and closes it, deleting the native session from the
+  runtime's own history where the runtime keeps one from its start. What
+  the runtime opened with becomes what it was last used with only while it
+  has none. The synced slash commands come only from these reads, never
+  from a chat in a folder with project commands of its own.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

@@ -64,21 +64,26 @@ extension Library {
   // MARK: Sessions
 
   /// A new session on this machine. `directory` is where its runtime works.
-  /// Creates a session with the model, thinking level and permission mode
-  /// it starts with, in one write, so no reader sees it without them.
+  /// Creates a session with the model, thinking level, permission mode and
+  /// Woven tools (nil: the defaults for new chats) it starts with, in one
+  /// write, so no reader sees it without them.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
-                            thinking: String? = nil, permission: String? = nil) async throws -> Session {
+                            thinking: String? = nil, permission: String? = nil,
+                            tools: Set<ToolGroup>? = nil) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission,
-                          archived: false, goal: nil, createdAt: Self.now())
+                          archived: false, goal: nil, createdAt: Self.now(), tools: tools)
+    let toolsValue: SQLValue = try tools.map {
+      .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
+    } ?? .null
     _ = try await write { writer in
       try writer.put("sessions", id: session.id, [
         "machine_id": .text(session.machineID), "runtime": .text(runtime.rawValue), "title": .text(title),
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
-        "permission": permission.map(SQLValue.text) ?? .null,
+        "permission": permission.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ])
     }
     return session
@@ -107,16 +112,23 @@ extension Library {
     }
   }
 
-  /// Sessions, most recently active first (`Session.lastActivityAt`).
-  public func sessions(machineID: String? = nil, includeArchived: Bool = false) async throws -> [Session] {
-    try await read { db in
+  /// Sessions, most recently active first (`Session.lastActivityAt`). With
+  /// `ids`, only those, archived or not.
+  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil) async throws -> [Session] {
+    let list = try ids.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+    return try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
       var values: [SQLValue] = []
       if let machineID {
         sql += " AND s.machine_id = ?"
         values.append(.text(machineID))
       }
-      if !includeArchived { sql += " AND s.archived = 0" }
+      if let list {
+        sql += " AND s.id IN (SELECT value FROM json_each(?))"
+        values.append(.text(list))
+      } else if !includeArchived {
+        sql += " AND s.archived = 0"
+      }
       return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
     }
   }
@@ -303,42 +315,161 @@ extension Library {
     }
   }
 
-  /// A page of a session's items sized by what a reader sees: the newest
-  /// `messages` items before `beforeSequence` other than tool calls and
-  /// turn ends (a chat's messages, notices and visual replies), and every
-  /// item from the start of the oldest one's turn on, so the tool calls
-  /// between them too, each abridged. A turn starts at the person's
-  /// message, or after the turn before it ended. With fewer such items, the
-  /// page reaches back to the session's first item. It ends once its size
-  /// reaches `byteBudget` (with at least one item), so it always fits in
-  /// one message, and only what it holds is read into memory.
-  public func page(sessionID: String, beforeSequence: Int = .max, messages: Int,
-                   byteBudget: Int = 8 << 20) async throws -> [SessionItem] {
+  /// A chat's page as a reader opens it (`SessionPage`): from the start of
+  /// the turn of the `messages`th newest item before `beforeSequence` other
+  /// than tool calls and turn ends (a chat's messages, notices and visual
+  /// replies), or from the session's first item when it has fewer. A turn
+  /// starts at the person's message, or after the turn before it ended.
+  /// The tool calls and thoughts of each turn come as one block, except
+  /// those it keeps (`SessionPage`), which come abridged. Calls are read
+  /// without their bodies, except those kept. Once the size of what comes
+  /// whole (its messages, and the thoughts that come) reaches `byteBudget`
+  /// (with at least one item), the page starts there.
+  public func transcript(sessionID: String, beforeSequence: Int = .max, messages: Int,
+                         byteBudget: Int = 1 << 20) async throws -> SessionPage {
     // One read, so the page is of one moment of the library.
     try await read { db in
       let session = SQLValue.text(sessionID)
       let before = SQLValue.integer(Int64(beforeSequence))
-      let counted = try db.query("""
+      let start = try Self.turnStart(db, session: session, before: before, messages: messages)
+      // Calls after the last turn's end belong to a turn not ended: they come.
+      let lastEnd = try db.query("""
         SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
-        AND kind != 'toolCall' AND \(Self.shownItem) ORDER BY sequence DESC LIMIT 1 OFFSET ?
-        """, [session, before, .integer(Int64(max(1, messages) - 1))]).first?.integer("sequence")
-      var start: Int64 = 0
-      if let counted {
-        let message = try db.query("""
-          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence <= ?
-          AND kind = 'userMessage' ORDER BY sequence DESC LIMIT 1
-          """, [session, .integer(counted)]).first?.integer("sequence") ?? 0
-        let ended = try db.query("""
-          SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
-          AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded' ORDER BY sequence DESC LIMIT 1
-          """, [session, .integer(counted)]).first?.integer("sequence").map { $0 + 1 } ?? 0
-        start = max(message, ended)
+        AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded' ORDER BY sequence DESC LIMIT 1
+        """, [session, before]).first?.integer("sequence").map(Int.init) ?? 0
+      var rows: [TranscriptRow] = []
+      var bytes = 0
+      try db.query("""
+        SELECT id, session_id, sequence, created_at, author, kind, CASE WHEN kind = 'toolCall' THEN NULL ELSE body END AS body,
+          CASE WHEN kind = 'toolCall' THEN json_extract(body, '$.call.kind') END AS call_kind,
+          CASE WHEN kind = 'toolCall' THEN json_extract(body, '$.call.failed') END AS failed,
+          CASE WHEN kind = 'toolCall' THEN json_extract(body, '$.call.start.after') END AS start_after,
+          CASE WHEN kind = 'toolCall' THEN json_extract(body, '$.call.start.order') END AS start_order,
+          CASE WHEN kind = 'toolCall' AND json_extract(body, '$.call.kind') = 'thinking'
+            THEN length(trim(COALESCE(json_extract(body, '$.call.output'), ''), char(32, 9, 10, 13))) > 0 OR \(Self.delegation)
+              OR lower(trim(COALESCE(json_extract(body, '$.call.title'), json_extract(body, '$.call.name'), ''), char(32, 9, 10, 13)))
+                NOT IN ('', 'thinking', 'thought', 'reasoning')
+            END AS thought_draws,
+          CASE WHEN kind = 'toolCall' AND json_extract(body, '$.call.kind') = 'thinking' AND NOT \(Self.delegation)
+            THEN length(CAST(body AS BLOB)) END AS thought_size
+        FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence >= ? AND sequence < ? ORDER BY sequence DESC
+        """, [session, .integer(start), before]) { row in
+        let entry = try TranscriptRow(row)
+        rows.append(entry)
+        bytes += entry.size
+        return rows.count == 1 || bytes < byteBudget
       }
-      return try Self.rows(db, """
-        SELECT id, session_id, sequence, created_at, author, \(Self.abridgedBody) AS body FROM session_items
-        WHERE session_id = ? AND deleted = 0 AND sequence >= ? AND sequence < ? ORDER BY sequence DESC
-        """, [session, .integer(start), before], byteBudget: byteBudget).reversed().map(Self.item)
+      guard let newest = rows.first else {
+        return SessionPage(start: 1, end: beforeSequence == .max ? 0 : beforeSequence - 1)
+      }
+      rows.reverse()
+      var (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
+      // A thought that comes, comes whole: with those counted, the page may
+      // start later, at the item that reaches the budget.
+      var size = 0
+      if let cut = rows.indices.reversed().first(where: { index in
+        size += rows[index].size + (kept.contains(rows[index].sequence) ? rows[index].thoughtSize : 0)
+        return size >= byteBudget
+      }), cut > 0 {
+        rows.removeFirst(cut)
+        (kept, work) = Self.partition(rows, unendedAfter: lastEnd)
+      }
+      let oldest = rows[0]
+      var abridged: [Int: SessionItem] = [:]
+      if !kept.isEmpty {
+        let list = String(decoding: try JSONEncoder().encode(kept.sorted()), as: UTF8.self)
+        for row in try db.query("""
+          SELECT id, session_id, sequence, created_at, author, \(Self.abridgedBody) AS body FROM session_items
+          WHERE session_id = ? AND deleted = 0 AND sequence IN (SELECT value FROM json_each(?))
+          """, [session, .text(list)]) {
+          let item = try Self.item(row)
+          abridged[item.sequence] = item
+        }
+      }
+      let items = rows.compactMap { row -> SessionItem? in row.item ?? abridged[row.sequence] }
+      return SessionPage(items: items, work: work, start: oldest.sequence,
+                         end: beforeSequence == .max ? newest.sequence : beforeSequence - 1)
     }
+  }
+
+  /// Where a page by messages starts: the start of the turn of the
+  /// `messages`th newest message, notice or visual reply before `before`,
+  /// or the session's first item.
+  private static func turnStart(_ db: Connection, session: SQLValue, before: SQLValue, messages: Int) throws -> Int64 {
+    guard let counted = try db.query("""
+      SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
+      AND kind != 'toolCall' AND \(Self.shownItem) ORDER BY sequence DESC LIMIT 1 OFFSET ?
+      """, [session, before, .integer(Int64(max(1, messages) - 1))]).first?.integer("sequence") else { return 0 }
+    let message = try db.query("""
+      SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence <= ?
+      AND kind = 'userMessage' ORDER BY sequence DESC LIMIT 1
+      """, [session, .integer(counted)]).first?.integer("sequence") ?? 0
+    let ended = try db.query("""
+      SELECT sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND sequence < ?
+      AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded' ORDER BY sequence DESC LIMIT 1
+      """, [session, .integer(counted)]).first?.integer("sequence").map { $0 + 1 } ?? 0
+    return max(message, ended)
+  }
+
+  /// A thinking call that hands a subagent a task (Claude Code's: a `think`
+  /// call given a `prompt` and a `description`), which is a call like any other.
+  static let delegation = """
+    (json_extract(body, '$.call.name') = 'think' AND CASE WHEN json_valid(json_extract(body, '$.call.input'))
+      THEN json_type(json_extract(body, '$.call.input'), '$.prompt') = 'text'
+        AND json_type(json_extract(body, '$.call.input'), '$.description') = 'text'
+      ELSE 0 END)
+    """
+
+  /// Which calls of a page's items come, by sequence, and the blocks that
+  /// stand for the rest: one for each turn, as a reader shows the items
+  /// (`sessionItemOrder`). A turn starts at the person's message, or at
+  /// the first item after a turn's end other than a notice. The calls that
+  /// come are those after `unendedAfter` (a turn not ended yet), plans, and
+  /// those that show after a turn's last words.
+  static func partition(_ rows: [TranscriptRow], unendedAfter lastEnd: Int) -> (kept: Set<Int>, work: [SessionWorkBlock]) {
+    let ordered = sessionItemOrder(rows.map { (start: $0.call?.start, sequence: $0.sequence, value: $0) })
+    var turns: [[TranscriptRow]] = []
+    var ended = false
+    for row in ordered {
+      switch row.kind {
+      case "userMessage":
+        turns.append([row])
+        ended = false
+        continue
+      case "notice":
+        if row.turnEnds { ended = true }
+      default:
+        if ended || turns.isEmpty { turns.append([]) }
+        ended = false
+      }
+      if turns.isEmpty { turns.append([]) }
+      turns[turns.count - 1].append(row)
+    }
+    var kept: Set<Int> = []
+    var work: [SessionWorkBlock] = []
+    for turn in turns {
+      // Words a reader shows: a segment of only whitespace is none.
+      let words = turn.lastIndex { row in
+        guard case .assistantMessage(let text, _)? = row.item?.content else { return false }
+        return text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+      }
+      var left: [TranscriptRow] = []
+      for (index, row) in turn.enumerated() {
+        guard let call = row.call else { continue }
+        if row.sequence > lastEnd || call.isPlan || words.map({ index > $0 }) == true {
+          kept.insert(row.sequence)
+        } else {
+          left.append(row)
+        }
+      }
+      guard let first = left.first else { continue }
+      let sequences = left.map(\.sequence)
+      work.append(SessionWorkBlock(
+        id: first.id, sequence: first.sequence, start: first.call?.start, firstAt: first.createdAt,
+        lastAt: left.map(\.createdAt).max() ?? first.createdAt, steps: left.filter { $0.call?.draws == true }.count,
+        sequences: sequences.min()!...sequences.max()!))
+    }
+    return (kept, work)
   }
 
   /// A tool call's body without its input, output and script calls, marked
@@ -348,11 +479,7 @@ extension Library {
   /// `description`) is a call like any other. Worked out by SQLite, so the
   /// text left out never reaches the decoder.
   static let abridgedBody = """
-    CASE WHEN kind = 'toolCall' AND (json_extract(body, '$.call.kind') IS NOT 'thinking'
-      OR json_extract(body, '$.call.name') = 'think' AND CASE WHEN json_valid(json_extract(body, '$.call.input'))
-        THEN json_type(json_extract(body, '$.call.input'), '$.prompt') = 'text'
-          AND json_type(json_extract(body, '$.call.input'), '$.description') = 'text'
-        ELSE 0 END)
+    CASE WHEN kind = 'toolCall' AND (json_extract(body, '$.call.kind') IS NOT 'thinking' OR \(delegation))
       THEN json_set(json_remove(body, '$.call.output', '$.call.calls'), '$.call.input', '', '$.call.abridged', json('true'))
       ELSE body END
     """
@@ -659,6 +786,54 @@ extension ItemContent {
     case .toolCall: "toolCall"
     case .notice: "notice"
     case .visualReply: "visualReply"
+    }
+  }
+}
+
+/// A row of a page as it is first read: an item other than a tool call
+/// whole, a tool call only what decides whether it comes and where it shows.
+struct TranscriptRow {
+  struct Call {
+    var start: ToolCallStart?
+    var isPlan: Bool
+    /// It draws a row when its turn is open.
+    var draws: Bool
+  }
+
+  var id: String
+  var sequence: Int
+  var createdAt: Date
+  var kind: String
+  var item: SessionItem?
+  var call: Call?
+  var turnEnds: Bool
+  var size: Int
+  /// A thought's whole size, which it travels with when it comes.
+  var thoughtSize: Int
+
+  init(_ row: Row) throws {
+    id = row.text("id") ?? ""
+    sequence = Int(row.integer("sequence") ?? 0)
+    createdAt = row.date("created_at")
+    kind = row.text("kind") ?? ""
+    if kind == "toolCall" {
+      let callKind = row.text("call_kind")
+      let start = row.integer("start_after").flatMap { after in
+        row.integer("start_order").map { ToolCallStart(after: Int(after), order: Int($0)) }
+      }
+      let draws = callKind == "thinking" ? row.bool("thought_draws") : callKind != "visualReply" || row.bool("failed")
+      call = Call(start: start, isPlan: callKind == "plan", draws: draws)
+      item = nil
+      turnEnds = false
+      size = 64
+      thoughtSize = Int(row.integer("thought_size") ?? 0)
+    } else {
+      let item = try Library.item(row)
+      self.item = item
+      call = nil
+      if case .notice(let notice) = item.content { turnEnds = notice.kind == .turnEnded } else { turnEnds = false }
+      size = (row.text("body")?.utf8.count ?? 0) + 64
+      thoughtSize = 0
     }
   }
 }

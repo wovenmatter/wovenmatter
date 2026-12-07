@@ -97,4 +97,26 @@ enum DocumentExternalApplication {
             ? (name as NSString).deletingPathExtension : name
         return "Open in " + displayName
     }
+
+    /// The same title for a file chip, downloaded or not. A transcript asks
+    /// for every chip each time it draws one, and Launch Services takes
+    /// milliseconds to answer, so each title is kept for a while: a default
+    /// app changed meanwhile shows within half a minute. A file on this Mac
+    /// keeps its own, since it can have an app of its own; a name alone is
+    /// kept by its extension.
+    static func openTitle(forFileNamed file: URL) -> String {
+        let key = FileManager.default.fileExists(atPath: file.path)
+            ? "file:" + file.path : file.pathExtension.lowercased()
+        guard !key.isEmpty else { return openTitle(for: file) }
+        let now = Date()
+        if let kept = titles[key], now.timeIntervalSince(kept.since) < titleLifetime { return kept.title }
+        if titles.count >= titlesKept { titles.removeAll() }
+        let title = openTitle(for: file)
+        titles[key] = (title, now)
+        return title
+    }
+
+    private static var titles: [String: (title: String, since: Date)] = [:]
+    private static let titleLifetime: TimeInterval = 30
+    private static let titlesKept = 256
 }

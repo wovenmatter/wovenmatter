@@ -17,8 +17,21 @@ final class AgentToolsStore {
     /// The last change that failed.
     var error: String?
 
-    /// What each session says about its tools, from the library.
-    private var sessions: [String: Session] = [:]
+    /// What each session says about its tools, from the library: only the
+    /// fields its tools depend on, so a new title or preview republishes nothing.
+    private var sessions: [String: ToolChoice] = [:]
+
+    private struct ToolChoice: Equatable {
+        let tools: Set<ToolGroup>?
+        let runtime: RuntimeKind
+        let machineID: String
+
+        init(_ session: Session) {
+            tools = session.tools
+            runtime = session.runtime
+            machineID = session.machineID
+        }
+    }
     @ObservationIgnored private weak var server: ServerConnection?
     @ObservationIgnored private weak var workspace: WorkspaceStore?
     @ObservationIgnored private weak var settingsStore: SettingsStore?
@@ -35,7 +48,7 @@ final class AgentToolsStore {
     func reload() async {
         guard let server, server.isConnected else { return }
         if let listed = try? await server.call(ListSessions(includeArchived: true)) {
-            let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            let byID = Dictionary(listed.map { ($0.id, ToolChoice($0)) }, uniquingKeysWith: { $1 })
             if byID != sessions { sessions = byID }
         }
         if let listed = try? await server.call(ListSchedules()) {
@@ -54,11 +67,6 @@ final class AgentToolsStore {
         return WorkspaceToolSettings(enabledByDefault: Self.groups(names))
     }
 
-    /// The tools every known session may use.
-    var sessionPolicies: [String: WorkspaceSessionTools] {
-        sessions.mapValues(policy)
-    }
-
     /// The tools one session may use: its own choice, else its runtime's defaults for new chats
     /// on its machine or every machine, else the defaults for every new chat. The server decides
     /// the same way.
@@ -69,13 +77,13 @@ final class AgentToolsStore {
     /// This store has read the session's own choice, so a change to it keeps the rest of it.
     func hasPolicy(for sessionID: String) -> Bool { sessions[sessionID] != nil }
 
-    private func policy(_ session: Session) -> WorkspaceSessionTools {
+    private func policy(_ session: ToolChoice) -> WorkspaceSessionTools {
         if let tools = session.tools { return WorkspaceSessionTools(enabled: tools) }
         return defaults(runtime: session.runtime, machineID: session.machineID)
     }
 
     /// The tools a new chat with `runtime` on `machineID` may use.
-    private func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
+    func defaults(runtime: RuntimeKind, machineID: String) -> WorkspaceSessionTools {
         let values = settingsStore?.values ?? [:]
         let defaults = values[RuntimeChoices.defaultsSetting(runtime, machineID: machineID)]
             ?? values[RuntimeChoices.defaultsSetting(runtime)]
@@ -117,7 +125,7 @@ final class AgentToolsStore {
         var groups = policy(for: sessionID).enabled
         if enabled { groups.insert(group) } else { groups.remove(group) }
         let updated = try await workspace.server(for: nil).call(UpdateSession(sessionID: sessionID, tools: groups))
-        sessions[updated.id] = updated
+        sessions[updated.id] = ToolChoice(updated)
         if group == .timers, !enabled { await reload() }
     }
 

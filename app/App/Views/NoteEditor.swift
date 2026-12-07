@@ -120,6 +120,9 @@ final class NoteEditorController {
         // creates different native list objects, even for an unchanged snapshot.
         if let textView,
            documentText.map({ !textView.attributedString().isEqual(to: $0) }) ?? true {
+            if let storage = textView.textStorage {
+                NoteAttributedDocument.normalizeParagraphs(storage, renewsDuplicateIDs: document.kind != .canvas)
+            }
             let updated = NoteAttributedDocument.parse(textView.attributedString(), basedOn: document)
             if updated != document {
                 document = updated
@@ -183,6 +186,14 @@ final class NoteEditorController {
         if atEnd { textView.setSelectedRange(NSRange(location: max(0, textView.string.utf16.count - 1), length: 0)) }
     }
 
+    /// Puts the cursor at the start of the note's first line, as Return in the title does.
+    func focusStart() {
+        guard let textView else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
     func setFontFamily(_ family: String) {
         applyFont { font in
             NSFontManager.shared.convert(font, toFamily: family)
@@ -200,8 +211,28 @@ final class NoteEditorController {
         performEdit(action: "Paragraph Style") {
             let selection = editableRange(in: textView)
             var range = paragraphRange(in: textView)
+            // Table cells hold text only; a cell has no list or heading style.
+            var inTable = false
+            if range.length > 0 {
+                storage.enumerateAttribute(.noteTableID, in: range) { value, _, stop in
+                    if value != nil { inTable = true; stop.pointee = true }
+                }
+            } else {
+                inTable = textView.typingAttributes[.noteTableID] != nil
+            }
+            guard !inTable else { return }
             let paragraph = paragraphStyle(for: style, list: adjacentList(for: style, range: range, in: storage))
             guard textView.shouldChangeText(in: range, replacementString: range.length == 0 ? "\n" : nil) else { return }
+            // Heading text is drawn large and bold by its style; leaving a
+            // heading returns that text to the body's size and weight.
+            var formerHeadings: [NSRange] = []
+            if style.headingSize == nil, range.length > 0 {
+                storage.enumerateAttribute(.noteBlockStyle, in: range) { value, subrange, _ in
+                    if (value as? String).flatMap(NoteParagraphStyle.init(rawValue:))?.headingSize != nil {
+                        formerHeadings.append(subrange)
+                    }
+                }
+            }
             storage.beginEditing()
             // An attributed newline gives an empty item a paragraph of its own,
             // including when the caret is past the document's final newline.
@@ -215,12 +246,38 @@ final class NoteEditorController {
                 range.length = 1
             }
             if let blockID { storage.addAttribute(.noteBlockID, value: blockID, range: range) }
-            storage.addAttribute(.noteBlockStyle, value: style.rawValue, range: range)
-            storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
-            if style.isList {
+            if style.isList, let top = paragraph.textLists.first {
+                // List items keep their depth and parents when the list changes
+                // kind: each item's own list is replaced by one of the new kind,
+                // shared by the selected items that shared the old one, and its
+                // children follow. Other paragraphs join the top-level list.
+                let string = storage.string as NSString
+                var replaced: [ObjectIdentifier: NSTextList] = [:]
+                var retained: [NSTextList] = []
+                var lastDepth = 0
+                var location = range.location
+                while location < NSMaxRange(range) {
+                    let item = string.paragraphRange(for: NSRange(location: location, length: 0))
+                    location = NSMaxRange(item)
+                    let wasList = (storage.attribute(.noteBlockStyle, at: item.location, effectiveRange: nil) as? String)
+                        .flatMap(NoteParagraphStyle.init(rawValue:))?.isList == true
+                    let old = wasList ? (storage.attribute(.paragraphStyle, at: item.location, effectiveRange: nil) as? NSParagraphStyle)?.textLists ?? [] : []
+                    lastDepth = old.count
+                    guard let own = old.last else {
+                        storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: style, lists: [top]), range: item)
+                        continue
+                    }
+                    let parents = old.dropLast().map { replaced[ObjectIdentifier($0)] ?? $0 }
+                    let mine = replaced[ObjectIdentifier(own)] ?? (old.count == 1 ? top : NSTextList(style: style, depth: old.count - 1))
+                    replaced[ObjectIdentifier(own)] = mine
+                    retained.append(own)
+                    storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: style, lists: parents + [mine]), range: item)
+                }
+                storage.addAttribute(.noteBlockStyle, value: style.rawValue, range: range)
                 // A converted paragraph can bridge two previously separate lists.
-                // Share one native list across the entire contiguous style run so
-                // numbering matches the saved document before it is reopened.
+                // Share one top-level list across the contiguous style run so
+                // numbering matches the saved document before it is reopened;
+                // a list with its own marker or starting number stays separate.
                 var listRange = range
                 _ = storage.attribute(
                     .noteBlockStyle, at: range.location,
@@ -228,12 +285,33 @@ final class NoteEditorController {
                     in: NSRange(location: 0, length: storage.length)
                 )
                 storage.enumerateAttribute(.paragraphStyle, in: listRange) { value, subrange, _ in
-                    guard let existing = value as? NSParagraphStyle,
-                          existing.textLists.first !== paragraph.textLists.first,
-                          let joined = existing.mutableCopy() as? NSMutableParagraphStyle else { return }
-                    joined.textLists = paragraph.textLists
+                    guard let existing = value as? NSParagraphStyle, !existing.textLists.isEmpty else { return }
+                    var lists = existing.textLists.withParents(replaced)
+                    if lists[0] !== top, lists[0].continues(top) {
+                        lists[0] = top
+                    }
+                    guard !lists.isSameLists(as: existing.textLists), let joined = existing.mutableCopy() as? NSMutableParagraphStyle else { return }
+                    joined.textLists = lists
                     storage.addAttribute(.paragraphStyle, value: joined, range: subrange)
                 }
+                // Children of the last changed item follow it, whatever their
+                // own kind, to the end of its subtree. Siblings keep their lists.
+                var after = NSMaxRange(range)
+                while lastDepth > 0, after < storage.length,
+                      let existing = storage.attribute(.paragraphStyle, at: after, effectiveRange: nil) as? NSParagraphStyle,
+                      existing.textLists.count > lastDepth, storage.attribute(.noteTableID, at: after, effectiveRange: nil) == nil {
+                    let item = string.paragraphRange(for: NSRange(location: after, length: 0))
+                    let lists = existing.textLists.withParents(replaced)
+                    if !lists.isSameLists(as: existing.textLists), let joined = existing.mutableCopy() as? NSMutableParagraphStyle {
+                        joined.textLists = lists
+                        storage.addAttribute(.paragraphStyle, value: joined, range: item)
+                    }
+                    after = NSMaxRange(item)
+                }
+                _ = retained
+            } else {
+                storage.addAttribute(.noteBlockStyle, value: style.rawValue, range: range)
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
             }
             if let headingSize = style.headingSize {
                 storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
@@ -243,14 +321,119 @@ final class NoteEditorController {
                     storage.addAttribute(.font, value: bold, range: subrange)
                 }
             }
+            for heading in formerHeadings {
+                storage.enumerateAttribute(.font, in: heading) { value, subrange, _ in
+                    storage.addAttribute(.font, value: bodyFont(from: value as? NSFont), range: subrange)
+                }
+            }
             storage.endEditing()
             textView.setSelectedRange(selection)
             textView.window?.makeFirstResponder(textView)
             textView.typingAttributes[.noteBlockID] = storage.attribute(.noteBlockID, at: range.location, effectiveRange: nil)
             textView.typingAttributes[.noteBlockStyle] = style.rawValue
-            textView.typingAttributes[.paragraphStyle] = paragraph
+            textView.typingAttributes[.paragraphStyle] = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) ?? paragraph
+            if range.location < storage.length {
+                textView.typingAttributes[.font] = storage.attribute(.font, at: range.location, effectiveRange: nil)
+            }
             textView.didChangeText()
         }
+    }
+
+    /// The toolbar's list choice: the selected paragraphs become that list,
+    /// or return to body text when they all already are one, as in Word.
+    func toggleList(_ style: NoteParagraphStyle) {
+        guard let textView, let storage = textView.textStorage else { return }
+        let range = paragraphRange(in: textView)
+        var allMatch = range.length > 0 || textView.typingAttributes[.noteBlockStyle] as? String == style.rawValue
+        if range.length > 0 {
+            storage.enumerateAttribute(.noteBlockStyle, in: range) { value, _, stop in
+                if value as? String != style.rawValue { allMatch = false; stop.pointee = true }
+            }
+        }
+        setParagraphStyle(allMatch ? .paragraph : style)
+    }
+
+    /// Indents (`by: 1`) or outdents (`by: -1`) the selected list items. A
+    /// top-level item never outdents past its list; Backspace ends it instead.
+    func changeListDepth(by delta: Int) {
+        guard let textView, textView.isEditable, let storage = textView.textStorage, storage.length > 0 else { return }
+        performEdit(action: delta > 0 ? "Indent" : "Outdent") {
+            let selection = editableRange(in: textView)
+            let range = paragraphRange(in: textView)
+            let string = storage.string as NSString
+            guard range.location < storage.length, textView.shouldChangeText(in: range, replacementString: nil) else { return }
+            func listDepth(at location: Int) -> Int {
+                guard location >= 0, location < storage.length,
+                      storage.attribute(.noteTableID, at: location, effectiveRange: nil) == nil,
+                      (storage.attribute(.noteBlockStyle, at: location, effectiveRange: nil) as? String)
+                        .flatMap(NoteParagraphStyle.init(rawValue:))?.isList == true,
+                      let lists = (storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle)?.textLists,
+                      !lists.isEmpty else { return -1 }
+                return lists.count - 1
+            }
+            // An item goes at most one level deeper than the item above it.
+            var previousDepth = listDepth(at: range.location - 1)
+            var location = range.location
+            storage.beginEditing()
+            repeat {
+                let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
+                let attributes = storage.attributes(at: paragraph.location, effectiveRange: nil)
+                let depth = listDepth(at: paragraph.location)
+                if depth >= 0, let style = (attributes[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)),
+                   let current = attributes[.paragraphStyle] as? NSParagraphStyle {
+                    var lists = current.textLists
+                    if delta > 0, depth + 1 <= previousDepth + 1, lists.count < 8 {
+                        lists.append(siblingList(depth: lists.count, parents: lists, around: paragraph, in: storage)
+                            ?? NSTextList(style: style, depth: lists.count))
+                    } else if delta < 0, lists.count > 1 {
+                        lists.removeLast()
+                    }
+                    if !lists.isSameLists(as: current.textLists) {
+                        storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: style, lists: lists), range: paragraph)
+                    }
+                    previousDepth = lists.count - 1
+                } else {
+                    previousDepth = -1
+                }
+                location = NSMaxRange(paragraph)
+            } while location < NSMaxRange(range)
+            storage.endEditing()
+            textView.setSelectedRange(selection)
+            if let style = storage.attribute(.paragraphStyle, at: min(selection.location, storage.length - 1), effectiveRange: nil) {
+                textView.typingAttributes[.paragraphStyle] = style
+            }
+            textView.didChangeText()
+        }
+    }
+
+    /// The list an indented item joins: the one its nearest earlier or later
+    /// sibling at that depth already belongs to, under the same parents.
+    private func siblingList(depth: Int, parents: [NSTextList], around paragraph: NSRange, in storage: NSTextStorage) -> NSTextList? {
+        let string = storage.string as NSString
+        func lists(at location: Int) -> [NSTextList]? {
+            guard location >= 0, location < storage.length,
+                  storage.attribute(.noteTableID, at: location, effectiveRange: nil) == nil,
+                  let style = storage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle,
+                  !style.textLists.isEmpty else { return nil }
+            return style.textLists
+        }
+        func sibling(_ candidate: [NSTextList]) -> NSTextList?? {
+            // A deeper item is skipped, a shallower or unrelated one ends the search.
+            guard candidate.count > depth else { return .some(nil) }
+            guard zip(candidate, parents).allSatisfy({ $0 === $1 }) else { return .some(nil) }
+            return candidate.count == depth + 1 ? .some(candidate[depth]) : nil
+        }
+        var location = paragraph.location - 1
+        while let candidate = lists(at: location) {
+            if let found = sibling(candidate) { if let found { return found }; break }
+            location = string.paragraphRange(for: NSRange(location: location, length: 0)).location - 1
+        }
+        location = NSMaxRange(paragraph)
+        while let candidate = lists(at: location) {
+            if let found = sibling(candidate) { return found }
+            location = NSMaxRange(string.paragraphRange(for: NSRange(location: location, length: 0)))
+        }
+        return nil
     }
 
     private func adjacentList(for style: NoteParagraphStyle, range: NSRange, in storage: NSTextStorage) -> NSTextList? {
@@ -273,9 +456,13 @@ final class NoteEditorController {
         let selection = textView.selectedRange()
         let typing = textView.typingAttributes
         let undo = textView.undoManager
+        // Typing on either side stays its own undo step: a snapshot must never
+        // be grouped with native typing whose ranges it would invalidate.
+        textView.breakUndoCoalescing()
         undo?.disableUndoRegistration()
         edit()
         undo?.enableUndoRegistration()
+        textView.breakUndoCoalescing()
         guard !storage.isEqual(to: previous) else { return }
         undo?.registerUndo(withTarget: self) { controller in
             controller.performEdit(action: action) {
@@ -604,10 +791,21 @@ struct NoteEditor: NSViewRepresentable {
         var lastDocument: NoteDocument
         private var applying = false
         private var synchronizedText: NSAttributedString?
+        // What the last parse found, and how much text at each end no edit
+        // has touched since, so typing reparses only the paragraphs it changed.
+        private var parseIndex: NoteParseIndex?
+        private var unchangedPrefix = Int.max
+        private var unchangedSuffix = Int.max
+        private var editObserver: NSObjectProtocol?
+        private weak var observedStorage: NSTextStorage?
 
         init(parent: NoteEditor) {
             self.parent = parent
             lastDocument = parent.document
+        }
+
+        isolated deinit {
+            if let editObserver { NotificationCenter.default.removeObserver(editObserver) }
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -621,8 +819,17 @@ struct NoteEditor: NSViewRepresentable {
             parent.controller.bind(textView: textView, document: parent.document) { [weak self] in
                 self?.emit($0)
             }
+            if let editObserver { NotificationCenter.default.removeObserver(editObserver) }
+            observedStorage = textView.textStorage
+            editObserver = NotificationCenter.default.addObserver(
+                forName: NSTextStorage.didProcessEditingNotification, object: textView.textStorage, queue: nil
+            ) { [weak self] _ in
+                // Posted on the main thread, by the storage this view edits.
+                MainActor.assumeIsolated { self?.noteEdit() }
+            }
             restoreTypingAttributes(in: textView)
             synchronizedText = NSAttributedString(attributedString: textView.attributedString())
+            indexRenderedText(in: textView)
         }
 
         func apply(_ document: NoteDocument, to textView: NSTextView) {
@@ -658,6 +865,7 @@ struct NoteEditor: NSViewRepresentable {
             textView.setSelectedRange(selection)
             restoreTypingAttributes(in: textView)
             lastDocument = document
+            indexRenderedText(in: textView)
             parent.controller.adopt(document)
             synchronizedText = NSAttributedString(attributedString: textView.attributedString())
             textView.checkText(in: NSRange(location: 0, length: textView.string.utf16.count),
@@ -749,9 +957,48 @@ struct NoteEditor: NSViewRepresentable {
             restoreTypingAttributes(in: view)
         }
 
+        private func noteEdit() {
+            guard let storage = observedStorage, storage.editedMask.contains(.editedCharacters) || storage.editedMask.contains(.editedAttributes) else { return }
+            let edited = storage.editedRange
+            unchangedPrefix = min(unchangedPrefix, edited.location)
+            unchangedSuffix = min(unchangedSuffix, storage.length - NSMaxRange(edited))
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !applying, let textView = notification.object as? NSTextView else { return }
-            emit(NoteAttributedDocument.parse(textView.attributedString(), basedOn: lastDocument))
+            if !textView.hasMarkedText(), let storage = textView.textStorage,
+               NoteAttributedDocument.normalizeParagraphs(storage, renewsDuplicateIDs: lastDocument.kind != .canvas) {
+                restoreTypingAttributes(in: textView)
+            }
+            emit(parseChanges(in: textView))
+        }
+
+        /// The document the text now shows, reparsing only what changed.
+        private func parseChanges(in textView: NSTextView) -> NoteDocument {
+            defer { unchangedPrefix = .max; unchangedSuffix = .max }
+            let text = textView.attributedString()
+            if var index = parseIndex,
+               let document = NoteAttributedDocument.reparse(text, basedOn: lastDocument, index: &index,
+                                                             unchangedPrefix: unchangedPrefix, unchangedSuffix: unchangedSuffix) {
+                parseIndex = index
+                return document
+            }
+            var index: NoteParseIndex? = NoteParseIndex()
+            index?.nativeLists = parseIndex?.nativeLists ?? [:]
+            index?.retainedLists = parseIndex?.retainedLists ?? []
+            let document = NoteAttributedDocument.parse(text, basedOn: lastDocument, index: &index)
+            parseIndex = index
+            return document
+        }
+
+        /// Learns the lists of freshly rendered text, keeping the document's
+        /// saved list identities, before any edit needs them.
+        private func indexRenderedText(in textView: NSTextView) {
+            var index: NoteParseIndex? = NoteParseIndex()
+            _ = NoteAttributedDocument.parse(textView.attributedString(), basedOn: lastDocument, index: &index)
+            parseIndex = index
+            unchangedPrefix = .max
+            unchangedSuffix = .max
         }
 
         func toggleTask(_ id: String) {
@@ -776,10 +1023,10 @@ struct NoteEditor: NSViewRepresentable {
         func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
             guard !applying, textView.isEditable, !textView.hasMarkedText(), let replacementString else { return true }
             let string = textView.string as NSString
+            let restoring = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
             // Direct text edits detach that value, while native formatting keeps
             // its metadata. Undo restores the text and link together.
-            if textView.undoManager?.isUndoing != true, textView.undoManager?.isRedoing != true,
-               let storage = textView.textStorage {
+            if !restoring, let storage = textView.textStorage {
                 let touchedIDs = NoteAttributedDocument.valueIDs(touchedBy: range, in: storage)
                 if !touchedIDs.isEmpty {
                     parent.controller.performEdit(action: "Edit Linked Value") {
@@ -801,48 +1048,206 @@ struct NoteEditor: NSViewRepresentable {
                     return false
                 }
             }
-            if replacementString.isEmpty, range == NSRange(location: 0, length: string.length), string.length > 0,
-               textView.undoManager?.isUndoing != true, textView.undoManager?.isRedoing != true,
-               let attributes = textView.textStorage?.attributes(at: 0, effectiveRange: nil),
-               attributes[.noteTableID] == nil,
-               let rawStyle = attributes[.noteBlockStyle] as? String,
-               NoteParagraphStyle(rawValue: rawStyle)?.isList == true {
-                parent.controller.performEdit(action: "Delete") {
-                    textView.textStorage?.setAttributedString(NSAttributedString(string: "\n", attributes: attributes))
-                    textView.setSelectedRange(NSRange(location: 0, length: 0))
-                    textView.typingAttributes = attributes
-                    textView.didChangeText()
+            // Nothing joins a table cell, as in Word and Google Docs: deleting
+            // the break beside a table only removes an empty paragraph there.
+            if !restoring, replacementString.isEmpty, range.length == 1, let storage = textView.textStorage,
+               string.character(at: range.location) == 10 {
+                let before = storage.attribute(.noteCellID, at: range.location, effectiveRange: nil)
+                let after = NSMaxRange(range) < storage.length
+                    ? storage.attribute(.noteCellID, at: NSMaxRange(range), effectiveRange: nil) : nil
+                if before != nil || after != nil {
+                    let paragraph = string.paragraphRange(for: range)
+                    if before == nil, paragraph.location == range.location { return true }
+                    if after == nil, before != nil, NSMaxRange(range) < storage.length,
+                       string.character(at: NSMaxRange(range)) == 10 {
+                        let empty = NSRange(location: NSMaxRange(range), length: 1)
+                        parent.controller.performEdit(action: "Delete") {
+                            applying = true
+                            guard textView.shouldChangeText(in: empty, replacementString: "") else { applying = false; return }
+                            storage.replaceCharacters(in: empty, with: "")
+                            textView.setSelectedRange(NSRange(location: range.location, length: 0))
+                            restoreTypingAttributes(in: textView)
+                            applying = false
+                            textView.didChangeText()
+                        }
+                    }
+                    return false
                 }
+            }
+            // Deleting across a paragraph break joins paragraphs into one block.
+            // Pastes and drops over such a selection stay native (they carry
+            // formatting); normalizing afterwards makes them whole blocks.
+            if !restoring, replacementString.isEmpty, range.length > 0, let storage = textView.textStorage,
+               string.rangeOfCharacter(from: .newlines, options: [], range: range).location != NSNotFound,
+               !touchesTable(range, in: storage) {
+                join(deleting: range, in: textView, storage: storage)
                 return false
             }
-            guard replacementString == " ", range.length == 0 else { return true }
+            // "- ", "* " and "1. " at the start of body text begin a list. The
+            // space goes in as typed and the list follows, so one Undo returns
+            // exactly what was typed and a second removes the space.
+            guard !restoring, replacementString == " ", range.length == 0 else { return true }
             let paragraph = string.paragraphRange(for: range)
-            guard range.location == paragraph.location + 2,
-                  string.substring(with: NSRange(location: paragraph.location, length: 2)) == "1.",
+            let prefix = string.substring(with: NSRange(location: paragraph.location, length: range.location - paragraph.location))
+            let list: NoteParagraphStyle? = switch prefix {
+            case "-", "*": .bulletedList
+            case "1.": .numberedList
+            default: nil
+            }
+            guard let list, paragraph.location < string.length,
                   let attributes = textView.textStorage?.attributes(at: paragraph.location, effectiveRange: nil),
                   attributes[.noteTableID] == nil,
-                  attributes[.noteBlockStyle] as? String == NoteParagraphStyle.paragraph.rawValue else { return true }
-            parent.controller.performEdit(action: "Numbered List") {
+                  (attributes[.noteBlockStyle] as? String ?? NoteParagraphStyle.paragraph.rawValue) == NoteParagraphStyle.paragraph.rawValue
+            else { return true }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                self.beginList(list, replacing: prefix + " ", at: paragraph.location, in: textView)
+            }
+            return true
+        }
+
+        private func beginList(_ list: NoteParagraphStyle, replacing marker: String, at location: Int, in textView: NSTextView) {
+            let string = textView.string as NSString
+            let markerLength = (marker as NSString).length
+            guard !applying, textView.isEditable, !textView.hasMarkedText(), location + markerLength <= string.length,
+                  string.paragraphRange(for: NSRange(location: location, length: 0)).location == location,
+                  string.substring(with: NSRange(location: location, length: markerLength)) == marker,
+                  (textView.textStorage?.attribute(.noteBlockStyle, at: location, effectiveRange: nil) as? String
+                    ?? NoteParagraphStyle.paragraph.rawValue) == NoteParagraphStyle.paragraph.rawValue else { return }
+            parent.controller.performEdit(action: list == .numberedList ? "Numbered List" : "Bulleted List") {
                 applying = true
-                textView.insertText("", replacementRange: NSRange(location: paragraph.location, length: 2))
-                parent.controller.setParagraphStyle(.numberedList)
+                // The selection may have moved since the space was typed.
+                let selection = textView.selectedRange()
+                func shifted(_ position: Int) -> Int {
+                    position <= location ? position : max(location, position - markerLength)
+                }
+                textView.insertText("", replacementRange: NSRange(location: location, length: markerLength))
+                textView.setSelectedRange(NSRange(location: location, length: 0))
+                parent.controller.setParagraphStyle(list)
+                let start = shifted(selection.location)
+                textView.setSelectedRange(NSRange(location: start, length: max(0, shifted(NSMaxRange(selection)) - start)))
                 applying = false
                 emit(NoteAttributedDocument.parse(textView.attributedString(), basedOn: lastDocument))
             }
-            return false
+        }
+
+        private func touchesTable(_ range: NSRange, in storage: NSTextStorage) -> Bool {
+            let string = storage.string as NSString
+            // The paragraphs the range touches, and the one its last break joins.
+            let around = string.paragraphRange(for: NSRange(location: range.location,
+                                                            length: min(range.length + 1, storage.length - range.location)))
+            var found = false
+            storage.enumerateAttribute(.noteTableID, in: around) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
+            return found
+        }
+
+        /// Deletes a range that crosses paragraph breaks. The joined paragraph
+        /// is the first one, as in Google Docs and Pages, unless that first
+        /// paragraph was blank: deleting a blank line keeps what follows it.
+        /// Removing whole paragraphs leaves the next one as it was, and
+        /// deleting everything leaves one empty body paragraph.
+        private func join(deleting range: NSRange, in textView: NSTextView, storage: NSTextStorage) {
+            let string = storage.string as NSString
+            let first = string.paragraphRange(for: NSRange(location: range.location, length: 0))
+            let endsAtParagraph = NSMaxRange(range) == storage.length
+                || string.paragraphRange(for: NSRange(location: NSMaxRange(range), length: 0)).location == NSMaxRange(range)
+            let firstIsBlank = string.substring(with: first).trimmingCharacters(in: .newlines).isEmpty
+            let everything = range.location == 0 && NSMaxRange(range) == storage.length
+            let blockKeys: [NSAttributedString.Key] = [.noteBlockID, .noteBlockStyle, .paragraphStyle, .notePageItem, .notePageItemID]
+            // The style of the paragraph whose remaining text moves up.
+            let movedStyle = NSMaxRange(range) < storage.length
+                ? (storage.attribute(.noteBlockStyle, at: NSMaxRange(range), effectiveRange: nil) as? String)
+                    .flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
+                : .paragraph
+            var kept: [NSAttributedString.Key: Any]?
+            if everything {
+                kept = nil
+            } else if range.location == first.location && endsAtParagraph {
+                kept = nil
+            } else if firstIsBlank, NSMaxRange(range) < storage.length {
+                kept = storage.attributes(at: NSMaxRange(range), effectiveRange: nil).filter { blockKeys.contains($0.key) }
+            } else {
+                kept = storage.attributes(at: first.location, effectiveRange: nil).filter { blockKeys.contains($0.key) }
+            }
+            parent.controller.performEdit(action: "Delete") {
+                applying = true
+                guard textView.shouldChangeText(in: range, replacementString: "") else { applying = false; return }
+                storage.beginEditing()
+                storage.replaceCharacters(in: range, with: "")
+                if let kept, storage.length > 0 {
+                    let joined = (storage.string as NSString).paragraphRange(for: NSRange(location: min(range.location, storage.length - 1), length: 0))
+                    for key in blockKeys {
+                        if let value = kept[key] { storage.addAttribute(key, value: value, range: joined) }
+                        else { storage.removeAttribute(key, range: joined) }
+                    }
+                    // Heading size and weight come from the paragraph's style:
+                    // text joining a heading takes them, and heading text
+                    // joining body text returns to the body's size and weight.
+                    let keptStyle = (kept[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
+                    let moved = NSRange(location: range.location, length: max(0, NSMaxRange(joined) - range.location))
+                    if let headingSize = keptStyle.headingSize {
+                        storage.enumerateAttribute(.font, in: joined) { value, subrange, _ in
+                            let font = NSFontManager.shared.convert((value as? NSFont) ?? NSFont.systemFont(ofSize: 14), toSize: headingSize)
+                            storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: subrange)
+                        }
+                    } else if movedStyle.headingSize != nil, moved.length > 0 {
+                        storage.enumerateAttribute(.font, in: moved) { value, subrange, _ in
+                            storage.addAttribute(.font, value: bodyFont(from: value as? NSFont), range: subrange)
+                        }
+                    }
+                }
+                storage.endEditing()
+                textView.setSelectedRange(NSRange(location: range.location, length: 0))
+                if everything {
+                    var typing = NoteAttributedDocument.defaultAttributes
+                    typing[.noteBlockID] = UUID().uuidString.lowercased()
+                    typing[.noteBlockStyle] = NoteParagraphStyle.paragraph.rawValue
+                    typing[.paragraphStyle] = paragraphStyle(for: .paragraph)
+                    // One empty body paragraph, ended like every paragraph.
+                    storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: NSAttributedString(string: "\n", attributes: typing))
+                    textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    textView.typingAttributes = typing
+                } else {
+                    restoreTypingAttributes(in: textView)
+                }
+                applying = false
+                textView.didChangeText()
+            }
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !applying, textView.isEditable, !textView.hasMarkedText(), let storage = textView.textStorage else { return false }
             let selection = textView.selectedRange()
-            guard !applying, textView.isEditable, !textView.hasMarkedText(), selection.length == 0 else { return false }
             let string = textView.string as NSString
             let range = string.paragraphRange(for: selection)
             let attributes = range.length > 0
-                ? textView.textStorage?.attributes(at: range.location, effectiveRange: nil) ?? [:]
+                ? storage.attributes(at: range.location, effectiveRange: nil)
                 : textView.typingAttributes
+            let inTable = attributes[.noteTableID] != nil
+            let style = (attributes[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
+            let newline = commandSelector == #selector(NSTextView.insertNewline(_:))
+            let backspace = commandSelector == #selector(NSTextView.deleteBackward(_:))
+            // Tab and Shift-Tab nest list items from anywhere in them, for a
+            // caret or a selection, as in Apple Notes and Pages.
+            var selectsList = style.isList
+            if !selectsList, selection.length > 0, range.length > 0 {
+                storage.enumerateAttribute(.noteBlockStyle, in: range) { value, _, stop in
+                    if (value as? String).flatMap(NoteParagraphStyle.init(rawValue:))?.isList == true { selectsList = true; stop.pointee = true }
+                }
+            }
+            if !inTable, selectsList, range.length > 0,
+               commandSelector == #selector(NSResponder.insertTab(_:)) || commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                parent.controller.changeListDepth(by: commandSelector == #selector(NSResponder.insertTab(_:)) ? 1 : -1)
+                return true
+            }
+            guard selection.length == 0 else { return false }
             let isEmpty = string.substring(with: range).trimmingCharacters(in: .newlines).isEmpty
-            if parent.editsPageFlow, isEmpty,
-               commandSelector == #selector(NSTextView.insertNewline(_:)) || commandSelector == #selector(NSTextView.deleteBackward(_:)),
+            let contentLength = range.length - trailingBreakLength(range, in: string)
+            let atStart = selection.location == range.location
+            let atEnd = selection.location == range.location + contentLength
+            if parent.editsPageFlow, isEmpty, newline || backspace,
                let data = attributes[.notePageItem] as? Data,
                var item = try? JSONDecoder().decode(BoardItem.self, from: data), item.task != nil {
                 parent.controller.performEdit(action: "End Task List") {
@@ -855,18 +1260,25 @@ struct NoteEditor: NSViewRepresentable {
                 }
                 return true
             }
-            if parent.editsPageFlow, attributes[.noteTableID] == nil {
-                let pageStyle = (attributes[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
-                if isEmpty, pageStyle.isList,
-                   commandSelector == #selector(NSTextView.insertNewline(_:)) || commandSelector == #selector(NSTextView.deleteBackward(_:)) {
-                    parent.controller.setParagraphStyle(.paragraph)
+            if !inTable, style.isList {
+                let depth = ((attributes[.paragraphStyle] as? NSParagraphStyle)?.textLists.count ?? 1) - 1
+                // Backspace at the start of an item, or Return on an empty one,
+                // ends one level of the list: a nested item moves out a level,
+                // a top-level item becomes body text and keeps its words.
+                if (backspace && atStart && range.length > 0) || (newline && isEmpty) {
+                    if depth > 0, range.length > 0 { parent.controller.changeListDepth(by: -1) }
+                    else { parent.controller.setParagraphStyle(.paragraph) }
                     return true
                 }
-                if commandSelector == #selector(NSTextView.insertNewline(_:)) {
+            }
+            if parent.editsPageFlow, !inTable {
+                if newline {
+                    // Return at the end of a heading starts body text.
+                    let pageStyle = style.headingSize != nil && atEnd ? .paragraph : style
                     parent.controller.performEdit(action: "New Paragraph") {
                         applying = true
                         let newID = UUID().uuidString.lowercased()
-                        if selection.location == range.location {
+                        if selection.location == range.location, pageStyle == style {
                             var inserted = textView.typingAttributes
                             inserted[.noteBlockID] = newID
                             if let data = attributes[.notePageItem] as? Data,
@@ -877,6 +1289,14 @@ struct NoteEditor: NSViewRepresentable {
                                 inserted.removeValue(forKey: .notePageItem); inserted.removeValue(forKey: .notePageItemID)
                             }
                             textView.insertText(NSAttributedString(string: "\n", attributes: inserted), replacementRange: selection)
+                        } else if pageStyle.isList, let storage = textView.textStorage {
+                            // The new item keeps this one's list and depth.
+                            textView.insertText("\n", replacementRange: selection)
+                            let next = (storage.string as NSString).paragraphRange(for: NSRange(location: min(selection.location + 1, storage.length), length: 0))
+                            if next.length > 0, next.location == selection.location + 1 {
+                                storage.addAttribute(.noteBlockID, value: newID, range: next)
+                            }
+                            textView.typingAttributes[.noteBlockID] = newID
                         } else {
                             textView.insertText("\n", replacementRange: selection)
                             parent.controller.setParagraphStyle(pageStyle, blockID: newID)
@@ -886,24 +1306,93 @@ struct NoteEditor: NSViewRepresentable {
                     }
                     return true
                 }
+                return false
             }
-            guard attributes[.noteTableID] == nil,
-                  let rawStyle = attributes[.noteBlockStyle] as? String,
-                  let style = NoteParagraphStyle(rawValue: rawStyle), style.isList else { return false }
-            if isEmpty && (commandSelector == #selector(NSTextView.insertNewline(_:))
-                || (commandSelector == #selector(NSTextView.deleteBackward(_:)) && selection.location == range.location)) {
-                parent.controller.setParagraphStyle(.paragraph)
+            guard !inTable, newline else { return false }
+            if style.isList, range.length > 0 {
+                splitListItem(at: selection.location, paragraph: range, atStart: atStart && !isEmpty, in: textView, storage: storage)
                 return true
             }
-            guard commandSelector == #selector(NSTextView.insertNewline(_:)) else { return false }
+            if style.headingSize != nil, atEnd, range.length > 0 {
+                startBodyParagraph(after: selection.location, paragraph: range, in: textView, storage: storage)
+                return true
+            }
+            return false
+        }
+
+        /// Return in a list item: the new item copies this one's list, depth
+        /// and formatting, with its own identity. At an item's start the new
+        /// empty item goes above and the text keeps its identity.
+        private func splitListItem(at location: Int, paragraph: NSRange, atStart: Bool, in textView: NSTextView, storage: NSTextStorage) {
             parent.controller.performEdit(action: "New List Item") {
                 applying = true
-                textView.insertText("\n", replacementRange: selection)
-                parent.controller.setParagraphStyle(style, blockID: UUID().uuidString.lowercased())
+                let paragraphAttributes = storage.attributes(at: paragraph.location, effectiveRange: nil)
+                var inserted = textView.typingAttributes
+                for key in [NSAttributedString.Key.paragraphStyle, .noteBlockStyle, .noteBlockID] {
+                    inserted[key] = paragraphAttributes[key]
+                }
+                inserted.removeValue(forKey: .link)
+                let newID = UUID().uuidString.lowercased()
+                if atStart { inserted[.noteBlockID] = newID }
+                // A last paragraph without its own break gets one, so the new
+                // item is a paragraph rather than the empty line after the text.
+                let terminated = trailingBreakLength(paragraph, in: storage.string as NSString) > 0
+                let breaks = NSMutableAttributedString(string: "\n", attributes: inserted)
+                if !terminated && !atStart && location == NSMaxRange(paragraph) {
+                    var next = inserted
+                    next[.noteBlockID] = newID
+                    breaks.append(NSAttributedString(string: "\n", attributes: next))
+                }
+                let at = NSRange(location: location, length: 0)
+                guard textView.shouldChangeText(in: at, replacementString: breaks.string) else { applying = false; return }
+                storage.replaceCharacters(in: at, with: breaks)
+                textView.setSelectedRange(NSRange(location: location + 1, length: 0))
+                var typing = inserted
+                if !atStart {
+                    let next = (storage.string as NSString).paragraphRange(for: NSRange(location: min(location + 1, storage.length), length: 0))
+                    if next.length > 0, next.location == location + 1 { storage.addAttribute(.noteBlockID, value: newID, range: next) }
+                    typing[.noteBlockID] = newID
+                    // Split mid-item, typing takes the moved text's formatting;
+                    // at the item's end it keeps the formatting being typed.
+                    if next.length > 0, trailingBreakLength(next, in: storage.string as NSString) < next.length {
+                        typing.merge(storage.attributes(at: location + 1, effectiveRange: nil)) { _, new in new }
+                    }
+                } else {
+                    typing = storage.attributes(at: location + 1, effectiveRange: nil)
+                }
+                typing.removeValue(forKey: .noteDatabaseLink)
+                typing.removeValue(forKey: .noteDatabaseValueID)
+                textView.typingAttributes = typing
                 applying = false
-                emit(NoteAttributedDocument.parse(textView.attributedString(), basedOn: lastDocument))
+                textView.didChangeText()
             }
-            return true
+        }
+
+        /// Return at the end of a heading: the next paragraph is body text, as
+        /// in Word's "style for following paragraph".
+        private func startBodyParagraph(after location: Int, paragraph: NSRange, in textView: NSTextView, storage: NSTextStorage) {
+            parent.controller.performEdit(action: "New Paragraph") {
+                applying = true
+                var body = NoteAttributedDocument.defaultAttributes
+                body[.noteBlockID] = UUID().uuidString.lowercased()
+                body[.noteBlockStyle] = NoteParagraphStyle.paragraph.rawValue
+                body[.paragraphStyle] = paragraphStyle(for: .paragraph)
+                let heading = storage.attributes(at: paragraph.location, effectiveRange: nil)
+                let at = NSRange(location: location, length: 0)
+                guard textView.shouldChangeText(in: at, replacementString: "\n") else { applying = false; return }
+                // The inserted break ends the heading; the heading's old break
+                // now ends the new body paragraph.
+                let terminated = trailingBreakLength(paragraph, in: storage.string as NSString) > 0
+                let breaks = NSMutableAttributedString(string: "\n", attributes: heading)
+                if !terminated { breaks.append(NSAttributedString(string: "\n", attributes: body)) }
+                storage.replaceCharacters(in: at, with: breaks)
+                let next = NSRange(location: location + 1, length: NSMaxRange(paragraph) + 1 - (location + 1) + (terminated ? 0 : 1))
+                if next.length > 0, NSMaxRange(next) <= storage.length { storage.setAttributes(body, range: next) }
+                textView.setSelectedRange(NSRange(location: location + 1, length: 0))
+                textView.typingAttributes = body
+                applying = false
+                textView.didChangeText()
+            }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -916,6 +1405,18 @@ struct NoteEditor: NSViewRepresentable {
             guard let storage = textView.textStorage, storage.length > 0 else { return }
             let selection = textView.selectedRange()
             guard selection.length == 0, selection.location <= storage.length else { return }
+            // The empty line after the final break (where ⌘↓ goes) belongs to
+            // no paragraph and shows no marker; typing there starts body text.
+            if selection.location == storage.length, !parent.editsPageFlow,
+               (storage.string as NSString).character(at: storage.length - 1) == 10,
+               storage.attribute(.noteTableID, at: storage.length - 1, effectiveRange: nil) == nil {
+                var attributes = NoteAttributedDocument.defaultAttributes
+                attributes[.noteBlockID] = UUID().uuidString.lowercased()
+                attributes[.noteBlockStyle] = NoteParagraphStyle.paragraph.rawValue
+                attributes[.paragraphStyle] = paragraphStyle(for: .paragraph)
+                textView.typingAttributes = attributes
+                return
+            }
             let paragraph = (textView.string as NSString).paragraphRange(for: selection)
             let location = min(storage.length - 1, selection.location > paragraph.location ? selection.location - 1 : selection.location)
             var attributes = storage.attributes(at: location, effectiveRange: nil)
@@ -1286,26 +1787,68 @@ private final class PageTaskAccessibilityElement: NSAccessibilityElement {
     }
 }
 
+/// Where each paragraph of the last parsed text ends and which block it is,
+/// with the blocks and the list identities that parse gave.
+private struct NoteParseIndex {
+    var length = 0
+    var paragraphEnds: [Int] = []
+    var paragraphBlocks: [Int] = []
+    var paragraphIsTable: [Bool] = []
+    var blocks: [NoteBlock] = []
+    var nativeLists: [ObjectIdentifier: NoteTextList] = [:]
+    var usedListIDs: Set<String> = []
+    var retainedLists: [NSTextList] = []
+
+    mutating func record(paragraphEnd: Int, block: Int, isTable: Bool) {
+        paragraphEnds.append(paragraphEnd)
+        paragraphBlocks.append(block)
+        paragraphIsTable.append(isTable)
+    }
+}
+
 @MainActor
 private enum NoteAttributedDocument {
     static let defaultAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 14),
         .foregroundColor: WovenColors.noteForeground(),
     ]
+    private static let systemFontFamily = NSFont.systemFont(ofSize: 14).familyName
+    private static let defaultForegroundHex = WovenColors.documentColorHex(WovenColors.noteForeground(.labelColor))
 
     static func render(_ document: NoteDocument) -> NSAttributedString {
         let result = NSMutableAttributedString()
         var previousStyle: NoteParagraphStyle?
-        var list: NSTextList?
+        var previousLists: [NSTextList] = []
         var nativeLists: [NoteTextList: NSTextList] = [:]
         for block in document.normalized().blocks {
             let start = result.length
             switch block {
             case .richText(let richText):
-                var paragraph = paragraphStyle(for: richText.style, list: previousStyle == richText.style ? list : nil)
-                if let formatting = richText.list {
-                    paragraph = restoreList(formatting, to: paragraph, lists: &nativeLists)
+                var lists: [NSTextList] = []
+                if richText.style.isList {
+                    let levels = richText.list?.levels ?? []
+                    lists = levels.map { level in
+                        if let existing = nativeLists[level] { return existing }
+                        let native = NSTextList(markerFormat: .init(rawValue: level.markerFormat),
+                                                options: .init(rawValue: level.options),
+                                                startingItemNumber: level.startingItemNumber)
+                        nativeLists[level] = native
+                        return native
+                    }
+                    // Consecutive items of one style are one list at the top
+                    // level, as the editor keeps them; nested lists keep theirs.
+                    if previousStyle == richText.style, let top = previousLists.first {
+                        if let first = lists.first, let level = levels.first {
+                            if first !== top, first.continues(top) {
+                                nativeLists[level] = top
+                                lists[0] = top
+                            }
+                        } else {
+                            lists = [top]
+                        }
+                    }
                 }
+                let paragraph = paragraphStyle(for: richText.style, lists: lists)
                 var display = richText
                 if document.kind == .canvas {
                     for index in display.runs.indices {
@@ -1314,14 +1857,14 @@ private enum NoteAttributedDocument {
                 }
                 append(display, paragraph: paragraph, to: result)
                 previousStyle = richText.style
-                list = paragraph.textLists.first
+                previousLists = paragraph.textLists
             case .table(let table):
                 append(table, to: result)
                 if let definition = try? JSONEncoder().encode(table), result.length > start {
                     result.addAttribute(.noteTableDefinition, value: definition, range: NSRange(location: start, length: result.length - start))
                 }
                 previousStyle = nil
-                list = nil
+                previousLists = []
             }
             if document.kind == .canvas, let item = document.boardItems?[block.id],
                let data = try? JSONEncoder().encode(item), result.length > start {
@@ -1332,7 +1875,78 @@ private enum NoteAttributedDocument {
         return result
     }
 
+    /// Keeps each paragraph one block after native edits: one identity and one
+    /// style across its text, a list style exactly when it shows a list marker,
+    /// and (outside Pages, which place identity themselves) no identity shared
+    /// with an earlier paragraph. Joins, pastes, native list commands and undo
+    /// can each leave a paragraph's characters disagreeing. Attribute-only, so
+    /// it leaves the undo history's text ranges intact.
+    @discardableResult
+    static func normalizeParagraphs(_ storage: NSTextStorage, renewsDuplicateIDs: Bool) -> Bool {
+        guard storage.length > 0 else { return false }
+        let string = storage.string as NSString
+        var seen = Set<String>()
+        var changed = false
+        var location = 0
+        // Consecutive items of one style share one top-level list, as
+        // rendering a saved note gives them (see `render`).
+        var previousStyle: NoteParagraphStyle?
+        var previousTop: NSTextList?
+        var joinedLists: [ObjectIdentifier: NSTextList] = [:]
+        storage.beginEditing()
+        while location < storage.length {
+            let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
+            defer { location = NSMaxRange(paragraph) }
+            let attributes = storage.attributes(at: paragraph.location, effectiveRange: nil)
+            guard attributes[.noteTableID] == nil else { previousStyle = nil; previousTop = nil; continue }
+            var id = attributes[.noteBlockID] as? String ?? ""
+            if id.isEmpty || (renewsDuplicateIDs && seen.contains(id)) { id = UUID().uuidString.lowercased() }
+            seen.insert(id)
+            var style = (attributes[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
+            var lists = (attributes[.paragraphStyle] as? NSParagraphStyle)?.textLists ?? []
+            if style.isList, lists.isEmpty { style = .paragraph }
+            if !style.isList, let own = lists.last { style = NoteParagraphStyle(listMarker: own) }
+            if let top = lists.first {
+                var joined = joinedLists[ObjectIdentifier(top)]
+                if joined == nil, previousStyle == style, let previousTop, previousTop !== top, top.continues(previousTop) {
+                    joinedLists[ObjectIdentifier(top)] = previousTop
+                    joined = previousTop
+                }
+                if let joined, joined !== top, let updated = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+                    lists[0] = joined
+                    updated.textLists = lists
+                    storage.addAttribute(.paragraphStyle, value: updated, range: paragraph)
+                    changed = true
+                }
+                previousTop = lists[0]
+            } else {
+                previousTop = nil
+            }
+            previousStyle = style
+            for (key, value) in [(NSAttributedString.Key.noteBlockID, id), (.noteBlockStyle, style.rawValue)] {
+                var run = NSRange()
+                let current = storage.attribute(key, at: paragraph.location, longestEffectiveRange: &run, in: paragraph) as? String
+                if current != value || run != paragraph {
+                    storage.addAttribute(key, value: value, range: paragraph)
+                    changed = true
+                }
+            }
+        }
+        storage.endEditing()
+        return changed
+    }
+
     static func parse(_ attributed: NSAttributedString, basedOn source: NoteDocument) -> NoteDocument {
+        var index: NoteParseIndex?
+        return parse(attributed, basedOn: source, index: &index)
+    }
+
+    /// Parses the whole text. With `index`, also records where each paragraph
+    /// ends and which block it is, so the next edit can reparse only the
+    /// paragraphs it touched.
+    static func parse(_ attributed: NSAttributedString, basedOn source: NoteDocument, index: inout NoteParseIndex?) -> NoteDocument {
+        var recorded = index == nil ? nil : NoteParseIndex()
+        var tableBlocks: [String: Int] = [:]
         let sourceTables: [String: NoteTableBlock] = Dictionary(
           uniqueKeysWithValues: source.blocks.compactMap { block -> (String, NoteTableBlock)? in
             guard case .table(let table) = block else { return nil }
@@ -1342,8 +1956,11 @@ private enum NoteAttributedDocument {
         let sourceLists = source.blocks.reduce(into: [String: NoteListFormatting]()) { result, block in
             if case .richText(let text) = block, let list = text.list { result[text.id] = list }
         }
-        var nativeLists: [ObjectIdentifier: NoteTextList] = [:]
-        var usedListIDs: Set<String> = []
+        // A given index lends the list identities it already knows, so list
+        // objects that undo or redo restore keep their saved identity.
+        var nativeLists = index?.nativeLists ?? [:]
+        var usedListIDs = Set(nativeLists.values.map(\.id))
+        var retainedLists = index?.retainedLists ?? []
         var tables = sourceTables
         var emittedTables: Set<String> = []
         var seenBlockIDs: Set<String> = []
@@ -1386,12 +2003,14 @@ private enum NoteAttributedDocument {
                    let columnID = attributes[.noteColumnID] as? String,
                    let row = table.rows.firstIndex(where: { $0.id == rowID }),
                    let column = table.columns.firstIndex(where: { $0.id == columnID }) {
-                    table.rows[row].cells[column].runs = runs(in: attributed, range: contentRange)
+                    table.rows[row].cells[column].runs = runs(in: attributed, range: contentRange, style: .paragraph,
+                                                              boldByStyle: row < table.headerRowCount)
                     // Cell fills are table metadata; a run's highlight is separate.
                     // Keep the authored fill when parsing edits in either appearance.
                     tables[tableID] = table
                 }
-                if emittedTables.insert(tableID).inserted { blocks.append(.table(table)) }
+                if emittedTables.insert(tableID).inserted { tableBlocks[tableID] = blocks.count; blocks.append(.table(table)) }
+                recorded?.record(paragraphEnd: NSMaxRange(paragraphRange), block: tableBlocks[tableID] ?? blocks.count - 1, isTable: true)
                 if let data = attributes[.notePageItem] as? Data,
                    let item = try? JSONDecoder().decode(BoardItem.self, from: data) { parsedItems[tableID] = item }
             } else {
@@ -1406,11 +2025,13 @@ private enum NoteAttributedDocument {
                 blocks.append(.richText(NoteRichTextBlock(
                     id: blockID,
                     style: style,
-                    runs: runs(in: attributed, range: contentRange),
-                    list: captureList(attributes[.paragraphStyle] as? NSParagraphStyle,
+                    runs: runs(in: attributed, range: contentRange, style: style,
+                               boldByStyle: style.headingSize != nil),
+                    list: captureList(attributes[.paragraphStyle] as? NSParagraphStyle, style: style,
                                       previous: proposedID.flatMap { sourceLists[$0] },
-                                      lists: &nativeLists, usedIDs: &usedListIDs)
+                                      lists: &nativeLists, usedIDs: &usedListIDs, retained: &retainedLists)
                 )))
+                recorded?.record(paragraphEnd: NSMaxRange(paragraphRange), block: blocks.count - 1, isTable: false)
                 if let data = attributes[.notePageItem] as? Data,
                    let item = try? JSONDecoder().decode(BoardItem.self, from: data) {
                     if blockID == proposedID && attributes[.notePageItemID] as? String == blockID { parsedItems[blockID] = item }
@@ -1435,17 +2056,119 @@ private enum NoteAttributedDocument {
             parsedItems = parsedItems.filter { $0.value != BoardItem() }
             document.boardItems = parsedItems.isEmpty ? nil : parsedItems
         }
-        return document.normalized()
+        let normalized = document.normalized()
+        if var recorded {
+            recorded.length = attributed.length
+            recorded.blocks = normalized.blocks
+            recorded.nativeLists = nativeLists
+            recorded.usedListIDs = usedListIDs
+            recorded.retainedLists = retainedLists
+            index = recorded
+        }
+        return normalized
+    }
+
+    /// Reparses only the paragraphs an edit touched and keeps every other
+    /// block as it was. `unchangedPrefix` and `unchangedSuffix` count the
+    /// characters at each end that no edit since `index` was made has touched.
+    /// Returns nil when only a full parse will do: tables, Pages, and any
+    /// doubt about the boundaries.
+    static func reparse(_ attributed: NSAttributedString, basedOn source: NoteDocument, index: inout NoteParseIndex,
+                        unchangedPrefix: Int, unchangedSuffix: Int) -> NoteDocument? {
+        let oldLength = index.length, newLength = attributed.length
+        let count = index.paragraphEnds.count
+        guard source.kind != .canvas, count > 0, newLength > 0, index.paragraphEnds.last == oldLength,
+              index.blocks.count == (index.paragraphBlocks.last.map { $0 + 1 } ?? 0) else { return nil }
+        let prefix = max(0, min(unchangedPrefix, oldLength, newLength))
+        let suffix = max(0, min(unchangedSuffix, oldLength - prefix, newLength - prefix))
+        let changedEnd = oldLength - suffix
+        func paragraph(containing location: Int) -> Int {
+            // The first paragraph ending after `location`, or the last one.
+            var low = 0, high = count - 1
+            while low < high {
+                let middle = (low + high) / 2
+                if index.paragraphEnds[middle] > location { high = middle } else { low = middle + 1 }
+            }
+            return low
+        }
+        let first = paragraph(containing: prefix)
+        let last = max(first, paragraph(containing: min(changedEnd, oldLength - 1)))
+        let oldStart = first == 0 ? 0 : index.paragraphEnds[first - 1]
+        let newEnd = index.paragraphEnds[last] + newLength - oldLength
+        let string = attributed.string as NSString
+        guard newEnd > oldStart, newEnd <= newLength,
+              oldStart == 0 || string.paragraphRange(for: NSRange(location: oldStart - 1, length: 0)).upperBound == oldStart,
+              newEnd == newLength || string.paragraphRange(for: NSRange(location: newEnd - 1, length: 0)).upperBound == newEnd,
+              !index.paragraphIsTable[first...last].contains(true),
+              (first == 0 || !index.paragraphIsTable[first - 1]), (last == count - 1 || !index.paragraphIsTable[last + 1])
+        else { return nil }
+        let region = NSRange(location: oldStart, length: newEnd - oldStart)
+        var touchesTable = false
+        attributed.enumerateAttribute(.noteTableID, in: region) { value, _, stop in
+            if value != nil { touchesTable = true; stop.pointee = true }
+        }
+        guard !touchesTable else { return nil }
+
+        let firstBlock = index.paragraphBlocks[first], lastBlock = index.paragraphBlocks[last]
+        let replaced = index.blocks[firstBlock...lastBlock]
+        let sourceLists = replaced.reduce(into: [String: NoteListFormatting]()) { result, block in
+            if case .richText(let text) = block, let list = text.list { result[text.id] = list }
+        }
+        var outside = Set<String>()
+        for (offset, block) in index.blocks.enumerated() where offset < firstBlock || offset > lastBlock { outside.insert(block.id) }
+        var parsed: [NoteBlock] = []
+        var ends: [Int] = []
+        var location = region.location
+        while location < NSMaxRange(region) {
+            let paragraphRange = string.paragraphRange(for: NSRange(location: location, length: 0))
+            let contentRange = NSRange(
+                location: paragraphRange.location,
+                length: max(0, paragraphRange.length - trailingNewlineLength(in: string, range: paragraphRange))
+            )
+            let attributes = attributed.attributes(at: paragraphRange.location, effectiveRange: nil)
+            let proposedID = attributes[.noteBlockID] as? String
+            guard let blockID = proposedID, outside.insert(blockID).inserted else { return nil }
+            let style = (attributes[.noteBlockStyle] as? String).flatMap(NoteParagraphStyle.init(rawValue:)) ?? .paragraph
+            parsed.append(NoteBlock.richText(NoteRichTextBlock(
+                id: blockID,
+                style: style,
+                runs: runs(in: attributed, range: contentRange, style: style, boldByStyle: style.headingSize != nil),
+                list: captureList(attributes[.paragraphStyle] as? NSParagraphStyle, style: style,
+                                  previous: sourceLists[blockID],
+                                  lists: &index.nativeLists, usedIDs: &index.usedListIDs, retained: &index.retainedLists)
+            )).normalized)
+            ends.append(NSMaxRange(paragraphRange))
+            guard paragraphRange.length > 0 else { return nil }
+            location = NSMaxRange(paragraphRange)
+        }
+        guard location == NSMaxRange(region), !parsed.isEmpty else { return nil }
+
+        let shift = newLength - oldLength
+        let blockShift = parsed.count - (lastBlock - firstBlock + 1)
+        index.blocks.replaceSubrange(firstBlock...lastBlock, with: parsed)
+        index.paragraphEnds.replaceSubrange(first...last, with: ends)
+        index.paragraphBlocks.replaceSubrange(first...last, with: (0..<parsed.count).map { firstBlock + $0 })
+        index.paragraphIsTable.replaceSubrange(first...last, with: Array(repeating: false, count: parsed.count))
+        for paragraph in (first + parsed.count)..<index.paragraphEnds.count {
+            index.paragraphEnds[paragraph] += shift
+            index.paragraphBlocks[paragraph] += blockShift
+        }
+        index.length = newLength
+        var document = source
+        document.blocks = index.blocks
+        return document
     }
 
     private static func captureList(
-        _ paragraph: NSParagraphStyle?, previous: NoteListFormatting?,
-        lists: inout [ObjectIdentifier: NoteTextList], usedIDs: inout Set<String>
+        _ paragraph: NSParagraphStyle?, style: NoteParagraphStyle, previous: NoteListFormatting?,
+        lists: inout [ObjectIdentifier: NoteTextList], usedIDs: inout Set<String>, retained: inout [NSTextList]
     ) -> NoteListFormatting? {
         guard let paragraph, !paragraph.textLists.isEmpty else { return nil }
         let levels = paragraph.textLists.enumerated().map { depth, native in
             let identity = ObjectIdentifier(native)
             if let existing = lists[identity] { return existing }
+            // Held while its identifier keys `lists`, so it is never reused.
+            retained.append(native)
             var level = NoteTextList(markerFormat: native.markerFormat.rawValue,
                                      options: native.listOptions.rawValue,
                                      startingItemNumber: native.startingItemNumber)
@@ -1460,34 +2183,11 @@ private enum NoteAttributedDocument {
             usedIDs.insert(level.id)
             return level
         }
-        return NoteListFormatting(levels: levels, headIndent: paragraph.headIndent,
-                                  firstLineHeadIndent: paragraph.firstLineHeadIndent,
-                                  tabStops: paragraph.tabStops.map {
-                                      NoteListTabStop(alignment: $0.alignment.rawValue, location: $0.location)
-                                  }, defaultTabInterval: paragraph.defaultTabInterval)
-    }
-
-    private static func restoreList(
-        _ formatting: NoteListFormatting, to paragraph: NSParagraphStyle,
-        lists: inout [NoteTextList: NSTextList]
-    ) -> NSParagraphStyle {
-        guard let paragraph = paragraph.mutableCopy() as? NSMutableParagraphStyle else { return paragraph }
-        paragraph.textLists = formatting.levels.map { level in
-            if let existing = lists[level] { return existing }
-            let native = NSTextList(markerFormat: .init(rawValue: level.markerFormat),
-                                    options: .init(rawValue: level.options),
-                                    startingItemNumber: level.startingItemNumber)
-            lists[level] = native
-            return native
-        }
-        paragraph.headIndent = formatting.headIndent
-        paragraph.firstLineHeadIndent = formatting.firstLineHeadIndent
-        paragraph.tabStops = formatting.tabStops.map {
-            NSTextTab(textAlignment: NSTextAlignment(rawValue: $0.alignment) ?? .natural,
-                      location: $0.location)
-        }
-        paragraph.defaultTabInterval = formatting.defaultTabInterval
-        return paragraph
+        // Only the lists are kept: indents follow from the depth, so a pasted
+        // or native paragraph style never carries stray indents or tab stops.
+        let canonical = paragraphStyle(for: style, lists: paragraph.textLists)
+        return NoteListFormatting(levels: levels, headIndent: canonical.headIndent,
+                                  firstLineHeadIndent: canonical.firstLineHeadIndent)
     }
 
     private static func append(_ block: NoteRichTextBlock, paragraph: NSParagraphStyle, to result: NSMutableAttributedString) {
@@ -1576,8 +2276,14 @@ private enum NoteAttributedDocument {
         return attributes
     }
 
-    private static func runs(in attributed: NSAttributedString, range: NSRange) -> [NoteTextRun] {
+    /// The text and formatting of a paragraph's runs. What the paragraph's
+    /// style already gives (the system font, the style's size, a heading's or
+    /// header row's bold, the default ink) is left unset, as `attributes(for:)`
+    /// reads it, so a note stays as compact as it was written.
+    private static func runs(in attributed: NSAttributedString, range: NSRange,
+                             style: NoteParagraphStyle, boldByStyle: Bool) -> [NoteTextRun] {
         guard range.length > 0 else { return [] }
+        let defaultSize = style.headingSize ?? 14
         var result: [NoteTextRun] = []
         attributed.enumerateAttributes(in: range) { attributes, subrange, _ in
             let raw = (attributed.string as NSString).substring(with: subrange)
@@ -1588,14 +2294,15 @@ private enum NoteAttributedDocument {
             guard !raw.isEmpty || databaseLink != nil else { return }
             let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
             let traits = NSFontManager.shared.traits(of: font)
+            let foreground = WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor)
             result.append(NoteTextRun(
                 text: raw,
-                fontFamily: font.familyName,
-                fontSize: font.pointSize,
-                bold: traits.contains(.boldFontMask),
+                fontFamily: font.familyName == systemFontFamily ? nil : font.familyName,
+                fontSize: font.pointSize == defaultSize ? nil : font.pointSize,
+                bold: !boldByStyle && traits.contains(.boldFontMask),
                 italic: traits.contains(.italicFontMask),
                 underline: (attributes[.underlineStyle] as? Int ?? 0) != 0,
-                foregroundHex: WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor),
+                foregroundHex: foreground == defaultForegroundHex ? nil : foreground,
                 highlightHex: WovenColors.documentColorHex(attributes[.backgroundColor] as? NSColor),
                 link: (attributes[.link] as? URL)?.absoluteString
                     ?? attributes[.link] as? String,
@@ -1672,25 +2379,84 @@ private enum NoteAttributedDocument {
 }
 
 private func paragraphStyle(for style: NoteParagraphStyle, list: NSTextList? = nil) -> NSParagraphStyle {
+    paragraphStyle(for: style, lists: list.map { [$0] } ?? [])
+}
+
+/// A paragraph's style. A list item's `lists` run from its outermost list to
+/// its own; an empty `lists` starts a new top-level list.
+private func paragraphStyle(for style: NoteParagraphStyle, lists: [NSTextList]) -> NSParagraphStyle {
     let paragraph = NSMutableParagraphStyle()
-    paragraph.paragraphSpacing = style.headingSize == nil ? 8 : 10
-    switch style {
-    case .bulletedList:
-        paragraph.textLists = [list ?? NSTextList(markerFormat: .disc, options: 0)]
-        paragraph.headIndent = 22
-        paragraph.firstLineHeadIndent = 6
-    case .numberedList:
-        paragraph.textLists = [list ?? NSTextList(markerFormat: .init(rawValue: "{decimal}."), options: 0)]
-        paragraph.headIndent = 28
-        paragraph.firstLineHeadIndent = 6
-    default:
-        break
-    }
+    // Items of one list sit close together, like lines, rather than a full
+    // paragraph apart. A list's last item keeps that gap before what follows.
+    paragraph.paragraphSpacing = style.isList ? noteListItemSpacing : style.headingSize == nil ? 8 : 10
+    guard style.isList else { return paragraph }
+    let levels = lists.isEmpty ? [NSTextList(style: style, depth: 0)] : lists
+    paragraph.textLists = levels
+    // TextKit 2 places a list's text by its depth (36 points a level); these
+    // indents are what other readers of the saved formatting use.
+    let depth = CGFloat(levels.count - 1)
+    paragraph.headIndent = (style == .numberedList ? 28 : 22) + 36 * depth
+    paragraph.firstLineHeadIndent = 6 + 36 * depth
     return paragraph
+}
+
+private let noteListItemSpacing: CGFloat = 4
+
+/// The length of the paragraph break that ends `range`: 0 for the last
+/// paragraph when the text does not end with one.
+private func trailingBreakLength(_ range: NSRange, in string: NSString) -> Int {
+    guard range.length > 0 else { return 0 }
+    let last = string.character(at: NSMaxRange(range) - 1)
+    guard last == 10 || last == 13 || last == 0x2029 else { return 0 }
+    return last == 10 && range.length > 1 && string.character(at: NSMaxRange(range) - 2) == 13 ? 2 : 1
+}
+
+/// Body text's size and weight, keeping the font's family and other traits.
+private func bodyFont(from font: NSFont?) -> NSFont {
+    let manager = NSFontManager.shared
+    return manager.convert(manager.convert(font ?? NSFont.systemFont(ofSize: 14), toSize: 14), toNotHaveTrait: .boldFontMask)
+}
+
+private extension Array where Element == NSTextList {
+    /// These lists with each parent level (every level but the item's own)
+    /// replaced as `replaced` says.
+    func withParents(_ replaced: [ObjectIdentifier: NSTextList]) -> [NSTextList] {
+        enumerated().map { depth, list in depth < count - 1 ? replaced[ObjectIdentifier(list)] ?? list : list }
+    }
+
+    /// The same list objects, not merely equal-looking ones: two lists with
+    /// one marker are still two lists.
+    func isSameLists(as other: [NSTextList]) -> Bool {
+        count == other.count && zip(self, other).allSatisfy { $0 === $1 }
+    }
+}
+
+private extension NSTextList {
+    /// Whether this list, following `other` directly, reads as the same list:
+    /// the same markers, options and starting number.
+    func continues(_ other: NSTextList) -> Bool {
+        markerFormat == other.markerFormat && listOptions == other.listOptions
+            && startingItemNumber == other.startingItemNumber
+    }
+
+    /// Markers change with depth, as in Word and Pages: • ◦ ▪ and 1. a. i.
+    convenience init(style: NoteParagraphStyle, depth: Int) {
+        let bullets: [NSTextList.MarkerFormat] = [.disc, .circle, .square]
+        let numbers = ["{decimal}.", "{lower-alpha}.", "{lower-roman}."].map(NSTextList.MarkerFormat.init(rawValue:))
+        let formats = style == .numberedList ? numbers : bullets
+        self.init(markerFormat: formats[depth % formats.count], options: 0)
+    }
 }
 
 private extension NoteParagraphStyle {
     var isList: Bool { self == .bulletedList || self == .numberedList }
+
+    /// The list style a paragraph's native lists show.
+    init(listMarker list: NSTextList) {
+        let format = list.markerFormat.rawValue
+        let ordered = ["decimal", "alpha", "roman", "octal", "hexadecimal"].contains { format.contains($0) }
+        self = ordered ? .numberedList : .bulletedList
+    }
 
     var headingSize: Double? {
         switch self {
@@ -1799,10 +2565,10 @@ struct NoteFormattingBar: View {
 
             Menu {
                 Button("Bulleted list", systemImage: "list.bullet") {
-                    controller.setParagraphStyle(.bulletedList)
+                    controller.toggleList(.bulletedList)
                 }
                 Button("Numbered list", systemImage: "list.number") {
-                    controller.setParagraphStyle(.numberedList)
+                    controller.toggleList(.numberedList)
                 }
             } label: {
                 NoteFormattingLabel(

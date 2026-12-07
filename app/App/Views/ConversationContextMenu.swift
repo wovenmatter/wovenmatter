@@ -194,11 +194,11 @@ struct WorkspaceTrashSheet: View {
                         Section("Notes") {
                             ForEach(notes) { note in
                                 HStack {
-                                    Text(note.title).lineLimit(2)
+                                    Text(note.displayTitle).lineLimit(2)
                                     Spacer()
                                     Button("Restore") { restore(note) }
                                         .disabled(restoringNoteIDs.contains(note.id))
-                                        .accessibilityLabel("Restore note \(note.title)")
+                                        .accessibilityLabel("Restore \(note.displayTitle)")
                                 }
                             }
                         }

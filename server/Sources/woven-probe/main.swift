@@ -322,7 +322,7 @@ do {
       attached.append(Attachment(name: url.lastPathComponent, mimeType: mimeType(url), digest: stored.digest, size: stored.size))
     }
     let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-    out("(\(subscription.reply.items.count) saved items; run \(subscription.reply.run.rawValue))")
+    out("(\(subscription.reply.page.items.count) saved items; run \(subscription.reply.run.rawValue))")
     _ = try await client.call(SendTurn(sessionID: sessionID, text: text, attachments: attached))
     // A message sent while a turn runs steers it; this follows that turn to its end.
     try await follow(subscription, sessionID: sessionID, untilIdle: true, approve: approve,
@@ -330,7 +330,7 @@ do {
   case "watch":
     let sessionID = argument(0, "SESSION")
     let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-    out("(\(subscription.reply.items.count) saved items; run \(subscription.reply.run.rawValue))")
+    out("(\(subscription.reply.page.items.count) saved items; run \(subscription.reply.run.rawValue))")
     show(subscription.reply.configuration)
     for item in subscription.reply.inProgress { out("… in progress " + describe(item.content)) }
     try await follow(subscription, sessionID: sessionID, untilIdle: false, approve: nil)

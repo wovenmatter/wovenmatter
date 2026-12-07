@@ -137,7 +137,7 @@ final class Analytics: Sendable {
   }
 
   static let qualifyingMethods: Set<String> = [
-    CreateSession.method, SendTurn.method, AnswerPrompt.method, SetGoal.method,
+    CreateSession.method, StartSession.method, SendTurn.method, AnswerPrompt.method, SetGoal.method,
     // `artifacts.write` is typing in a note, page or sheet; a note whose
     // linked data changed is also written when opened, which rarely counts.
     CreateArtifact.method, UpdateArtifact.method, WriteArtifact.method, RestoreArtifactVersion.method, DispatchPageTask.method,

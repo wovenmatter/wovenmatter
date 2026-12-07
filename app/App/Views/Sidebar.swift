@@ -35,6 +35,9 @@ struct SidebarActions {
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
     let onSelectConversation: (String) -> Void
+    /// A chat's row is pressed: the chat is made ready to show when it is let
+    /// go. Nil when the row is let go.
+    let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
     let onCreateConversation: () -> Void
@@ -58,7 +61,95 @@ struct SidebarActions {
     let onOpenBotSettings: () -> Void
 }
 
-struct SidebarRail: View {
+/// The sidebar's actions for the window's life, each calling the window's
+/// newest: the sidebar is drawn again only when what it shows changes, and
+/// must never act on a past pass of the window.
+final class SidebarActionsForwarder {
+    private var current: SidebarActions?
+
+    private(set) lazy var actions = SidebarActions(
+        onCollapse: { [weak self] in self?.current?.onCollapse($0) },
+        onMoveSingleRail: { [weak self] in self?.current?.onMoveSingleRail() },
+        onShowNavigation: { [weak self] in self?.current?.onShowNavigation() },
+        onUtility: { [weak self] in self?.current?.onUtility($0) },
+        onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
+        onSelectConversation: { [weak self] in self?.current?.onSelectConversation($0) },
+        onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
+        onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
+        onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
+        onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
+        onCreateNote: { [weak self] in self?.current?.onCreateNote() },
+        onCreateFolder: { [weak self] in self?.current?.onCreateFolder($0, $1, $2) },
+        onRenameFolder: { [weak self] in self?.current?.onRenameFolder($0, $1) },
+        onRenameWorkspace: { [weak self] in self?.current?.onRenameWorkspace($0, $1) },
+        onSetFolderPinned: { [weak self] in self?.current?.onSetFolderPinned($0, $1) },
+        onMoveFolder: { [weak self] in self?.current?.onMoveFolder($0, $1) },
+        onDeleteFolder: { [weak self] in self?.current?.onDeleteFolder($0, $1) },
+        onSetFolderReferencePaths: { [weak self] in self?.current?.onSetFolderReferencePaths($0, $1) },
+        onCreateChatInFolder: { [weak self] in self?.current?.onCreateChatInFolder($0) },
+        onShowTrash: { [weak self] in self?.current?.onShowTrash() },
+        onConversationAction: { [weak self] in self?.current?.onConversationAction($0, $1) },
+        onNoteAction: { [weak self] in self?.current?.onNoteAction($0, $1) },
+        onUnavailableMutation: { [weak self] in self?.current?.onUnavailableMutation($0) },
+        onShowBots: { [weak self] in self?.current?.onShowBots() },
+        onSelectBot: { [weak self] in self?.current?.onSelectBot($0) },
+        onOpenBotSettings: { [weak self] in self?.current?.onOpenBotSettings() })
+
+    /// The same actions on every pass, after making `actions` the ones they call.
+    func forwarding(_ actions: SidebarActions) -> SidebarActions {
+        current = actions
+        return self.actions
+    }
+
+    /// Lets go of the window's closures, which hold the view that holds this box.
+    func forget() { current = nil }
+}
+
+/// The chat the window shows, as the sidebar's rows see it: each row asks
+/// whether it is that chat, and choosing another draws again only the two
+/// rows whose answer changes, not the sidebar.
+@MainActor final class SidebarSelection {
+    @Observable final class Mark {
+        var isSelected = false
+    }
+
+    private(set) var conversationID: String?
+    private var marks: [String: Mark] = [:]
+
+    func isSelected(_ conversationID: String) -> Bool {
+        mark(conversationID).isSelected
+    }
+
+    func select(_ conversationID: String?) {
+        guard conversationID != self.conversationID else { return }
+        if let previous = self.conversationID { marks[previous]?.isSelected = false }
+        self.conversationID = conversationID
+        if let conversationID { marks[conversationID]?.isSelected = true }
+    }
+
+    private func mark(_ conversationID: String) -> Mark {
+        if let mark = marks[conversationID] { return mark }
+        let mark = Mark()
+        mark.isSelected = conversationID == self.conversationID
+        marks[conversationID] = mark
+        return mark
+    }
+}
+
+/// A row that reads whether its chat is the one the window shows.
+struct SidebarSelectedRow<Content: View>: View {
+    let selection: SidebarSelection
+    let conversationID: String
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(selection.isSelected(conversationID))
+    }
+}
+
+/// Drawn again only when what it shows changes: its actions, which it does
+/// not compare, are the window's forwarded ones (`SidebarActionsForwarder`).
+struct SidebarRail: View, Equatable {
     let model: ApplicationModel
     let side: SidebarSide
     let page: SidebarPage
@@ -72,7 +163,7 @@ struct SidebarRail: View {
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
@@ -81,9 +172,19 @@ struct SidebarRail: View {
     /// The bot list is open, so the Bots row is selected.
     let showsBots: Bool
     let destination: WindowDestination
-    @Binding var agentDisclosureRaw: String
+    @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
     let actions: SidebarActions
     let onSurfaceProfileChange: () -> Void
+
+    nonisolated static func == (lhs: SidebarRail, rhs: SidebarRail) -> Bool {
+        lhs.model === rhs.model && lhs.side == rhs.side && lhs.page == rhs.page && lhs.style == rhs.style
+            && lhs.adaptiveExpanded == rhs.adaptiveExpanded && lhs.agents == rhs.agents && lhs.machines == rhs.machines
+            && lhs.folders == rhs.folders && lhs.conversations == rhs.conversations && lhs.notes == rhs.notes
+            && lhs.runningConversationIDs == rhs.runningConversationIDs && lhs.selectedFolderID == rhs.selectedFolderID
+            && lhs.selection === rhs.selection && lhs.selectedNoteID == rhs.selectedNoteID && lhs.bots === rhs.bots
+            && lhs.selectedBotTarget == rhs.selectedBotTarget && lhs.workspaceContent == rhs.workspaceContent
+            && lhs.showsBots == rhs.showsBots && lhs.destination == rhs.destination
+    }
 
     var body: some View {
         Group {
@@ -112,7 +213,7 @@ struct SidebarRail: View {
             notes: notes,
             runningConversationIDs: runningConversationIDs,
             selectedFolderID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: selection,
             workspaceContent: workspaceContent,
             showsBots: showsBots,
             destination: destination,
@@ -133,7 +234,7 @@ struct SidebarRail: View {
             machines: machines,
             folders: folders,
             contentScopeID: selectedFolderID,
-            selectedConversationID: selectedConversationID,
+            selection: selection,
             selectedNoteID: selectedNoteID,
             selectedFolderName: folders.first(where: { $0.id == selectedFolderID })?.name,
             onCollapse: { actions.onCollapse(side) },
@@ -183,7 +284,7 @@ struct SidebarNavigationPage: View {
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedFolderID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let workspaceContent: SidebarWorkspaceContent
     let showsBots: Bool
     let destination: WindowDestination
@@ -679,27 +780,30 @@ struct SidebarNavigationPage: View {
                     ForEach(recentItems) { item in
                         switch item {
                         case .conversation(let conversation):
-                            RailRow(
-                                icon: .messageSquare,
-                                title: conversation.title,
-                                hoverID: "recent-conversation:\(conversation.id)",
-                                selected: selectedConversationID == conversation.id,
-                                isRunningConversation: runningConversationIDs.contains(conversation.id),
-                                conversationID: conversation.id,
-                                isUnread: conversation.unread
-                            ) {
-                                actions.onSelectConversation(conversation.id)
+                            SidebarSelectedRow(selection: selection, conversationID: conversation.id) { selected in
+                                RailRow(
+                                    icon: .messageSquare,
+                                    title: conversation.title,
+                                    hoverID: "recent-conversation:\(conversation.id)",
+                                    selected: selected,
+                                    isRunningConversation: runningConversationIDs.contains(conversation.id),
+                                    conversationID: conversation.id,
+                                    isUnread: conversation.unread,
+                                    onPress: { actions.onPrepareConversation($0 ? conversation.id : nil) }
+                                ) {
+                                    actions.onSelectConversation(conversation.id)
+                                }
+                                .modifier(ConversationContextMenu(
+                                    conversation: conversation,
+                                    folders: folders,
+                                    isRunning: runningConversationIDs.contains(conversation.id),
+                                    onAction: actions.onConversationAction
+                                ))
                             }
-                            .modifier(ConversationContextMenu(
-                                conversation: conversation,
-                                folders: folders,
-                                isRunning: runningConversationIDs.contains(conversation.id),
-                                onAction: actions.onConversationAction
-                            ))
                         case .note(let note):
                             RailRow(
                                 icon: .fileText,
-                                title: note.title,
+                                title: note.displayTitle,
                                 hoverID: "recent-note:\(note.id)"
                             ) {
                                 actions.onSelectNote(note.id)
@@ -995,12 +1099,6 @@ struct FolderReferencesPopover: View {
     }
 }
 
-enum NewChatAvailabilitySummary {
-    static func available(count: Int) -> String {
-        "\(count) available"
-    }
-}
-
 struct DrawerChrome<Heading: View, Content: View>: View {
     @Environment(\.wovenTheme) private var theme
     let onClose: () -> Void
@@ -1064,145 +1162,6 @@ struct DrawerChrome<Heading: View, Content: View>: View {
     }
 }
 
-struct NewChatDrawer: View {
-    @Bindable var model: ApplicationModel
-    /// The machine of the selected folder. A folder is in one workspace, so
-    /// only that workspace's agents are listed.
-    let folderMachineID: String?
-    let onClose: () -> Void
-    let onSelect: (WorkspaceAgent) -> Void
-    @State private var expandedSources = Set(NewChatSource.allCases)
-
-    private var thisMachine: Machine? { model.machines.thisMachine }
-
-    private func agents(on machineID: String?) -> [WorkspaceAgent] {
-        guard let machineID else { return [] }
-        return model.workspace.agents(on: machineID).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
-    }
-
-    private var localAgents: [WorkspaceAgent] { agents(on: thisMachine?.id) }
-
-    /// Every other machine's agents, listed under that machine's name.
-    private var remoteAgents: [(agent: WorkspaceAgent, machine: Machine)] {
-        model.machines.otherMachines.flatMap { machine in
-            agents(on: machine.id).map { (agent: $0, machine: machine) }
-        }
-    }
-
-    private func isReady(_ agent: WorkspaceAgent) -> Bool {
-        agent.status == .ready || agent.status == .running
-    }
-
-    private func detail(_ agent: WorkspaceAgent, on machine: Machine?) -> String {
-        switch agent.status {
-        case .ready, .running: machine?.name ?? agent.runtimeKind.displayName
-        case .needsAuthentication: "Sign in — see Settings"
-        case .settingUp: "Setting up — see Settings"
-        case .adapterRequired: "Adapter required — see Settings"
-        case .starting: "Workspace is starting"
-        case .offline: machine?.connection == .offline ? "Workspace is offline" : "Workspace is stopped"
-        case .failed: "Unavailable — see Settings"
-        }
-    }
-
-    var body: some View {
-        DrawerChrome(onClose: onClose) {
-            Text("New Chat")
-                .font(.system(size: 18, weight: .semibold))
-            Text("Choose an agent.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(WovenPalette.mutedForeground)
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                if let folderMachineID {
-                    folderAgentList(on: folderMachineID)
-                } else {
-                    NewChatSection(
-                        source: .acpDirect,
-                        summary: NewChatAvailabilitySummary.available(count: localAgents.filter(isReady).count),
-                        isExpanded: expansionBinding(for: .acpDirect)
-                    ) {
-                        ForEach(localAgents) { agent in
-                            agentButton(agent, on: nil)
-                        }
-                    }
-                    NewChatSection(
-                        source: .remoteWorkspace,
-                        summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
-                        isExpanded: expansionBinding(for: .remoteWorkspace)
-                    ) {
-                        if remoteAgents.isEmpty {
-                            NewChatEmptyCard(
-                                icon: .container,
-                                title: "No remote agents ready",
-                                detail: "Set up a remote agent in Settings."
-                            )
-                        } else {
-                            ForEach(remoteAgents, id: \.agent.id) { target in
-                                agentButton(target.agent, on: target.machine)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(20)
-        }
-        // A sign-in made outside the app, in Terminal say, shows here.
-        .task {
-            for machine in model.machines.onlineMachines where folderMachineID == nil || folderMachineID == machine.id {
-                Task { await model.machines.readRuntimes(on: machine.id, checkForUpdates: false) }
-            }
-        }
-    }
-
-    /// The folder's workspace agents alone, without the local and remote sections.
-    @ViewBuilder
-    private func folderAgentList(on machineID: String) -> some View {
-        let machine = model.machines.machine(id: machineID)
-        let folderAgents = agents(on: machineID)
-        if folderAgents.isEmpty {
-            NewChatEmptyCard(icon: .container, title: "No agents ready", detail: "Set up an agent in Settings.")
-        } else {
-            ForEach(folderAgents) { agent in
-                agentButton(agent, on: machine?.isThisMachine == false ? machine : nil)
-            }
-        }
-    }
-
-    /// One agent; `machine` is set for another machine's agent, nil for this Mac's.
-    private func agentButton(_ agent: WorkspaceAgent, on machine: Machine?) -> some View {
-        Button {
-            onSelect(agent)
-        } label: {
-            NewChatOptionCard(
-                icon: machine.map { $0.platform == .mac ? .monitor : .container } ?? .terminal,
-                harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
-                title: agentDisplayName(agent),
-                detail: detail(agent, on: machine)
-            )
-        }
-        .buttonStyle(WovenQuietButtonStyle())
-        .disabled(!isReady(agent))
-        .accessibilityLabel(machine.map { "\(agentDisplayName(agent)) on \($0.name)" }
-            ?? "\(agentDisplayName(agent)), \(detail(agent, on: nil))")
-    }
-
-    private func expansionBinding(
-        for source: NewChatSource
-    ) -> Binding<Bool> {
-        Binding(
-            get: { expandedSources.contains(source) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedSources.insert(source)
-                } else {
-                    expandedSources.remove(source)
-                }
-            }
-        )
-    }
-}
-
 struct NewNoteDrawer: View {
     let onClose: () -> Void
     let onSelect: (NoteArtifactKind) -> Void
@@ -1244,49 +1203,6 @@ struct NewNoteDrawer: View {
         }
         .buttonStyle(WovenQuietButtonStyle())
         .accessibilityLabel(title)
-    }
-}
-
-struct NewChatSection<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let source: NewChatSource
-    let summary: String
-    @Binding var isExpanded: Bool
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Text(source.title)
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text(summary)
-                        .font(.system(size: 11))
-                        .foregroundStyle(WovenPalette.mutedForeground)
-                    LucideIcon(glyph: .chevronDown, size: 14)
-                        .foregroundStyle(WovenPalette.mutedForeground)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                }
-                .padding(.horizontal, 2)
-                .frame(minHeight: 30)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(source.title), \(summary)")
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    content
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
     }
 }
 
@@ -1338,39 +1254,6 @@ struct NewChatOptionCard: View {
     }
 }
 
-struct NewChatEmptyCard: View {
-    let icon: LucideGlyph
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            LucideIcon(glyph: icon, size: 16)
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .frame(width: 36, height: 36)
-                .background(WovenPalette.muted)
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: 10,
-                        style: .continuous
-                    )
-                )
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(WovenPalette.mutedForeground)
-                    .lineLimit(2)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .background(WovenPalette.muted.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
 struct SidebarWorkspacePage: View {
     @Environment(\.wovenTheme) private var theme
     let side: SidebarSide
@@ -1381,7 +1264,7 @@ struct SidebarWorkspacePage: View {
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
-    let selectedConversationID: String?
+    let selection: SidebarSelection
     let selectedNoteID: String?
     let selectedFolderName: String?
     @AppStorage("wovenmatter.layout.workspace-mode") private var modeRawValue = WorkspaceListMode.chats.rawValue
@@ -1649,15 +1532,18 @@ struct SidebarWorkspacePage: View {
     }
 
     private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
-        ConversationRow(
-            presentation: presentation,
-            selected: selectedConversationID == presentation.id,
-            isRunning: runningConversationIDs.contains(presentation.id),
-            detailCardState: $conversationDetailCardState,
-            folders: folders,
-            onConversationAction: actions.onConversationAction
-        ) {
-            actions.onSelectConversation(presentation.id)
+        SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
+            ConversationRow(
+                presentation: presentation,
+                selected: selected,
+                isRunning: runningConversationIDs.contains(presentation.id),
+                detailCardState: $conversationDetailCardState,
+                folders: folders,
+                onConversationAction: actions.onConversationAction,
+                onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
+            ) {
+                actions.onSelectConversation(presentation.id)
+            }
         }
     }
 
@@ -1887,7 +1773,7 @@ final class ListPresentationCache: @unchecked Sendable {
         let presentation = NoteRowPresentation(
             note: note,
             kind: note.kind,
-            title: listPreview(note.title.isEmpty ? "Untitled note" : note.title, limit: 160),
+            title: listPreview(note.displayTitle, limit: 160),
             preview: listPreview(note.preview, limit: 180)
         )
         notes.setObject(NoteRowPresentationBox(presentation), forKey: key)
@@ -1978,7 +1864,7 @@ struct RightRailContent: Equatable, Sendable {
         for note in notes {
             if Task.isCancelled { break }
             guard query.isEmpty
-                    || note.title.localizedCaseInsensitiveContains(query)
+                    || note.displayTitle.localizedCaseInsensitiveContains(query)
                     || note.preview.localizedCaseInsensitiveContains(query)
             else { continue }
             let presentation = presentationCache.presentation(for: note)

@@ -245,8 +245,10 @@ struct NewArtifactButton: View {
 
 struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
     @State private var folderHoverTask: Task<Void, Never>?
+    @State private var readAheadTask: Task<Void, Never>?
     let icon: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
     let title: String
@@ -277,6 +279,8 @@ struct RailRow: View {
     var onDelete: (() -> Void)? = nil
     var folderDetails: FolderHoverDetails? = nil
     var presentedFolderID: Binding<String?> = .constant(nil)
+    /// The row is pressed (true), before it is let go and acts, or let go (false).
+    var onPress: ((Bool) -> Void)? = nil
     let action: () -> Void
 
     private var hasContextMenu: Bool {
@@ -334,10 +338,16 @@ struct RailRow: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(RailButtonStyle())
+        .buttonStyle(RailButtonStyle(onPress: onPress))
         .scrollAwareHover($hovered, token: hoverID)
         .accessibilityValue(folderDetails?.accessibilityValue ?? "")
         .onChange(of: hovered) { _, isHovered in
+            readAheadTask?.cancel()
+            readAheadTask = nil
+            if isHovered, let conversationID {
+                // So the chat shows the moment it is chosen.
+                readAheadTask = Task { @MainActor in await appModel?.sessions.readAheadAfterHover(conversationID) }
+            }
             folderHoverTask?.cancel()
             if isHovered, let folderDetails {
                 folderHoverTask = Task { @MainActor in
@@ -359,7 +369,10 @@ struct RailRow: View {
                 }
             }
         }
-        .onDisappear { dismissFolderDetails() }
+        .onDisappear {
+            readAheadTask?.cancel()
+            dismissFolderDetails()
+        }
         .contextMenu {
             if hasContextMenu {
                 if let pinMenuTitle, let onTogglePin {
@@ -480,6 +493,8 @@ struct ConversationRow: View {
     @Binding var detailCardState: ConversationDetailCardState
     let folders: [WorkspaceFolderRecord]
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
+    /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
+    let onPress: (Bool) -> Void
     let action: () -> Void
 
     var body: some View {
@@ -551,7 +566,7 @@ struct ConversationRow: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
         }
-        .buttonStyle(RailButtonStyle())
+        .buttonStyle(RailButtonStyle(onPress: onPress))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value
@@ -563,7 +578,9 @@ struct ConversationRow: View {
             hoverCardTask = nil
             if isHovered {
                 hoverCardTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
+                    // So the chat shows the moment it is chosen.
+                    await appModel?.sessions.readAheadAfterHover(conversation.id)
+                    try? await Task.sleep(for: .milliseconds(440))
                     guard !Task.isCancelled, hovered, !Self.isMouseButtonPressed else { return }
                     detailCardState.setHovered(true, conversationID: conversation.id)
                 }
@@ -766,9 +783,13 @@ struct NoteRow: View {
 }
 
 struct RailButtonStyle: ButtonStyle {
+    /// The button is pressed (true), before it is let go and acts, or let go (false).
+    var onPress: ((Bool) -> Void)? = nil
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.78 : 1)
+            .onChange(of: configuration.isPressed) { _, pressed in onPress?(pressed) }
     }
 }
 
