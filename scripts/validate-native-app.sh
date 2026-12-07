@@ -126,7 +126,8 @@ for arch, machine in (('x86_64', 0x3E), ('aarch64', 0xB7)):
     server = root / f'linux-{arch}' / 'woven-server'
     assert server.is_file() and not server.is_symlink() and os.access(server, os.X_OK), \
         f'linux-{arch}/woven-server is not an executable file'
-    header = server.read_bytes()[:20]
+    with server.open('rb') as executable:
+        header = executable.read(20)
     assert header[:4] == b'\x7fELF' and int.from_bytes(header[18:20], 'little') == machine, \
         f'linux-{arch}/woven-server is not a Linux {arch} executable'
 PY

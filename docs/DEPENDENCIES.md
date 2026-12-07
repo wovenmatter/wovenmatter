@@ -63,8 +63,9 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   compiler cannot use that SDK. SQLite is the recorded amalgamation, compiled
   with FTS5 and math functions. This is an exact selection because the binary
   is fully static. The app carries only that binary for each architecture
-  (`linux-<arch>/woven-server`, uncompressed so update deltas stay small) and `node.json`, the Node release of
-  `default-agent/.node-version` with the Linux archives' SHA-256 from
+  (`linux-<arch>/woven-server`, uncompressed so update deltas stay small)
+  and `node.json`, the Node release of `default-agent/.node-version` with the
+  Linux archives' SHA-256 from
   `server/linux-build.json`. An install sends the binary with the Mac's own
   Pi Durable (without its macOS Node and npm), bots runtime and harness files;
   their packages are plain JavaScript and identical on both systems. The
