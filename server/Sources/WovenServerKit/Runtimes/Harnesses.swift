@@ -245,6 +245,10 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
   }, installer: {
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
     try await installCLI(harness)
+  }, forget: { handle, directory in
+    // Grok keeps a session from its start; it is deleted from Grok's history.
+    guard let harness, let grok = ChildProcess.find(harness.command) else { return }
+    await ChildProcess.run(grok, ["sessions", "delete", handle], directory: directory, timeout: .seconds(20))
   })
 }
 

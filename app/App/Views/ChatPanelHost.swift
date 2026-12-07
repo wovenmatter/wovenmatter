@@ -599,6 +599,7 @@ struct ConversationPanelInputs: Equatable {
     let conversation: WorkspaceConversationRecord?
     let startingAgent: WorkspaceAgent?
     let startingFolderID: String?
+    let newChat: NewChatPresentation?
     let attachedNoteTitle: String?
     let draft: String
     let attachments: [AgentMessageAttachmentDraft]

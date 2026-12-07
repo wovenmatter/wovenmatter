@@ -1099,12 +1099,6 @@ struct FolderReferencesPopover: View {
     }
 }
 
-enum NewChatAvailabilitySummary {
-    static func available(count: Int) -> String {
-        "\(count) available"
-    }
-}
-
 struct DrawerChrome<Heading: View, Content: View>: View {
     @Environment(\.wovenTheme) private var theme
     let onClose: () -> Void
@@ -1168,145 +1162,6 @@ struct DrawerChrome<Heading: View, Content: View>: View {
     }
 }
 
-struct NewChatDrawer: View {
-    @Bindable var model: ApplicationModel
-    /// The machine of the selected folder. A folder is in one workspace, so
-    /// only that workspace's agents are listed.
-    let folderMachineID: String?
-    let onClose: () -> Void
-    let onSelect: (WorkspaceAgent) -> Void
-    @State private var expandedSources = Set(NewChatSource.allCases)
-
-    private var thisMachine: Machine? { model.machines.thisMachine }
-
-    private func agents(on machineID: String?) -> [WorkspaceAgent] {
-        guard let machineID else { return [] }
-        return model.workspace.agents(on: machineID).sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }
-    }
-
-    private var localAgents: [WorkspaceAgent] { agents(on: thisMachine?.id) }
-
-    /// Every other machine's agents, listed under that machine's name.
-    private var remoteAgents: [(agent: WorkspaceAgent, machine: Machine)] {
-        model.machines.otherMachines.flatMap { machine in
-            agents(on: machine.id).map { (agent: $0, machine: machine) }
-        }
-    }
-
-    private func isReady(_ agent: WorkspaceAgent) -> Bool {
-        agent.status == .ready || agent.status == .running
-    }
-
-    private func detail(_ agent: WorkspaceAgent, on machine: Machine?) -> String {
-        switch agent.status {
-        case .ready, .running: machine?.name ?? agent.runtimeKind.displayName
-        case .needsAuthentication: "Sign in — see Settings"
-        case .settingUp: "Setting up — see Settings"
-        case .adapterRequired: "Adapter required — see Settings"
-        case .starting: "Workspace is starting"
-        case .offline: machine?.connection == .offline ? "Workspace is offline" : "Workspace is stopped"
-        case .failed: "Unavailable — see Settings"
-        }
-    }
-
-    var body: some View {
-        DrawerChrome(onClose: onClose) {
-            Text("New Chat")
-                .font(.system(size: 18, weight: .semibold))
-            Text("Choose an agent.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(WovenPalette.mutedForeground)
-        } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                if let folderMachineID {
-                    folderAgentList(on: folderMachineID)
-                } else {
-                    NewChatSection(
-                        source: .acpDirect,
-                        summary: NewChatAvailabilitySummary.available(count: localAgents.filter(isReady).count),
-                        isExpanded: expansionBinding(for: .acpDirect)
-                    ) {
-                        ForEach(localAgents) { agent in
-                            agentButton(agent, on: nil)
-                        }
-                    }
-                    NewChatSection(
-                        source: .remoteWorkspace,
-                        summary: NewChatAvailabilitySummary.available(count: remoteAgents.filter { isReady($0.agent) }.count),
-                        isExpanded: expansionBinding(for: .remoteWorkspace)
-                    ) {
-                        if remoteAgents.isEmpty {
-                            NewChatEmptyCard(
-                                icon: .container,
-                                title: "No remote agents ready",
-                                detail: "Set up a remote agent in Settings."
-                            )
-                        } else {
-                            ForEach(remoteAgents, id: \.agent.id) { target in
-                                agentButton(target.agent, on: target.machine)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(20)
-        }
-        // A sign-in made outside the app, in Terminal say, shows here.
-        .task {
-            for machine in model.machines.onlineMachines where folderMachineID == nil || folderMachineID == machine.id {
-                Task { await model.machines.readRuntimes(on: machine.id, checkForUpdates: false) }
-            }
-        }
-    }
-
-    /// The folder's workspace agents alone, without the local and remote sections.
-    @ViewBuilder
-    private func folderAgentList(on machineID: String) -> some View {
-        let machine = model.machines.machine(id: machineID)
-        let folderAgents = agents(on: machineID)
-        if folderAgents.isEmpty {
-            NewChatEmptyCard(icon: .container, title: "No agents ready", detail: "Set up an agent in Settings.")
-        } else {
-            ForEach(folderAgents) { agent in
-                agentButton(agent, on: machine?.isThisMachine == false ? machine : nil)
-            }
-        }
-    }
-
-    /// One agent; `machine` is set for another machine's agent, nil for this Mac's.
-    private func agentButton(_ agent: WorkspaceAgent, on machine: Machine?) -> some View {
-        Button {
-            onSelect(agent)
-        } label: {
-            NewChatOptionCard(
-                icon: machine.map { $0.platform == .mac ? .monitor : .container } ?? .terminal,
-                harnessLogo: HarnessLogo(runtimeKind: agent.runtimeKind),
-                title: agentDisplayName(agent),
-                detail: detail(agent, on: machine)
-            )
-        }
-        .buttonStyle(WovenQuietButtonStyle())
-        .disabled(!isReady(agent))
-        .accessibilityLabel(machine.map { "\(agentDisplayName(agent)) on \($0.name)" }
-            ?? "\(agentDisplayName(agent)), \(detail(agent, on: nil))")
-    }
-
-    private func expansionBinding(
-        for source: NewChatSource
-    ) -> Binding<Bool> {
-        Binding(
-            get: { expandedSources.contains(source) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedSources.insert(source)
-                } else {
-                    expandedSources.remove(source)
-                }
-            }
-        )
-    }
-}
-
 struct NewNoteDrawer: View {
     let onClose: () -> Void
     let onSelect: (NoteArtifactKind) -> Void
@@ -1348,49 +1203,6 @@ struct NewNoteDrawer: View {
         }
         .buttonStyle(WovenQuietButtonStyle())
         .accessibilityLabel(title)
-    }
-}
-
-struct NewChatSection<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let source: NewChatSource
-    let summary: String
-    @Binding var isExpanded: Bool
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Text(source.title)
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text(summary)
-                        .font(.system(size: 11))
-                        .foregroundStyle(WovenPalette.mutedForeground)
-                    LucideIcon(glyph: .chevronDown, size: 14)
-                        .foregroundStyle(WovenPalette.mutedForeground)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                }
-                .padding(.horizontal, 2)
-                .frame(minHeight: 30)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(source.title), \(summary)")
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    content
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
     }
 }
 
@@ -1439,39 +1251,6 @@ struct NewChatOptionCard: View {
         }
         .padding(12)
         .contentShape(Rectangle())
-    }
-}
-
-struct NewChatEmptyCard: View {
-    let icon: LucideGlyph
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            LucideIcon(glyph: icon, size: 16)
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .frame(width: 36, height: 36)
-                .background(WovenPalette.muted)
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: 10,
-                        style: .continuous
-                    )
-                )
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(WovenPalette.mutedForeground)
-                    .lineLimit(2)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .background(WovenPalette.muted.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

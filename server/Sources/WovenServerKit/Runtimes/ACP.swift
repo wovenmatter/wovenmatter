@@ -72,9 +72,18 @@ struct ACPRuntime: Runtime {
   let profile: @Sendable (RuntimeStart) async throws -> ACPProfile
   let statusCheck: @Sendable () async -> RuntimeStatus
   let installer: @Sendable () async throws -> Void
+  /// Removes a session opened only to read what the runtime offers from the
+  /// runtime's own history, once it has ended; nil for one that keeps none
+  /// before a first turn.
+  var forget: (@Sendable (_ nativeHandle: String, _ directory: String) async -> Void)?
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     try await ACPSession.open(profile: try await profile(start), start: start)
+  }
+
+  func discard(_ session: any RuntimeSession) async {
+    await session.stop()
+    if let forget, let session = session as? ACPSession { await forget(session.nativeHandle, session.directory) }
   }
 
   func status() async -> RuntimeStatus { await statusCheck() }
@@ -179,6 +188,8 @@ actor ACPConnection {
 /// One ACP native session and its process, kept alive between turns.
 final class ACPSession: RuntimeSession, @unchecked Sendable {
   let nativeHandle: String
+  /// Where it works.
+  let directory: String
   let events: AsyncStream<RuntimeEvent>
   private let emit: AsyncStream<RuntimeEvent>.Continuation
   private let connection: ACPConnection
@@ -189,9 +200,10 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
     get async { await state.configuration }
   }
 
-  private init(nativeHandle: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
+  private init(nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
                events: AsyncStream<RuntimeEvent>, emit: AsyncStream<RuntimeEvent>.Continuation) {
     self.nativeHandle = nativeHandle
+    self.directory = directory
     self.connection = connection
     self.profile = profile
     self.state = state
@@ -207,6 +219,14 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
     let state = ACPState(connection: connection, profile: profile, emit: emit, directory: start.directory)
     // Everything the agent says goes through `state`, in order, from the start.
     await connection.start(receive: { await state.receive($0) }, ended: { await state.processEnded() })
+    // Stopping the process past the limit fails the request it is stuck on.
+    let limit = start.openLimit.map { limit in
+      Task {
+        try await Task.sleep(for: limit)
+        await connection.stop()
+      }
+    }
+    defer { limit?.cancel() }
     do {
       let initialized = try await connection.request("initialize", .object([
         "protocolVersion": .integer(Int64(profile.protocolVersion)),
@@ -258,7 +278,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         await state.capture(created)
       }
       await state.setSession(handle)
-      let session = ACPSession(nativeHandle: handle, connection: connection, profile: profile, state: state,
+      let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
                                events: events, emit: emit)
       if !start.choices.isEmpty { _ = try? await session.configure(start.choices) }
       return session

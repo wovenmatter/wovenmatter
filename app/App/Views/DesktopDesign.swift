@@ -1,19 +1,5 @@
 import SwiftUI
 
-enum NewChatSource: String, CaseIterable, Identifiable {
-    case acpDirect
-    case remoteWorkspace
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .acpDirect: "Local workspace agents"
-        case .remoteWorkspace: "Remote workspace agents"
-        }
-    }
-}
-
 /// Presentation-only preferences, independent of runtime visibility and section expansion.
 enum WorkspaceSidebarVisibility: String {
     case localWorkspace

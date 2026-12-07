@@ -69,6 +69,12 @@ public final class OpenCodeRuntime: Runtime {
     }
   }
 
+  /// The session is deleted from OpenCode, which keeps every session it creates.
+  public func discard(_ session: any RuntimeSession) async {
+    await (session as? OpenCodeSession)?.delete()
+    await session.stop()
+  }
+
   public func status() async -> RuntimeStatus {
     guard let executable else {
       return RuntimeStatus(runtime: kind, name: "OpenCode", installed: false, detail: "OpenCode is not installed.")
@@ -500,6 +506,11 @@ final class OpenCodeSession: RuntimeSession {
 
   func interrupt() async throws {
     try await client.call("POST", path + "/interrupt")
+  }
+
+  /// Deletes the native session from OpenCode.
+  func delete() async {
+    _ = try? await client.call("DELETE", path)
   }
 
   func stop() async {
