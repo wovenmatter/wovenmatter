@@ -93,17 +93,15 @@ struct SidebarInboxPage: View {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
-                headerButtons(inSearchRow: false)
+                RailHeaderNewButton(help: "New chat", action: actions.onCreateConversation)
+                filterMenu
             }
             // New's name shows over what follows.
             .zIndex(2)
-            HStack(spacing: 8) {
-                WovenSearchField(text: $query, prompt: "Search inbox")
-                if onBack != nil { headerButtons(inSearchRow: true) }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-            .zIndex(1)
+            WovenSearchField(text: $query, prompt: "Search inbox")
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .zIndex(1)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if order.isEmpty {
@@ -131,15 +129,6 @@ struct SidebarInboxPage: View {
             }
         }
         .onChange(of: filterChoices) { _, choices in dropRemovedFilters(choices) }
-    }
-
-    /// New chat, then the filter: in the header, or beside the search field when the
-    /// header has a back button and no room.
-    private func headerButtons(inSearchRow: Bool) -> some View {
-        HStack(spacing: inSearchRow ? SidebarHeaderMetrics.titleGap : SidebarHeaderMetrics.buttonGap) {
-            RailHeaderNewButton(help: "New chat", inSearchRow: inSearchRow, action: actions.onCreateConversation)
-            filterMenu(inSearchRow: inSearchRow)
-        }
     }
 
     /// A thread's running turn, waiting on the person or not; nil while none runs.
@@ -359,8 +348,8 @@ struct SidebarInboxPage: View {
     /// One filter button in the header's corner, as a folder has, opening the
     /// choices: what to show, then workspace and folder for chats, bot, group and
     /// team for bots.
-    private func filterMenu(inSearchRow: Bool) -> some View {
-        RailFilterButton(isFiltering: isFiltering, inSearchRow: inSearchRow,
+    private var filterMenu: some View {
+        RailFilterButton(isFiltering: isFiltering,
                          help: "Filter by chats or bots, workspace, folder, bot, group or team") {
             filterChoicesList
         }

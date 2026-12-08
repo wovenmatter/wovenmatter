@@ -401,8 +401,7 @@ when an intentional design change is accepted.
   layout: 32-point buttons 16 points from the top and 12 from the side, 4 points apart,
   8 points between a button or the logo and the title, and the titles' first lines level.
   The logo sits on the rows' icon line. On a workspace-rail page, what follows the header
-  starts 8 points below its title and count; the switch, the search field (with 34-point
-  buttons beside it) and the list are 8 points apart. List headings (Pinned, Working,
+  starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
   inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the workspace rail, as
@@ -413,8 +412,8 @@ when an intentional design change is accepted.
   rail, never on a folder, the Inbox or another workspace-rail page.
 - **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
   the header's title and count, then **New** and the filter in its corner, then the
-  search field, then the list. When the header has a back button, New and the filter sit
-  beside the search field instead. A folder's page has a Chats / Notes / Apps switch, its
+  search field, then the list, in every layout; with a back button, Hide sidebar follows
+  them in the corner. A folder's page has a Chats / Notes / Apps switch, its
   choices as tall as a sidebar row and the whole as tall as the search field, above the
   search field, 8 points apart; the count, the search, the list and New (a new chat, note or app in
   that folder, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All workspaces lists

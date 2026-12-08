@@ -1086,18 +1086,13 @@ struct SidebarWorkspacePage: View {
                     SidebarPageTitle(title: title, subtitle: subtitle)
                 }
             } accessory: {
-                headerButtons(inSearchRow: false)
+                headerButtons
             }
             // New's name shows over what follows.
             .zIndex(2)
             VStack(spacing: 8) {
                 WovenSegmentedSelector(options: WorkspaceListMode.allCases, selection: modeBinding, compact: true) { $0.title }
-                HStack(spacing: 8) {
-                    WovenSearchField(text: $query, prompt: "Search \(mode.noun)s")
-                    if onBack != nil {
-                        headerButtons(inSearchRow: true)
-                    }
-                }
+                WovenSearchField(text: $query, prompt: "Search \(mode.noun)s")
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -1264,20 +1259,18 @@ struct SidebarWorkspacePage: View {
         )
     }
 
-    /// New (a chat, note or app, as the switch shows), then the filter: in the header,
-    /// or beside the search field when the header has a back button and no room.
-    private func headerButtons(inSearchRow: Bool) -> some View {
-        HStack(spacing: inSearchRow ? SidebarHeaderMetrics.titleGap : SidebarHeaderMetrics.buttonGap) {
-            RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)", inSearchRow: inSearchRow) {
-                onNew(mode)
-            }
-            RailFilterButton(isFiltering: readFilter != nil, inSearchRow: inSearchRow, help: "Filter") {
-                RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
-                RailFilterChoice(title: "Unread", chosen: readFilter == .unread) { readFilter = .unread }
-                RailFilterChoice(title: "Read", chosen: readFilter == .read) { readFilter = .read }
-            }
-            .disabled(mode != .chats)
+    /// New (a chat, note or app, as the switch shows), then the filter, in the header.
+    @ViewBuilder
+    private var headerButtons: some View {
+        RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)") {
+            onNew(mode)
         }
+        RailFilterButton(isFiltering: readFilter != nil, help: "Filter") {
+            RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
+            RailFilterChoice(title: "Unread", chosen: readFilter == .unread) { readFilter = .unread }
+            RailFilterChoice(title: "Read", chosen: readFilter == .read) { readFilter = .read }
+        }
+        .disabled(mode != .chats)
     }
 
     private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
@@ -1303,7 +1296,6 @@ struct RailHeaderNewButton: View {
     @Environment(\.wovenTheme) private var theme
     var glyph: LucideGlyph = .squarePen
     let help: String
-    var inSearchRow = false
     let action: () -> Void
     @State private var hovered = false
     @State private var hintShown = false
@@ -1318,7 +1310,7 @@ struct RailHeaderNewButton: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: size, height: size)
                 .background(
-                    hovered ? theme.palette.themeSoft : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    hovered ? theme.palette.themeSoft : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1345,9 +1337,7 @@ struct RailHeaderNewButton: View {
         .accessibilityLabel(help)
     }
 
-    private var size: CGFloat {
-        inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
-    }
+    private var size: CGFloat { SidebarHeaderMetrics.button }
 
     private func hideHint() {
         hintDelay?.cancel()
@@ -1385,8 +1375,6 @@ struct RailButtonHint: View {
 struct RailFilterButton<Content: View>: View {
     @Environment(\.wovenTheme) private var theme
     let isFiltering: Bool
-    /// Beside the search field, where the header has no room for it.
-    let inSearchRow: Bool
     let help: String
     @ViewBuilder let content: () -> Content
     @State private var hovered = false
@@ -1398,13 +1386,9 @@ struct RailFilterButton<Content: View>: View {
         } label: {
             LucideIcon(glyph: .listFilter, size: 14)
                 .foregroundStyle(WovenPalette.foreground)
-                .frame(
-                    width: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button,
-                    height: inSearchRow ? SidebarHeaderMetrics.searchButton : SidebarHeaderMetrics.button
-                )
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
                 .background(
-                    hovered || isFiltering ? theme.palette.themeSoft
-                        : inSearchRow ? theme.palette.themeWhisper : .clear,
+                    hovered || isFiltering ? theme.palette.themeSoft : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1802,7 +1786,7 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     @ViewBuilder let heading: Heading
-    /// Shown only while the page has no back button; otherwise it sits elsewhere.
+    /// Its own buttons, before Hide sidebar when the page has a back button.
     @ViewBuilder let accessory: Accessory
 
     /// The buttons in one band at the top, the title's first line level with the
@@ -1813,11 +1797,12 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
             heading
                 .padding(.top, SidebarHeaderMetrics.titleTop)
                 .padding(.bottom, SidebarHeaderMetrics.belowHeading)
-            Spacer()
-            if onBack == nil {
-                HStack(spacing: SidebarHeaderMetrics.buttonGap) { accessory }
-            } else {
-                collapseButton
+            Spacer(minLength: 0)
+            HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                accessory
+                if onBack != nil {
+                    collapseButton
+                }
             }
         }
         .padding(.horizontal, SidebarHeaderMetrics.side)
@@ -1909,11 +1894,9 @@ enum SidebarHeaderMetrics {
     static let side: CGFloat = 12
     /// A header button, and the band it sits in.
     static let button: CGFloat = 32
-    /// A button beside the search field, as tall as the field.
-    static let searchButton: CGFloat = 34
     /// Between adjacent header buttons.
     static let buttonGap: CGFloat = 4
-    /// Between a button or the logo and the title, and between the search field and its buttons.
+    /// Between a button or the logo and the title.
     static let titleGap: CGFloat = 8
     /// From the band's top to the title's line: its first line level in both rails.
     static let titleTop: CGFloat = 3
