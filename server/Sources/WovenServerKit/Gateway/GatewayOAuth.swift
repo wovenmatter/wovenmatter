@@ -51,6 +51,14 @@ actor GatewayOAuth {
   func status(_ server: ResolvedGatewayServer) async -> GatewaySignIn? {
     guard case .http(let url, let headers) = server.transport else { return nil }
     if await accessToken(server) != nil { return .signedIn }
+    // A key in its own header decides, whether or not it offers a sign-in.
+    if headers.keys.contains(where: { $0.lowercased() == "authorization" }) {
+      switch await probe(url, headers: headers) {
+      case nil: return .unreachable
+      case 401?, 403?: return .refused
+      default: return .noSignIn
+      }
+    }
     if await discover(url) != nil { return .signedOut }
     switch await probe(url, headers: headers) {
     case nil:
@@ -121,21 +129,21 @@ actor GatewayOAuth {
       return nil
     }
     let issuerText = (protected?["authorization_servers"] as? [Any])?.first as? String ?? origin
-    guard let issuer = gatewayCredentialDestination(issuerText) else { return nil }
+    guard let issuer = Self.destination(issuerText, for: resource) else { return nil }
     let issuerOrigin = Self.origin(issuer)
     let issuerPath = issuer.path == "/" ? "" : issuer.path
     var server = await metadata("\(issuerOrigin)/.well-known/oauth-authorization-server\(issuerPath)")
     if server == nil { server = await metadata("\(issuerOrigin)/.well-known/openid-configuration\(issuerPath)") }
     if server == nil, !issuerPath.isEmpty { server = await metadata("\(issuerOrigin)\(issuerPath)/.well-known/openid-configuration") }
-    let value = Self.discovery(issuer: issuerText, protected: protected, server: server)
+    let value = Self.discovery(issuer: issuerText, protected: protected, server: server, resource: resource)
     discovered[key] = (Date(), value)
     return value
   }
 
-  private static func discovery(issuer: String, protected: [String: Any]?, server: [String: Any]?) -> Discovery? {
+  private static func discovery(issuer: String, protected: [String: Any]?, server: [String: Any]?, resource: URL) -> Discovery? {
     // The metadata must name the issuer it was fetched for (RFC 8414 §3.3).
     guard let named = server?["issuer"] as? String, sameIdentifier(named, issuer) else { return nil }
-    func endpoint(_ value: Any?) -> String? { (value as? String).flatMap(gatewayCredentialDestination)?.absoluteString }
+    func endpoint(_ value: Any?) -> String? { (value as? String).flatMap { destination($0, for: resource) }?.absoluteString }
     guard let authorization = endpoint(server?["authorization_endpoint"]), let token = endpoint(server?["token_endpoint"]) else { return nil }
     let methods = server?["token_endpoint_auth_methods_supported"] as? [String]
     return Discovery(issuer: issuer, authorizationEndpoint: authorization, tokenEndpoint: token,
@@ -396,6 +404,14 @@ actor GatewayOAuth {
   }
 
   // MARK: Helpers
+
+  /// Where a remote server's sign-in may go: never to this machine, which
+  /// only a server on this machine may name.
+  private static func destination(_ text: String, for resource: URL) -> URL? {
+    guard let url = gatewayCredentialDestination(text) else { return nil }
+    if isLoopbackHost(url.host ?? ""), !isLoopbackHost(resource.host ?? "") { return nil }
+    return url
+  }
 
   private static func origin(_ url: URL) -> String {
     var components = URLComponents()

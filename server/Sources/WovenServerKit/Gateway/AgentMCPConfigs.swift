@@ -71,9 +71,23 @@ enum AgentMCPConfigs {
   /// parameters that look like credentials; each one left out is to be
   /// entered again. Nil when it can't be read, so it is never shown.
   static func redacted(url: String, _ toEnter: inout [String]) -> String? {
-    guard var components = URLComponents(string: url) else { return nil }
+    // `${NAME}` isn't URL text: each is held aside while the URL is read.
+    var references: [String] = []
+    var protected = url
+    while let range = protected.range(of: #"\$\{[^}]*\}"#, options: .regularExpression) {
+      references.append(String(protected[range]))
+      protected.replaceSubrange(range, with: "zzwovenreference\(references.count - 1)zz")
+    }
+    func restored(_ text: String) -> String {
+      var text = text
+      for (index, reference) in references.enumerated() {
+        text = text.replacingOccurrences(of: "zzwovenreference\(index)zz", with: reference)
+      }
+      return text
+    }
+    guard var components = URLComponents(string: protected) else { return nil }
     components.queryItems = components.queryItems.map { $0.map { item in
-      guard let value = item.value, !value.isEmpty, !isReference(value),
+      guard let value = item.value.map(restored), !value.isEmpty, !isReference(value),
             item.name.range(of: sensitive, options: .regularExpression) != nil
               || value.range(of: credentialShape, options: .regularExpression) != nil else { return item }
       toEnter.append("\(item.name) in the URL")
@@ -84,7 +98,15 @@ enum AgentMCPConfigs {
       components.password = nil
       toEnter.append("the URL's sign-in")
     }
-    return components.string
+    return components.string.map(restored)
+  }
+
+  /// Whether an argument is a URL that carries a credential of its own.
+  private static func isURLWithCredential(_ argument: String) -> Bool {
+    guard argument.contains("://") else { return false }
+    var found: [String] = []
+    _ = redacted(url: argument, &found)
+    return !found.isEmpty
   }
 
   /// `arguments` with each credential-looking value moved into a secret
@@ -103,26 +125,38 @@ enum AgentMCPConfigs {
       return "${\(name)}"
     }
     func isCredential(_ value: Substring) -> Bool {
-      !value.isEmpty && !isReference(String(value)) && value.range(of: credentialShape, options: .regularExpression) != nil
+      guard !value.isEmpty, !isReference(String(value)) else { return false }
+      return value.range(of: credentialShape, options: .regularExpression) != nil || isURLWithCredential(String(value))
+        // A header, such as `Authorization: Bearer …`.
+        || value.range(of: #"^[A-Za-z][A-Za-z0-9-]*:\s"#, options: .regularExpression).map {
+          value[$0].range(of: sensitive, options: .regularExpression) != nil
+        } == true
+    }
+    /// A flag whose value is a credential, or a header that can carry one.
+    func isSecretFlag(_ flag: Substring) -> Bool {
+      flag == "-H" || flag == "--header" || flag.range(of: sensitive, options: .regularExpression) != nil
     }
     var result: [String] = []
+    /// A header flag may come more than once, each with its own value.
+    func name(_ flag: Substring) -> String {
+      flag == "-H" || flag == "--header" ? "HEADER_\(result.count)" : variable(flag)
+    }
     var index = 0
     while index < arguments.count {
       let argument = arguments[index]
       if argument.hasPrefix("-"), let equals = argument.firstIndex(of: "=") {
         let flag = argument[..<equals], value = argument[argument.index(after: equals)...]
-        if !value.isEmpty, !isReference(String(value)),
-           flag.range(of: sensitive, options: .regularExpression) != nil || isCredential(value) {
-          result.append("\(flag)=\(secret(variable(flag)))")
+        if !value.isEmpty, !isReference(String(value)), isSecretFlag(flag) || isCredential(value) {
+          result.append("\(flag)=\(secret(name(flag)))")
         } else {
           result.append(argument)
         }
-      } else if argument.hasPrefix("-"), argument.range(of: sensitive, options: .regularExpression) != nil,
+      } else if argument.hasPrefix("-"), isSecretFlag(Substring(argument)),
                 index + 1 < arguments.count, !isReference(arguments[index + 1]),
                 !arguments[index + 1].hasPrefix("-"), !arguments[index + 1].hasPrefix("/"), !arguments[index + 1].hasPrefix("~"),
                 !arguments[index + 1].hasPrefix(".") {
         result.append(argument)
-        result.append(secret(variable(Substring(argument))))
+        result.append(secret(name(Substring(argument))))
         index += 1
       } else if isCredential(Substring(argument)) {
         result.append(secret("SECRET_\(result.count)"))

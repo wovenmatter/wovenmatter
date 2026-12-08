@@ -71,17 +71,24 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
    "projects": {"/work": {"mcpServers": {"old": {"type": "sse", "url": "https://old.example/sse"},
                                          "search": {"command": "search-mcp", "args": ["--api-key", "abc123", "--root", "/work"]},
                                          "maps": {"url": "https://maps.example/mcp?key=AIzaWritten&region=eu"},
-                                         "notes": {"url": "https://me:hunter2@notes.example/mcp"}}}}}
+                                         "notes": {"url": "https://me:hunter2@notes.example/mcp"},
+                                         "exa": {"url": "https://mcp.exa.ai/mcp?exaApiKey=${EXA_API_KEY}"},
+                                         "db": {"command": "pg-mcp", "args": ["postgresql://me:hunter2@db.example/app",
+                                                "-H", "Authorization: Bearer written", "https://x.example/sse?api_key=written"]}}}}}
   """#)
-  #expect(claude.map(\.server.name) == ["github", "maps", "notes", "search"])
+  #expect(claude.map(\.server.name) == ["github", "db", "exa", "maps", "notes", "search"])
+  #expect(claude[1].server.transport == .command(command: "pg-mcp", arguments: ["${SECRET_0}", "-H", "${HEADER_2}", "${SECRET_3}"],
+                                                 environment: ["SECRET_0", "HEADER_2", "SECRET_3"].map { GatewayValue(name: $0, isSecret: true) }))
+  #expect(claude[2].server.transport == .http(url: "https://mcp.exa.ai/mcp?exaApiKey=${EXA_API_KEY}", headers: []))
+  #expect(claude[2].valuesToEnter.isEmpty)
   #expect(claude[0].valuesToEnter == ["Authorization header"])
   // Credentials in a URL or the arguments stay behind too.
-  #expect(claude[1].project == "/work")
-  #expect(claude[1].server.transport == .http(url: "https://maps.example/mcp?key=&region=eu", headers: []))
-  #expect(claude[1].valuesToEnter == ["key in the URL"])
-  #expect(claude[2].server.transport == .http(url: "https://notes.example/mcp", headers: []))
-  #expect(claude[2].valuesToEnter == ["the URL's sign-in"])
-  #expect(claude[3].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
+  #expect(claude[3].project == "/work")
+  #expect(claude[3].server.transport == .http(url: "https://maps.example/mcp?key=&region=eu", headers: []))
+  #expect(claude[3].valuesToEnter == ["key in the URL"])
+  #expect(claude[4].server.transport == .http(url: "https://notes.example/mcp", headers: []))
+  #expect(claude[4].valuesToEnter == ["the URL's sign-in"])
+  #expect(claude[5].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
                                                  environment: [GatewayValue(name: "API_KEY", isSecret: true)]))
 }
 

@@ -29,7 +29,7 @@ actor GatewayBots {
     for name in names { clients[name] = await connection(name) }
     let listed = await withTaskGroup(of: (String, JSONValue?).self) { group in
       for (name, client) in clients {
-        group.addTask { (name, try? await client.request("tools/list", timeout: 30)["tools"]) }
+        group.addTask { (name, try? await Self.tools(client)) }
       }
       var listed: [String: JSONValue] = [:]
       for await (name, tools) in group { if let tools { listed[name] = tools } }
@@ -39,6 +39,25 @@ actor GatewayBots {
       "servers": .array(names.compactMap { name in listed[name].map { .object(["server": .string(name), "tools": $0]) } }),
       "incomplete": .bool(listed.count < names.count),
     ])
+  }
+
+  /// Every page of a server's tools, up to a limit.
+  private static func tools(_ client: GatewayClient) async throws -> JSONValue {
+    var tools: [JSONValue] = []
+    var cursor: JSONValue?
+    for _ in 0..<20 {
+      let page = try await client.request("tools/list", params: cursor.map { ["cursor": $0] } ?? [:], timeout: 30)
+      tools += page["tools"]?.array ?? []
+      guard let next = page["nextCursor"], next != .null else { break }
+      cursor = next
+    }
+    return .array(tools)
+  }
+
+  /// Closes every connection, for when the bots stop here; the next ask opens them again.
+  func closeAll() {
+    for open in connections.values { open.client.close() }
+    connections.removeAll()
   }
 
   /// One tool call, answered as MCP answers it.
@@ -77,7 +96,8 @@ final class GatewayBotsLink: Sendable {
 }
 
 /// An MCP client over one gateway relay: the handshake once, then requests
-/// matched to their answers by id. Requests from the server are refused.
+/// matched to their answers by id. Of the server's requests, only `ping` is
+/// answered.
 final class GatewayClient: Sendable {
   private struct State {
     var nextID = 1
@@ -179,7 +199,9 @@ final class GatewayClient: Sendable {
   private func receive(_ line: Data, changed: @Sendable () -> Void) {
     guard let message = try? JSONDecoder().decode(JSONValue.self, from: line) else { return }
     if let method = message["method"]?.string {
-      if let id = message["id"], id != .null {
+      if let id = message["id"], id != .null, method == "ping" {
+        write(.object(["jsonrpc": .string("2.0"), "id": id, "result": .object([:])]))
+      } else if let id = message["id"], id != .null {
         write(.object(["jsonrpc": .string("2.0"), "id": id,
                        "error": .object(["code": .integer(-32601), "message": .string("Woven Matter's bots don't answer \(method).")])]))
       } else if method == "notifications/tools/list_changed" {

@@ -343,7 +343,9 @@ private actor HTTPUpstream: GatewayUpstream {
         var request = await self.request("GET")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let response = try? await GatewayHTTP.send(request, timeout: 3600)
-        if let response, response.status == 405 || response.status == 404 { break }
+        // A server that refuses the stream for good (405 for none, 404 for a
+        // forgotten session) isn't asked again; a busy one is.
+        if let response, (400..<500).contains(response.status), response.status != 408, response.status != 429 { break }
         if let response, response.status == 200,
            response.header("content-type")?.lowercased().hasPrefix("text/event-stream") == true {
           _ = await self.pass(response, quietly: false, answering: nil, handshake: false)

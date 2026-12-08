@@ -54,6 +54,9 @@ final class GatewayHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.timeoutIntervalForRequest = 3600
     configuration.timeoutIntervalForResource = 365 * 86_400
+    // Each open chat holds a stream to each server; a server on this machine
+    // speaks HTTP/1.1, one connection each, so the default 6 would starve.
+    configuration.httpMaximumConnectionsPerHost = 1024
     session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
   }
 
@@ -75,11 +78,22 @@ final class GatewayHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
         body.onTermination = { _ in task.cancel() }
         pending.withLock { $0[id] = Pending(opened: continuation, stream: stream, body: body) }
+        // Cancelled before it was waiting: the handler below found nothing to end.
+        if Task.isCancelled { return stop(task) }
         task.resume()
       }
     } onCancel: {
-      task.cancel()
+      self.stop(task)
     }
+  }
+
+  /// Cancels a request and ends its wait and body itself, so a cancel that
+  /// races its start still ends it.
+  private func stop(_ task: URLSessionTask) {
+    task.cancel()
+    let stopped = pending.withLock { $0.removeValue(forKey: task.taskIdentifier) }
+    stopped?.opened?.resume(throwing: CancellationError())
+    stopped?.body.finish(throwing: CancellationError())
   }
 
   /// A JSON object, as small metadata and token answers are.
@@ -167,7 +181,7 @@ func gatewayCredentialDestination(_ text: String) -> URL? {
 
 /// `localhost` and its names, an IPv4 loopback address (127.x.x.x), or `::1`;
 /// never a DNS name that merely starts with `127.`.
-private func isLoopbackHost(_ host: String) -> Bool {
+func isLoopbackHost(_ host: String) -> Bool {
   let bare = host.hasPrefix("[") ? String(host.dropFirst().dropLast()) : host
   let lower = bare.lowercased()
   if lower == "localhost" || lower.hasSuffix(".localhost") { return true }

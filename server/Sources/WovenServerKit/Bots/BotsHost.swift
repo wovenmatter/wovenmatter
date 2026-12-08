@@ -268,6 +268,8 @@ actor BotsHost {
       await supervisor.value
       self.supervisor = nil
     }
+    // Command servers started for the bots stop with them.
+    await interface.gateway.current?.closeAll()
     if !keepEngine { await releaseEngine() }
   }
 
