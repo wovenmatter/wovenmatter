@@ -126,6 +126,10 @@
       "upstream": "git-branch.svg",
       "sha256": "de37bd9bfb3344681dcd837503fabba4b14c15c976a5387fcb9617c7e586ae9c"
     },
+    "app/App/SharedAssets.xcassets/Lucide/lucide-globe-s15.imageset/lucide-globe-s15.svg": {
+      "upstream": "globe.svg",
+      "sha256": "b02e5446452a820d1ddf554c7f5fe063398deee9dd7aa87edabd82ff73408fdc"
+    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-house-s15.imageset/lucide-house-s15.svg": {
       "upstream": "house.svg",
       "sha256": "3da20687be318571eef18b1331483eccd6e22e18eeaeda274854b8bb0be2ee89"

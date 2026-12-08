@@ -44,6 +44,7 @@ struct SidebarActions {
     let onCollapse: (SidebarSide) -> Void
     let onShowNavigation: () -> Void
     let onUtility: (WindowDestination) -> Void
+    let onNewBrowserTab: () -> Void
     let onSelectFolder: (String?) -> Void
     let onSelectConversation: (String) -> Void
     /// A chat's row is pressed: the chat is made ready to show when it is let
@@ -88,6 +89,7 @@ final class SidebarActionsForwarder {
         onCollapse: { [weak self] in self?.current?.onCollapse($0) },
         onShowNavigation: { [weak self] in self?.current?.onShowNavigation() },
         onUtility: { [weak self] in self?.current?.onUtility($0) },
+        onNewBrowserTab: { [weak self] in self?.current?.onNewBrowserTab() },
         onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
         onSelectConversation: { [weak self] in self?.current?.onSelectConversation($0) },
         onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
@@ -482,6 +484,14 @@ struct SidebarNavigationPage: View {
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
             utilityButton(.databases, glyph: .database, title: "Databases")
             utilityButton(.usage, glyph: .barChart, title: "Usage")
+            Button(action: actions.onNewBrowserTab) {
+                LucideIcon(glyph: .globe, size: 14)
+                    .foregroundStyle(WovenPalette.foreground)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help("New browser tab")
+            .accessibilityLabel("New browser tab")
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)

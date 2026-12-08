@@ -586,6 +586,7 @@ struct WorkspaceView: View {
                 onCollapse: collapseRail,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
+                onNewBrowserTab: openNewBrowserTab,
                 onSelectFolder: selectFolder,
                 onSelectConversation: selectConversation,
                 onPrepareConversation: prepareConversation,
