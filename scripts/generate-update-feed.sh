@@ -126,12 +126,17 @@ python3 - "$assembly_limit" "$repo_root/scripts/build-update-assembly.py" "$arch
   "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
   --patch-limit $((assembly_limit / 2)) ${base:+--bases "$bases"} <<'PY' || status=$?
 import os, signal, subprocess, sys
-# Its own process group, so passing the limit stops every tool it started.
+# Its own process group, so passing the limit stops every tool it started:
+# asked first, so it detaches its disk images and removes its files.
 process = subprocess.Popen([sys.executable, *sys.argv[2:]], start_new_session=True)
 try:
     sys.exit(process.wait(timeout=int(sys.argv[1])))
 except subprocess.TimeoutExpired:
-    os.killpg(process.pid, signal.SIGKILL)
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
     sys.exit(124)
 PY
 if [ "$status" -eq 0 ]; then

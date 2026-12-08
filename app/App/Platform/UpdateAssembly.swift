@@ -570,12 +570,23 @@ enum UpdateAssembly {
                 var request = URLRequest(url: target, timeoutInterval: 60)
                 request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
                 do {
-                    let (data, response) = try await session.data(for: request)
-                    guard let http = response as? HTTPURLResponse, http.statusCode == 206, data.count == range.count else {
+                    // Only the requested range is read: any other answer is refused before its body.
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+                          http.expectedContentLength == Int64(range.count) else {
+                        bytes.task.cancel()
                         throw Failure("The pack did not return the requested bytes.")
                     }
+                    var buffer = [UInt8](repeating: 0, count: range.count)
+                    var count = 0
+                    for try await byte in bytes {
+                        guard count < buffer.count else { bytes.task.cancel(); break }
+                        buffer[count] = byte
+                        count += 1
+                    }
+                    guard count == range.count else { throw Failure("The pack did not return the requested bytes.") }
                     if let final = http.url, final != target { lock.withLock { resolved[url] = final } }
-                    return data
+                    return Data(buffer)
                 } catch {
                     _ = lock.withLock { resolved.removeValue(forKey: url) }
                     if attempt == 3 || error is CancellationError || Task.isCancelled { throw error }
@@ -822,17 +833,21 @@ enum UpdateAssembly {
                 connection.start(queue: queue)
                 receive(connection, files: files, received: Data())
             }
-            let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            let port: UInt16
+            do { port = try await withCheckedThrowingContinuation { continuation in
                 let pending = Mutex<CheckedContinuation<UInt16, any Error>?>(continuation)
                 listener.stateUpdateHandler = { state in
                     switch state {
                     case .ready: pending.withLock { $0.take() }?.resume(returning: listener.port?.rawValue ?? 0)
                     case .failed(let error): pending.withLock { $0.take() }?.resume(throwing: error)
-                    case .cancelled: pending.withLock { $0.take() }?.resume(throwing: Failure("The update could not be offered."))
+                    case .cancelled, .waiting: pending.withLock { $0.take() }?.resume(throwing: Failure("The update could not be offered."))
                     default: break
                     }
                 }
                 listener.start(queue: queue)
+            } } catch {
+                listener.cancel()
+                throw error
             }
             guard port > 0, let feed = URL(string: "http://127.0.0.1:\(port)/\(token)/\(feedName)") else {
                 listener.cancel()

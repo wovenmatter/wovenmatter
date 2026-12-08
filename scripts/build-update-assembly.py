@@ -11,7 +11,9 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import signal
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +87,8 @@ class nullcontext:
 
 
 if __name__ == '__main__':
+    # Stopped at its time limit, it still detaches its disk images and removes its files.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(124))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dmg', type=Path)
     parser.add_argument('version')

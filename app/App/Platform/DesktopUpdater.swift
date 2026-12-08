@@ -38,6 +38,8 @@ final class DesktopUpdater: NSObject {
     /// A check the person asked for whose assembled update failed in Sparkle,
     /// checked again with the plain feed once that cycle ends.
     @ObservationIgnored private var retryWithFeed = false
+    /// The current cycle is a check the person asked for, offered an assembled update.
+    @ObservationIgnored private var assembledCheck = false
     /// The assembled update this check offers Sparkle (docs/DESKTOP_UPDATES.md).
     @ObservationIgnored private var assembled: (result: UpdateAssembly.Result, offer: UpdateAssembly.Offer)?
     #endif
@@ -113,7 +115,7 @@ final class DesktopUpdater: NSObject {
         return await withCheckedContinuation { continuation in
             unattended = continuation
             Task {
-                await assemble(within: .seconds(45))
+                await assemble(within: .seconds(30))
                 // A request that already timed out starts nothing.
                 guard unattendedRequest == request else { return discardAssembled() }
                 controller.updater.checkForUpdatesInBackground()
@@ -143,6 +145,7 @@ final class DesktopUpdater: NSObject {
         guard !controller.updater.sessionInProgress else { return controller.checkForUpdates(nil) }
         Task {
             await assemble(within: .seconds(300))
+            assembledCheck = assembled != nil
             controller.checkForUpdates(nil)
         }
     }
@@ -160,10 +163,13 @@ final class DesktopUpdater: NSObject {
               let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         isAssembling = true
         defer { isAssembling = false }
-        let folder = caches.appending(path: "\(bundle.bundleIdentifier ?? "wovenmatter.desktop")/Assembled update")
+        // Each attempt has its own folder, so one abandoned at its deadline
+        // can only clear up after itself.
+        let parent = caches.appending(path: "\(bundle.bundleIdentifier ?? "wovenmatter.desktop")/Assembled update")
+        try? FileManager.default.removeItem(at: parent)
+        let folder = parent.appending(path: UUID().uuidString)
         let app = bundle.bundleURL
         let work = Task.detached(priority: .userInitiated) { () -> (UpdateAssembly.Result, UpdateAssembly.Offer)? in
-            try? FileManager.default.removeItem(at: folder)
             do {
                 let request = URLRequest(url: feed.deletingLastPathComponent().appending(path: UpdateAssembly.indexName),
                                          cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
@@ -185,12 +191,23 @@ final class DesktopUpdater: NSObject {
                 return nil
             }
         }
-        let deadline = Task {
-            try await Task.sleep(for: limit)
-            work.cancel()
+        // The deadline ends the wait; work still running then is cancelled
+        // and discards whatever it finishes.
+        let offered: (UpdateAssembly.Result, UpdateAssembly.Offer)? = await withCheckedContinuation { continuation in
+            let pending = Mutex<CheckedContinuation<(UpdateAssembly.Result, UpdateAssembly.Offer)?, Never>?>(continuation)
+            Task.detached {
+                let value = await work.value
+                if let waiting = pending.withLock({ $0.take() }) { return waiting.resume(returning: value) }
+                value?.1.stop()
+                try? FileManager.default.removeItem(at: folder)
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                work.cancel()
+                pending.withLock { $0.take() }?.resume(returning: nil)
+            }
         }
-        assembled = await work.value
-        deadline.cancel()
+        assembled = offered
     }
 
     private func discardAssembled() {
@@ -286,6 +303,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     /// A check another machine asked for that ended without a download says why.
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         discardAssembled()
+        assembledCheck = false
         if retryWithFeed {
             retryWithFeed = false
             return controller?.checkForUpdates(nil) ?? ()
@@ -304,7 +322,6 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
-        let assembledForPerson = assembled != nil && ownAutomaticDownloads == nil
         discardAssembled()
         restoreAutomaticDownloads()
         let nsError = error as NSError
@@ -318,7 +335,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         let expected = failure.domain == SUSparkleErrorDomain &&
             [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(failure.code)
         errorMessage = expected ? nil : error.localizedDescription
-        retryWithFeed = assembledForPerson && !expected
+        retryWithFeed = assembledCheck && !expected
         // From the moment the person chose to install, the server waits to
         // hear how it ended; only a relaunch on the new release says nothing.
         if let version = installingVersion {

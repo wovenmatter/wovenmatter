@@ -35,7 +35,7 @@ signed. The updater serves it with the pack's feed to Sparkle over loopback, as
 Sparkle downloads only web links, and Sparkle checks the feed and archive
 signatures, unpacks the archive and installs it like any download. When the
 fetch would not be clearly smaller than the disk image (85%), the release has
-no assembled update, the disk lacks room, assembling takes too long (45
+no assembled update, the disk lacks room, assembling takes too long (30
 seconds for an update another machine asked for, five minutes otherwise), or
 anything fails, the check uses the main feed as before. An assembled update
 that Sparkle fails to install is checked again with the main feed. Checking
