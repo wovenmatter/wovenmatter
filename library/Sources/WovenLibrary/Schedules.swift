@@ -15,8 +15,6 @@ public struct ScheduleRun: Sendable, Hashable {
   public var machineID: String
   public var sessionID: String?
   public var error: String?
-  /// The session each machine's runs of a task that continues one session go to.
-  public var sessions: [String: String]
 }
 
 extension Library {
@@ -78,7 +76,7 @@ extension Library {
       var excluded = (try? Wire.decoder.decode([Int].self, from: Data((row.text("excluded") ?? "[]").utf8))) ?? []
       guard !excluded.contains(index) else { return }
       excluded = (excluded + [index]).sorted()
-      try writer.put("schedules", id: id, ["excluded": try Self.json(excluded)])
+      try writer.put("schedules", id: id, ["excluded": try Self.json(excluded), "edited_at": .integer(Writer.now())])
     }
   }
 
@@ -106,6 +104,8 @@ extension Library {
     public var firedAt: Date?
     /// The latest occurrence of a task another machine claimed from this one.
     public var yieldedAt: Date?
+    /// The session this machine's runs of the entry went to last.
+    public var sessionID: String?
     /// A task's latest run, on whichever machine.
     public var run: ScheduleRun?
   }
@@ -137,7 +137,8 @@ extension Library {
       return try db.query(Self.scheduleQuery(condition), [.text(machineID)]).compactMap { row in
         guard let entry = try Self.schedule(row, here: machineID, map) else { return nil }
         return RunnableSchedule(entry: entry, stamp: row.text("stamp") ?? "", stateStamp: row.text("st_stamp"),
-                                firedAt: Self.date(row, "st_fired"), yieldedAt: Self.date(row, "st_yielded"), run: Self.run(row))
+                                firedAt: Self.date(row, "st_fired"), yieldedAt: Self.date(row, "st_yielded"),
+                                sessionID: row.text("st_session"), run: Self.run(row))
       }
     }
   }
@@ -217,8 +218,8 @@ extension Library {
     }
   }
 
-  /// Records where a run went, or why it failed. A task's session is also the one this
-  /// machine's later runs continue.
+  /// Records where a run went, or why it failed: here, where it is also the session
+  /// this machine's later runs of a task continue, and for a task in its run.
   public func recordRun(_ id: String, sessionID: String?, error: String?) async throws {
     let machineID = machineID
     try await write { writer in
@@ -226,12 +227,7 @@ extension Library {
                         [sessionID.map(SQLValue.text) ?? .null, error.map(SQLValue.text) ?? .null, .text(id)])
       guard let run = try writer.row("schedule_runs", id), !run.bool("deleted"), run.text("machine_id") == machineID else { return }
       var values: [String: SQLValue] = ["error": error.map(SQLValue.text) ?? .null]
-      if let sessionID {
-        var sessions = Self.sessions(run.text("sessions"))
-        sessions[machineID] = sessionID
-        values["session_id"] = .text(sessionID)
-        values["sessions"] = try Self.json(sessions)
-      }
+      if let sessionID { values["session_id"] = .text(sessionID) }
       try writer.put("schedule_runs", id: id, values)
     }
   }
@@ -245,7 +241,7 @@ extension Library {
       st.error AS st_error, st.schedule_id AS st_id, st.stamp AS st_stamp, st.fired_at AS st_fired,
       st.yielded_at AS st_yielded,
       r.id AS run_id, r.due_at AS run_due, r.ran_at AS run_at, r.machine_id AS run_machine,
-      r.session_id AS run_session, r.error AS run_error, r.sessions AS run_sessions
+      r.session_id AS run_session, r.error AS run_error
     FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
     LEFT JOIN schedule_runs r ON r.id = s.id AND r.deleted = 0
     WHERE \(condition)
@@ -282,15 +278,10 @@ extension Library {
     row.integer(name).map { Date(timeIntervalSince1970: Double($0) / 1000) }
   }
 
-  private static func sessions(_ text: String?) -> [String: String] {
-    (try? Wire.decoder.decode([String: String].self, from: Data((text ?? "{}").utf8))) ?? [:]
-  }
-
   private static func run(_ row: Row) -> ScheduleRun? {
     guard row.text("run_id") != nil, let due = date(row, "run_due") else { return nil }
     return ScheduleRun(dueAt: due, ranAt: date(row, "run_at") ?? due, machineID: row.text("run_machine") ?? "",
-                       sessionID: row.text("run_session"), error: row.text("run_error"),
-                       sessions: sessions(row.text("run_sessions")))
+                       sessionID: row.text("run_session"), error: row.text("run_error"))
   }
 
   /// An entry from its row. A task's workspace is the one its stored id stands for now.

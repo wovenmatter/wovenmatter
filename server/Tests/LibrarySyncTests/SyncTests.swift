@@ -102,6 +102,24 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await contents(mac) == contents(laptop))
 }
 
+@Test func unlinksMadeOneAfterAnotherAreNeverJoinedBack() async throws {
+  let mac = try await makeLibrary("mac")
+  let work = try await mac.createFolder(name: "Work", path: "/work")
+  func folder(_ id: String, on machine: String) async throws {
+    try await mac.put("folders", id: id, ["machine_id": .text(machine), "workspace_id": .text(work.workspaceID),
+                                          "path": .text("/" + id)])
+  }
+  // Each unlink sees the one before: the pi leaves, the laptop joins, the mac leaves,
+  // and then the laptop's folder goes.
+  try await folder("pi-work", on: "pi")
+  try await mac.unlinkDevice("pi", from: work.workspaceID)
+  try await folder("laptop-work", on: "laptop")
+  try await mac.unlinkDevice(mac.machineID, from: work.workspaceID)
+  try await mac.deleteFolder("laptop-work")
+  try await mac.settleWorkspaces()
+  #expect(try await mac.workspaces().count == 3)
+}
+
 @Test func aWorkspaceJoinedIntoOneRemovedMeanwhileKeepsItsFoldersAndNotes() async throws {
   let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")

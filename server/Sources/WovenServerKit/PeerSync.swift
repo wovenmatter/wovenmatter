@@ -18,6 +18,8 @@ actor PeerSync {
   }
 
   private struct SelfLink: Error {}
+  /// A link that was up, and had been pulled from, ended.
+  private struct LinkEnded: Error {}
   /// Another link already reaches the same machine (by its identifier).
   private struct DuplicateLink: Error {}
 
@@ -41,6 +43,8 @@ actor PeerSync {
   /// been pulled from once or could not be: the library holds what the other
   /// machines had when this server started.
   private(set) var firstRoundDone = false
+  /// Tailnet addresses that turned out to be this machine.
+  private var ownAddresses: Set<TailnetMachine> = []
 
   init(library: Library, tailnet: any Tailnet, hello: Hello, interval: Duration) {
     self.library = library
@@ -88,6 +92,21 @@ actor PeerSync {
       links[machine] = Task { [weak self] in await self?.link(machine) }
     }
     if firstRound == nil { firstRound = Set(new) }
+    reached(nil)
+  }
+
+  /// After this machine slept, when its links may be dead without its knowing: every
+  /// link is made afresh and pulled from again, and `firstRoundDone` waits for that,
+  /// as when the server started.
+  func newRound() async {
+    firstRoundDone = false
+    let machines = ((try? await tailnet.machines()) ?? []).filter { !ownAddresses.contains($0) }
+    firstRound = Set(machines)
+    for client in clients.values { await client.close() }
+    for machine in machines where links[machine] == nil {
+      links[machine] = Task { [weak self] in await self?.link(machine) }
+    }
+    for nap in naps.values { nap.cancel() }
     reached(nil)
   }
 
@@ -149,6 +168,11 @@ actor PeerSync {
     Set(statuses.filter(\.value.online).keys)
   }
 
+  /// The machines linked now whose libraries sync with this one.
+  func syncingMachineIDs() -> Set<String> {
+    Set(statuses.filter { $0.value.online && $0.value.syncs }.keys)
+  }
+
   /// Looks at the tailnet until that machine's server answers, for up to
   /// `timeout`; true when it did.
   func waitForServer(of machineID: String, timeout: Duration) async -> Bool {
@@ -204,10 +228,16 @@ actor PeerSync {
   private func link(_ machine: TailnetMachine) async {
     var delay = Duration.seconds(1)
     while !Task.isCancelled {
+      // A link that was up has been reached already; only a failed attempt counts now.
+      var linked = false
       do {
         try await follow(machine)
+        linked = true
         delay = .seconds(1)
+      } catch is LinkEnded {
+        linked = true
       } catch is SelfLink {
+        ownAddresses.insert(machine)
         reached(machine)
         return
       } catch is DuplicateLink {
@@ -216,7 +246,7 @@ actor PeerSync {
         unlinked(machine)
         return
       } catch {}
-      reached(machine)
+      if !linked { reached(machine) }
       // A task of its own, so `retryNow` can end it early.
       let nap = Task { [delay] in _ = try? await Task.sleep(for: delay) }
       naps[machine] = nap
@@ -267,13 +297,17 @@ actor PeerSync {
       // Kept linked, so it stays online and is noticed when it goes, but
       // nothing is pulled until both run the same release.
       reached(machine)
-      for try await _ in changes.events {}
+      do { for try await _ in changes.events {} } catch { throw LinkEnded() }
       return
     }
     try await pull(from: client, machineID: peerID)
     reached(machine)
-    for try await _ in changes.events {
-      try await pull(from: client, machineID: peerID)
+    do {
+      for try await _ in changes.events {
+        try await pull(from: client, machineID: peerID)
+      }
+    } catch {
+      throw LinkEnded()
     }
   }
 

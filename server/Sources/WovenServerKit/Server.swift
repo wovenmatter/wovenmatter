@@ -140,9 +140,10 @@ public final class WovenServer: Sendable {
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
-                              online: { await peers.onlineMachineIDs().union([library.machineID]) },
+                              online: { await peers.syncingMachineIDs().union([library.machineID]) },
                               settled: { await peers.firstRoundDone },
-                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) })
+                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
+                              woke: { await peers.newRound() })
     await sessions.settle(on: { await peers.firstRoundDone })
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {

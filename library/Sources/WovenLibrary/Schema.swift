@@ -264,9 +264,6 @@ public enum Schema {
       .text("machine_id", ""),
       // The session it went to.
       .text("session_id"),
-      // The session each machine's runs go to when a task continues one session, as a
-      // JSON object of machine to session.
-      .text("sessions", "{}"),
       // Why it failed.
       .text("error"),
     ], parents: [Parent(column: "schedule_id", table: "schedules")]),
@@ -480,7 +477,9 @@ public enum Schema {
       // identifier: this one counts nothing.
       .integer("restated", 0),
     ], indexes: [["runtime", "native_session", "model", "woven", "at"]]),
-    // What this machine's scheduler has fired of each entry it owns.
+    // What this machine's scheduler has worked out and fired of each entry it may
+    // fire: its own timers and wake-ups, and every task. `session_id` is the session
+    // this machine's runs of a task that continues one session go to.
     // `stamp` is the entry's stamp `next_fire_at` was worked out from.
     Table("schedule_state", .local, [
       .key("schedule_id"),
@@ -542,7 +541,8 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Removes only what `convertEarlier` finds.
+  /// missing columns and indexes. Removes only what `convertEarlier` and
+  /// `convertFolders` find.
   static func apply(to connection: Connection) throws {
     try convertEarlier(connection)
     for table in tables {

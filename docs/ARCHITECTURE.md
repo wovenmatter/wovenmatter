@@ -740,22 +740,21 @@ window holds, and returns a screenshot; it saves nothing.
 Each server has one scheduler. Scheduled tasks, timers and wake-ups are
 entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
 only that machine's server writes and fires it. A scheduled task belongs to its
-workspace and runs on its preferred device while that is online, else on the
-first of the workspace's devices that is, in the order they joined it. The
-machine that runs an occurrence records it in `schedule_runs` in the same write
-that takes it, before it starts, and every machine moves past an occurrence
-another has run. A server that has just started runs no task until it has
-pulled from every machine it can reach. Before running a task's occurrence, a
-server claims it from each other online device of the task, so two that took it
-at once agree that the one with the lower machine identifier runs it. A task
-runs only on its workspace's devices; its preferred device goes first while it
-is one of them. On each device a task continues its
-own session there, unless it starts a new one each run. An entry that came due
-while the machines that run it were off fires once, late, when one is back. No
-occurrence fires twice, unless the devices that could run it cannot reach each
-other at that moment.
-The Scheduled tasks page lists tasks from every machine and lets the person
-create, edit and delete them.
+workspace and runs only on the workspace's devices: its preferred device while
+that is online and one of them, else the first of them online, in the order
+they joined it. A new or edited entry counts its occurrences from when it was
+written, so every machine works out the same ones. Before running a task's
+occurrence, a server claims it from each other online device of the task, so of
+two that took it at once the one with the lower machine identifier runs it. It
+then records the run in `schedule_runs` before it starts, and every machine
+moves past an occurrence another has run. A server that has just started, or
+woken from sleep, runs no task until it has pulled afresh from every machine it
+can reach. On each device a task continues its own session there, unless it
+starts a new one each run. An entry that came due while the machines that run
+it were off fires once, late, when one is back. No occurrence fires twice,
+unless the devices that could run it cannot reach each other at that moment.
+The Scheduled tasks page lists every task and lets the person create, edit and
+delete them.
 
 ## Bots
 

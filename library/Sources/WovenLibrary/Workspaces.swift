@@ -212,10 +212,10 @@ extension Library {
 
   /// Puts right what writes made apart leave behind. Two devices that each unlinked the
   /// other at once leave the workspace with no folders and each device in a workspace
-  /// split from it. That is known for certain only once every folder one unlink kept
-  /// is seen in another split, so a library still receiving the folders never acts on
-  /// it. Then the first of those splits, by id, joins the workspace back, so its notes
-  /// and apps keep a device. Every server that runs it writes the same.
+  /// split from it. That is known for certain only once the folders every unlink kept
+  /// are each seen in another of the splits. Then the first of those splits, by id,
+  /// joins the workspace back, so its notes and apps keep a device. Every server that
+  /// runs it writes the same; servers run it after a whole pull, never on part of one.
   public func settleWorkspaces() async throws {
     try await write { writer in
       let map = try WorkspaceMap(writer.db)
@@ -232,7 +232,8 @@ extension Library {
       }
       for (empty, list) in splits.sorted(by: { $0.key < $1.key }) {
         let ids = Set(list.map(\.id))
-        let crossed = list.contains { split in
+        // Every unlink's kept folders went out with another unlink: none saw the others.
+        let crossed = list.count > 1 && list.allSatisfy { split in
           !split.kept.isEmpty && split.kept.allSatisfy { folder in
             guard case let workspace?? = placed[folder] else { return false }
             return workspace != split.id && ids.contains(workspace)

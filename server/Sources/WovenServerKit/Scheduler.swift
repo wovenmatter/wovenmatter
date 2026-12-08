@@ -9,8 +9,9 @@ import WovenProtocol
 ///
 /// - When an entry next fires is kept in `schedule_state`, worked out from
 ///   the entry each time the entry changes: its first occurrence after the
-///   last one fired, and never more than a minute in the past, so an entry
-///   created or edited with a start already gone does not fire for it. Every
+///   last one fired, and never more than a minute before the entry was written,
+///   so an entry created or edited with a start already gone does not fire for
+///   it, and every machine works out the same. Every
 ///   machine works it out for every task, and moves it on when another machine
 ///   records a run in `schedule_runs`.
 /// - An occurrence is taken for firing in one write that also moves the entry on
@@ -20,8 +21,9 @@ import WovenProtocol
 ///   that is online, which tells apart two that took it at once (the lower machine
 ///   identifier runs it), and is then recorded in `schedule_runs` before it starts,
 ///   so no machine runs an occurrence another has run.
-/// - A machine that has just started fires no task until it has pulled from every
-///   machine it can reach, so it knows what they ran while it was away.
+/// - A machine that has just started, or woken from sleep, fires no task until it
+///   has pulled afresh from every machine it can reach, so it knows what they ran
+///   while it was away.
 /// - Missed runs: an entry that came due while its machines were off fires once,
 ///   late, when one that runs it is back, and then carries on from its first
 ///   occurrence after now. Missed occurrences are not each run.
@@ -44,25 +46,31 @@ actor Scheduler {
   private let online: @Sendable () async -> Set<String>
   private let settled: @Sendable () async -> Bool
   private let claim: @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool
+  private let woke: @Sendable () async -> Void
   private var loop: Task<Void, Never>?
   private var watcher: Task<Void, Never>?
   private var sleeper: Task<Void, Never>?
   private var poked = false
   private var stopped = false
+  /// When the last pass ran, by the wall clock, to notice this machine slept.
+  private var lastPass: Date?
 
   /// `online`: the machines that can be reached now, this one included. `settled`: this
   /// server has pulled once from every machine it could reach since it started.
   /// `claim`: asks another machine's server to let this one run a task's occurrence;
-  /// true when granted or when it cannot answer.
+  /// true when granted or when it cannot answer. `woke`: this machine was asleep, so
+  /// its links may be dead; `settled` is false again until it has pulled afresh.
   init(library: Library, sessions: SessionManager, now: @escaping @Sendable () -> Date,
        online: @escaping @Sendable () async -> Set<String>, settled: @escaping @Sendable () async -> Bool,
-       claim: @escaping @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool) {
+       claim: @escaping @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool,
+       woke: @escaping @Sendable () async -> Void) {
     self.library = library
     self.sessions = sessions
     self.now = now
     self.online = online
     self.settled = settled
     self.claim = claim
+    self.woke = woke
   }
 
   func start() {
@@ -107,6 +115,10 @@ actor Scheduler {
 
   /// Fires what is due and returns how long until the next entry is.
   private func pass() async -> TimeInterval {
+    // A pass never waits longer than `longestSleep`; a longer gap means this machine slept.
+    let wall = Date()
+    if let lastPass, wall.timeIntervalSince(lastPass) > Self.longestSleep + 30 { await woke() }
+    lastPass = wall
     guard let items = try? await library.runnableSchedules() else { return Self.longestSleep }
     let now = now()
     var soonest = Self.longestSleep
@@ -125,7 +137,9 @@ actor Scheduler {
       let elsewhere = [item.run?.dueAt, item.yieldedAt].compactMap { $0 }.max()
       let ranElsewhere = item.stateStamp != nil && elsewhere.map { done in next.map { done >= $0 } ?? false } ?? false
       if item.stateStamp != item.stamp || ranElsewhere {
-        let floor = item.stateStamp != item.stamp ? now.addingTimeInterval(-Self.grace) : .distantPast
+        // A new or edited entry counts from when it was written, as every machine sees it.
+        let written = item.entry.editedAt ?? item.entry.createdAt
+        let floor = item.stateStamp != item.stamp ? written.addingTimeInterval(-Self.grace) : .distantPast
         let after = [item.entry.state?.lastFiredAt, item.firedAt, item.run?.dueAt, item.run?.ranAt, item.yieldedAt, floor]
           .compactMap { $0 }.max()!
         next = item.entry.draft.enabled ? item.entry.draft.firstOccurrence(after: after) : nil
@@ -180,7 +194,7 @@ actor Scheduler {
       try? await library.recordTaken(entry.id, due: due, at: now)
     }
     do {
-      let sessionID = try await deliver(entry, run: item.run)
+      let sessionID = try await deliver(entry, ownSession: item.sessionID)
       try? await library.recordRun(entry.id, sessionID: sessionID, error: nil)
       if entry.kind != .task, draft.recurrence == nil { try? await library.deleteSchedule(entry.id) }
     } catch let error as ProtocolError where error.code == .busy {
@@ -195,7 +209,7 @@ actor Scheduler {
   }
 
   /// Sends the entry's prompt where it goes and returns that session.
-  private func deliver(_ entry: ScheduleEntry, run: ScheduleRun?) async throws -> String {
+  private func deliver(_ entry: ScheduleEntry, ownSession: String?) async throws -> String {
     let draft = entry.draft
     let here = library.machineID
     switch entry.kind {
@@ -208,10 +222,10 @@ actor Scheduler {
       return sessionID
     case .task:
       let author = ItemAuthor(botID: nil, name: draft.title, source: .scheduledTask)
-      // The session this machine's runs continue: the one it last ran in, else the one chosen for the task.
+      // The session this machine's runs continue: the one it last ran in here, else the one chosen for the task.
       var workspaceID: String?
       if let id = draft.workspaceID { workspaceID = try await library.workspace(id)?.id }
-      if !draft.newSessionEachRun, let sessionID = run?.sessions[here] ?? draft.sessionID,
+      if !draft.newSessionEachRun, let sessionID = ownSession ?? draft.sessionID,
          let session = try await library.session(sessionID), session.machineID == here, session.runtime == draft.runtime,
          try await Self.workspace(of: session, library: library) == workspaceID {
         do {
