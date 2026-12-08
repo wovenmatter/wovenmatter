@@ -609,8 +609,6 @@ struct ConversationPanelInputs: Equatable {
     let showsAddPanel: Bool
     let focusRequestGeneration: Int?
     let isActivePanel: Bool
-    /// The chat's native session is gone and a new one can take its place.
-    let offersNewSession: Bool
 }
 
 extension WorkspaceConversationRecord {
@@ -644,7 +642,6 @@ extension WorkspaceConversationRecord {
     var removeAttachment: (String) -> Void = { _ in }
     var dropFiles: ([URL]) -> Bool = { _ in false }
     var commandNavigation: (ComposerNavigationDirection) -> Bool = { _ in false }
-    var newSession: () -> Void = {}
 }
 
 /// What a bot panel shows: a panel is made again only when this changes.

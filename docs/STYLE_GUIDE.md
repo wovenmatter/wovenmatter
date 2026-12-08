@@ -273,9 +273,8 @@ when an intentional design change is accepted.
   Stop. A row shows **Reopen** only when macOS needs the app reopened. Other
   settings that depend on a permission (Dictation, Computer Use) show a one-line
   status with a Permissions & Access link instead of their own controls; the
-  Settings landing row shows "All allowed" or "N to allow" as its status. A session
-  on a Mac missing a permission it needs shows a full-width quiet notice above its
-  composer, like the composer setup notices. Consent is not verification.
+  Settings landing row shows "All allowed" or "N to allow" as its status. Sessions
+  show no notice for missing permissions. Consent is not verification.
 - **Harness lists:** Agents and remote workspace pages use flat rows: logo, name,
   status, and a chevron to the agent page. Versions, installation, sign-in, updates,
   and diagnostics live only on the agent page. Remote workspaces have no global

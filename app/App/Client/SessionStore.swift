@@ -34,9 +34,10 @@ final class SessionStore {
     var isOwnerDisconnected: Bool { hasLoaded && owner?.isConnected != true }
     /// A turn is running on the owner.
     var isRunning: Bool { run == .running }
-    /// The runtime no longer has this chat's native session: it can only be read.
+    /// The runtime no longer has this chat's native session: it can only be
+    /// read until the person continues it (`continueSession`).
     var isNativeSessionGone: Bool { run == .nativeSessionGone }
-    /// The notice that says so, which offers a new session.
+    /// The notice that says so, which offers to continue.
     private(set) var goneNoticeID: String?
     /// Questions, approvals and forms the running turn waits on.
     private(set) var interactions: [SessionInteraction] = []
@@ -365,6 +366,13 @@ final class SessionStore {
 
     func stop() async {
         await command { _ = try await $0.call(InterruptTurn(sessionID: self.sessionID)) }
+    }
+
+    /// Continues the chat after the runtime lost its native session: the
+    /// same chat goes on in a new one, which the owner points to this chat's
+    /// saved conversation.
+    func continueSession() async {
+        await command { _ = try await $0.call(ContinueSession(sessionID: self.sessionID)) }
     }
 
     func answer(_ interactionID: String, with response: SessionInteractionResponse) async {

@@ -55,15 +55,6 @@ final class MacAccessSetupModel {
 
     private(set) var states: [Item: State] = [:]
     private(set) var turnedOff: Set<Item> = []
-    /// What the last prompt-free check found, as a chat's notice reads it:
-    /// checked at launch, whenever the person comes back to the app (where
-    /// they grant or revoke access, in System Settings) and again shortly
-    /// after, whenever this page checks, and every few seconds while a chat
-    /// could show a notice; never while a view draws.
-    private(set) var sessionAccess = MacAccessStatus()
-    /// Checks `sessionAccess` again later; the shared model only.
-    @ObservationIgnored private var sessionRecheck: Task<Void, Never>?
-    private let followsSessionAccess: Bool
     private(set) var settingUp: Item?
     /// "Allow all" is bringing up prompts.
     private(set) var allowingAll = false
@@ -98,8 +89,6 @@ final class MacAccessSetupModel {
         let initial = probe(defaults)
         states = initial.states
         turnedOff = initial.turnedOff
-        sessionAccess = MacAccessStatus(items: initial.states, appName: Self.appName)
-        followsSessionAccess = observesActivation
         if observesActivation {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -109,7 +98,6 @@ final class MacAccessSetupModel {
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.appDidResignActive() }
             }
-            recheckSessionAccess(afterReturn: false)
         }
     }
 
@@ -125,7 +113,7 @@ final class MacAccessSetupModel {
         case .denied, .restricted: .needsAttention
         default: .unknown
         }
-        return MacAccessStatus(items: items, appName: appName)
+        return MacAccessStatus(items: items)
     }
 
     static func liveProbe(defaults: UserDefaults) -> Probe {
@@ -134,11 +122,6 @@ final class MacAccessSetupModel {
                      turnedOff: denied ? [.microphone] : [])
     }
 
-    static var appName: String {
-        MacAccessStatus.appName(
-            displayName: Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-            bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
-    }
 
     /// Full Disk Access has no query API. Reading a file only it unlocks is the
     /// supported signal; a missing file is inconclusive rather than a denial.
@@ -187,8 +170,6 @@ final class MacAccessSetupModel {
 
     func refresh() {
         let observed = probe(defaults)
-        sessionAccess = MacAccessStatus(items: observed.states, appName: Self.appName)
-        recheckSessionAccess(afterReturn: false)
         update(observed.states)
         // The probe judges every denial except Automation's, which comes from its own check.
         setTurnedOff(turnedOff.intersection([.automation]).union(observed.turnedOff))
@@ -207,14 +188,9 @@ final class MacAccessSetupModel {
     /// the app to be reopened.
     func appDidResignActive() {
         leftApp = true
-        // Checked again on the person's return, not while they are elsewhere.
-        sessionRecheck?.cancel()
-        sessionRecheck = nil
     }
 
     func appDidBecomeActive() {
-        checkSessionAccess()
-        recheckSessionAccess(afterReturn: true)
         // Only a return from System Settings counts, not a closing prompt from before it opened.
         if leftApp { returnedToApp = true }
         let pending = requestedThisLaunch.intersection(Self.reopenSensitive).filter { states[$0] != .ready }
@@ -323,52 +299,13 @@ final class MacAccessSetupModel {
         if let requested, granted.contains(requested) { self.requested = nil }
         guard next != states else { return }
         states = next
-        let status = MacAccessStatus(items: next, appName: Self.appName)
+        let status = MacAccessStatus(items: next)
         if let data = try? JSONEncoder().encode(status) { defaults.set(data, forKey: Self.storageKey) }
-        // A recorded answer (Automation's) is part of what a chat's notice reads.
-        checkSessionAccess()
-        recheckSessionAccess(afterReturn: false)
     }
-
-    private func checkSessionAccess() {
-        // Set only when it changes: every chat reads it, kept ones too.
-        let access = MacAccessStatus(items: probe(defaults).states, appName: Self.appName)
-        if access != sessionAccess { sessionAccess = access }
-    }
-
-    /// Whether a chat on this Mac could show a notice now.
-    private var sessionNoticeShows: Bool { sessionAccess.sessionNotice(computerUse: true) != nil }
-
-    /// Checks again later, in place of any later check already planned: after
-    /// a return to the app, about 1.5 and 5 seconds on (access granted in
-    /// System Settings can take a moment to reach this app), and then, or
-    /// at once otherwise, every few seconds while a chat could show a
-    /// notice, so one granted or revoked without leaving the app is seen too.
-    /// Only while the app is active: a return to it checks at once.
-    private func recheckSessionAccess(afterReturn: Bool) {
-        guard followsSessionAccess, afterReturn || NSApp?.isActive == true else { return }
-        sessionRecheck?.cancel()
-        sessionRecheck = nil
-        guard afterReturn || sessionNoticeShows else { return }
-        sessionRecheck = Task { [weak self] in
-            for delay in afterReturn ? [Duration.milliseconds(1500), .milliseconds(3500)] : [] {
-                do { try await Task.sleep(for: delay) } catch { return }
-                guard let self else { return }
-                self.checkSessionAccess()
-            }
-            while true {
-                guard let self, self.sessionNoticeShows, NSApp?.isActive == true else { return }
-                do { try await Task.sleep(for: Self.sessionRecheckInterval) } catch { return }
-                self.checkSessionAccess()
-            }
-        }
-    }
-
-    private static let sessionRecheckInterval = Duration.seconds(4)
 
     private static func saved(defaults: UserDefaults) -> MacAccessStatus {
         defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode(MacAccessStatus.self, from: $0) }
-            ?? MacAccessStatus(appName: appName)
+            ?? MacAccessStatus()
     }
 
     /// Apple Events consent per target app. Asking requires the target running;
@@ -403,16 +340,5 @@ final class MacAccessSetupModel {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
             NSWorkspace.shared.open(url)
         }
-    }
-}
-
-extension ApplicationModel {
-    /// A clear message for a session on this Mac when this Mac is missing a
-    /// permission the session needs.
-    func macAccessNotice(for conversation: WorkspaceConversationRecord) -> String? {
-        guard !conversation.isArchived, conversation.machineID == thisMachineID else { return nil }
-        // The session's own choice only: one this Mac has not read yet asks for nothing more.
-        let computerUse = agentTools.hasPolicy(for: conversation.id) && agentTools.policy(for: conversation.id).enabled.contains(.computer)
-        return MacAccessSetupModel.shared.sessionAccess.sessionNotice(computerUse: computerUse)
     }
 }
