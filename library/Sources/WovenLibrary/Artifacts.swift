@@ -72,17 +72,21 @@ extension Library {
   }
 
   /// Renames, moves, pins, trashes or restores. Nil leaves a field;
-  /// `workspaceID` of `.some(nil)` takes it out of its workspace.
+  /// `workspaceID` of `.some(nil)` takes it out of its workspace. Pinning puts
+  /// it after the pinned ones; `pinOrder` moves it among them.
   public func updateArtifact(_ id: String, title: String? = nil, workspaceID: String?? = nil, pinned: Bool? = nil,
-                             trashed: Bool? = nil) async throws -> Artifact {
+                             pinOrder: Int64? = nil, trashed: Bool? = nil) async throws -> Artifact {
     var values: [String: SQLValue] = [:]
     if let title { values["title"] = .text(title) }
     if let workspaceID { values["workspace_id"] = workspaceID.map(SQLValue.text) ?? .null }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
+    if pinned == false { values["pinned"] = .integer(0) }
+    if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
     if let trashed { values["trashed"] = .integer(trashed ? 1 : 0) }
-    let changes = values
+    let fixed = values
     try await write { writer in
       let current = try Self.liveArtifact(writer, id)
+      var changes = fixed
+      if pinned == true, !current.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
       if !changes.allSatisfy({ current[$0.key] == $0.value }) { try writer.put("artifacts", id: id, changes) }
     }
     return try await artifact(id).artifact
@@ -197,7 +201,8 @@ extension Library {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0
     return Artifact(id: row.text("id") ?? "", kind: NoteArtifactKind(rawValue: row.text("kind") ?? "") ?? .note,
-                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id").flatMap(map.live), pinned: row.bool("pinned"),
+                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id").flatMap(map.live),
+                    pinOrder: row.integer("pinned") ?? 0,
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
                     preview: row.text("preview") ?? "")

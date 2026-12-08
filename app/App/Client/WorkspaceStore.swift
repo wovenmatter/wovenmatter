@@ -315,7 +315,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
+            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
@@ -383,6 +383,11 @@ final class WorkspaceStore {
         let server = try server(for: nil)
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateSession(sessionID: id, pinned: pinned))
+        case .movePin(let neighborID):
+            let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
+                _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order))
+            }
         case .rename(let title): _ = try await server.call(UpdateSession(sessionID: id, title: title))
         case .moveToTrash: _ = try await server.call(UpdateSession(sessionID: id, archived: true))
         case .restore: _ = try await server.call(UpdateSession(sessionID: id, archived: false))
@@ -556,6 +561,11 @@ final class WorkspaceStore {
         defer { noteActionIDs.remove(id) }
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateArtifact(artifactID: id, pinned: pinned))
+        case .movePin(let neighborID):
+            let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
+                _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order))
+            }
         case .rename(let title): _ = try await server.call(UpdateArtifact(artifactID: id, title: title))
         case .moveToWorkspace(let workspaceID):
             _ = try await server.call(UpdateArtifact(artifactID: id, workspaceID: workspaceID,
@@ -588,7 +598,7 @@ final class WorkspaceStore {
 
     private static func noteRecord(_ artifact: Artifact) -> WorkspaceNoteRecord {
         WorkspaceNoteRecord(id: artifact.id, workspaceID: artifact.workspaceID, title: artifact.title, kind: artifact.kind,
-                            isPinned: artifact.pinned, createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
+                            pinOrder: artifact.pinOrder, createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
                             preview: artifact.preview)
     }
 
@@ -700,6 +710,8 @@ final class WorkspaceStore {
 
 enum WorkspaceConversationMutation: Sendable {
     case setPinned(Bool)
+    /// Into the place of the pinned chat with this id.
+    case movePin(String)
     case rename(String)
     case moveToTrash
     case restore
@@ -727,6 +739,8 @@ enum WorkspaceConversationExportFormat: String, Sendable {
 
 enum WorkspaceNoteMutation: Sendable {
     case setPinned(Bool)
+    /// Into the place of the pinned note or app with this id.
+    case movePin(String)
     case rename(String)
     case moveToWorkspace(String?)
     case moveToTrash

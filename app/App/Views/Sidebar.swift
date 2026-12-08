@@ -1203,8 +1203,9 @@ struct SidebarWorkspacePage: View {
                 pinnedOpen.toggle()
             }
             if pinnedOpen {
+                let ids = content.pinnedChats.map(\.id)
                 ForEach(content.pinnedChats) { presentation in
-                    conversationRow(presentation)
+                    conversationRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
                 }
             }
             pinnedSeparator
@@ -1228,14 +1229,18 @@ struct SidebarWorkspacePage: View {
             $0.displayTitle.localizedCaseInsensitiveContains(words)
                 || ($0.kind == .note && $0.preview.localizedCaseInsensitiveContains(words))
         }
-        let pinned = matching.filter(\.isPinned)
+        // In the order the person gave them, not by activity.
+        let pinned = matching.filter(\.isPinned).sorted { PinnedOrder.precedes(($0.pinOrder, $0.id), ($1.pinOrder, $1.id)) }
         let rest = matching.filter { !$0.isPinned }
         if !pinned.isEmpty {
             DisclosureHeading(title: "Pinned", expanded: pinnedOpen) {
                 pinnedOpen.toggle()
             }
             if pinnedOpen {
-                ForEach(pinned) { document in documentRow(document) }
+                let ids = pinned.map(\.id)
+                ForEach(pinned) { document in
+                    documentRow(document, pinnedNeighbors: PinnedNeighbors(document.id, in: ids))
+                }
             }
             pinnedSeparator
         }
@@ -1254,7 +1259,7 @@ struct SidebarWorkspacePage: View {
             .padding(.vertical, 8)
     }
 
-    private func documentRow(_ document: WorkspaceNoteRecord) -> some View {
+    private func documentRow(_ document: WorkspaceNoteRecord, pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
         NoteRow(
             presentation: document.kind == .html
                 ? NoteRowPresentation(
@@ -1266,6 +1271,7 @@ struct SidebarWorkspacePage: View {
             workspaceChoices: workspaces,
             workspaceID: document.workspaceID,
             onMoveToWorkspace: { actions.onNoteAction(document, .moveToWorkspace($0)) },
+            pinnedNeighbors: pinnedNeighbors,
             onNoteAction: actions.onNoteAction
         ) {
             actions.onSelectNote(document.id)
@@ -1299,7 +1305,8 @@ struct SidebarWorkspacePage: View {
         .disabled(mode != .chats)
     }
 
-    private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
+    private func conversationRow(_ presentation: ConversationRowPresentation,
+                                 pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
         SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
             ConversationRow(
                 presentation: presentation,
@@ -1307,6 +1314,7 @@ struct SidebarWorkspacePage: View {
                 isRunning: runningConversationIDs.contains(presentation.id),
                 detailCardState: $conversationDetailCardState,
                 onConversationAction: actions.onConversationAction,
+                pinnedNeighbors: pinnedNeighbors,
                 onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
             ) {
                 actions.onSelectConversation(presentation.id)
@@ -1758,7 +1766,10 @@ struct RightRailContent: Equatable, Sendable {
             }
         }
 
-        self.pinnedChats = pinnedChats
+        // In the order the person gave them, not by activity.
+        self.pinnedChats = pinnedChats.sorted {
+            PinnedOrder.precedes(($0.conversation.pinOrder, $0.id), ($1.conversation.pinOrder, $1.id))
+        }
         self.recentChats = recentChats
     }
 }
