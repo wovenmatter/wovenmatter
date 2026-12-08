@@ -11,6 +11,8 @@ bases="${5:-}"
 # How long the generator may spend building the delta before the release falls
 # back to full-only, so a slow patch never holds up a release.
 delta_limit="${WOVENMATTER_DELTA_TIME_LIMIT:-1200}"
+# The same for building and verifying the assembled update.
+assembly_limit="${WOVENMATTER_ASSEMBLY_TIME_LIMIT:-900}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
@@ -117,13 +119,26 @@ if [ -n "$delta" ]; then cp "$archives/$delta" "$output/"; fi
 # release downloads instead of the disk image, continuing the published
 # release's patch chains. One that fails to build or verify is left out, and
 # installed apps download the disk image.
-echo "Building the assembled update."
+echo "Building the assembled update, limited to ${assembly_limit}s."
 started=$SECONDS
-if python3 "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
+status=0
+python3 - "$assembly_limit" "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
   "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
-  ${base:+--bases "$bases"}; then
+  --patch-limit $((assembly_limit / 2)) ${base:+--bases "$bases"} <<'PY' || status=$?
+import os, signal, subprocess, sys
+# Its own process group, so passing the limit stops every tool it started.
+process = subprocess.Popen([sys.executable, *sys.argv[2:]], start_new_session=True)
+try:
+    sys.exit(process.wait(timeout=int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    sys.exit(124)
+PY
+if [ "$status" -eq 0 ]; then
   cp "$assembly/assembly.json" "$assembly/WovenMatter_${version}_${build}_arm64.pack" "$output/"
   echo "Built and verified the assembled update in $((SECONDS - started))s."
+elif [ "$status" -eq 124 ]; then
+  warn "The assembled update passed its ${assembly_limit}s limit; this release ships without it."
 else
   warn "The assembled update failed to build or verify after $((SECONDS - started))s; this release ships without it."
 fi

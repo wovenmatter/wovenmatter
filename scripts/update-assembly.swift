@@ -81,8 +81,9 @@ func onLargeStack<T>(_ work: @escaping () -> T) -> T {
 /// Shares a memory budget between parallel patch jobs.
 final class Budget: @unchecked Sendable {
     private let condition = NSCondition()
+    let total: Int
     private var available: Int
-    init(_ bytes: Int) { available = bytes }
+    init(_ bytes: Int) { total = bytes; available = bytes }
     func take(_ bytes: Int) {
         condition.lock()
         while available < bytes { condition.wait() }
@@ -195,8 +196,9 @@ func build(_ arguments: Arguments) async throws {
     let patchStarted = Date()
     DispatchQueue.concurrentPerform(iterations: jobs.count) { index in
         let job = jobs[index]
-        guard Date() < deadline, let previousApp else { return }
-        let cost = min(job.size * 12, Int(Double(ProcessInfo.processInfo.physicalMemory) * 0.45))
+        // A patch needs about twelve times the file in memory; one that cannot fit is left out.
+        let cost = job.size * 12
+        guard Date() < deadline, let previousApp, cost <= budget.total else { return }
         budget.take(cost)
         defer { budget.give(cost) }
         guard Date() < deadline,

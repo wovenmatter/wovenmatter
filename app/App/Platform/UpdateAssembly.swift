@@ -552,7 +552,8 @@ enum UpdateAssembly {
     }
 
     /// Packs over HTTPS, one range per request. A GitHub asset URL redirects to
-    /// storage; the redirect is resolved once per pack.
+    /// short-lived storage links: one is reused until it fails, and a failed
+    /// request is tried twice more from the asset URL.
     final class Web: Source, @unchecked Sendable {
         private let session: URLSession
         private let lock = NSLock()
@@ -562,15 +563,24 @@ enum UpdateAssembly {
 
         func fetch(_ url: String, _ range: Range<Int>) async throws -> Data {
             guard let original = URL(string: url) else { throw Failure("Invalid pack URL \(url).") }
-            let target = lock.withLock { resolved[url] } ?? original
-            var request = URLRequest(url: target, timeoutInterval: 60)
-            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 206, data.count == range.count else {
-                throw Failure("The pack did not return the requested bytes.")
+            var attempt = 0
+            while true {
+                attempt += 1
+                let target = lock.withLock { resolved[url] } ?? original
+                var request = URLRequest(url: target, timeoutInterval: 60)
+                request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+                do {
+                    let (data, response) = try await session.data(for: request)
+                    guard let http = response as? HTTPURLResponse, http.statusCode == 206, data.count == range.count else {
+                        throw Failure("The pack did not return the requested bytes.")
+                    }
+                    if let final = http.url, final != target { lock.withLock { resolved[url] = final } }
+                    return data
+                } catch {
+                    _ = lock.withLock { resolved.removeValue(forKey: url) }
+                    if attempt == 3 || error is CancellationError || Task.isCancelled { throw error }
+                }
             }
-            if let final = http.url, final != target { lock.withLock { resolved[url] = final } }
-            return data
         }
     }
 
@@ -579,7 +589,6 @@ enum UpdateAssembly {
     struct Plan: Sendable {
         /// Pieces to fetch, by pack URL.
         var pieces: [String: Set<Piece>]
-        var bytes: Int { pieces.values.reduce(0) { $0 + $1.reduce(0) { $0 + $1.length } } }
         fileprivate var sources: [Int: Source] = [:]
         fileprivate enum Source { case local(String), blob(Piece), chain(String, [Manifest.Patch]) }
     }
@@ -622,7 +631,8 @@ enum UpdateAssembly {
             }
             let patches = entry.patches ?? []
             var chain: (String, [Manifest.Patch])?
-            if let start = patches.firstIndex(where: { installedBySHA[$0.from] != nil }) {
+            // The newest copy the app has: the shortest chain from it.
+            if let start = patches.lastIndex(where: { installedBySHA[$0.from] != nil }) {
                 let links = Array(patches[start...])
                 if links.reduce(0, { $0 + $1.piece.length }) < blob.length {
                     chain = (installedBySHA[patches[start].from]!, links)
@@ -639,14 +649,16 @@ enum UpdateAssembly {
         return plan
     }
 
-    /// Fetches `plan`'s pieces, merging ranges no more than `gap` bytes apart,
-    /// into one file; returns where each piece landed and what was transferred.
-    private static func fetch(_ plan: Plan, packURL: String, source: Source, into file: URL,
-                              gap: Int = 32 << 10) async throws -> ([Piece: Int], Int, Int) {
-        var ranges: [(url: String, range: Range<Int>, pieces: [Piece])] = []
+    typealias Request = (url: String, range: Range<Int>, pieces: [Piece])
+
+    /// `plan`'s pieces as requests, merging ranges no more than `gap` bytes
+    /// apart into requests of at most `limit` bytes (or one larger piece).
+    static func requests(_ plan: Plan, packURL: String, gap: Int = 32 << 10, limit: Int = 16 << 20) -> [Request] {
+        var ranges: [Request] = []
         for (url, pieces) in plan.pieces {
             for piece in pieces.sorted(by: { $0.offset < $1.offset }) {
-                if let last = ranges.last, last.url == url, piece.offset <= last.range.upperBound + gap {
+                if let last = ranges.last, last.url == url, piece.offset <= last.range.upperBound + gap,
+                   piece.offset + piece.length - last.range.lowerBound <= limit {
                     ranges[ranges.count - 1].range = last.range.lowerBound..<max(last.range.upperBound, piece.offset + piece.length)
                     ranges[ranges.count - 1].pieces.append(piece)
                 } else {
@@ -654,6 +666,12 @@ enum UpdateAssembly {
                 }
             }
         }
+        return ranges
+    }
+
+    /// Fetches the requests into one file; returns where each piece landed and
+    /// what was transferred.
+    private static func fetch(_ ranges: [Request], source: Source, into file: URL) async throws -> ([Piece: Int], Int) {
         FileManager.default.createFile(atPath: file.path, contents: nil)
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
@@ -682,7 +700,7 @@ enum UpdateAssembly {
                 start()
             }
         }
-        return (located, transferred, ranges.count)
+        return (located, transferred)
     }
 
     /// Writes the release's archive into `folder` from the installed app (nil
@@ -693,12 +711,20 @@ enum UpdateAssembly {
         let (manifest, feed, manifestBytes) = try await self.manifest(index, source: source)
         var installed: [String: String] = [:]
         if let app { installed = try hashes(of: app, members(of: app)) }
+        // Every member stays inside the app's folder.
+        for entry in manifest.entries where !entry.path.isEmpty {
+            let parts = entry.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard !entry.path.hasPrefix("/"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+                throw Failure("The update names an invalid path.")
+            }
+        }
         let plan = plan(manifest, packURL: index.pack, installed: installed)
-        guard worthIt(plan.bytes + manifestBytes) else { return nil }
+        let requests = requests(plan, packURL: index.pack)
+        guard worthIt(requests.reduce(manifestBytes) { $0 + $1.range.count }) else { return nil }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let piecesFile = folder.appendingPathComponent("pieces")
         defer { try? FileManager.default.removeItem(at: piecesFile) }
-        let (located, transferred, requests) = try await fetch(plan, packURL: index.pack, source: source, into: piecesFile)
+        let (located, transferred) = try await fetch(requests, source: source, into: piecesFile)
         let pieces = try FileHandle(forReadingFrom: piecesFile)
         defer { try? pieces.close() }
         func read(_ piece: Piece) throws -> Data {
@@ -720,6 +746,7 @@ enum UpdateAssembly {
         }
         var reused = 0
         for (position, entry) in manifest.entries.enumerated() {
+            try Task.checkCancellation()
             let path = entry.path.isEmpty ? index.archive.root : index.archive.root + "/" + entry.path
             let size = entry.size ?? 0
             try write(Archive.header(path: path, kind: entry.kind, mode: entry.mode, size: size, link: entry.link,
@@ -767,7 +794,7 @@ enum UpdateAssembly {
         let feedURL = folder.appendingPathComponent(feedName)
         try feed.write(to: feedURL)
         return Result(feed: feedURL, archive: archiveURL, downloaded: transferred + manifestBytes,
-                      requests: requests + 1, reused: reused)
+                      requests: requests.count + 1, reused: reused)
     }
 
     // MARK: Offering the update to Sparkle
@@ -786,6 +813,7 @@ enum UpdateAssembly {
         static func start(_ result: Result) async throws -> Offer {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            parameters.acceptLocalOnly = true
             let listener = try NWListener(using: parameters)
             let token = UUID().uuidString
             let files = ["/\(token)/\(feedName)": result.feed, "/\(token)/\(result.archive.lastPathComponent)": result.archive]

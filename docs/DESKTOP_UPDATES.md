@@ -35,8 +35,11 @@ signed. The updater serves it with the pack's feed to Sparkle over loopback, as
 Sparkle downloads only web links, and Sparkle checks the feed and archive
 signatures, unpacks the archive and installs it like any download. When the
 fetch would not be clearly smaller than the disk image (85%), the release has
-no assembled update, the disk lacks room, or anything fails, the check uses
-the main feed as before. Downloaded updates are kept when installation is
+no assembled update, the disk lacks room, assembling takes too long (45
+seconds for an update another machine asked for, five minutes otherwise), or
+anything fails, the check uses the main feed as before. An assembled update
+that Sparkle fails to install is checked again with the main feed. Checking
+again while Sparkle shows an update brings that update forward. Downloaded updates are kept when installation is
 postponed.
 
 Release signing keeps unchanged code byte for byte: an item whose code
@@ -133,13 +136,14 @@ After the feed is signed, `scripts/build-update-assembly.py` builds the
 assembled update from the notarized disk image's app (`scripts/update-assembly.sh`,
 which compiles `scripts/update-assembly.swift` with the app's own
 `UpdateAssembly.swift`), with patches from the base's app and chains continued
-from its `assembly.json`. Patches have `--patch-limit` seconds (900); a file
-without one is fetched whole. The signed archive is then rebuilt as a client
+from its `assembly.json`. The step has `WOVENMATTER_ASSEMBLY_TIME_LIMIT`
+seconds (900) and its patches half of that; a file without a patch is fetched
+whole. The signed archive is then rebuilt as a client
 would, from nothing and from the base's app, and must match byte for byte; it
 is unpacked with `/usr/bin/tar` as Sparkle unpacks it, and must pass the trust
 checks and match the signed app file for file. The archive itself is never
-uploaded. An assembled update that fails to build or verify is left out with a
-warning; the release ships without it.
+uploaded. An assembled update that fails to build or verify, or passes the
+limit, is left out with a warning; the release ships without it.
 
 The exact asset inventory is the two names of the disk image (one with the
 build number for the feed, one without for the download link), the delta

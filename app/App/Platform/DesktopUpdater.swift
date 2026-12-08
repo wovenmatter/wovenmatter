@@ -33,6 +33,11 @@ final class DesktopUpdater: NSObject {
     /// Installs a downloaded unattended update and relaunches.
     @ObservationIgnored private var unattendedInstall: (() -> Void)?
     @ObservationIgnored private var installRequested = false
+    /// The unattended request in progress, so its deadline ends only it.
+    @ObservationIgnored private var unattendedRequest: UUID?
+    /// A check the person asked for whose assembled update failed in Sparkle,
+    /// checked again with the plain feed once that cycle ends.
+    @ObservationIgnored private var retryWithFeed = false
     /// The assembled update this check offers Sparkle (docs/DESKTOP_UPDATES.md).
     @ObservationIgnored private var assembled: (result: UpdateAssembly.Result, offer: UpdateAssembly.Offer)?
     #endif
@@ -54,11 +59,7 @@ final class DesktopUpdater: NSObject {
     func checkForUpdates() {
         errorMessage = nil
         #if canImport(Sparkle)
-        guard let controller, !isAssembling else { return }
-        Task {
-            await assemble()
-            controller.checkForUpdates(nil)
-        }
+        check()
         #endif
     }
 
@@ -67,16 +68,12 @@ final class DesktopUpdater: NSObject {
     /// new program. Nil when it started, else why it could not.
     func installUpdate() -> String? {
         #if canImport(Sparkle)
-        guard let controller, canCheckForUpdates else {
+        guard controller != nil, canCheckForUpdates else {
             return "Only the installed Woven Matter app updates itself."
         }
-        guard !isAssembling else { return nil }
         errorMessage = nil
         send(.updateCheckClicked, nil)
-        Task {
-            await assemble()
-            controller.checkForUpdates(nil)
-        }
+        check()
         return nil
         #else
         return "Only the installed Woven Matter app updates itself."
@@ -94,25 +91,33 @@ final class DesktopUpdater: NSObject {
             try? await Task.sleep(for: .milliseconds(500))
         }
         guard let controller, canCheckForUpdates, controller.updater.allowsAutomaticUpdates,
-              unattended == nil, ownAutomaticDownloads == nil, !isInstalling, !isAssembling else {
+              !controller.updater.sessionInProgress, unattended == nil, ownAutomaticDownloads == nil,
+              !isInstalling, !isAssembling else {
             return isInstalling ? nil : "Woven Matter can't update itself on this Mac right now."
         }
         errorMessage = nil
-        await assemble()
         installRequested = false
         // A background check downloads and installs without asking only with
         // automatic downloads on, so they are on for this one check.
         ownAutomaticDownloads = controller.updater.automaticallyDownloadsUpdates
         controller.updater.automaticallyDownloadsUpdates = true
+        let request = UUID()
+        unattendedRequest = request
+        // One deadline for assembling and starting the download.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(75))
-            guard let self, self.unattended != nil else { return }
+            guard let self, self.unattendedRequest == request else { return }
             self.restoreAutomaticDownloads()
             self.endUnattended("Woven Matter didn't start downloading the update in time. Try again.")
         }
         return await withCheckedContinuation { continuation in
             unattended = continuation
-            controller.updater.checkForUpdatesInBackground()
+            Task {
+                await assemble(within: .seconds(45))
+                // A request that already timed out starts nothing.
+                guard unattendedRequest == request else { return discardAssembled() }
+                controller.updater.checkForUpdatesInBackground()
+            }
         }
         #else
         return "Only the installed Woven Matter app updates itself."
@@ -131,10 +136,21 @@ final class DesktopUpdater: NSObject {
     }
 
     #if canImport(Sparkle)
+    /// A check the person asked for. An update already on screen comes forward
+    /// with the offer it was made from; otherwise a new one is assembled first.
+    private func check() {
+        guard let controller, !isAssembling else { return }
+        guard !controller.updater.sessionInProgress else { return controller.checkForUpdates(nil) }
+        Task {
+            await assemble(within: .seconds(300))
+            controller.checkForUpdates(nil)
+        }
+    }
+
     /// Builds the newest release's update from the installed app and the
     /// pieces it lacks, when that downloads clearly less than the disk image.
-    /// Any failure leaves the check to the plain feed.
-    private func assemble() async {
+    /// Any failure, or passing `limit`, leaves the check to the plain feed.
+    private func assemble(within limit: Duration) async {
         discardAssembled()
         guard !hasStagedUpdate else { return }
         let bundle = Bundle.main
@@ -146,7 +162,7 @@ final class DesktopUpdater: NSObject {
         defer { isAssembling = false }
         let folder = caches.appending(path: "\(bundle.bundleIdentifier ?? "wovenmatter.desktop")/Assembled update")
         let app = bundle.bundleURL
-        assembled = await Task.detached(priority: .userInitiated) { () -> (UpdateAssembly.Result, UpdateAssembly.Offer)? in
+        let work = Task.detached(priority: .userInitiated) { () -> (UpdateAssembly.Result, UpdateAssembly.Offer)? in
             try? FileManager.default.removeItem(at: folder)
             do {
                 let request = URLRequest(url: feed.deletingLastPathComponent().appending(path: UpdateAssembly.indexName),
@@ -162,12 +178,19 @@ final class DesktopUpdater: NSObject {
                 guard let result = try await UpdateAssembly.assemble(
                     index, installed: app, source: UpdateAssembly.Web(), into: folder,
                     worthIt: { $0 * 100 < index.full * 85 }) else { return nil }
+                try Task.checkCancellation()
                 return (result, try await UpdateAssembly.Offer.start(result))
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 return nil
             }
-        }.value
+        }
+        let deadline = Task {
+            try await Task.sleep(for: limit)
+            work.cancel()
+        }
+        assembled = await work.value
+        deadline.cancel()
     }
 
     private func discardAssembled() {
@@ -178,6 +201,7 @@ final class DesktopUpdater: NSObject {
     }
 
     private func endUnattended(_ failure: String?) {
+        unattendedRequest = nil
         unattended?.resume(returning: failure)
         unattended = nil
     }
@@ -262,6 +286,10 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     /// A check another machine asked for that ended without a download says why.
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         discardAssembled()
+        if retryWithFeed {
+            retryWithFeed = false
+            return controller?.checkForUpdates(nil) ?? ()
+        }
         guard unattended != nil else { return }
         restoreAutomaticDownloads()
         endUnattended(error?.localizedDescription ?? "Woven Matter found no update to download on this Mac.")
@@ -276,6 +304,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        let assembledForPerson = assembled != nil && ownAutomaticDownloads == nil
         discardAssembled()
         restoreAutomaticDownloads()
         let nsError = error as NSError
@@ -289,6 +318,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         let expected = failure.domain == SUSparkleErrorDomain &&
             [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(failure.code)
         errorMessage = expected ? nil : error.localizedDescription
+        retryWithFeed = assembledForPerson && !expected
         // From the moment the person chose to install, the server waits to
         // hear how it ended; only a relaunch on the new release says nothing.
         if let version = installingVersion {

@@ -78,6 +78,12 @@ def executable(path):
     except (OSError, KeyError, plistlib.InvalidFileException):
         return path
 
+def layout(path):
+    """Every member's relative path, kind and mode, ignoring signatures."""
+    members = [path, *path.rglob('*')] if path.is_dir() else [path]
+    return sorted((str(m.relative_to(path)), os.lstat(m).st_mode) for m in members
+                  if '_CodeSignature' not in m.relative_to(path).parts)
+
 @contextmanager
 def mounted(dmg):
     if dmg is None:
@@ -104,7 +110,11 @@ def resign(app, identity, previous=None):
         old = previous / path.relative_to(app) if previous else None
         if old and not old.is_symlink() and old.is_dir() == path.is_dir() and old.exists():
             new_hashes = code_directories(path)
-            if new_hashes and code_directories(old) == new_hashes:
+            # The copy must also verify (equal hashes alone do not prove its sealed
+            # files intact) and keep the same files, folders and modes, which the
+            # hashes do not cover.
+            if new_hashes and code_directories(old) == new_hashes and layout(old) == layout(path) and subprocess.run(
+                    ['codesign', '--verify', '--strict', str(old)], capture_output=True).returncode == 0:
                 if path.is_dir():
                     shutil.rmtree(path)
                 else:
