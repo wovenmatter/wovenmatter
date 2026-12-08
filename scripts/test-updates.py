@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real update round trips, with no provider, Apple, or production access: a signed
-full update with one delta from the previous build and an assembled update, a
+full update with an assembled update continued from the previous release, a
 full-only release, and a fixture app that Sparkle updates across two releases
 through an assembled update, then relaunches."""
 from functools import partial
@@ -26,7 +26,6 @@ def load(name, path):
 
 assets = load('assets', 'scripts/release-assets.py')
 paths = load('update_paths', 'scripts/verify-update-paths.py')
-naming = load('delta_naming', 'scripts/name-update-delta.py')
 assembly = load('update_assembly', 'scripts/build-update-assembly.py')
 PREFIX = 'https://github.com/wovenmatter/wovenmatter/releases/download/v0.3.0/'
 
@@ -170,39 +169,33 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
         run(ROOT / 'scripts/create-release-dmg.sh', stage, image)
         return image
 
-    def release(name, inputs, maximum_deltas):
-        """The production generator flags, naming and feed signature; returns the release folder."""
+    def release(name, new):
+        """The production generator flags and feed signature; returns the release folder."""
         archives, output = root / f'{name}-archives', root / name
         archives.mkdir()
         output.mkdir()
-        for source, asset in inputs:
-            shutil.copyfile(source, archives / asset)
+        shutil.copyfile(new, archives / 'WovenMatter_0.3.0_2_arm64.dmg')
         run(tools / 'bin/generate_appcast', '--ed-key-file', keyfile, '--download-url-prefix', PREFIX,
-            '--maximum-versions', '1', '--maximum-deltas', maximum_deltas, '--versions', '2',
+            '--maximum-versions', '1', '--maximum-deltas', '0', '--versions', '2',
             '-o', archives / 'appcast.xml', archives)
-        delta = naming.name(archives, '0.3.0', 2)
         run(tools / 'bin/sign_update', '--ed-key-file', keyfile, archives / 'appcast.xml')
         run(tools / 'bin/sign_update', '--verify', '--ed-key-file', keyfile, archives / 'appcast.xml')
-        for file in ['appcast.xml', 'WovenMatter_0.3.0_2_arm64.dmg', *([delta] if delta else [])]:
+        for file in ['appcast.xml', 'WovenMatter_0.3.0_2_arm64.dmg']:
             shutil.copyfile(archives / file, output / file)
         shutil.copyfile(output / 'WovenMatter_0.3.0_2_arm64.dmg', output / 'WovenMatter_0.3.0_arm64.dmg')
-        return output, delta
+        paths.verify(output, notarized=False)
+        return output
 
     old = dmg(1, 'old', runtime, 'old')
     new = dmg(2, 'new', runtime[:-4096] + os.urandom(8192), 'new')
-    bases = root / 'bases'
-    bases.mkdir()
-    shutil.copyfile(old, bases / 'WovenMatter_0.3.0_1_arm64.dmg')
+    previous = root / 'previous'
+    previous.mkdir()
+    shutil.copyfile(old, previous / 'WovenMatter_0.3.0_1_arm64.dmg')
 
-    # One delta from the previous build, beside the full update.
-    output, delta = release('delta', [(old, 'WovenMatter_0.3.0_1_arm64.dmg'), (new, 'WovenMatter_0.3.0_2_arm64.dmg')], '1')
-    assert delta == 'WovenMatter_0.3.0_2_from_1_arm64.delta', delta
+    # The full update and the assembled update, continued from the previous release.
+    output = release('assembled', new)
     full = output / 'WovenMatter_0.3.0_2_arm64.dmg'
-    patch = output / delta
-    assert patch.stat().st_size * 10 < full.stat().st_size, 'Delta is not much smaller than the full update'
-    paths.verify(output, bases, tools, notarized=False)
-    # The assembled update, built and verified as the release builds it.
-    assembly.build(full, '0.3.0', 2, output / 'appcast.xml', output, keyfile, tools, bases, prefix=PREFIX, notarized=False)
+    assembly.build(full, '0.3.0', 2, output / 'appcast.xml', output, keyfile, tools, previous, prefix=PREFIX, notarized=False)
     assets.prepare(output, '0.3.0', 2, 'a' * 40)
     run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public)
     fails(lambda: assets.verify(output, '0.3.0', 'b' * 40))
@@ -212,43 +205,24 @@ with tempfile.TemporaryDirectory(prefix='wovenmatter-update-test-') as temp:
     index.write_bytes(original.replace(b'"build":2', b'"build":3'))
     fails(lambda: run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public))
     index.write_bytes(original)
-    fails(lambda: paths.verify(output, notarized=False))  # a delta needs its base
-    original = patch.read_bytes()
-    patch.write_bytes(original + b'tampered')
-    fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
-    fails(lambda: run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public))
-    patch.write_bytes(original)
-    # A delta applied to a different build-1 app is refused.
-    wrong = root / 'wrong-bases'
-    wrong.mkdir()
-    shutil.copyfile(dmg(1, 'other', os.urandom(len(runtime)), 'other'), wrong / 'WovenMatter_0.3.0_1_arm64.dmg')
-    fails(lambda: paths.verify(output, wrong, tools, notarized=False))
-    # A second delta is neither in the record nor offered by the feed.
-    stray = output / 'WovenMatter_0.3.0_2_from_0_arm64.delta'
-    shutil.copyfile(patch, stray)
-    fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
-    fails(lambda: paths.verify(output, bases, tools, notarized=False))
-    stray.unlink()
-    assets.verify(output, '0.3.0', 'a' * 40)
-
-    # Full-only, as when there is no base or the delta passes its time limit.
-    output, delta = release('full', [(new, 'WovenMatter_0.3.0_2_arm64.dmg')], '0')
-    assert delta == ''
-    full = output / 'WovenMatter_0.3.0_2_arm64.dmg'
-    paths.verify(output, notarized=False)
-    assets.prepare(output, '0.3.0', 2, 'a' * 40)
-    run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public)
     original = full.read_bytes()
     full.write_bytes(original + b'tampered')
     fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
     fails(lambda: run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public))
     full.write_bytes(original)
-    # A delta the feed does not offer is rejected, not silently skipped.
-    shutil.copyfile(patch, output / 'WovenMatter_0.3.0_2_from_1_arm64.delta')
+    # A file outside the release record is refused.
+    stray = output / 'WovenMatter_0.3.0_1_arm64.dmg'
+    stray.write_bytes(b'stray')
     fails(lambda: assets.verify(output, '0.3.0', 'a' * 40))
-    fails(lambda: paths.verify(output, bases, tools, notarized=False))
-    print(f'Update round trips passed: {patch.stat().st_size:,}-byte delta and {full.stat().st_size:,}-byte full update, '
-          'each reconstructing the signed app; tampering, a wrong base, stray deltas and a wrong source revision are refused.')
+    stray.unlink()
+    assets.verify(output, '0.3.0', 'a' * 40)
+
+    # Full-only, as when the assembled update is left out.
+    output = release('full', new)
+    assets.prepare(output, '0.3.0', 2, 'a' * 40)
+    run('swift', ROOT / 'scripts/verify-update-signatures.swift', output, public)
+    print(f'Update round trips passed: {full.stat().st_size:,}-byte full update and its assembled update, '
+          'each reconstructing the signed app; tampering, stray files and a wrong source revision are refused.')
 
     # Sparkle installs an assembled update in a real app: build 1 fetches only
     # what it lacks of build 3 (its runtime through the chain of patches 1→2→3),

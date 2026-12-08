@@ -27,12 +27,13 @@ def tool(*args):
     return subprocess.check_output([str(TOOL), *map(str, args)], text=True)
 
 
-def build(dmg, version, build_number, appcast, output, key, tools, bases=None, prefix=None, notarized=True, patch_limit=900):
+def build(dmg, version, build_number, appcast, output, key, tools, previous_release=None, prefix=None, notarized=True, patch_limit=900):
     pack_name = f'WovenMatter_{version}_{build_number}_arm64.pack'
     prefix = prefix or f'https://github.com/wovenmatter/wovenmatter/releases/download/v{version}/'
     pack_url = prefix + pack_name
-    previous_dmgs = sorted(bases.glob('WovenMatter_*_arm64.dmg')) if bases and bases.is_dir() else []
-    previous_index = bases / 'assembly.json' if bases and (bases / 'assembly.json').is_file() else None
+    folder = previous_release if previous_release and previous_release.is_dir() else None
+    previous_dmgs = sorted(folder.glob('WovenMatter_*_arm64.dmg')) if folder else []
+    previous_index = folder / 'assembly.json' if folder and (folder / 'assembly.json').is_file() else None
     with paths.mounted_app(dmg) as app, tempfile.TemporaryDirectory(prefix='wovenmatter-assembly-') as temp:
         work = Path(temp)
         # macOS tar, which Sparkle unpacks archives with, rewrites non-ASCII names.
@@ -97,8 +98,8 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--key', type=Path, required=True)
     parser.add_argument('--tools', type=Path, required=True)
-    parser.add_argument('--bases', type=Path)
+    parser.add_argument('--previous', type=Path, help='folder holding the published release (scripts/prepare-previous-release.py)')
     parser.add_argument('--patch-limit', type=int, default=900)
     args = parser.parse_args()
-    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.bases,
+    build(args.dmg, args.version, args.build, args.appcast, args.output, args.key, args.tools, args.previous,
           patch_limit=args.patch_limit)

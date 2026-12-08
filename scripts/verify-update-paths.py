@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the full update, and the delta applied to its published base, each
-reconstruct exactly the same signed app."""
+"""Verify the full update reconstructs exactly the signed app."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -65,7 +64,7 @@ def trust(app, notarized):
         run('spctl', '--assess', '--type', 'execute', app)
 
 
-def verify(folder, bases=None, tools=None, notarized=True):
+def verify(folder, notarized=True):
     items = ET.parse(folder / 'appcast.xml').findall('./channel/item')
     if len(items) != 1:
         raise ValueError('Expected one update item')
@@ -77,12 +76,6 @@ def verify(folder, bases=None, tools=None, notarized=True):
             raise ValueError('Invalid update filename')
         return folder / name
 
-    deltas = item.findall(SPARKLE + 'deltas/enclosure')
-    offered = {asset(e).name for e in deltas}
-    if {p.name for p in folder.glob('*.delta')} != offered:
-        raise ValueError('Delta files differ from the deltas the feed offers')
-    if deltas and (bases is None or tools is None):
-        raise ValueError('Verifying a delta requires its base and the Sparkle tools')
     with mounted_app(asset(item.find('enclosure'))) as full, tempfile.TemporaryDirectory(prefix='wovenmatter-reconstruction-') as temp:
         trust(full, notarized)
         expected = tree(full)
@@ -95,27 +88,11 @@ def verify(folder, bases=None, tools=None, notarized=True):
         trust(rebuilt, notarized)
         if tree(rebuilt) != expected:
             raise ValueError('Full update does not reconstruct the complete signed app')
-        for enclosure in deltas:
-            old = enclosure.attrib[SPARKLE + 'deltaFrom']
-            if not old.isdigit() or int(old) <= 0:
-                raise ValueError('Invalid delta base')
-            candidates = list(bases.glob(f'WovenMatter_*_{old}_arm64.dmg'))
-            if len(candidates) != 1:
-                raise ValueError(f'Missing or ambiguous delta base {old}')
-            with mounted_app(candidates[0]) as base:
-                patched = Path(temp) / f'from-{old}' / full.name
-                patched.parent.mkdir()
-                run(tools / 'bin/BinaryDelta', 'apply', base, patched, asset(enclosure))
-                trust(patched, notarized)
-                if tree(patched) != expected:
-                    raise ValueError(f'Delta from build {old} does not reconstruct the complete signed app')
-    print(f'Full update and {len(deltas)} delta reconstruction(s) verified' + (', with Apple trust checks.' if notarized else ', with fixture signatures.'))
+    print('Full update reconstruction verified' + (', with Apple trust checks.' if notarized else ', with fixture signatures.'))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    parser.add_argument('--bases', type=Path, help='folder holding the published DMG each delta patches')
-    parser.add_argument('--tools', type=Path, help='Sparkle tools folder, for BinaryDelta')
     args = parser.parse_args()
-    verify(args.folder, args.bases, args.tools)
+    verify(args.folder)

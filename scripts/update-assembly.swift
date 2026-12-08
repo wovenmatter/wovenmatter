@@ -107,7 +107,7 @@ func assemblyFeed(appcast: URL, archive: UA.Index.Archive, signature: String) th
         throw UA.Failure("The feed has no item.")
     }
     for child in item.children ?? [] {
-        if let element = child as? XMLElement, element.name == "enclosure" || element.name == "sparkle:deltas" {
+        if let element = child as? XMLElement, element.name == "enclosure" {
             element.detach()
         }
     }

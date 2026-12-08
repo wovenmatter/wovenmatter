@@ -58,12 +58,13 @@ jobs:
             '.version == $version and .source_revision == $revision and .build == $build and .sha256 == $sha' \
             "$input/unsigned-input.json"
 
-      # The latest published release is the one delta base. Fetched before any
-      # signing or update key reaches the runner, and failing fast.
-      - name: Download the published delta base
+      # The latest published release, whose unchanged signed code and patch
+      # chains the new one keeps. Fetched before any signing or update key
+      # reaches the runner, and failing fast.
+      - name: Download the published release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare-delta-base.py "$RUNNER_TEMP/delta-base" "$(git rev-list --count HEAD)"
+        run: python3 scripts/prepare-previous-release.py "$RUNNER_TEMP/previous-release" "$(git rev-list --count HEAD)"
 
       - name: Import Developer ID identity
         env:
@@ -109,7 +110,7 @@ jobs:
       - name: 'Release 2/6: sign with Developer ID, seal and validate app'
         env:
           VERSION: ${{ steps.source.outputs.version }}
-          WOVENMATTER_DELTA_BASES: ${{ runner.temp }}/delta-base
+          WOVENMATTER_PREVIOUS_RELEASE: ${{ runner.temp }}/previous-release
         run: scripts/build-release.sh "$VERSION" seal
 
       - name: 'Release 3/6: notarize, staple and assess app'
@@ -133,11 +134,11 @@ jobs:
           WOVENMATTER_NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/build-release.sh "$VERSION" notarize-dmg
 
-      - name: 'Release 6/6: signed feed and delta, checksums, reconstruction'
+      - name: 'Release 6/6: signed feed and assembled update, checksums, reconstruction'
         env:
           VERSION: ${{ steps.source.outputs.version }}
           WOVENMATTER_SPARKLE_PRIVATE_KEY: ${{ runner.temp }}/sparkle-private-key
-          WOVENMATTER_DELTA_BASES: ${{ runner.temp }}/delta-base
+          WOVENMATTER_PREVIOUS_RELEASE: ${{ runner.temp }}/previous-release
         run: scripts/build-release.sh "$VERSION" feed
 
       - name: Record release phase timings

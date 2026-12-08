@@ -35,6 +35,8 @@ final class DesktopUpdater: NSObject {
     @ObservationIgnored private var installRequested = false
     /// The unattended request in progress, so its deadline ends only it.
     @ObservationIgnored private var unattendedRequest: UUID?
+    /// The request the running background check was started for.
+    @ObservationIgnored private var unattendedCheck: UUID?
     /// A check the person asked for whose assembled update failed in Sparkle,
     /// checked again with the plain feed once that cycle ends.
     @ObservationIgnored private var retryWithFeed = false
@@ -119,6 +121,7 @@ final class DesktopUpdater: NSObject {
                 await assemble(within: .seconds(30))
                 // A request that already timed out starts nothing.
                 guard unattendedRequest == request else { return discardAssembled() }
+                unattendedCheck = request
                 controller.updater.checkForUpdatesInBackground()
             }
         }
@@ -255,6 +258,14 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         assembled?.offer.feed.absoluteString
     }
 
+    /// A check another machine asked for that passed its deadline, and so was
+    /// reported as failed, downloads and installs nothing.
+    func updater(_ updater: SPUUpdater, shouldProceedWithUpdate updateItem: SUAppcastItem,
+                 updateCheck: SPUUpdateCheck) throws {
+        guard let check = unattendedCheck, check != unattendedRequest else { return }
+        throw NSError(domain: SUSparkleErrorDomain, code: Int(SUError.installationCanceledError.rawValue))
+    }
+
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
         send(.updateDownloadStarted, item.displayVersionString)
         endUnattended(nil)
@@ -306,6 +317,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
         discardAssembled()
         assembledCheck = false
+        unattendedCheck = nil
         if retryWithFeed {
             retryWithFeed = false
             errorMessage = nil

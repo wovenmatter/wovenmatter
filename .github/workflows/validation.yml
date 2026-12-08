@@ -21,5 +21,5 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@main
-      - name: Verify signed delta and full update round trips
+      - name: Verify signed full and assembled update round trips
         run: python3 scripts/test-updates.py

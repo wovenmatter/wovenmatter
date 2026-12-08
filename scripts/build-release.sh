@@ -157,11 +157,11 @@ phase_seal() {
   # Code unchanged since the published release keeps its signed bytes, so
   # assembled updates (docs/DESKTOP_UPDATES.md) need not download it again.
   local previous=()
-  if [ -n "${WOVENMATTER_DELTA_BASES:-}" ] && [ -d "$WOVENMATTER_DELTA_BASES" ]; then
+  if [ -n "${WOVENMATTER_PREVIOUS_RELEASE:-}" ] && [ -d "$WOVENMATTER_PREVIOUS_RELEASE" ]; then
     while IFS= read -r -d '' candidate; do previous+=("$candidate"); done \
-      < <(find "$WOVENMATTER_DELTA_BASES" -maxdepth 1 -type f -name 'WovenMatter_*_arm64.dmg' -print0)
+      < <(find "$WOVENMATTER_PREVIOUS_RELEASE" -maxdepth 1 -type f -name 'WovenMatter_*_arm64.dmg' -print0)
   fi
-  [ "${#previous[@]}" -le 1 ] || { echo 'Expected at most one published base.' >&2; exit 65; }
+  [ "${#previous[@]}" -le 1 ] || { echo 'Expected at most one published release.' >&2; exit 65; }
   python3 scripts/resign-release-app.py "$app" "$signing_identity" ${previous[@]+"${previous[@]}"}
   scripts/sign-release-updater.sh "$app" "$signing_identity"
   python3 scripts/resign-release-app.py --check-entitlements "$app"
@@ -240,9 +240,9 @@ phase_notarize_dmg() {
 }
 
 phase_feed() {
-  release_status 'Generating the signed update feed, delta and checksums'
+  release_status 'Generating the signed update feed, assembled update and checksums'
   scripts/generate-update-feed.sh "$version" "$build_number" "$dmg" "$output_dir" \
-    "${WOVENMATTER_DELTA_BASES:-}"
+    "${WOVENMATTER_PREVIOUS_RELEASE:-}"
   release_status 'Distribution artifacts ready'
   printf 'Release artifacts ready in %s\n' "$output_dir"
 }
