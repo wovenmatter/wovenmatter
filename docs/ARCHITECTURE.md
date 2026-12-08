@@ -210,7 +210,7 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), workspaces,
-  folders, settings, schedules, sealed secrets, database descriptions, usage hours.
+  workspace joins, folders, settings, schedules, sealed secrets, database descriptions, usage hours.
   Only the owning machine writes its `schedules` and `usage_hours` rows; a
   request about another machine's schedule entry is refused with the owner's
   name, so the caller can send it there.
@@ -546,9 +546,10 @@ On each device the folder chosen last is the workspace's current folder there,
 which its new chats use. A device's earlier folders stay in the workspace when
 its folder is changed, so their chats stay in it. Linking a directory that is
 already a folder in another workspace brings that workspace in, with all its
-devices, chats, notes and apps. The workspace that joined is kept, pointing at
-the one it joined, so a folder or note filed in it by a machine that has not yet
-synced the join lands in that one, and a deletion never races the moves;
+devices, chats, notes and apps. The workspace that joined is kept, and a
+`workspace_joins` row points it at the one it joined, so a folder or note filed
+in it by a machine that has not yet synced the join lands in that one, a
+deletion never races the moves, and notes are never rewritten for a join;
 unlinking a device takes its folders out into a
 workspace of their own with the same name. Removing a workspace removes its
 folders; its chats, notes and apps stay, in no workspace.

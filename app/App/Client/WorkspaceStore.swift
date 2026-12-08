@@ -651,8 +651,8 @@ final class WorkspaceStore {
     func deleteWorkspace(id: String, deleteDirectories: Bool) async -> Bool {
         let made = deleteDirectories ? workspace(id: id)?.folders.filter(\.managedRoot) ?? [] : []
         do {
-            // Every device is reached before any directory goes, so none is deleted while
-            // the workspace stays.
+            // Every device must be connected before any directory goes; a removal that
+            // still stops part way can be tried again.
             let owners = try made.map { (folder: $0, server: try server(for: $0.machineID)) }
             for (folder, server) in owners {
                 _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, workspaceID: id))

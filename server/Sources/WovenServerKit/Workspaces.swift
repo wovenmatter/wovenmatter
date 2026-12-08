@@ -68,9 +68,8 @@ func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSyn
       try await library.deleteFolder(request.folderID, in: request.workspaceID)
       return Done()
     }
-    guard let folder = try await library.folder(request.folderID) else {
-      throw ProtocolError(.notFound, "No folder \(request.folderID).")
-    }
+    // Already gone: a retry of a removal that got this far before.
+    guard let folder = try await library.folder(request.folderID) else { return Done() }
     let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root)
     // The folder goes first, and only if it is still where the person removed it from,
     // so a directory that has since moved to another workspace is kept.

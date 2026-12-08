@@ -5,10 +5,11 @@ import WovenProtocol
 // folders is a directory on one machine. On each machine the folder chosen last is the
 // one new chats there use; the others stay, so their chats stay in the workspace.
 //
-// A workspace that joins another is kept, pointing at it, rather than deleted: a
-// deletion would take its folders with it on a machine that receives it before the
-// folders' moves, and a folder or note filed there by a machine that has not synced
-// the join still belongs to the workspace it joined.
+// A workspace that joins another is kept, with a `workspace_joins` row pointing at it,
+// rather than deleted: a deletion would take its folders with it on a machine that
+// receives it before the folders' moves, and a folder or note filed there by a machine
+// that has not synced the join still belongs to the workspace it joined. Notes and apps
+// are never rewritten for a join; they are read through it.
 
 extension Library {
   /// Every workspace in sidebar order, with its folders. `online`: the machines that can
@@ -127,8 +128,8 @@ extension Library {
   public func orderWorkspaces(_ ids: [String]) async throws {
     try await write { writer in
       let map = try WorkspaceMap(writer.db)
-      var seen = Set<String>()
-      let live = ids.compactMap(map.live).filter { seen.insert($0).inserted }
+      // Workspaces that have joined another are no longer shown, so they hold no place.
+      let live = ids.filter { map.live($0) == $0 }
       for (position, id) in live.enumerated() {
         guard let row = try writer.row("workspaces", id), row.integer("position") != Int64(position) else { continue }
         try writer.put("workspaces", id: id, ["position": .integer(Int64(position))])
@@ -162,11 +163,13 @@ extension Library {
   }
 
   /// Removes a workspace, the ones that joined it, and their folders. Their chats,
-  /// notes and apps stay, in no workspace.
+  /// notes and apps stay, in no workspace. One that has itself joined another is not
+  /// removed: the person removed what it was, not what it joined.
   public func deleteWorkspace(_ id: String) async throws {
     try await write { writer in
       let map = try WorkspaceMap(writer.db)
       guard let live = map.live(id) else { return }
+      guard live == id else { throw LibraryError(.invalid, "That workspace has joined another.") }
       for workspace in map.ids where map.live(workspace) == live { try writer.delete("workspaces", id: workspace) }
     }
   }
@@ -188,7 +191,7 @@ extension Library {
       guard let row = try writer.row("folders", id), !row.bool("deleted") else { return }
       if let workspaceID {
         let map = try WorkspaceMap(writer.db)
-        guard let live = map.live(workspaceID), map.live(row.text("workspace_id") ?? "") == live else {
+        guard map.live(workspaceID) == workspaceID, map.live(row.text("workspace_id") ?? "") == workspaceID else {
           throw LibraryError(.invalid, "That folder is no longer in this workspace.")
         }
       }
@@ -198,9 +201,9 @@ extension Library {
 
   // MARK: Helpers
 
-  /// Moves workspace `from`'s folders, with their chats and scheduled tasks, and its
-  /// notes and apps into `into`, and points `from` at it. On the devices `into` already
-  /// has, its current folders stay current.
+  /// Moves workspace `from`'s folders, with their chats and scheduled tasks, into `into`,
+  /// and records that `from` joined it, which brings its notes and apps along without
+  /// writing them. On the devices `into` already has, its current folders stay current.
   private static func join(_ from: String, into: String, _ map: WorkspaceMap, _ writer: Writer) throws {
     guard let target = try writer.row("workspaces", into) else { throw LibraryError(.notFound, "No workspace \(into).") }
     let held = Set(try members(of: into, map, writer.db).compactMap { $0.text("machine_id") })
@@ -211,16 +214,11 @@ extension Library {
       if held.contains(folder.text("machine_id") ?? "") { values["chosen_at"] = .integer(0) }
       try writer.put("folders", id: id, values)
     }
-    for artifact in try writer.db.query("SELECT id, workspace_id FROM artifacts WHERE workspace_id IS NOT NULL AND deleted = 0")
-    where map.live(artifact.text("workspace_id") ?? "") == from {
-      guard let id = artifact.text("id") else { continue }
-      try writer.put("artifacts", id: id, ["workspace_id": .text(into)])
-    }
     if target.text("default_machine_id") == nil,
        let defaultMachine = try writer.row("workspaces", from)?.text("default_machine_id") {
       try writer.put("workspaces", id: into, ["default_machine_id": .text(defaultMachine)])
     }
-    try writer.put("workspaces", id: from, ["merged_into": .text(into)])
+    try writer.put("workspace_joins", id: from, ["target": .text(into)])
   }
 
   /// The live folder rows filed in `workspace`, or in a workspace that joined it.
@@ -303,9 +301,13 @@ struct WorkspaceMap {
   private(set) var names: [String: String] = [:]
 
   init(_ db: Connection) throws {
-    for row in try db.query("SELECT id, name, merged_into FROM workspaces WHERE deleted = 0") {
+    var joins: [String: String] = [:]
+    for row in try db.query("SELECT id, target FROM workspace_joins WHERE deleted = 0") {
+      if let id = row.text("id"), let target = row.text("target") { joins[id] = target }
+    }
+    for row in try db.query("SELECT id, name FROM workspaces WHERE deleted = 0") {
       guard let id = row.text("id") else { continue }
-      mergedInto[id] = .some(row.text("merged_into"))
+      mergedInto[id] = .some(joins[id])
       names[id] = row.text("name") ?? ""
     }
   }

@@ -59,9 +59,11 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   try await sync(mac, from: laptop)
 
   // The laptop joins Site into Work, then edits the moved folder, so the mac receives
-  // Site's change before the folder's; meanwhile the mac edits a note filed in Site.
+  // Site's change before the folder's; meanwhile the mac renames Site and edits a note
+  // filed in it.
   _ = try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID)
   _ = try await laptop.setFolderReferences(site.id, ["/shared"])
+  try await mac.updateWorkspace(site.workspaceID, name: "Site 2")
   _ = try await mac.updateArtifact(note.artifact.id, title: "Plan B")
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)

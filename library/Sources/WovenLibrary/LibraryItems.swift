@@ -111,7 +111,9 @@ extension Library {
             any.append("s.runtime = 'bots'")
             continue
           }
-          let filed = map.ids.filter { map.live($0) == workspaceID }
+          // A workspace chosen before it joined another stands for the one it joined.
+          let chosen = map.live(workspaceID)
+          let filed = map.ids.filter { map.live($0) == chosen && chosen != nil }
           let inPlace = workspaceID.isEmpty
             ? "NOT (" + Self.oneOf("COALESCE(f.workspace_id, '')", map.ids.filter { map.live($0) != nil }, &values) + ")"
             : Self.oneOf("f.workspace_id", filed, &values)
