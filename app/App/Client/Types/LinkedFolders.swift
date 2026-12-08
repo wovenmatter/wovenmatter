@@ -30,23 +30,52 @@ struct FolderLinks: Codable, Equatable, Sendable {
     }
 
     /// The sidebar's folders, built from the library's. A library folder linked to no other
-    /// is a folder of its own on its one device.
+    /// is a folder of its own on its one device. A link whose first folder is gone goes by
+    /// the next one still there.
     func folders(from records: [WorkspaceFolderRecord]) -> [LinkedFolder] {
         let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let linked = Set(members.values.joined())
-        return records.filter { !linked.contains($0.id) }.map { anchor in
-            let rest = (members[anchor.id] ?? []).compactMap { byID[$0] }
-            return LinkedFolder(anchor: anchor, members: [anchor] + rest, defaultMachineID: defaults[anchor.id])
+        var groups: [String: (members: [WorkspaceFolderRecord], defaultMachineID: String?)] = [:]
+        var linked = Set<String>()
+        for (key, rest) in members.sorted(by: { $0.key < $1.key }) {
+            let present = ([key] + rest).compactMap { byID[$0] }.filter { !linked.contains($0.id) }
+            guard let first = present.first else { continue }
+            linked.formUnion(present.map(\.id))
+            groups[first.id] = (present, defaults[key])
+        }
+        return records.compactMap { record in
+            if let group = groups[record.id] {
+                return LinkedFolder(anchor: record, members: group.members, defaultMachineID: group.defaultMachineID)
+            }
+            return linked.contains(record.id) ? nil : LinkedFolder(anchor: record, members: [record], defaultMachineID: nil)
         }
     }
 
+    /// The key of the link `folderID` is in, if it is in one.
+    private func key(of folderID: String) -> String? {
+        members[folderID] != nil ? folderID : members.first { $0.value.contains(folderID) }?.key
+    }
+
+    /// Links a library folder to the sidebar folder `anchorID` is in, as the current directory
+    /// on its device. A folder linked to others brings them along, before the folder's own
+    /// directories, so those current on other devices stay current.
     mutating func link(_ folderID: String, to anchorID: String) {
-        // A folder that had others linked to it brings them along.
-        let carried = members.removeValue(forKey: folderID) ?? []
-        if let defaultMachine = defaults.removeValue(forKey: folderID), defaults[anchorID] == nil {
-            defaults[anchorID] = defaultMachine
+        let target = key(of: anchorID) ?? anchorID
+        var group = members[target] ?? []
+        if let source = key(of: folderID), source != target {
+            let carried = ([source] + (members.removeValue(forKey: source) ?? [])).filter { $0 != folderID }
+            if let defaultMachine = defaults.removeValue(forKey: source), defaults[target] == nil {
+                defaults[target] = defaultMachine
+            }
+            group.insert(contentsOf: carried, at: 0)
         }
-        members[anchorID, default: []].append(contentsOf: [folderID] + carried)
+        group.removeAll { $0 == folderID }
+        if folderID != target { group.append(folderID) }
+        members[target] = group.isEmpty ? nil : group
+    }
+
+    /// Makes `machineID` the device new chats in the folder start on while it is online.
+    mutating func setDefault(_ machineID: String, for folderID: String) {
+        defaults[key(of: folderID) ?? folderID] = machineID
     }
 
     /// Takes a device's directories out of a folder. They become a folder of their own,
@@ -55,8 +84,9 @@ struct FolderLinks: Codable, Equatable, Sendable {
         let leaving = folder.members.filter { $0.machineID == machineID }.map(\.id)
         let staying = folder.members.filter { $0.machineID != machineID }.map(\.id)
         guard let newAnchor = staying.first, let leavingAnchor = leaving.first else { return }
-        members.removeValue(forKey: folder.id)
-        let defaultMachine = defaults.removeValue(forKey: folder.id)
+        let key = key(of: folder.id) ?? folder.id
+        members.removeValue(forKey: key)
+        let defaultMachine = defaults.removeValue(forKey: key)
         if staying.count > 1 { members[newAnchor] = Array(staying.dropFirst()) }
         if let defaultMachine, defaultMachine != machineID { defaults[newAnchor] = defaultMachine }
         if leaving.count > 1 { members[leavingAnchor] = Array(leaving.dropFirst()) }
@@ -65,15 +95,18 @@ struct FolderLinks: Codable, Equatable, Sendable {
     /// Forgets library folders that are gone, and folders whose links all went.
     mutating func remove(_ folderIDs: Set<String>) {
         for (anchor, linked) in members {
+            let rest = linked.filter { !folderIDs.contains($0) }
             if folderIDs.contains(anchor) {
                 members.removeValue(forKey: anchor)
-                defaults.removeValue(forKey: anchor)
+                let defaultMachine = defaults.removeValue(forKey: anchor)
                 // The next linked folder carries the rest.
-                let rest = linked.filter { !folderIDs.contains($0) }
-                if let first = rest.first, rest.count > 1 { members[first] = Array(rest.dropFirst()) }
+                if let first = rest.first, rest.count > 1 {
+                    members[first] = Array(rest.dropFirst())
+                    defaults[first] = defaultMachine
+                }
             } else {
-                let rest = linked.filter { !folderIDs.contains($0) }
                 members[anchor] = rest.isEmpty ? nil : rest
+                if rest.isEmpty { defaults.removeValue(forKey: anchor) }
             }
         }
     }

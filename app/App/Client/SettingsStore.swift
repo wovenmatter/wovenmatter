@@ -27,6 +27,8 @@ final class SettingsStore {
         return loadedOn == server.generation
     }
     @ObservationIgnored weak var server: ServerConnection?
+    /// The folder link change being saved, which the next one waits for.
+    @ObservationIgnored private var folderLinksSave: Task<Void, Never>?
 
     init() {}
 
@@ -110,8 +112,18 @@ final class SettingsStore {
     /// Which library folders are one folder in the sidebar, on every Mac.
     var folderLinks: FolderLinks { FolderLinks(values[FolderLinks.setting]) }
 
-    func setFolderLinks(_ links: FolderLinks) async throws {
-        try await set(FolderLinks.setting, to: links.value)
+    /// Applies `change` to the folder links once every earlier change made here is saved, and
+    /// saves the result, so two changes made at once never undo each other.
+    func updateFolderLinks(_ change: @escaping @MainActor (inout FolderLinks) -> Void) async throws {
+        let previous = folderLinksSave
+        let save = Task { @MainActor in
+            await previous?.value
+            var links = folderLinks
+            change(&links)
+            try await set(FolderLinks.setting, to: links.value)
+        }
+        folderLinksSave = Task { _ = try? await save.value }
+        try await save.value
     }
 
     // MARK: Conversation titles

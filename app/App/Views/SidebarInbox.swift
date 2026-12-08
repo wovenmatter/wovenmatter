@@ -232,9 +232,7 @@ struct SidebarInboxPage: View {
             let rest = order[(index + 1)...] + order[..<index]
             if let next = rest.first { open(next) }
         }
-        if item.isPinned {
-            Task { try? await model.workspace.mutateConversation(id: item.sessionID, mutation: .setPinned(false)) }
-        }
+        if item.isPinned { setPinned(item, pinned: false) }
         model.workspace.setSettled(id: item.sessionID, settled: true)
     }
 
@@ -242,6 +240,17 @@ struct SidebarInboxPage: View {
         item.isSettled && !item.isPinned
             ? .unsettle { model.workspace.setSettled(id: item.sessionID, settled: false) }
             : .settle { settle(item, order: order) }
+    }
+
+    /// A chat's pin is in the library; a bot thread's is its runtime's, which the
+    /// library mirrors.
+    private func setPinned(_ item: InboxItem, pinned: Bool) {
+        switch item {
+        case .chat(let chat):
+            Task { try? await model.workspace.mutateConversation(id: chat.id, mutation: .setPinned(pinned)) }
+        case .bot(let chat):
+            Task { await bots.setPinned(chat, pinned: pinned) }
+        }
     }
 
     private func open(_ item: InboxItem) {
@@ -282,9 +291,7 @@ struct SidebarInboxPage: View {
                 chat: chat,
                 selected: isSelected(item),
                 inboxAction: inboxAction(item, order: order),
-                onTogglePin: {
-                    Task { try? await model.workspace.mutateConversation(id: chat.sessionID, mutation: .setPinned(!chat.isPinned)) }
-                }
+                onTogglePin: chat.canPin ? { setPinned(item, pinned: !chat.isPinned) } : nil
             ) {
                 actions.onSelectBot(chat.target)
             }
@@ -363,8 +370,8 @@ struct SidebarInboxPage: View {
     private var filterChoicesList: some View {
         RailFilterSection(title: "Show")
         RailFilterChoice(title: "Chats and bots", chosen: kind == .all) { kind = .all }
-        RailFilterChoice(title: "Chats", chosen: kind == .chats) { kind = .chats }
-        RailFilterChoice(title: "Bots", chosen: kind == .bots) { kind = .bots }
+        RailFilterChoice(title: "Chats", chosen: kind == .chats) { chooseChats { kind = .chats } }
+        RailFilterChoice(title: "Bots", chosen: kind == .bots) { chooseBots { kind = .bots } }
         if kind != .bots {
             RailFilterSection(title: "Workspace")
             RailFilterChoice(title: "All workspaces", chosen: machineID == nil) { machineID = nil }

@@ -1007,29 +1007,25 @@ struct WorkspaceView: View {
         return folder.current(on: machineID)
     }
 
-    private func saveFolderLinks(_ change: (inout FolderLinks) -> Void) async {
-        var links = model.settings.folderLinks
-        change(&links)
+    private func saveFolderLinks(_ change: @escaping @MainActor (inout FolderLinks) -> Void) async {
         do {
-            try await model.settings.setFolderLinks(links)
+            try await model.settings.updateFolderLinks(change)
         } catch {
             showNotice("The folder's devices could not be saved. \(error.localizedDescription)")
         }
     }
 
     /// Links a directory on `machineID` to the folder: a new one, an existing one, or the
-    /// directory of a folder already in the sidebar there, which then joins this one.
-    /// A device already linked keeps its earlier directory's chats in the folder, and
-    /// its new chats use this one.
+    /// directory of a folder already in the sidebar there, which then joins this one with
+    /// every device it has. A device already linked keeps its earlier directory's chats in
+    /// the folder, and its new chats use this one.
     private func linkDevice(_ folder: LinkedFolder, machineID: String, name: String, externalRoot: URL?) {
         model.workspace.clearFolderMutationError()
         Task {
             let existing = externalRoot.flatMap { root in
-                model.linkedFolders.first { other in
-                    other.id != folder.id && other.machineIDs == [machineID]
-                        && other.members.contains { $0.rootPath == root.path }
-                }
+                model.workspace.workspaceOverview?.folders.first { $0.machineID == machineID && $0.rootPath == root.path }
             }
+            let joining = existing.flatMap { model.linkedFolder(containing: $0.id) }.flatMap { $0.id == folder.id ? nil : $0 }
             let linkedID: String
             if let existing {
                 linkedID = existing.id
@@ -1041,8 +1037,8 @@ struct WorkspaceView: View {
                 linkedID = created
             }
             await saveFolderLinks { $0.link(linkedID, to: folder.id) }
-            if existing != nil, folder.name != existing?.name {
-                for member in existing?.members ?? [] { _ = await model.workspace.renameFolder(id: member.id, name: folder.name) }
+            for member in joining?.members ?? [] where member.name != folder.name {
+                _ = await model.workspace.renameFolder(id: member.id, name: folder.name)
             }
         }
     }
@@ -1059,7 +1055,7 @@ struct WorkspaceView: View {
     }
 
     private func setDefaultDevice(_ folder: LinkedFolder, machineID: String) {
-        Task { await saveFolderLinks { $0.defaults[folder.id] = machineID } }
+        Task { await saveFolderLinks { $0.setDefault(machineID, for: folder.id) } }
     }
 
     private func setFolderPinned(id: String, isPinned: Bool) {
@@ -1097,15 +1093,18 @@ struct WorkspaceView: View {
         model.workspace.clearFolderMutationError()
         let members = model.linkedFolder(containing: id)?.members ?? model.workspace.folder(id: id).map { [$0] } ?? []
         Task {
+            var removed = Set<String>()
             for member in members {
                 guard await model.workspace.deleteFolder(id: member.id, deleteRoot: deleteRoot && member.managedRoot) else {
                     showNotice(model.workspace.folderMutationError ?? "The folder could not be removed.")
-                    return
+                    break
                 }
+                removed.insert(member.id)
             }
-            await saveFolderLinks { $0.remove(Set(members.map(\.id))) }
-            if selectedFolderID == id {
-                selectFolder(nil)
+            // What was removed leaves the links even when a device could not be reached.
+            if !removed.isEmpty { await saveFolderLinks { $0.remove(removed) } }
+            if let selectedFolderID, removed.contains(selectedFolderID) {
+                selectFolder(members.first { !removed.contains($0.id) }?.id)
             }
         }
     }

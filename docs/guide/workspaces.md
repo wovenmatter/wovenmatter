@@ -1,8 +1,8 @@
 # Folders and storage
 
-A folder is a name plus a directory on one machine. It belongs to that machine
-for good, and chats in it run there. Conversations, notes and other items are
-kept in your library; project files stay in the folder's directory.
+A folder is a name plus a directory on each device it is linked to. Chats in
+it run on one of those devices. Conversations, notes and apps are kept in your
+library; project files stay in the folder's directories.
 
 ## Create a folder
 
@@ -17,6 +17,23 @@ That device must be online.
 
 New folders get no preset files, `AGENTS.md` or `CLAUDE.md`.
 
+## A folder on several devices
+
+Click the devices under the count on a folder's page, or choose **Devices…**
+on its right-click menu, to see each device with its directory there.
+
+- **Add device…** links a directory on another device: a new one or one you
+  have. Linking a directory that is already a folder there brings that folder
+  in, with its chats.
+- **Make default** picks the device new chats start on. While it is offline,
+  they start on another online device of the folder.
+- **Change folder…** gives a device a new directory for new chats. Chats in
+  the earlier directory stay in the folder.
+- **Unlink** takes a device out. Its directory becomes a folder of its own
+  again, with its chats.
+
+Rename, pin, reorder and remove apply to the folder on every device.
+
 **Rename** changes the folder's name in Woven Matter, not its directory.
 Removing a folder offers **Remove folder only** or, for a directory Woven
 Matter made, **Delete folder and directory**. A directory you linked is never
@@ -25,10 +42,10 @@ deleted.
 ## Chats without a folder
 
 A chat started without a folder gets its own empty working directory in the
-server's data folder on its machine. Before the first message, the composer's
-folder selector can still move the chat to a folder on the same machine. After
-the first message the folder and working directory are fixed; start a new chat
-to work somewhere else.
+server's data folder on its device. Before the first message, the composer's
+folder and device selectors can still move the chat. After the first message
+the folder, device and working directory are fixed; start a new chat to work
+somewhere else.
 
 Project files do not sync between machines. Copy them yourself when you move
 work from one machine to another.

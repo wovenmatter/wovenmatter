@@ -1149,7 +1149,6 @@ struct SidebarWorkspacePage: View {
             let buildTask = Task.detached(priority: .userInitiated) {
                 let next = RightRailContent(
                     conversations: conversations,
-                    notes: [],
                     agents: agents,
                     machines: machines,
                     folders: folders,
@@ -1696,33 +1695,18 @@ final class ListPresentationCache: @unchecked Sendable {
 }
 
 struct RightRailContent: Equatable, Sendable {
-    static let empty = RightRailContent(
-        pinnedChats: [],
-        recentChats: [],
-        pinnedNotes: [],
-        notes: []
-    )
+    static let empty = RightRailContent(pinnedChats: [], recentChats: [])
 
     let pinnedChats: [ConversationRowPresentation]
     let recentChats: [ConversationRowPresentation]
-    let pinnedNotes: [NoteRowPresentation]
-    let notes: [NoteRowPresentation]
 
-    private init(
-        pinnedChats: [ConversationRowPresentation],
-        recentChats: [ConversationRowPresentation],
-        pinnedNotes: [NoteRowPresentation],
-        notes: [NoteRowPresentation]
-    ) {
+    private init(pinnedChats: [ConversationRowPresentation], recentChats: [ConversationRowPresentation]) {
         self.pinnedChats = pinnedChats
         self.recentChats = recentChats
-        self.pinnedNotes = pinnedNotes
-        self.notes = notes
     }
 
     init(
         conversations: [WorkspaceConversationRecord],
-        notes: [WorkspaceNoteRecord],
         agents: [WorkspaceAgent],
         machines: [Machine] = [],
         folders: [WorkspaceFolderRecord] = [],
@@ -1773,26 +1757,8 @@ struct RightRailContent: Equatable, Sendable {
             }
         }
 
-        var pinnedNotes: [NoteRowPresentation] = []
-        var unpinnedNotes: [NoteRowPresentation] = []
-        for note in notes {
-            if Task.isCancelled { break }
-            guard query.isEmpty
-                    || note.displayTitle.localizedCaseInsensitiveContains(query)
-                    || note.preview.localizedCaseInsensitiveContains(query)
-            else { continue }
-            let presentation = presentationCache.presentation(for: note)
-            if note.isPinned {
-                pinnedNotes.append(presentation)
-            } else {
-                unpinnedNotes.append(presentation)
-            }
-        }
-
         self.pinnedChats = pinnedChats
         self.recentChats = recentChats
-        self.pinnedNotes = pinnedNotes
-        self.notes = unpinnedNotes
     }
 }
 
