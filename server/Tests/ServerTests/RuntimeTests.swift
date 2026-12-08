@@ -694,4 +694,18 @@ func anAntigravitySessionIsToldItsSignInTakesItsLaunchPermissionAndSteersWithAPr
   #expect(runStates == [.idle])
   let items = try await client.call(SessionItems(sessionID: session.id))
   #expect(assistantTexts(items).joined() == "holding steered: two")
+
+  // A steer it refuses ends the turn with that refusal, not as a success.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold"))
+  while let event = try await events.next() {
+    if case .text = event { break }
+  }
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "refuse"))
+  while let event = try await events.next() {
+    if event == .runState(.idle) { break }
+  }
+  let notices = try await client.call(SessionItems(sessionID: session.id)).compactMap { item in
+    if case .notice(let notice) = item.content { notice } else { nil }
+  }
+  #expect(notices.contains { "\($0)".contains("Steer refused") })
 }

@@ -128,6 +128,10 @@ actor ACPConnection {
   private let child: ChildProcess
   private var nextID = 0
   private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
+  /// Requests written by `send` whose reply no one waits for yet, and the
+  /// replies that came before anyone did.
+  private var unclaimed: Set<Int> = []
+  private var early: [Int: Result<JSONValue, any Error>] = [:]
   private var closed = false
 
   init(child: ChildProcess) {
@@ -152,6 +156,27 @@ actor ACPConnection {
       pending[id] = continuation
       child.send(Self.text(message))
     }
+  }
+
+  /// Writes a request at once, so what is written after it reaches the agent
+  /// after it, and returns its ID for `reply`.
+  func send(_ method: String, _ params: JSONValue) -> Int {
+    nextID += 1
+    let id = nextID
+    if closed {
+      early[id] = .failure(RuntimeError.failed("The runtime's process has ended."))
+    } else {
+      unclaimed.insert(id)
+      child.send(Self.text(.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": params])))
+    }
+    return id
+  }
+
+  /// The reply to a request `send` wrote.
+  func reply(_ id: Int) async throws -> JSONValue {
+    if let result = early.removeValue(forKey: id) { return try result.get() }
+    unclaimed.remove(id)
+    return try await withCheckedThrowingContinuation { pending[id] = $0 }
   }
 
   func notify(_ method: String, _ params: JSONValue) {
@@ -185,15 +210,21 @@ actor ACPConnection {
       }
       return
     }
-    guard let id = body["id"]?.int, let continuation = pending.removeValue(forKey: id) else { return }
+    guard let id = body["id"]?.int else { return }
+    let result: Result<JSONValue, any Error>
     if case .object(let error)? = body["error"] {
       var text = error["message"]?.string ?? "The runtime failed."
       if let detail = error["data"]?["message"]?.string ?? error["data"]?["details"]?.string, !text.contains(detail) {
         text += ": " + detail
       }
-      continuation.resume(throwing: ACPError(code: error["code"]?.int ?? -32603, message: text))
+      result = .failure(ACPError(code: error["code"]?.int ?? -32603, message: text))
     } else {
-      continuation.resume(returning: body["result"] ?? .null)
+      result = .success(body["result"] ?? .null)
+    }
+    if let continuation = pending.removeValue(forKey: id) {
+      continuation.resume(with: result)
+    } else if unclaimed.remove(id) != nil {
+      early[id] = result
     }
   }
 
@@ -201,6 +232,8 @@ actor ACPConnection {
     closed = true
     for continuation in pending.values { continuation.resume(throwing: RuntimeError.failed("The runtime's process ended.")) }
     pending.removeAll()
+    for id in unclaimed { early[id] = .failure(RuntimeError.failed("The runtime's process ended.")) }
+    unclaimed.removeAll()
   }
 
   private static func text(_ value: JSONValue) -> String {
@@ -315,7 +348,19 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         guard let signIn = profile.signIn, await signIn.isSignedIn() else {
           throw RuntimeError.failed("\(profile.signIn?.name ?? profile.kind.rawValue) is not signed in on this machine.")
         }
-        _ = try await connection.request("authenticate", .object(["methodId": .string(signIn.method)]))
+        // Should the sign-in be gone by now, it opens a browser and waits:
+        // it is stopped instead.
+        let waiting = Task {
+          try await Task.sleep(for: .seconds(30))
+          await connection.stop()
+        }
+        do {
+          _ = try await connection.request("authenticate", .object(["methodId": .string(signIn.method)]))
+          waiting.cancel()
+        } catch {
+          waiting.cancel()
+          throw error
+        }
         handle = try await establish()
       }
       await state.setSession(handle)
@@ -379,6 +424,11 @@ actor ACPState {
   /// they belong to: a steer sent as a prompt is one more.
   private var openPrompts = 0
   private var promptGeneration = 0
+  /// A steer's prompt the agent refused while the turn's went on: the turn
+  /// ends with it.
+  private var refusedSteer: (any Error)?
+  /// Stop was sent; a message that comes now starts the next turn.
+  private var stopping = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
   private var ownTurn = false
   private var lastOutput = ContinuousClock.now
@@ -423,7 +473,7 @@ actor ACPState {
 
   // MARK: Turns
 
-  func prompt(_ turn: Turn) throws {
+  func prompt(_ turn: Turn) async throws {
     guard let sessionID else { throw RuntimeError.failed("The session is not open.") }
     guard !turnRunning else { throw RuntimeError.failed("A turn is already running.") }
     let blocks = try Self.blocks(turn)
@@ -431,21 +481,20 @@ actor ACPState {
     // A prompt sent during a turn the agent started itself takes that turn
     // over: its reply ends it.
     if ownTurn { ownTurn = false } else { turnNumber += 1 }
-    sendPrompt(blocks, in: sessionID)
+    await sendPrompt(blocks, in: sessionID)
   }
 
-  /// Sends a `session/prompt` for the running turn, which ends when the last
-  /// one open returns.
-  private func sendPrompt(_ blocks: [JSONValue], in sessionID: String) {
+  /// Writes a `session/prompt` for the running turn before anything sent
+  /// after it, such as Stop. The turn ends when the last one open returns.
+  private func sendPrompt(_ blocks: [JSONValue], in sessionID: String) async {
     openPrompts += 1
     let generation = promptGeneration
     let connection = connection
+    let id = await connection.send("session/prompt", .object(["sessionId": .string(sessionID), "prompt": .array(blocks)]))
     Task {
       let result: Result<JSONValue, any Error>
       do {
-        result = .success(try await connection.request("session/prompt", .object([
-          "sessionId": .string(sessionID), "prompt": .array(blocks),
-        ])))
+        result = .success(try await connection.reply(id))
       } catch {
         result = .failure(error)
       }
@@ -456,7 +505,11 @@ actor ACPState {
   private func promptReturned(_ result: Result<JSONValue, any Error>, generation: Int) {
     guard generation == promptGeneration else { return }
     openPrompts -= 1
-    if openPrompts <= 0 { promptEnded(result) }
+    guard openPrompts <= 0 else {
+      if case .failure(let error) = result { refusedSteer = error }
+      return
+    }
+    if case .success = result, let refusedSteer { promptEnded(.failure(refusedSteer)) } else { promptEnded(result) }
   }
 
   /// Hands the running turn a message. The turn's own `session/prompt` goes
@@ -468,10 +521,10 @@ actor ACPState {
     guard let sessionID, turnRunning || ownTurn else { return false }
     let taken: Bool
     switch profile.steering {
-    case .prompt where !turnRunning:
+    case .prompt where !turnRunning || stopping:
       taken = false
     case .prompt:
-      sendPrompt(try Self.blocks(turn), in: sessionID)
+      await sendPrompt(try Self.blocks(turn), in: sessionID)
       taken = true
     case .interject where !turnRunning:
       // Grok takes an interjection even after its own turn ended, which it
@@ -497,7 +550,7 @@ actor ACPState {
       }
     }
     guard !taken, ownTurn, !turnRunning else { return taken }
-    try prompt(turn)
+    try await prompt(turn)
     return true
   }
 
@@ -556,6 +609,8 @@ actor ACPState {
     turnRunning = false
     openPrompts = 0
     promptGeneration += 1
+    refusedSteer = nil
+    stopping = false
     closeActivity()
     switch result {
     case .success(let value):
@@ -577,6 +632,7 @@ actor ACPState {
   func cancel() async {
     withdrawPermissions()
     guard let sessionID, turnRunning || ownTurn else { return }
+    stopping = turnRunning
     await connection.notify("session/cancel", .object(["sessionId": .string(sessionID)]))
     endOwnTurn()
   }

@@ -12,7 +12,8 @@ import Foundation
 // With FAKE_ACP_ANTIGRAVITY set it behaves as `agy acp` does: it asks for
 // authentication until told `oauth-personal`, and a turn containing "hold"
 // waits for a second `session/prompt`, which steers it: the first prompt's
-// reply comes, then the steer's text and its reply, then a `usage_update`.
+// reply comes, then the steer's text and its reply, then a `usage_update`;
+// a steer containing "refuse" is refused before the first prompt's reply.
 
 let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FAKE_ACP_STORE"] ?? NSTemporaryDirectory())
 let pid = ProcessInfo.processInfo.processIdentifier
@@ -141,7 +142,11 @@ while let line = readLine() {
   case "session/prompt" where antigravity:
     let session = params["sessionId"] as? String ?? ""
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
-    if let first = held {
+    if let first = held, text.contains("refuse") {
+      held = nil
+      send(["id": id!, "error": ["code": -32603, "message": "Steer refused"]])
+      send(["id": first, "result": ["stopReason": "end_turn"]])
+    } else if let first = held {
       held = nil
       send(["id": first, "result": ["stopReason": "end_turn"]])
       update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "steered: \(text)"]])
