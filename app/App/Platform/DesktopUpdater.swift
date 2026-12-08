@@ -14,6 +14,8 @@ final class DesktopUpdater: NSObject {
     private(set) var errorMessage: String?
     private(set) var isInstalling = false
     private(set) var hasStagedUpdate = false
+    /// Building the update from the installed app before Sparkle takes over.
+    private(set) var isAssembling = false
     /// Tells this Mac's server an updater step, with the release it is for,
     /// for its anonymous usage statistics. Returns once the server has sent it.
     @ObservationIgnored var report: ((AppEvent, String?) async -> Void)?
@@ -31,6 +33,8 @@ final class DesktopUpdater: NSObject {
     /// Installs a downloaded unattended update and relaunches.
     @ObservationIgnored private var unattendedInstall: (() -> Void)?
     @ObservationIgnored private var installRequested = false
+    /// The assembled update this check offers Sparkle (docs/DESKTOP_UPDATES.md).
+    @ObservationIgnored private var assembled: (result: UpdateAssembly.Result, offer: UpdateAssembly.Offer)?
     #endif
 
     func start() {
@@ -50,7 +54,11 @@ final class DesktopUpdater: NSObject {
     func checkForUpdates() {
         errorMessage = nil
         #if canImport(Sparkle)
-        controller?.checkForUpdates(nil)
+        guard let controller, !isAssembling else { return }
+        Task {
+            await assemble()
+            controller.checkForUpdates(nil)
+        }
         #endif
     }
 
@@ -62,9 +70,13 @@ final class DesktopUpdater: NSObject {
         guard let controller, canCheckForUpdates else {
             return "Only the installed Woven Matter app updates itself."
         }
+        guard !isAssembling else { return nil }
         errorMessage = nil
         send(.updateCheckClicked, nil)
-        controller.checkForUpdates(nil)
+        Task {
+            await assemble()
+            controller.checkForUpdates(nil)
+        }
         return nil
         #else
         return "Only the installed Woven Matter app updates itself."
@@ -82,10 +94,11 @@ final class DesktopUpdater: NSObject {
             try? await Task.sleep(for: .milliseconds(500))
         }
         guard let controller, canCheckForUpdates, controller.updater.allowsAutomaticUpdates,
-              unattended == nil, ownAutomaticDownloads == nil, !isInstalling else {
+              unattended == nil, ownAutomaticDownloads == nil, !isInstalling, !isAssembling else {
             return isInstalling ? nil : "Woven Matter can't update itself on this Mac right now."
         }
         errorMessage = nil
+        await assemble()
         installRequested = false
         // A background check downloads and installs without asking only with
         // automatic downloads on, so they are on for this one check.
@@ -118,6 +131,52 @@ final class DesktopUpdater: NSObject {
     }
 
     #if canImport(Sparkle)
+    /// Builds the newest release's update from the installed app and the
+    /// pieces it lacks, when that downloads clearly less than the disk image.
+    /// Any failure leaves the check to the plain feed.
+    private func assemble() async {
+        discardAssembled()
+        guard !hasStagedUpdate else { return }
+        let bundle = Bundle.main
+        guard let feed = (bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String).flatMap(URL.init(string:)),
+              let key = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              let installed = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init),
+              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        isAssembling = true
+        defer { isAssembling = false }
+        let folder = caches.appending(path: "\(bundle.bundleIdentifier ?? "wovenmatter.desktop")/Assembled update")
+        let app = bundle.bundleURL
+        assembled = await Task.detached(priority: .userInitiated) { () -> (UpdateAssembly.Result, UpdateAssembly.Offer)? in
+            try? FileManager.default.removeItem(at: folder)
+            do {
+                let request = URLRequest(url: feed.deletingLastPathComponent().appending(path: UpdateAssembly.indexName),
+                                         cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                let index = try UpdateAssembly.signedIndex(data, publicKey: key)
+                guard index.build > installed else { return nil }
+                // The archive, Sparkle's copy of it and the unpacked app.
+                let free = try caches.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                    .volumeAvailableCapacityForImportantUsage ?? 0
+                guard free > Int64(index.archive.length) * 3 else { return nil }
+                guard let result = try await UpdateAssembly.assemble(
+                    index, installed: app, source: UpdateAssembly.Web(), into: folder,
+                    worthIt: { $0 * 100 < index.full * 85 }) else { return nil }
+                return (result, try await UpdateAssembly.Offer.start(result))
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                return nil
+            }
+        }.value
+    }
+
+    private func discardAssembled() {
+        guard let (result, offer) = assembled else { return }
+        assembled = nil
+        offer.stop()
+        try? FileManager.default.removeItem(at: result.archive.deletingLastPathComponent())
+    }
+
     private func endUnattended(_ failure: String?) {
         unattended?.resume(returning: failure)
         unattended = nil
@@ -149,6 +208,10 @@ final class DesktopUpdater: NSObject {
 
 #if canImport(Sparkle)
 extension DesktopUpdater: SPUUpdaterDelegate {
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        assembled?.offer.feed.absoluteString
+    }
+
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
         send(.updateDownloadStarted, item.displayVersionString)
         endUnattended(nil)
@@ -167,6 +230,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        discardAssembled()
         send(.updateDownloadCompleted, item.displayVersionString)
     }
 
@@ -197,6 +261,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
 
     /// A check another machine asked for that ended without a download says why.
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        discardAssembled()
         guard unattended != nil else { return }
         restoreAutomaticDownloads()
         endUnattended(error?.localizedDescription ?? "Woven Matter found no update to download on this Mac.")
@@ -211,6 +276,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        discardAssembled()
         restoreAutomaticDownloads()
         let nsError = error as NSError
         endUnattended(nsError.domain == SUSparkleErrorDomain && nsError.code == Int(SUError.noUpdateError.rawValue)

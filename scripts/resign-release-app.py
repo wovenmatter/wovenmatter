@@ -4,12 +4,21 @@ Developer ID, innermost code first, keeping each item's identifier and
 entitlements. Code that already carries a vendor's Developer ID signature is
 left untouched, as is Sparkle (sign-release-updater.sh signs it and the app).
 
+With the previous release's disk image, an item whose new signature seals
+exactly the same code as the previous release's copy (equal code directory
+hashes) takes that copy's bytes instead. Unchanged code then stays byte for
+byte the same from release to release, so updates reuse it rather than
+downloading it again (docs/DESKTOP_UPDATES.md).
+
 --check-entitlements confirms the signed app kept the entitlements its sources
 declare, so a lost JIT or virtualization entitlement fails before notarization.
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import plistlib
+import re
+import shutil
 import subprocess
 import sys
 
@@ -45,15 +54,65 @@ def code_items(app):
     # Deepest first: nested code is sealed before anything that contains it.
     return sorted(items, key=lambda p: (-len(inside(p).parts), str(p)))
 
-def resign(app, identity):
-    signed = 0
+def code_directories(path):
+    """Every architecture's code directory hash, or None when unsigned."""
+    archs = subprocess.run(['lipo', '-archs', str(executable(path))], capture_output=True, text=True).stdout.split()
+    hashes = []
+    for arch in archs or [None]:
+        result = subprocess.run(['codesign', '-dvvv', *(['--arch', arch] if arch else []), str(path)],
+                                capture_output=True, text=True)
+        match = re.search(r'^CDHash=([0-9a-f]{40})$', result.stderr, re.M)
+        if result.returncode or not match:
+            return None
+        hashes.append(match[1])
+    return hashes
+
+def executable(path):
+    """A bundle's main executable; the path itself for a file."""
+    if not path.is_dir():
+        return path
+    shallow = not (path / 'Contents').is_dir()
+    try:
+        info = plistlib.loads((path / ('Resources/Info.plist' if shallow else 'Contents/Info.plist')).read_bytes())
+        return (path if shallow else path / 'Contents/MacOS') / info['CFBundleExecutable']
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return path
+
+@contextmanager
+def mounted(dmg):
+    if dmg is None:
+        yield None
+        return
+    info = plistlib.loads(subprocess.check_output(['hdiutil', 'attach', '-readonly', '-nobrowse', '-plist', str(dmg)]))
+    entities = info['system-entities']
+    try:
+        apps = [app for e in entities if 'mount-point' in e for app in Path(e['mount-point']).glob('*.app')]
+        if len(apps) != 1:
+            raise SystemExit('The previous release image does not hold one app')
+        yield apps[0]
+    finally:
+        subprocess.run(['hdiutil', 'detach', next(e['dev-entry'] for e in entities if 'dev-entry' in e)], check=True)
+
+def resign(app, identity, previous=None):
+    signed = reused = 0
     for path in code_items(app):
         if not needs_signature(path):
             continue
         subprocess.run(['codesign', '--force', '--sign', identity, '--options', 'runtime', '--timestamp',
                         '--preserve-metadata=identifier,entitlements', str(path)], check=True)
         signed += 1
-    print(f'Re-signed {signed} ad-hoc code items with {identity}.')
+        old = previous / path.relative_to(app) if previous else None
+        if old and not old.is_symlink() and old.is_dir() == path.is_dir() and old.exists():
+            new_hashes = code_directories(path)
+            if new_hashes and code_directories(old) == new_hashes:
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+                subprocess.run(['ditto', str(old), str(path)], check=True)
+                reused += 1
+    print(f'Re-signed {signed} ad-hoc code items with {identity}'
+          + (f'; {reused} kept the previous release\'s identical signed copy.' if previous else '.'))
 
 def entitlements(path):
     result = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', str(path)],
@@ -86,7 +145,8 @@ if __name__ == '__main__':
     arguments = sys.argv[1:]
     if len(arguments) == 2 and arguments[0] == '--check-entitlements':
         check(Path(arguments[1]))
-    elif len(arguments) == 2 and not arguments[0].startswith('-'):
-        resign(Path(arguments[0]), arguments[1])
+    elif len(arguments) in (2, 3) and not arguments[0].startswith('-'):
+        with mounted(Path(arguments[2]) if len(arguments) == 3 else None) as previous:
+            resign(Path(arguments[0]), arguments[1], previous)
     else:
-        raise SystemExit('usage: resign-release-app.py APP IDENTITY | --check-entitlements APP')
+        raise SystemExit('usage: resign-release-app.py APP IDENTITY [PREVIOUS_RELEASE_DMG] | --check-entitlements APP')

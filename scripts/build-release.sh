@@ -154,7 +154,15 @@ phase_import() {
 
 phase_seal() {
   release_status 'Signing nested code with Developer ID and sealing the app'
-  python3 scripts/resign-release-app.py "$app" "$signing_identity"
+  # Code unchanged since the published release keeps its signed bytes, so
+  # assembled updates (docs/DESKTOP_UPDATES.md) need not download it again.
+  local previous=()
+  if [ -n "${WOVENMATTER_DELTA_BASES:-}" ] && [ -d "$WOVENMATTER_DELTA_BASES" ]; then
+    while IFS= read -r -d '' candidate; do previous+=("$candidate"); done \
+      < <(find "$WOVENMATTER_DELTA_BASES" -maxdepth 1 -type f -name 'WovenMatter_*_arm64.dmg' -print0)
+  fi
+  [ "${#previous[@]}" -le 1 ] || { echo 'Expected at most one published base.' >&2; exit 65; }
+  python3 scripts/resign-release-app.py "$app" "$signing_identity" ${previous[@]+"${previous[@]}"}
   scripts/sign-release-updater.sh "$app" "$signing_identity"
   python3 scripts/resign-release-app.py --check-entitlements "$app"
   release_status 'Validating bundled resources and code signatures'

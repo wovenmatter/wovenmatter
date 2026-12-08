@@ -14,7 +14,8 @@ delta_limit="${WOVENMATTER_DELTA_TIME_LIMIT:-1200}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tools="$("$repo_root/scripts/prepare-sparkle-tools.sh")"
 archives="$(mktemp -d)"
-trap 'rm -rf "$archives"' EXIT
+assembly="$(mktemp -d)"
+trap 'rm -rf "$archives" "$assembly"' EXIT
 asset="WovenMatter_${version}_${build}_arm64.dmg"
 
 base=''
@@ -111,6 +112,21 @@ fi
 "$tools/bin/sign_update" --verify --ed-key-file "$WOVENMATTER_SPARKLE_PRIVATE_KEY" "$archives/appcast.xml"
 cp "$archives/$asset" "$archives/appcast.xml" "$output/"
 if [ -n "$delta" ]; then cp "$archives/$delta" "$output/"; fi
+
+# The assembled update (docs/DESKTOP_UPDATES.md): what an installed earlier
+# release downloads instead of the disk image, continuing the published
+# release's patch chains. One that fails to build or verify is left out, and
+# installed apps download the disk image.
+echo "Building the assembled update."
+started=$SECONDS
+if python3 "$repo_root/scripts/build-update-assembly.py" "$archives/$asset" "$version" "$build" \
+  "$archives/appcast.xml" "$assembly" --key "$WOVENMATTER_SPARKLE_PRIVATE_KEY" --tools "$tools" \
+  ${base:+--bases "$bases"}; then
+  cp "$assembly/assembly.json" "$assembly/WovenMatter_${version}_${build}_arm64.pack" "$output/"
+  echo "Built and verified the assembled update in $((SECONDS - started))s."
+else
+  warn "The assembled update failed to build or verify after $((SECONDS - started))s; this release ships without it."
+fi
 # Writes release-build.json and SHA256SUMS.txt, then checks the exact inventory.
 swift "$repo_root/scripts/verify-update-signatures.swift" "$output"
 python3 "$repo_root/scripts/release-assets.py" prepare "$output" "$version" "$(git -C "$repo_root" rev-parse HEAD)" --build "$build"

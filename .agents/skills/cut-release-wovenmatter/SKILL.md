@@ -174,10 +174,13 @@ See [desktop updates](../../../docs/DESKTOP_UPDATES.md).
   under the delta time limit. A delta that passes the limit, fails, is left
   out, or does not rebuild the signed app ships the release full-only; never
   retry it by hand or add more bases.
+- Build the assembled update once, after the feed is signed, chained from the
+  published release's `assembly.json`. One that fails to build or verify ships
+  the release without it; never rebuild it by hand.
 - Build the DMG in two steps (uncompressed image, then LZMA `ULMO`); no size cap
   or compression retries.
 - Keep both notarization submissions: the app's own stapled ticket is required
   inside the DMG.
 - Keep feed and archive signatures, provenance, the exact asset inventory,
-  checksums, notarization, Gatekeeper, full-update and delta reconstruction
-  checks.
+  checksums, notarization, Gatekeeper, full-update, delta and assembled update
+  reconstruction checks.

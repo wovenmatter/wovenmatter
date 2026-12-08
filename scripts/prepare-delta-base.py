@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Download the latest published release's signed update disk image as the one
-delta base for a new release. Never a draft or prerelease.
+delta base for a new release, with its assembled update's index when it has
+one. Never a draft or prerelease.
 
 Leaves the folder empty when there is no usable base (no published release,
 an older release record, or a build not older than the new one), so the
@@ -70,6 +71,11 @@ def main(folder, build):
     gh('release', 'download', tag, '--pattern', asset, '--dir', str(folder))
     if checksums.get(asset) != digest(folder / asset):
         raise SystemExit(f'Published update {asset} does not match its checksum')
+    # The published assembled update's index, whose patch chains the new one continues.
+    if 'assembly.json' in names:
+        gh('release', 'download', tag, '--pattern', 'assembly.json', '--dir', str(folder))
+        if checksums.get('assembly.json') != digest(folder / 'assembly.json'):
+            raise SystemExit(f'Published assembly.json for {tag} does not match its checksum')
     (folder / 'release-build.json').unlink()
     (folder / 'SHA256SUMS.txt').unlink()
     print(f'Prepared delta base {asset}.', file=sys.stderr)
