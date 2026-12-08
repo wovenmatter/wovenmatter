@@ -416,12 +416,16 @@ public enum Schema {
       // next one opened is new, and its first turn is told where the
       // conversation so far is saved.
       .integer("continued", 0),
+      // It was continued because the chat moved to another folder or
+      // machine, which its first turn is told.
+      .text("moved", ""),
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
-    // Native sessions a session had before its current one (one the runtime
-    // lost, before the chat continued), so their usage stays filed under it.
+    // Native sessions a session had before the chat continued in a new one
+    // (the runtime lost them, or the chat moved), so their usage stays
+    // filed under it.
     Table("earlier_native_sessions", .local, [
       .text("session_id", ""),
       .text("runtime", ""),

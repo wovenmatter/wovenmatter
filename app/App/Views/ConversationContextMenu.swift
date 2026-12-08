@@ -8,6 +8,8 @@ enum ConversationMenuAction {
     case movePin(String)
     case rename
     case export(WorkspaceConversationExportFormat)
+    /// To a device, in the project's folder there, or in no project with a nil folder.
+    case move(machineID: String, folderID: String?)
     case moveToTrash
 }
 
@@ -46,9 +48,26 @@ struct RowMenuIdentity: Hashable {
     let actionsRestricted: Bool
     var settles: String? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
+    var moveTargets: [ConversationMoveTarget] = []
+}
+
+/// A project a chat can move to, or no project, with the devices it can run on there.
+struct ConversationMoveTarget: Hashable {
+    struct Device: Hashable {
+        let machineID: String
+        /// The project's folder on the device; nil in no project.
+        let folderID: String?
+        let name: String
+        /// Where the chat is now.
+        let isCurrent: Bool
+    }
+
+    let name: String
+    let devices: [Device]
 }
 
 struct ConversationContextMenu: ViewModifier {
+    @Environment(\.workspaceApplicationModel) private var model
     let conversation: WorkspaceConversationRecord
     let isRunning: Bool
     /// Settle or Un-settle, where the list offers it (the Inbox).
@@ -57,8 +76,36 @@ struct ConversationContextMenu: ViewModifier {
     var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
 
+    /// The chat's own project first, then the others in sidebar order, then no
+    /// project; in each, this Mac first, then the devices where the chat's runtime
+    /// can run now, and the chat's own device always.
+    private var moveTargets: [ConversationMoveTarget] {
+        guard let model, let runtime = conversation.runtimeKind else { return [] }
+        let machines = model.machines.machines.filter {
+            $0.id == conversation.machineID || model.machines.isRuntimeReady(runtime, on: $0.id)
+        }
+        let ordered = machines.filter(\.isThisMachine) + machines.filter { !$0.isThisMachine }
+        let own = model.workspace.project(containing: conversation.folderID)
+        func device(_ machine: Machine, folderID: String?, in projectID: String?) -> ConversationMoveTarget.Device {
+            ConversationMoveTarget.Device(
+                machineID: machine.id, folderID: folderID, name: model.settings.deviceName(of: machine),
+                isCurrent: machine.id == conversation.machineID && own?.id == projectID)
+        }
+        let (pinned, unpinned) = ProjectRecord.split(model.workspace.projectList)
+        let projects = (own.map { [$0] } ?? []) + (pinned + unpinned).filter { $0.id != own?.id }
+        let targets = projects.compactMap { project -> ConversationMoveTarget? in
+            let devices = ordered.compactMap { machine in
+                project.current(on: machine.id).map { device(machine, folderID: $0.id, in: project.id) }
+            }
+            return devices.isEmpty ? nil : ConversationMoveTarget(name: project.name, devices: devices)
+        }
+        return targets + [ConversationMoveTarget(
+            name: "No project", devices: ordered.map { device($0, folderID: nil, in: nil) })]
+    }
+
     func body(content: Content) -> some View {
-        content
+        let targets = moveTargets
+        return content
             .contextMenu {
                 if let inboxAction {
                     Button(inboxAction.title, action: inboxAction.action)
@@ -71,6 +118,14 @@ struct ConversationContextMenu: ViewModifier {
                     PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(conversation, .movePin($0)) }
                 }
                 Button("Rename") { onAction(conversation, .rename) }
+                if !targets.isEmpty {
+                    Menu("Move to") {
+                        ConversationMoveMenu(targets: targets) { machineID, folderID in
+                            onAction(conversation, .move(machineID: machineID, folderID: folderID))
+                        }
+                    }
+                    .help("Move this chat to another project or device")
+                }
                 Divider()
                 Button("Export messages") { onAction(conversation, .export(.messages)) }
                 Button("Export full run") { onAction(conversation, .export(.fullRun)) }
@@ -81,8 +136,33 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pinnedNeighbors
+                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pinnedNeighbors,
+                moveTargets: targets
             ))
+    }
+}
+
+/// Each project a chat can move to, with its devices under it, and No project
+/// last; the chat's place has a checkmark.
+struct ConversationMoveMenu: View {
+    let targets: [ConversationMoveTarget]
+    let onMove: (_ machineID: String, _ folderID: String?) -> Void
+
+    var body: some View {
+        ForEach(targets, id: \.self) { target in
+            Section(target.name) {
+                ForEach(target.devices, id: \.self) { device in
+                    Button { onMove(device.machineID, device.folderID) } label: {
+                        if device.isCurrent {
+                            Label(device.name, systemImage: "checkmark")
+                        } else {
+                            Text(device.name)
+                        }
+                    }
+                    .disabled(device.isCurrent)
+                }
+            }
+        }
     }
 }
 

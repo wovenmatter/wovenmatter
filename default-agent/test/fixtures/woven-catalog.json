@@ -387,6 +387,47 @@
     "readOnly" : false
   },
   {
+    "description" : "Move your own chat, with its conversation, to another device of its project, or to another project: when the person is leaving this device, or the work belongs elsewhere. In a git repository its code comes along too (its branch, commits not pushed and uncommitted changes), into the copy of the repository in the project's folder there, cloned there first when it has none.\nCall it instead of asking in chat; the person is asked to agree in the chat, and for another project whether you go on there. Stop at a safe point first. Then end your turn: the chat moves when it ends, and the agent there starts at once with the conversation so far and `prompt`, unless the person said to stop. Projects and their devices are in `list_places`.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "machineID" : {
+          "description" : "The device to move to (by id from `list_places`); default your chat's own, else where a new chat in the project starts now.",
+          "type" : "string"
+        },
+        "projectID" : {
+          "description" : "The project to move to; default your chat's own.",
+          "type" : "string"
+        },
+        "prompt" : {
+          "description" : "What is left to do: the agent there is sent it as it starts.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+
+      ],
+      "type" : "object"
+    },
+    "name" : "move_session",
+    "outputSchema" : {
+      "properties" : {
+        "moving" : {
+          "type" : "boolean"
+        },
+        "note" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "note"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
     "description" : "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a project, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
     "images" : false,
     "inputSchema" : {

@@ -138,7 +138,8 @@ final class SessionStore {
     @ObservationIgnored private var namedOwnerID: String?
     /// The machine that owns the session, once known: from the workspace's
     /// record of it, which a chat started here has from its owner's reply,
-    /// or from the owner's snapshot. A session never moves, so it is kept.
+    /// or from the owner's snapshot. It changes only when the chat moves
+    /// (`moved(to:)`, or a `notOwner` refusal from the old owner).
     @ObservationIgnored private var ownerID: String?
     @ObservationIgnored private weak var workspace: WorkspaceStore?
     /// The synced settings, for what its runtime last reported on any machine.
@@ -513,8 +514,16 @@ final class SessionStore {
 
     /// Moves a chat with no messages yet to another folder of its machine.
     func chooseFolder(_ folderID: String?) async throws {
-        guard let workspace else { throw ClientError.notConnected }
-        try await workspace.mutateConversation(id: sessionID, mutation: .moveToFolder(folderID))
+        guard let workspace, let machineID = workspace.conversation(id: sessionID)?.machineID else {
+            throw ClientError.notConnected
+        }
+        moved(to: try await workspace.moveConversation(id: sessionID, to: machineID, folderID: folderID).machineID)
+    }
+
+    /// The chat moved to `machineID`: its live view follows that machine's server from now on.
+    func moved(to machineID: String) {
+        namedOwnerID = nil
+        ownerID = machineID
     }
 
     /// One activity's complete record, when the transcript's copy omits its

@@ -111,6 +111,8 @@ struct WorkspaceView: View {
     /// One for the window's life.
     @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
+    /// A move waiting for the person's answer to the server's question.
+    @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -317,6 +319,17 @@ struct WorkspaceView: View {
                 .alert("Pi Durable switched models", isPresented: Binding(get: { model.sessions.defaultAgentFallbackNotice != nil }, set: { if !$0 { model.sessions.defaultAgentFallbackNotice = nil } })) {
                     Button("OK") { model.sessions.defaultAgentFallbackNotice = nil }
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
+                .alert(moveQuestion?.question ?? "", isPresented: Binding(get: { moveQuestion != nil }, set: { if !$0 { moveQuestion = nil } }),
+                       presenting: moveQuestion) { pending in
+                    if pending.asksToClone {
+                        Button("Clone and Move") { moveConversation(pending.answering(clone: true)) }
+                    } else {
+                        Button("Move and Keep Going") { moveConversation(pending.answering(keepGoing: true)) }
+                        Button("Move and Stop") { moveConversation(pending.answering(keepGoing: false)) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+
             }
         }
         .environment(\.wovenTheme, theme)
@@ -1113,7 +1126,27 @@ struct WorkspaceView: View {
                     if try await ConversationExport.save(url: url, title: conversation.title, format: format) {
                         showNotice("Chat exported.")
                     }
+                case .move(let machineID, let folderID):
+                    moveConversation(ConversationMove(conversationID: conversation.id, machineID: machineID, folderID: folderID))
                 }
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Moves a chat, asking the person when its server asks: whether to clone the chat's
+    /// repository there, or whether its working agent keeps going after a move to another
+    /// project.
+    private func moveConversation(_ move: ConversationMove) {
+        Task {
+            do {
+                let moved = try await model.workspace.moveConversation(
+                    id: move.conversationID, to: move.machineID, folderID: move.folderID, clone: move.clone,
+                    keepGoing: move.keepGoing)
+                model.sessions.conversationState(for: move.conversationID)?.moved(to: moved.machineID)
+            } catch let error as ProtocolError where error.code == .cloneNeeded || error.code == .keepGoingNeeded {
+                moveQuestion = move.asking(error.message, toClone: error.code == .cloneNeeded)
             } catch {
                 showNotice(error.localizedDescription)
             }
@@ -1952,5 +1985,31 @@ struct ChatPanelGrid<Content: View>: View {
             .fill(theme.palette.border)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// A move of a chat, with the person's answers to its server's questions so far, and
+/// the question waiting for an answer.
+private struct ConversationMove {
+    let conversationID: String
+    let machineID: String
+    let folderID: String?
+    var clone = false
+    var keepGoing: Bool?
+    var question = ""
+    var asksToClone = false
+
+    func asking(_ question: String, toClone: Bool) -> ConversationMove {
+        var move = self
+        move.question = question
+        move.asksToClone = toClone
+        return move
+    }
+
+    func answering(clone: Bool? = nil, keepGoing: Bool? = nil) -> ConversationMove {
+        var move = self
+        if let clone { move.clone = clone }
+        if let keepGoing { move.keepGoing = keepGoing }
+        return move
     }
 }

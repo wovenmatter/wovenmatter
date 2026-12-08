@@ -18,7 +18,8 @@ private struct TestServer {
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
-      machineName: "test", tailnet: tailnet, runtimes: [runtime], discoveryInterval: .seconds(3600))
+      machineName: "test", tailnet: tailnet, runtimes: [runtime], discoveryInterval: .seconds(3600),
+      foldersRoot: folder.appendingPathComponent("Folders", isDirectory: true))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     let server = try await WovenServer.start(options)
     return TestServer(server: server, folder: folder, socket: socket)
@@ -750,10 +751,10 @@ func continuingALostChatGoesOnInANewNativeSessionPointedToTheSavedConversation()
   #expect(replies.count == 3)
   #expect(replies[0] == "Turn 1: apples")
   // The new native session's first turn is told where the conversation is
-  // saved, by its session id, and never given the conversation itself.
+  // saved, by its session id, and given the conversation so far.
   #expect(replies[1].hasPrefix("Turn 1: Your earlier session for this chat was lost"))
   #expect(replies[1].contains("session \(session.id)") && replies[1].contains("read_session"))
-  #expect(replies[1].hasSuffix("\n\ntwo") && !replies[1].contains("apples"))
+  #expect(replies[1].contains("\n#1 person: apples\n") && replies[1].hasSuffix("\n\ntwo"))
   #expect(replies[2] == "Turn 2: three")
   // Only what the person wrote is saved, in the same chat.
   let sent = items.compactMap { item -> String? in
@@ -789,4 +790,361 @@ func aContinuedChatWithoutHistoryToolsIsToldItCannotReadTheSavedConversation() a
   let reply = assistantTexts(try await client.call(SessionItems(sessionID: session.id))).last ?? ""
   #expect(reply.contains("session \(session.id)") && reply.contains("turned off") && !reply.contains("read_session"))
   #expect(reply.hasSuffix("\n\ntwo"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAnotherFolderGoesOnInANewNativeSessionThere() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let folder = try await client.call(CreateFolder(name: "Site"))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+
+  let moved = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: folder.id))
+  #expect(moved.id == session.id && moved.folderID == folder.id && moved.directory == folder.path)
+  var items = try await client.call(SessionItems(sessionID: session.id))
+  guard case .notice(let notice) = items.last?.content else {
+    Issue.record("The last item is not a notice")
+    return
+  }
+  // Work outside a git repository just moves: nothing is said of code.
+  #expect(notice.kind == .sessionMoved && notice.text == "Moved to Site. A new session picks it up, without the earlier prompt cache.")
+
+  try await turn(client, session.id, "two")
+  try await turn(client, session.id, "three")
+  #expect(store.lastDirectory == folder.path && store.started == 2)
+  items = try await client.call(SessionItems(sessionID: session.id))
+  let replies = assistantTexts(items)
+  #expect(replies.count == 3)
+  #expect(replies[1].hasPrefix("Turn 1: This chat was just moved to another project or device"))
+  #expect(replies[1].contains("working in \(folder.path). The conversation so far is saved in Woven Matter as session \(session.id)"))
+  #expect(replies[1].contains("read_session") && !replies[1].contains("code") && !replies[1].contains("git"))
+  // It is given the conversation so far.
+  #expect(replies[1].contains("\n#1 person: apples\n#2 agent: Turn 1: apples"))
+  #expect(replies[1].hasSuffix("\n\ntwo"))
+  #expect(replies[2] == "Turn 2: three")
+
+  // A working agent moving out of its project: asked first, before anything stops.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "bench calls=1000 pace=50"))
+  try await waitUntil { await machine.server.sessions.board.current.contains { $0.sessionID == session.id && $0.run == .running } }
+  let asked = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: nil))
+  }
+  #expect(asked?.code == .keepGoingNeeded
+          && asked?.message == "The agent is working on this chat. Keep it going once it is out of its project?")
+  #expect(await machine.server.sessions.board.current.contains { $0.sessionID == session.id && $0.run == .running })
+  // Told to stop, it moves and waits for the person.
+  let out = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: nil,
+                                              keepGoing: false))
+  #expect(out.folderID == nil)
+  try await Task.sleep(for: .milliseconds(300))
+  items = try await client.call(SessionItems(sessionID: session.id))
+  let notices = items.compactMap { item -> String? in
+    if case .notice(let notice) = item.content, notice.kind != .turnEnded { notice.text } else { nil }
+  }
+  #expect(notices.suffix(2) == ["This reply was stopped to move the chat.",
+                                "Moved out of its project. A new session picks it up, without the earlier prompt cache."])
+  if case .notice(let last) = items.last?.content { #expect(last.kind == .sessionMoved) } else { Issue.record("It went on") }
+  #expect(await machine.server.sessions.board.current.allSatisfy { $0.run != .running })
+}
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let storeA = StandInRuntime.NativeStore(), storeB = StandInRuntime.NativeStore()
+  let a = try await TestServer.start(runtime: StandInRuntime(store: storeA), tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(runtime: StandInRuntime(store: storeB), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+
+  // One project, with a folder on each machine.
+  let onA = try await a.connect(), onB = try await b.connect()
+  let site = try await onA.call(CreateFolder(name: "Site"))
+  try await waitUntil { (try? await b.server.library.project(site.projectID)) != nil }
+  let folder = try await onB.call(CreateFolder(name: "Site", projectID: site.projectID))
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat", folderID: site.id))
+  try await turn(onA, session.id, "apples")
+  // B's folder arrives here before the chat may move into it.
+  try await waitUntil { (try? await a.server.library.folder(folder.id)) != nil }
+  let timer = try await a.server.library.saveSchedule(id: nil, ScheduleDraft(
+    machineID: a.server.machineID, kind: .timer, title: "Check", prompt: "Look again.", sessionID: session.id,
+    startsAt: Date().addingTimeInterval(3600)))
+
+  // Its agent is working: moving to another device of its project stops it and goes on there.
+  _ = try await onA.call(SendTurn(sessionID: session.id, text: "bench calls=1000 pace=50"))
+  try await waitUntil { assistantTexts((try? await onA.call(SessionItems(sessionID: session.id))) ?? []).count == 2 }
+  let moved = try await onA.call(MoveSession(sessionID: session.id, machineID: b.server.machineID, folderID: folder.id))
+  #expect(moved.id == session.id && moved.machineID == b.server.machineID && moved.directory == folder.path)
+  // The old owner sends callers to the new one at once.
+  let refused = await #expect(throws: ProtocolError.self) {
+    _ = try await onA.call(SendTurn(sessionID: session.id, text: "two"))
+  }
+  #expect(refused?.code == .notOwner && refused?.machineID == b.server.machineID)
+
+  // It goes on there at once, without a message of the person's.
+  try await waitUntil { assistantTexts((try? await onB.call(SessionItems(sessionID: session.id))) ?? []).count == 3 }
+  try await waitUntil { await b.server.sessions.board.current.allSatisfy { $0.run != .running } }
+  try await turn(onB, session.id, "two")
+  let items = try await onB.call(SessionItems(sessionID: session.id))
+  let notices = items.compactMap { item -> Notice? in if case .notice(let notice) = item.content { notice } else { nil } }
+  #expect(notices.contains { $0.text == "This reply was stopped to move the chat." })
+  #expect(notices.contains { $0.kind == .sessionMoved && $0.text.hasPrefix("Moved to Site on ") })
+  let replies = assistantTexts(items)
+  #expect(replies.count == 4 && replies[0] == "Turn 1: apples")
+  #expect(replies[2].hasPrefix("Turn 1: This chat was just moved") && replies[2].contains("session \(session.id)"))
+  #expect(replies[2].hasSuffix("\n\nContinue where you left off.") && replies[3] == "Turn 2: two")
+  #expect(!items.contains { if case .userMessage(let text, _) = $0.content { text.hasPrefix("Continue") } else { false } })
+  #expect(storeA.started == 1 && storeB.started == 1 && storeB.lastDirectory == folder.path)
+  // The sequence goes on from the old owner's items.
+  #expect(items.map(\.sequence) == Array(1...items.count))
+  // Its timer fires where it runs now.
+  #expect(try await a.server.library.schedule(timer.id)?.draft.machineID == b.server.machineID)
+}
+
+/// Runs git in `directory` as a test's person would, signing nothing.
+@discardableResult
+private func git(_ directory: URL, _ arguments: String...) throws -> String {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+  process.arguments = ["git", "-C", directory.path, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                       "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=/dev/null"] + arguments
+  let output = Pipe()
+  process.standardOutput = output
+  process.standardError = FileHandle.nullDevice
+  try process.run()
+  let data = output.fileHandleForReading.readDataToEndOfFile()
+  process.waitUntilExit()
+  guard process.terminationStatus == 0 else { throw ProtocolError(.failed, "git \(arguments.joined(separator: " ")) failed") }
+  return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+}
+
+@Test
+func aRepositoryIsKnownByItsRemoteWhateverItsAddressLooksLike() {
+  for url in ["git@github.com:Owner/Repo.git", "https://github.com/owner/repo", "ssh://git@github.com:22/owner/repo.git/"] {
+    #expect(CodeMove.normalized(url) == "github.com/owner/repo")
+  }
+  #expect(CodeMove.repositoryName("git@github.com:Owner/MyRepo.git") == "MyRepo")
+  #expect(CodeMove.redacted("https://me:secret@example.com/r.git") == "https://example.com/r.git")
+}
+
+@Test
+func theConversationGivenToANewSessionNamesWhatItLeavesOut() {
+  func item(_ sequence: Int, _ content: ItemContent) -> SessionItem {
+    SessionItem(id: "\(sequence)", sessionID: "s", sequence: sequence, createdAt: Date(), content: content)
+  }
+  // The first message, then the last few of a long chat: those between were not read.
+  let excerpt = conversationExcerpt([item(1, .userMessage(text: "Plan the trip")), item(50, .userMessage(text: "And hotels?")),
+                                     item(51, .assistantMessage(text: "Booked."))]) ?? ""
+  #expect(excerpt == "The conversation so far (left out here: #2–#49):\n#1 person: Plan the trip\n#50 person: And hotels?\n#51 agent: Booked.")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAnotherMachineBringsItsBranchAndUncommittedChangesAlong() async throws {
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestServer.start(runtime: StandInRuntime(), tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(runtime: StandInRuntime(), tailnet: tailnetB, listen: true)
+  defer { a.server.stopLater(); b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+
+  // One repository, cloned on each machine; on A, work no remote has.
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let origin = root.appendingPathComponent("origin.git"), seed = root.appendingPathComponent("seed")
+  let repoA = root.appendingPathComponent("a-repo"), repoB = root.appendingPathComponent("b-repo")
+  try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+  try git(origin, "init", "-q", "--bare")
+  try git(root, "clone", "-q", origin.path, seed.path)
+  try "hello\n".write(to: seed.appendingPathComponent("README"), atomically: true, encoding: .utf8)
+  try git(seed, "add", "README")
+  try git(seed, "commit", "-q", "-m", "First")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+  try git(root, "clone", "-q", origin.path, repoA.path)
+  try git(root, "clone", "-q", origin.path, repoB.path)
+  try git(repoA, "checkout", "-q", "-b", "feature")
+  try "new\n".write(to: repoA.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8)
+  try git(repoA, "add", "feature.txt")
+  try git(repoA, "commit", "-q", "-m", "Feature")
+  try "hello again\n".write(to: repoA.appendingPathComponent("README"), atomically: true, encoding: .utf8)
+  try "staged\n".write(to: repoA.appendingPathComponent("staged.txt"), atomically: true, encoding: .utf8)
+  try git(repoA, "add", "staged.txt")
+  try "notes\n".write(to: repoA.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+
+  let onA = try await a.connect(), onB = try await b.connect()
+  let here = try await onA.call(CreateFolder(name: "Repo", path: repoA.path))
+  let there = try await onB.call(CreateFolder(name: "Repo", path: repoB.path))
+  let plain = try await onB.call(CreateFolder(name: "Plain"))
+  let session = try await onA.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat", folderID: here.id))
+  try await turn(onA, session.id, "apples")
+  try await waitUntil { (try? await a.server.library.folder(plain.id)) != nil }
+  try await waitUntil { (try? await a.server.library.folder(there.id)) != nil }
+
+  // A folder there without the repository asks first whether to clone it.
+  let asked = await #expect(throws: ProtocolError.self) {
+    _ = try await onA.call(MoveSession(sessionID: session.id, machineID: b.server.machineID, folderID: plain.id))
+  }
+  let stayed = try await a.server.library.session(session.id)?.machineID
+  #expect(asked?.code == .cloneNeeded && asked?.message.hasPrefix("Plain on ") == true && stayed == a.server.machineID)
+
+  let moved = try await onA.call(MoveSession(sessionID: session.id, machineID: b.server.machineID, folderID: there.id))
+  #expect(moved.machineID == b.server.machineID && moved.folderID == there.id && moved.directory.hasSuffix("/worktrees/b-repo/feature"))
+  let worktree = URL(fileURLWithPath: moved.directory)
+  #expect(try git(worktree, "symbolic-ref", "--short", "HEAD") == "feature")
+  #expect(try git(worktree, "log", "-1", "--format=%s") == "Feature")
+  let status = try git(worktree, "status", "--porcelain")
+  #expect(Set(status.split(separator: "\n")) == [" M README", "A  staged.txt", "?? notes.txt"])
+  // The folder's own checkout is as it was.
+  let folderStatus = try git(repoB, "status", "--porcelain")
+  #expect(try git(repoB, "symbolic-ref", "--short", "HEAD") == "main" && folderStatus.isEmpty)
+
+  // An idle chat moved to another project waits for the person.
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(assistantTexts(try await onB.call(SessionItems(sessionID: session.id))).count == 1)
+  try await turn(onB, session.id, "two")
+  let items = try await onB.call(SessionItems(sessionID: session.id))
+  #expect(items.contains {
+    if case .notice(let notice) = $0.content {
+      notice.text.hasPrefix("Moved to Repo on ") && notice.text.contains(", with branch feature and its uncommitted changes. ")
+    } else { false }
+  })
+  let reply = assistantTexts(items)[1]
+  #expect(reply.contains("Its code came along: branch feature, with its uncommitted changes as they were "
+                         + "(what was staged is still staged), in a new worktree of the repository in \(repoB.path)."))
+  #expect(reply.contains("\n#1 person: apples\n") && reply.hasSuffix("\n\ntwo"))
+
+  // Back to A in no project: A has no copy where it makes folders, so the
+  // repository is cloned there.
+  let noCopy = await #expect(throws: ProtocolError.self) {
+    _ = try await onB.call(MoveSession(sessionID: session.id, machineID: a.server.machineID, folderID: nil))
+  }
+  #expect(noCopy?.code == .cloneNeeded && noCopy?.message.contains("has no copy of this repository") == true)
+  let back = try await onB.call(MoveSession(sessionID: session.id, machineID: a.server.machineID, folderID: nil, clone: true))
+  let cloned = a.folder.appendingPathComponent("Folders/origin")
+  #expect(back.machineID == a.server.machineID && back.folderID == nil
+          && URL(fileURLWithPath: back.directory).resolvingSymlinksInPath() == cloned.resolvingSymlinksInPath())
+  let statusBack = try git(cloned, "status", "--porcelain")
+  #expect(try git(cloned, "symbolic-ref", "--short", "HEAD") == "feature"
+          && Set(statusBack.split(separator: "\n")) == [" M README", "A  staged.txt", "?? notes.txt"])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func anAgentMovesItsChatOnceThePersonAgreesAndGoesOnThere() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtime: StandInRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let folder = try await client.call(CreateFolder(name: "Site"))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  _ = try await client.call(SendTurn(sessionID: session.id,
+                                     text: "woven move_session {\"projectID\":\"\(folder.projectID)\",\"prompt\":\"Finish the tests.\"}"))
+  for try await event in subscription.events {
+    guard case .awaiting(let prompt) = event else { continue }
+    // Into another project, the person says whether it goes on there.
+    #expect(prompt.kind == .approval && prompt.text == "Move this chat to Site?"
+            && prompt.options.map(\.name) == ["Move and keep going", "Move and stop"])
+    _ = try await client.call(AnswerPrompt(sessionID: session.id, promptID: prompt.id, answer: .option("go")))
+    break
+  }
+  try await client.unsubscribe(subscription.id)
+
+  try await waitUntil { assistantTexts((try? await client.call(SessionItems(sessionID: session.id))) ?? []).count == 2 }
+  #expect(try await machine.server.library.session(session.id)?.folderID == folder.id)
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  let tool = items.compactMap { item -> ToolCall? in if case .toolCall(let call) = item.content, call.name == "move_session" { call } else { nil } }
+  #expect(tool.first?.output?.contains("The person agreed. End your turn now") == true)
+  let replies = assistantTexts(items)
+  #expect(replies[1].hasPrefix("Turn 1: This chat was just moved") && replies[1].hasSuffix("\n\nFinish the tests."))
+  #expect(store.lastDirectory == folder.path)
+}
+
+/// A repository with a bare origin and a clone of it with work no remote
+/// has: a commit on `feature`, a staged new file, an unstaged edit, a
+/// deleted file and an untracked file.
+private func repositoryWithWork(in root: URL) throws -> (origin: URL, clone: URL) {
+  let origin = root.appendingPathComponent("site.git"), seed = root.appendingPathComponent("seed")
+  let clone = root.appendingPathComponent("mine")
+  try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+  try git(origin, "init", "-q", "--bare")
+  try git(root, "clone", "-q", origin.path, seed.path)
+  try "hello\n".write(to: seed.appendingPathComponent("README"), atomically: true, encoding: .utf8)
+  try "old\n".write(to: seed.appendingPathComponent("old.txt"), atomically: true, encoding: .utf8)
+  try git(seed, "add", "README", "old.txt")
+  try git(seed, "commit", "-q", "-m", "First")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+  try git(root, "clone", "-q", origin.path, clone.path)
+  try git(clone, "checkout", "-q", "-b", "feature")
+  try "new\n".write(to: clone.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8)
+  try git(clone, "add", "feature.txt")
+  try git(clone, "commit", "-q", "-m", "Feature")
+  try "hello again\n".write(to: clone.appendingPathComponent("README"), atomically: true, encoding: .utf8)
+  try "staged\n".write(to: clone.appendingPathComponent("staged.txt"), atomically: true, encoding: .utf8)
+  try git(clone, "add", "staged.txt")
+  try "notes\n".write(to: clone.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+  try FileManager.default.removeItem(at: clone.appendingPathComponent("old.txt"))
+  return (origin, clone)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() async throws {
+  let machine = try await TestServer.start(runtime: StandInRuntime())
+  defer { machine.server.stopLater() }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let (origin, mine) = try repositoryWithWork(in: root)
+  let notes = root.appendingPathComponent("Notes")
+  try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+  let client = try await machine.connect()
+  let here = try await client.call(CreateFolder(name: "Mine", path: mine.path))
+  let there = try await client.call(CreateFolder(name: "Notes", path: notes.path))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat", folderID: here.id))
+  try await turn(client, session.id, "apples")
+
+  // Its agent is working: both questions come before anything stops.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "bench calls=1000 pace=50"))
+  @Sendable func running() async -> Bool {
+    await machine.server.sessions.board.current.contains { $0.sessionID == session.id && $0.run == .running }
+  }
+  try await waitUntil { assistantTexts((try? await client.call(SessionItems(sessionID: session.id))) ?? []).count == 2 }
+  let keepGoing = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id))
+  }
+  #expect(keepGoing?.code == .keepGoingNeeded && keepGoing?.message == "The agent is working on this chat. Keep it going in Notes?")
+  let asked = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id,
+                                          keepGoing: true))
+  }
+  #expect(asked?.code == .cloneNeeded && asked?.message == "Notes doesn't have this repository. Clone it there and move the chat?")
+  #expect(try await machine.server.library.session(session.id)?.folderID == here.id)
+  #expect(await running())
+
+  let moved = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id,
+                                                clone: true, keepGoing: true))
+  // Cloned into the folder, named as the repository, with the work as it was.
+  let clone = notes.appendingPathComponent("site")
+  #expect(moved.folderID == there.id && URL(fileURLWithPath: moved.directory).resolvingSymlinksInPath() == clone.resolvingSymlinksInPath())
+  #expect(try git(clone, "remote", "get-url", "origin") == origin.path)
+  #expect(try git(clone, "symbolic-ref", "--short", "HEAD") == "feature" && (try git(clone, "log", "-1", "--format=%s")) == "Feature")
+  let status = try git(clone, "status", "--porcelain")
+  #expect(Set(status.split(separator: "\n")) == [" M README", " D old.txt", "A  staged.txt", "?? notes.txt"])
+
+  // Its agent goes on there, as the person said.
+  try await waitUntil { assistantTexts((try? await client.call(SessionItems(sessionID: session.id))) ?? []).count == 3 }
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(assistantTexts(items).last?.hasSuffix("\n\nContinue where you left off.") == true)
+  #expect(items.contains {
+    if case .notice(let notice) = $0.content { notice.text.hasPrefix("Moved to Notes, with branch feature and its uncommitted changes.") }
+    else { false }
+  })
+  #expect(assistantTexts(items).last?.contains("Its code came along: branch feature, with its uncommitted changes as they were "
+                                               + "(what was staged is still staged), in a new clone of its repository.") == true)
 }

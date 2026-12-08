@@ -589,6 +589,9 @@ public struct Notice: Codable, Sendable, Hashable {
     /// The person continued the chat after its native session was lost; a
     /// new one takes over from here.
     public static let nativeSessionContinued = Kind(rawValue: "nativeSessionContinued")
+    /// The chat moved to another folder or machine; a new native session
+    /// takes over there.
+    public static let sessionMoved = Kind(rawValue: "sessionMoved")
     /// A turn failed.
     public static let failure = Kind(rawValue: "failure")
     /// The server stopped while a turn was running; its reply may be cut short.

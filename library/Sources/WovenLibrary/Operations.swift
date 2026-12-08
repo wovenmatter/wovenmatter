@@ -564,15 +564,21 @@ extension Library {
     /// one was lost.
     public var handle: String
     public var gone: Bool
-    /// The chat continued after its native session was lost, and the new
-    /// one has not yet been told where the conversation so far is saved.
+    /// The chat continued after its native session was lost or the chat
+    /// moved, and the new one has not yet been told where the conversation
+    /// so far is saved.
     public var continued: Bool
+    /// It continued because the chat moved to another folder or machine:
+    /// what the new one is told of the move, such as whether its code came
+    /// along; nil otherwise.
+    public var moved: String?
   }
 
   public func nativeSession(for sessionID: String) async throws -> NativeSession? {
     try await read { db in
-      try db.query("SELECT handle, gone, continued FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
-        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"))
+      try db.query("SELECT handle, gone, continued, moved FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
+        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"),
+                      moved: ($0.text("moved") ?? "").isEmpty ? nil : $0.text("moved"))
       }
     }
   }
@@ -649,8 +655,68 @@ extension Library {
                                           [.text(sessionID)]).first else { return }
       let handle = row.text("handle") ?? ""
       if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
-      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, updated_at = ? WHERE session_id = ?",
+      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
+    }
+  }
+
+  /// This machine takes a session into one of its folders, or none, to work
+  /// in `directory`, and owns it from this write on. Its runtime here opens
+  /// a new native session for it; when something was said in it, that one
+  /// is told where the conversation so far is saved, and that the chat
+  /// moved, with `note`, what it is told of the move (`NativeSession.continued`,
+  /// `moved`). A native session it had here before is kept among its earlier ones.
+  public func moveSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
+        throw LibraryError(.notFound, "No session \(id).")
+      }
+      let changes: [String: SQLValue] = [
+        "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
+      ].filter { row[$0.key] != $0.value }
+      if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+      let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                      [.text(id)]).isEmpty ? 1 : 0
+      if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
+         let handle = native.text("handle"), !handle.isEmpty {
+        try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
+      }
+      try writer.db.run("""
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, updated_at)
+          VALUES (?, ?, '', 0, ?, ?, 0, ?)
+        ON CONFLICT(session_id) DO UPDATE SET handle = '', gone = 0, continued = excluded.continued,
+          moved = excluded.moved, turn_running = 0, updated_at = excluded.updated_at
+        """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
+              .integer(Writer.now())])
+    }
+    guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
+    return session
+  }
+
+  /// The machine a session moved to has taken it: this library says so at
+  /// once, so this machine stops serving it and sends callers there, and
+  /// hands that machine the session's timers and wake-ups, which fire where
+  /// it runs. Its native session here stays recorded, so its usage stays
+  /// filed under it.
+  public func sessionMoved(_ moved: Session) async throws {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", moved.id), !row.bool("deleted") else { return }
+      let schedules = try writer.db.query("""
+        SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
+        """, [.text(machineID), .text(moved.id)])
+      for schedule in schedules {
+        guard let id = schedule.text("id") else { continue }
+        _ = try writer.put("schedules", id: id, ["machine_id": .text(moved.machineID)])
+      }
+      let changes: [String: SQLValue] = [
+        "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
+        "directory": .text(moved.directory),
+      ].filter { row[$0.key] != $0.value }
+      if !changes.isEmpty { try writer.put("sessions", id: moved.id, changes) }
+      try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
+                        [.integer(Writer.now()), .text(moved.id)])
     }
   }
 
@@ -666,7 +732,7 @@ extension Library {
   /// conversation so far is saved.
   public func pointedToSavedConversation(_ sessionID: String) async throws {
     try await write { writer in
-      try writer.db.run("UPDATE native_sessions SET continued = 0, updated_at = ? WHERE session_id = ?",
+      try writer.db.run("UPDATE native_sessions SET continued = 0, moved = '', updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
     }
   }
