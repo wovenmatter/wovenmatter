@@ -48,7 +48,9 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?
-    var isPinned: Bool
+    /// Its place among the pinned chats, lowest first; 0 when not pinned.
+    var pinOrder: Int64
+    var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
@@ -68,7 +70,9 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     var folderID: String?
     var title: String
     var kind: NoteArtifactKind
-    var isPinned: Bool
+    /// Its place among the pinned artifacts, lowest first; 0 when not pinned.
+    var pinOrder: Int64
+    var isPinned: Bool { pinOrder != 0 }
     var createdAt: Date?
     var updatedAt: Date?
     /// One line the sidebar shows under the title: the start of a note's text,
@@ -82,6 +86,29 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
 extension NoteArtifactKind {
     /// "Untitled note", "Untitled page", "Untitled sheet" or "Untitled app".
     var untitledTitle: String { "Untitled \(displayName.lowercased())" }
+}
+
+/// Pinned chats and artifacts keep the order the person gives them: a new
+/// pin goes last, and one moves only when the person moves it.
+enum PinnedOrder {
+    /// Whether `a` shows before `b` among the pinned.
+    static func precedes(_ a: (order: Int64, id: String), _ b: (order: Int64, id: String)) -> Bool {
+        (a.order, a.id) < (b.order, b.id)
+    }
+
+    /// The new orders that put `id` in `neighborID`'s place among `pinned`
+    /// and number them all 1, 2, 3 in the order shown: only those that change.
+    static func moves(_ id: String, to neighborID: String,
+                      among pinned: [(order: Int64, id: String)]) -> [(id: String, order: Int64)] {
+        var ids = pinned.sorted(by: precedes).map(\.id)
+        guard let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: neighborID), from != to else { return [] }
+        ids.insert(ids.remove(at: from), at: to)
+        let current = Dictionary(pinned.map { ($0.id, $0.order) }, uniquingKeysWith: { first, _ in first })
+        return ids.enumerated().compactMap { index, id in
+            let order = Int64(index + 1)
+            return current[id] == order ? nil : (id, order)
+        }
+    }
 }
 
 /// Everything the sidebar lists, across every machine.

@@ -105,7 +105,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var archived: Bool
   /// When it was last moved to Trash.
   public var archivedAt: Date?
-  public var pinned: Bool
+  /// Its place among the pinned, lowest first; 0 when it is not pinned.
+  public var pinOrder: Int64
+  public var pinned: Bool { pinOrder != 0 }
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
@@ -124,7 +126,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
-              archived: Bool, pinned: Bool = false, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
+              archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, tools: Set<ToolGroup>? = nil, archivedAt: Date? = nil) {
     self.id = id
     self.machineID = machineID
@@ -137,7 +139,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.permission = permission
     self.archived = archived
     self.archivedAt = archivedAt
-    self.pinned = pinned
+    self.pinOrder = pinOrder
     self.goal = goal
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt ?? createdAt

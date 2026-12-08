@@ -10,7 +10,9 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var kind: NoteArtifactKind
   public var title: String
   public var folderID: String?
-  public var pinned: Bool
+  /// Its place among the pinned, lowest first; 0 when it is not pinned.
+  public var pinOrder: Int64
+  public var pinned: Bool { pinOrder != 0 }
   /// In the Trash. It is kept until it is deleted for good.
   public var trashed: Bool
   public var createdAt: Date
@@ -22,13 +24,13 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   /// page's component count.
   public var preview: String
 
-  public init(id: String, kind: NoteArtifactKind, title: String, folderID: String?, pinned: Bool, trashed: Bool,
+  public init(id: String, kind: NoteArtifactKind, title: String, folderID: String?, pinOrder: Int64, trashed: Bool,
               createdAt: Date, updatedAt: Date, stamp: String, preview: String) {
     self.id = id
     self.kind = kind
     self.title = title
     self.folderID = folderID
-    self.pinned = pinned
+    self.pinOrder = pinOrder
     self.trashed = trashed
     self.createdAt = createdAt
     self.updatedAt = updatedAt
@@ -164,6 +166,7 @@ public struct WriteArtifact: Request {
 }
 
 /// Renames, moves, pins, trashes or restores an artifact. Fields left nil stay.
+/// Pinning puts it after the other pinned ones; `pinOrder` moves it among them.
 public struct UpdateArtifact: Request {
   public static let method = "artifacts.update"
   public typealias Reply = Artifact
@@ -173,14 +176,16 @@ public struct UpdateArtifact: Request {
   /// Takes it out of its folder; wins over `folderID`.
   public var removeFromFolder: Bool?
   public var pinned: Bool?
+  public var pinOrder: Int64?
   public var trashed: Bool?
   public init(artifactID: String, title: String? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil,
-              pinned: Bool? = nil, trashed: Bool? = nil) {
+              pinned: Bool? = nil, pinOrder: Int64? = nil, trashed: Bool? = nil) {
     self.artifactID = artifactID
     self.title = title
     self.folderID = folderID
     self.removeFromFolder = removeFromFolder
     self.pinned = pinned
+    self.pinOrder = pinOrder
     self.trashed = trashed
   }
 }

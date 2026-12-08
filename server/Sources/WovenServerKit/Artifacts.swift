@@ -29,7 +29,7 @@ func registerArtifacts(_ router: inout Router, library: Library, sessions: Sessi
   router.on(UpdateArtifact.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateArtifact(request.artifactID, title: request.title, folderID: folder,
-                                            pinned: request.pinned, trashed: request.trashed)
+                                            pinned: request.pinned, pinOrder: request.pinOrder, trashed: request.trashed)
   }
   router.on(DeleteArtifact.self) { request, _ in
     try await library.deleteArtifact(request.artifactID)

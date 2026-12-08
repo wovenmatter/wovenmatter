@@ -1080,6 +1080,8 @@ struct WorkspaceView: View {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .setPinned(pinned))
+                case .movePin(let neighborID):
+                    try await model.workspace.mutateConversation(id: conversation.id, mutation: .movePin(neighborID))
                 case .moveToTrash:
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .moveToTrash)
                     for panel in chatPanels.panels where panel.conversationID == conversation.id {
@@ -1110,6 +1112,8 @@ struct WorkspaceView: View {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateNote(id: note.id, mutation: .setPinned(pinned))
+                case .movePin(let neighborID):
+                    try await model.workspace.mutateNote(id: note.id, mutation: .movePin(neighborID))
                 case .moveToFolder(let folderID):
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToFolder(folderID))
                 case .moveToTrash:

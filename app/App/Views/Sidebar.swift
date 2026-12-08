@@ -1337,8 +1337,9 @@ struct SidebarWorkspacePage: View {
                                 pinnedOpen.toggle()
                             }
                             if pinnedOpen {
+                                let ids = content.pinnedChats.map(\.id)
                                 ForEach(content.pinnedChats) { presentation in
-                                    conversationRow(presentation)
+                                    conversationRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
                                 }
                             }
                         }
@@ -1362,8 +1363,9 @@ struct SidebarWorkspacePage: View {
                                 pinnedOpen.toggle()
                             }
                             if pinnedOpen {
+                                let ids = pinnedNotes.map(\.id)
                                 ForEach(pinnedNotes) { presentation in
-                                    noteRow(presentation)
+                                    noteRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
                                 }
                             }
                         }
@@ -1531,7 +1533,8 @@ struct SidebarWorkspacePage: View {
         )
     }
 
-    private func conversationRow(_ presentation: ConversationRowPresentation) -> some View {
+    private func conversationRow(_ presentation: ConversationRowPresentation,
+                                 pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
         SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
             ConversationRow(
                 presentation: presentation,
@@ -1539,6 +1542,7 @@ struct SidebarWorkspacePage: View {
                 isRunning: runningConversationIDs.contains(presentation.id),
                 detailCardState: $conversationDetailCardState,
                 folders: folders,
+                pinnedNeighbors: pinnedNeighbors,
                 onConversationAction: actions.onConversationAction,
                 onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
             ) {
@@ -1547,11 +1551,12 @@ struct SidebarWorkspacePage: View {
         }
     }
 
-    private func noteRow(_ presentation: NoteRowPresentation) -> some View {
+    private func noteRow(_ presentation: NoteRowPresentation, pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
         NoteRow(
             presentation: presentation,
             selected: selectedNoteID == presentation.id,
             folders: folders,
+            pinnedNeighbors: pinnedNeighbors,
             onNoteAction: actions.onNoteAction
         ) {
             actions.onSelectNote(presentation.id)
@@ -1875,9 +1880,12 @@ struct RightRailContent: Equatable, Sendable {
             }
         }
 
-        self.pinnedChats = pinnedChats
+        // In the order the person gave them, not by activity.
+        self.pinnedChats = pinnedChats.sorted {
+            PinnedOrder.precedes(($0.conversation.pinOrder, $0.id), ($1.conversation.pinOrder, $1.id))
+        }
         self.recentChats = recentChats
-        self.pinnedNotes = pinnedNotes
+        self.pinnedNotes = pinnedNotes.sorted { PinnedOrder.precedes(($0.note.pinOrder, $0.id), ($1.note.pinOrder, $1.id)) }
         self.notes = unpinnedNotes
     }
 }

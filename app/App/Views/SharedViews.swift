@@ -492,6 +492,7 @@ struct ConversationRow: View {
     let isRunning: Bool
     @Binding var detailCardState: ConversationDetailCardState
     let folders: [WorkspaceFolderRecord]
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
@@ -597,6 +598,7 @@ struct ConversationRow: View {
             conversation: conversation,
             folders: folders,
             isRunning: isRunning,
+            pinnedNeighbors: pinnedNeighbors,
             onAction: onConversationAction
         ))
         .onDisappear {
@@ -733,6 +735,7 @@ struct NoteRow: View {
     let presentation: NoteRowPresentation
     let selected: Bool
     let folders: [WorkspaceFolderRecord]
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -778,7 +781,7 @@ struct NoteRow: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
-        .modifier(NoteContextMenu(note: note, folders: folders, onAction: onNoteAction))
+        .modifier(NoteContextMenu(note: note, folders: folders, pinnedNeighbors: pinnedNeighbors, onAction: onNoteAction))
     }
 }
 
