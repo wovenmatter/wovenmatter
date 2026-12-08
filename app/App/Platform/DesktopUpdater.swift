@@ -42,6 +42,11 @@ final class DesktopUpdater: NSObject {
     @ObservationIgnored private var retryWithFeed = false
     /// The current cycle is a check the person asked for, offered an assembled update.
     @ObservationIgnored private var assembledCheck = false
+    /// The current cycle downloads an assembled update another machine was
+    /// told is downloading; if Sparkle fails it, the plain feed is checked in
+    /// the background once that cycle ends, so the update still installs.
+    @ObservationIgnored private var acknowledgedAssembled = false
+    @ObservationIgnored private var retryUnattendedWithFeed = false
     /// The assembled update this check offers Sparkle (docs/DESKTOP_UPDATES.md).
     @ObservationIgnored private var assembled: (result: UpdateAssembly.Result, offer: UpdateAssembly.Offer)?
     #endif
@@ -178,8 +183,14 @@ final class DesktopUpdater: NSObject {
             do {
                 let request = URLRequest(url: feed.deletingLastPathComponent().appending(path: UpdateAssembly.indexName),
                                          cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { bytes.task.cancel(); return nil }
+                // The index is under a kilobyte; anything much larger is refused unread.
+                var data = Data()
+                for try await byte in bytes {
+                    guard data.count < 64 << 10 else { bytes.task.cancel(); return nil }
+                    data.append(byte)
+                }
                 let index = try UpdateAssembly.signedIndex(data, publicKey: key)
                 guard index.build > installed else { return nil }
                 // The archive, Sparkle's copy of it and the unpacked app.
@@ -228,6 +239,18 @@ final class DesktopUpdater: NSObject {
         unattended = nil
     }
 
+    /// Checks the plain feed once Sparkle's installer, which may have failed
+    /// the assembled update, has exited: a check before then tries to resume
+    /// it and fails.
+    private func checkPlainFeed(inBackground: Bool) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, let controller = self.controller else { return }
+            guard !controller.updater.sessionInProgress else { return self.restoreAutomaticDownloads() }
+            if inBackground { controller.updater.checkForUpdatesInBackground() } else { controller.checkForUpdates(nil) }
+        }
+    }
+
     private func restoreAutomaticDownloads() {
         guard let own = ownAutomaticDownloads else { return }
         ownAutomaticDownloads = nil
@@ -268,6 +291,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
         send(.updateDownloadStarted, item.displayVersionString)
+        if unattended != nil, assembled != nil { acknowledgedAssembled = true }
         endUnattended(nil)
     }
 
@@ -275,6 +299,8 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     /// another machine asked for installs now and relaunches.
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                  immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        // Downloaded and verified: a later failure is the installation's, which the plain feed would not fix.
+        acknowledgedAssembled = false
         guard ownAutomaticDownloads != nil else { return false }
         restoreAutomaticDownloads()
         endUnattended(nil)
@@ -318,13 +344,18 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         discardAssembled()
         assembledCheck = false
         unattendedCheck = nil
-        if retryWithFeed {
+        acknowledgedAssembled = false
+        if retryWithFeed || retryUnattendedWithFeed {
+            let inBackground = retryUnattendedWithFeed
             retryWithFeed = false
+            retryUnattendedWithFeed = false
             errorMessage = nil
-            return controller?.checkForUpdates(nil) ?? ()
+            return checkPlainFeed(inBackground: inBackground)
         }
-        guard unattended != nil else { return }
+        // Also a cycle Sparkle ended without asking to install, such as one
+        // that needs the person's authorization.
         restoreAutomaticDownloads()
+        guard unattended != nil else { return }
         endUnattended(error?.localizedDescription ?? "Woven Matter found no update to download on this Mac.")
     }
 
@@ -338,17 +369,18 @@ extension DesktopUpdater: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         discardAssembled()
-        restoreAutomaticDownloads()
-        let nsError = error as NSError
-        endUnattended(nsError.domain == SUSparkleErrorDomain && nsError.code == Int(SUError.noUpdateError.rawValue)
+        let failure = error as NSError
+        let expected = failure.domain == SUSparkleErrorDomain &&
+            [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(failure.code)
+        // Automatic downloads stay on for the retry, which installs as asked.
+        retryUnattendedWithFeed = acknowledgedAssembled && !expected
+        if !retryUnattendedWithFeed { restoreAutomaticDownloads() }
+        endUnattended(failure.domain == SUSparkleErrorDomain && failure.code == Int(SUError.noUpdateError.rawValue)
             ? "Woven Matter is already up to date on this Mac." : error.localizedDescription)
         unattendedInstall = nil
         pendingInstallHandler = nil
         isInstalling = false
         hasStagedUpdate = false
-        let failure = error as NSError
-        let expected = failure.domain == SUSparkleErrorDomain &&
-            [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(failure.code)
         errorMessage = expected ? nil : error.localizedDescription
         retryWithFeed = assembledCheck && !expected
         // From the moment the person chose to install, the server waits to

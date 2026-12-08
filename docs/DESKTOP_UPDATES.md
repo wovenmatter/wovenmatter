@@ -37,7 +37,9 @@ fetch would not be clearly smaller than the disk image (85%), the release has
 no assembled update, the disk lacks room, assembling takes too long (30
 seconds for an update another machine asked for, five minutes otherwise), or
 anything fails, the check uses the main feed as before. An assembled update
-that Sparkle fails to install is checked again with the main feed. Checking
+that Sparkle fails to download or verify is checked again with the main feed
+once Sparkle's installer has exited (three seconds), in the background for an
+update another machine asked for. Checking
 again while Sparkle shows an update brings that update forward. An update
 another machine asked for that has not started downloading within 75 seconds
 is reported as failed, and its check then downloads nothing. Downloaded updates
