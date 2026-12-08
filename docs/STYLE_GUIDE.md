@@ -409,7 +409,8 @@ when an intentional design change is accepted.
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
-  tab. The icon bar is only on the navigation
+  tab and, only while an update is available, an update button that opens Settings → Updates.
+  The icon bar is only on the navigation
   rail, never on a folder, the Inbox or another workspace-rail page.
 - **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
   the header's title and count, then **New** and the filter in its corner, then the

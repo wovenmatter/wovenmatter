@@ -587,6 +587,7 @@ struct WorkspaceView: View {
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
                 onNewBrowserTab: openNewBrowserTab,
+                onOpenUpdates: { model.navigation.pendingConnectionsScope = "updates" },
                 onSelectFolder: selectFolder,
                 onSelectConversation: selectConversation,
                 onPrepareConversation: prepareConversation,

@@ -269,9 +269,9 @@ struct SettingsView: View {
         }
         switch scope {
         case "general": route = .general
+        case "updates": if route != .updates { open(.updates, .updates, from: .landing) }
         #if DEBUG
         case "agents": route = .agents
-        case "updates": route = .updates
         case "woven-mcp": route = .wovenMCP
         case "opencode": route = harnessRoute(.opencode, machineID: nil, origin: .agents)
         case "codex": route = harnessRoute(.codex, machineID: nil, origin: .agents)
