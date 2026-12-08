@@ -12,34 +12,15 @@ enum ConversationMenuAction {
 /// AppKit can retain a context menu across SwiftUI updates. Recreate its host
 /// only when an action or target changes, not for new messages, previews or dates.
 struct RowMenuIdentity: Hashable {
-    struct Folder: Hashable {
-        let id: String
-        let name: String
-    }
-
     let id: String
     let title: String
     let isPinned: Bool
-    let folderID: String?
     let actionsRestricted: Bool
-    let folders: [Folder]
-    let settles: String?
-
-    init(id: String, title: String, isPinned: Bool, folderID: String?, actionsRestricted: Bool,
-         folders: [WorkspaceFolderRecord], settles: String? = nil) {
-        self.id = id
-        self.title = title
-        self.isPinned = isPinned
-        self.folderID = folderID
-        self.actionsRestricted = actionsRestricted
-        self.folders = folders.map { Folder(id: $0.id, name: $0.name) }
-        self.settles = settles
-    }
+    var settles: String? = nil
 }
 
 struct ConversationContextMenu: ViewModifier {
     let conversation: WorkspaceConversationRecord
-    let folders: [WorkspaceFolderRecord]
     let isRunning: Bool
     /// Settle or Un-settle, where the list offers it (the Inbox).
     var inboxAction: InboxRowAction? = nil
@@ -66,8 +47,7 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders,
-                settles: inboxAction?.title
+                actionsRestricted: isRunning, settles: inboxAction?.title
             ))
     }
 }

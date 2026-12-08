@@ -65,7 +65,7 @@ struct NewWorkspacePopover: View {
             NewFolderPopover(
                 workspace: workspace,
                 machine: machine,
-                workspaceTitle: settings.deviceName(of: machine),
+                deviceName: settings.deviceName(of: machine),
                 onCancel: onCancel,
                 onCreate: onCreate
             )
@@ -122,7 +122,7 @@ struct WorkspaceDevicesPopover: View {
             NewFolderPopover(
                 workspace: store,
                 machine: machine,
-                workspaceTitle: machine.map(settings.deviceName(of:)) ?? "",
+                deviceName: machine.map(settings.deviceName(of:)) ?? "",
                 title: step == .link(machineID) ? "Add device" : "Change folder",
                 name: workspace.name,
                 namePrompt: "Folder name",

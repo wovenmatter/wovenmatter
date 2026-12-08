@@ -11,8 +11,10 @@ extension Library {
 
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
-      try db.query("SELECT id, kind, title, workspace_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
-                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id").map(Self.artifact)
+      let map = try WorkspaceMap(db)
+      return try db.query("SELECT id, kind, title, workspace_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
+                          "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
+        .map { Self.artifact($0, map) }
     }
   }
 
@@ -21,7 +23,7 @@ extension Library {
       guard let row = try db.query("SELECT * FROM artifacts WHERE id = ? AND deleted = 0", [.text(id)]).first else {
         throw LibraryError(.notFound, "No artifact \(id).")
       }
-      return ArtifactDocument(artifact: Self.artifact(row), body: row.text("body") ?? "")
+      return ArtifactDocument(artifact: Self.artifact(row, try WorkspaceMap(db)), body: row.text("body") ?? "")
     }
   }
 
@@ -190,11 +192,12 @@ extension Library {
     }
   }
 
-  private static func artifact(_ row: Row) -> Artifact {
+  /// An artifact from its row, filed in the workspace its workspace stands for now.
+  private static func artifact(_ row: Row, _ map: WorkspaceMap) -> Artifact {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0
     return Artifact(id: row.text("id") ?? "", kind: NoteArtifactKind(rawValue: row.text("kind") ?? "") ?? .note,
-                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id"), pinned: row.bool("pinned"),
+                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id").flatMap(map.live), pinned: row.bool("pinned"),
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
                     preview: row.text("preview") ?? "")

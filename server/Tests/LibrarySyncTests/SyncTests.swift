@@ -50,6 +50,30 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(workspaces.map(\.machineIDs) == [[mac.machineID], [laptop.machineID]])
 }
 
+@Test func aJoinedWorkspaceKeepsWhatReachesItLateOrOutOfOrder() async throws {
+  let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
+  let work = try await mac.createFolder(name: "Work", path: "/work")
+  let site = try await laptop.createFolder(name: "Site", path: "/site")
+  let note = try await mac.createArtifact(kind: .note, title: "Plan", workspaceID: site.workspaceID, body: nil)
+  try await sync(laptop, from: mac)
+  try await sync(mac, from: laptop)
+
+  // The laptop joins Site into Work, then edits the moved folder, so the mac receives
+  // Site's change before the folder's; meanwhile the mac edits a note filed in Site.
+  _ = try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID)
+  _ = try await laptop.setFolderReferences(site.id, ["/shared"])
+  _ = try await mac.updateArtifact(note.artifact.id, title: "Plan B")
+  try await sync(mac, from: laptop)
+  try await sync(laptop, from: mac)
+
+  for library in [mac, laptop] {
+    let workspaces = try await library.workspaces()
+    #expect(workspaces.map(\.id) == [work.workspaceID])
+    #expect(workspaces.first?.folders.map(\.id).sorted() == [work.id, site.id].sorted())
+    #expect(try await library.artifact(note.artifact.id).artifact.workspaceID == work.workspaceID)
+  }
+}
+
 @Test func threeLibrariesConvergeWhenTwoEditApartAndOneRelays() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b"), relay = try await makeLibrary("relay")
   // A and B never talk to each other; everything goes through the relay.

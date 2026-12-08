@@ -610,15 +610,16 @@ final class WorkspaceStore {
     /// Asks `machineID`'s server to make a folder on its own disk: a new directory, or
     /// `externalRoot` when linking an existing one. With `workspaceID` it joins that
     /// workspace as the folder new chats use there; without, it starts a new workspace
-    /// named `name`. Returns the folder; nil sets `workspaceMutationError`.
+    /// named `name`. Returns the folder as its server made it, which this Mac's library
+    /// may not have yet; nil sets `workspaceMutationError`.
     func createFolder(name: String, machineID: String, externalRoot: URL?,
-                      workspaceID: String? = nil) async -> WorkspaceFolderRecord? {
+                      workspaceID: String? = nil) async -> Folder? {
         do {
             let folder = try await server(for: machineID).call(
                 CreateFolder(name: name, path: externalRoot?.path, workspaceID: workspaceID))
             workspaceMutationError = nil
             await refresh()
-            return self.folder(id: folder.id)
+            return folder
         } catch {
             workspaceMutationError = error.localizedDescription
             return nil
@@ -650,8 +651,11 @@ final class WorkspaceStore {
     func deleteWorkspace(id: String, deleteDirectories: Bool) async -> Bool {
         let made = deleteDirectories ? workspace(id: id)?.folders.filter(\.managedRoot) ?? [] : []
         do {
-            for folder in made {
-                _ = try await server(for: folder.machineID).call(DeleteFolder(folderID: folder.id, deleteDirectory: true))
+            // Every device is reached before any directory goes, so none is deleted while
+            // the workspace stays.
+            let owners = try made.map { (folder: $0, server: try server(for: $0.machineID)) }
+            for (folder, server) in owners {
+                _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, workspaceID: id))
             }
         } catch {
             workspaceMutationError = error.localizedDescription

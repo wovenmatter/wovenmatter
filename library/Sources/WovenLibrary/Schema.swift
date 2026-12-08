@@ -178,6 +178,9 @@ public enum Schema {
       .integer("position", 0),
       // The device new chats start on while it is online; null for its first.
       .text("default_machine_id"),
+      // The workspace it joined; it is no longer shown, and what is still filed
+      // in it, even from a machine that has not synced the join, is in that one.
+      .text("merged_into"),
       .integer("created_at", 0),
     ]),
     // A folder: a directory on one machine, in one workspace.

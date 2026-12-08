@@ -279,7 +279,6 @@ struct SidebarInboxPage: View {
                     selected: selected,
                     isRunning: runningConversationIDs.contains(chat.id),
                     detailCardState: $conversationDetailCardState,
-                    folders: folders,
                     onConversationAction: actions.onConversationAction,
                     inboxAction: inboxAction(item, order: order),
                     onPress: { actions.onPrepareConversation($0 ? chat.id : nil) }

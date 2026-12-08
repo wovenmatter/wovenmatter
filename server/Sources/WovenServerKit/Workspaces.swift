@@ -64,13 +64,18 @@ func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSyn
     return try await library.setFolderReferences(request.folderID, references)
   }
   router.on(DeleteFolder.self) { request, _ in
-    if request.deleteDirectory {
-      guard let folder = try await library.folder(request.folderID) else {
-        throw ProtocolError(.notFound, "No folder \(request.folderID).")
-      }
-      try removeManagedDirectory(of: folder, machineID: library.machineID, root: root)
+    guard request.deleteDirectory else {
+      try await library.deleteFolder(request.folderID, in: request.workspaceID)
+      return Done()
     }
-    try await library.deleteFolder(request.folderID)
+    guard let folder = try await library.folder(request.folderID) else {
+      throw ProtocolError(.notFound, "No folder \(request.folderID).")
+    }
+    let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root)
+    // The folder goes first, and only if it is still where the person removed it from,
+    // so a directory that has since moved to another workspace is kept.
+    try await library.deleteFolder(request.folderID, in: request.workspaceID)
+    if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
     return Done()
   }
   router.on(ListDirectories.self) { request, _ in
@@ -78,9 +83,9 @@ func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSyn
   }
 }
 
-/// Deletes the directory the server made for a folder of this machine. A
-/// directory the person linked is never deleted.
-private func removeManagedDirectory(of folder: Folder, machineID: String, root: URL) throws {
+/// The directory the server made for a folder of this machine, which it may delete.
+/// A directory the person linked is never deleted.
+private func managedDirectory(of folder: Folder, machineID: String, root: URL) throws -> URL {
   guard folder.machineID == machineID else {
     throw ProtocolError(.notOwner, "Only the machine that owns \(folder.path) can delete it.",
                         machineID: folder.machineID)
@@ -92,8 +97,7 @@ private func removeManagedDirectory(of folder: Folder, machineID: String, root: 
   guard directory.deletingLastPathComponent().path == root.standardizedFileURL.path else {
     throw ProtocolError(.refused, "\(folder.path) is not in \(root.path), where Woven makes folders.")
   }
-  guard FileManager.default.fileExists(atPath: directory.path) else { return }
-  try FileManager.default.removeItem(at: directory)
+  return directory
 }
 
 /// A new empty directory in `root`, named after the workspace; a number is

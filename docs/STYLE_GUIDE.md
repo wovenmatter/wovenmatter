@@ -64,12 +64,12 @@ when an intentional design change is accepted.
   their harness names. On the mobile home page and in the New Chat menu Quick
   Chat comes first and the workspaces follow it, each once under its own name.
   A message sent to a Mac or Linux session shows at once with quiet caption
-  progress ("Sending to …", "Starting on …"), never a spinner. Home, Folders and New Chat list only
-  Mac and Linux workspaces that are reachable now; Settings → Devices keeps
+  progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
+  Mac and Linux devices that are reachable now; Settings → Devices keeps
   every saved device with its connection state. Each device's page, this Mac's
   included, shows its status, then **Appears as**: its name in every Mac's sidebar
   and composer, which leaves the machine's name as it is. Never add an "Unavailable
-  workspace" group: folders whose workspace is not listed stay in All workspaces.
+  device" group: chats whose device is not listed stay in All workspaces.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
   connecting a provider is the user's choice to use it.

@@ -735,7 +735,6 @@ struct SidebarNavigationPage: View {
                                 }
                                 .modifier(ConversationContextMenu(
                                     conversation: conversation,
-                                    folders: folders,
                                     isRunning: runningConversationIDs.contains(conversation.id),
                                     onAction: actions.onConversationAction
                                 ))
@@ -830,7 +829,7 @@ struct NewFolderPopover: View {
     /// The device the directory is on.
     let machine: Machine?
     /// The device's name.
-    let workspaceTitle: String
+    let deviceName: String
     var title = "New workspace"
     var namePrompt = "Workspace name"
     let onCancel: () -> Void
@@ -841,12 +840,12 @@ struct NewFolderPopover: View {
     @State private var browsingMachine = false
     @FocusState private var nameFocused: Bool
 
-    init(workspace: WorkspaceStore, machine: Machine?, workspaceTitle: String, title: String = "New workspace",
+    init(workspace: WorkspaceStore, machine: Machine?, deviceName: String, title: String = "New workspace",
          name: String = "", namePrompt: String = "Workspace name", onCancel: @escaping () -> Void,
          onCreate: @escaping (String, String, URL?) -> Void) {
         self.workspace = workspace
         self.machine = machine
-        self.workspaceTitle = workspaceTitle
+        self.deviceName = deviceName
         self.title = title
         self.namePrompt = namePrompt
         self.onCancel = onCancel
@@ -874,7 +873,7 @@ struct NewFolderPopover: View {
         Group {
             if browsingMachine, let otherMachine {
                 MachineDirectoryBrowser(
-                    workspaceTitle: workspaceTitle,
+                    deviceName: deviceName,
                     load: { try await workspace.directories(on: otherMachine.id, path: $0) },
                     initialPath: externalRoot?.path,
                     onChoose: { path in
@@ -898,7 +897,7 @@ struct NewFolderPopover: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.system(size: 14, weight: .semibold))
-            Text(workspaceTitle)
+            Text(deviceName)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             if machine != nil {
@@ -1307,7 +1306,6 @@ struct SidebarWorkspacePage: View {
                 selected: selected,
                 isRunning: runningConversationIDs.contains(presentation.id),
                 detailCardState: $conversationDetailCardState,
-                folders: folders,
                 onConversationAction: actions.onConversationAction,
                 onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
             ) {
@@ -1532,7 +1530,7 @@ struct ConversationListMeta: Equatable, Sendable {
             agentLabel: agentLabel,
             workspaceLabel: workspaceLabel,
             locationLabel: machine?.name ?? "Unknown",
-            locationKind: machine?.isThisMachine == false ? .remoteWorkspace : .workspaceAgent,
+            locationKind: machine?.isThisMachine == false ? .otherMachine : .thisMachine,
             runtimeLabel: runtime?.displayName ?? conversation.runtimeName,
             runtimeKind: runtime
         )
@@ -1541,15 +1539,15 @@ struct ConversationListMeta: Equatable, Sendable {
 
 enum ConversationLocationKind: Equatable, Sendable {
     /// This machine.
-    case workspaceAgent
+    case thisMachine
     /// Another machine.
-    case remoteWorkspace
+    case otherMachine
 
     var glyph: LucideGlyph {
         switch self {
-        case .workspaceAgent:
+        case .thisMachine:
             .panelsTopLeft
-        case .remoteWorkspace:
+        case .otherMachine:
             .container
         }
     }

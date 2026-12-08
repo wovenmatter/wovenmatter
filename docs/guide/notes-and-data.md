@@ -81,7 +81,7 @@ write data through the Woven database tools.
 - After each write the owner shares a copy, and every machine reads from its
   latest copy. While the owner is offline, linked content shows the last copy
   and says so.
-- **Copy to workspace…** makes an independent database on another machine. It
+- **Copy to device…** makes an independent database on another device. It
   does not follow later changes to the original.
 
 ## Show live data

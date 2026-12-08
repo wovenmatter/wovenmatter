@@ -422,9 +422,12 @@ public struct DeleteFolder: Request {
   public typealias Reply = Done
   public var folderID: String
   public var deleteDirectory: Bool
-  public init(folderID: String, deleteDirectory: Bool = false) {
+  /// When given, the folder is deleted only while it is still in this workspace.
+  public var workspaceID: String?
+  public init(folderID: String, deleteDirectory: Bool = false, workspaceID: String? = nil) {
     self.folderID = folderID
     self.deleteDirectory = deleteDirectory
+    self.workspaceID = workspaceID
   }
 }
 

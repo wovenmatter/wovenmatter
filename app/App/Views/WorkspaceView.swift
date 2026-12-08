@@ -373,6 +373,9 @@ struct WorkspaceView: View {
         .onChange(of: workspaceNoteIDs) { oldIDs, ids in
             reconcileNotes(oldIDs: oldIDs, ids: ids)
         }
+        .onChange(of: model.workspace.workspaceList) { old, list in
+            followSelectedWorkspace(from: old, to: list)
+        }
         .onChange(of: selectedConversationID) { _, conversationID in
             if let conversationID {
                 model.workspace.markConversationRead(id: conversationID)
@@ -871,6 +874,14 @@ struct WorkspaceView: View {
     private func selectWorkspace(_ id: String?) {
         selectedWorkspaceID = id
         showPage(.workspace)
+    }
+
+    /// A selected workspace that joined another follows its folders there; one removed is
+    /// let go. One not listed yet, just made on another device, stays selected.
+    private func followSelectedWorkspace(from old: [WorkspaceRecord], to list: [WorkspaceRecord]) {
+        guard let id = selectedWorkspaceID, !list.contains(where: { $0.id == id }),
+              let previous = old.first(where: { $0.id == id }) else { return }
+        selectedWorkspaceID = list.first { !previous.folderIDs.isDisjoint(with: $0.folderIDs) }?.id
     }
 
     /// Opens the Inbox, the bots, notes or apps where a workspace's chats open.

@@ -42,10 +42,7 @@ struct NoteContextMenu: ViewModifier {
                 }
                 .disabled(isBusy)
             }
-            .id(RowMenuIdentity(
-                id: note.id, title: note.title, isPinned: note.isPinned,
-                folderID: note.workspaceID, actionsRestricted: isBusy, folders: []
-            ))
+            .id(RowMenuIdentity(id: note.id, title: note.title, isPinned: note.isPinned, actionsRestricted: isBusy))
             .id(workspaceChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (workspaceID ?? ""))
     }
 

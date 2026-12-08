@@ -437,7 +437,6 @@ struct ConversationRow: View {
     let selected: Bool
     let isRunning: Bool
     @Binding var detailCardState: ConversationDetailCardState
-    let folders: [WorkspaceFolderRecord]
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
     var inboxAction: InboxRowAction? = nil
@@ -515,7 +514,6 @@ struct ConversationRow: View {
         }
         .modifier(ConversationContextMenu(
             conversation: conversation,
-            folders: folders,
             isRunning: isRunning,
             inboxAction: inboxAction,
             onAction: onConversationAction

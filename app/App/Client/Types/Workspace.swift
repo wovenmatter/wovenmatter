@@ -1,7 +1,6 @@
 import Foundation
 import WovenProtocol
 
-/// A name plus a directory on one machine. It belongs to that machine.
 /// A workspace as the sidebar shows it: one name, with a folder on each of its devices.
 /// Its server works out which folder is current on each device and where a new chat starts.
 struct WorkspaceRecord: Identifiable, Hashable, Sendable {
