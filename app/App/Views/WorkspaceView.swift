@@ -1010,6 +1010,12 @@ struct WorkspaceView: View {
         return folder.current(on: machineID)
     }
 
+    /// Each library folder's device.
+    private var folderMachines: [String: String] {
+        Dictionary((model.workspace.workspaceOverview?.folders ?? []).map { ($0.id, $0.machineID) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     private func saveFolderLinks(_ change: @escaping @MainActor (inout FolderLinks) -> Void) async {
         do {
             try await model.settings.updateFolderLinks(change)
@@ -1039,9 +1045,7 @@ struct WorkspaceView: View {
                 }
                 linkedID = created
             }
-            let machines = Dictionary((model.workspace.workspaceOverview?.folders ?? []).map { ($0.id, $0.machineID) },
-                                      uniquingKeysWith: { first, _ in first })
-                .merging([linkedID: machineID]) { _, given in given }
+            let machines = folderMachines.merging([linkedID: machineID]) { _, given in given }
             await saveFolderLinks { $0.link(linkedID, on: machineID, to: folder.id, machines: machines) }
             for member in joining?.members ?? [] where member.name != folder.name {
                 _ = await model.workspace.renameFolder(id: member.id, name: folder.name)
@@ -1053,7 +1057,8 @@ struct WorkspaceView: View {
         // Without its first directory, the folder goes by its next device's.
         let next = folder.members.first { $0.machineID != machineID }
         Task {
-            await saveFolderLinks { $0.unlink(machineID: machineID, from: folder) }
+            let machines = folderMachines
+            await saveFolderLinks { $0.unlink(machineID: machineID, from: folder.id, machines: machines) }
             if selectedFolderID == folder.id, folder.anchor.machineID == machineID, let next {
                 selectedFolderID = next.id
             }

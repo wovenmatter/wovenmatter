@@ -253,8 +253,10 @@ struct SidebarRail: View, Equatable {
 
     private var onBack: (() -> Void)? { style == .split ? nil : actions.onShowNavigation }
 
+    /// The open folder, also after the one it was opened as joined another.
     private var selectedFolder: LinkedFolder? {
-        linkedFolders.first { $0.id == selectedFolderID }
+        guard let selectedFolderID else { return nil }
+        return linkedFolders.first { $0.id == selectedFolderID } ?? linkedFolders.first { $0.memberIDs.contains(selectedFolderID) }
     }
 
     private var folderPage: some View {
@@ -319,16 +321,15 @@ struct SidebarRail: View, Equatable {
         )
     }
 
+    /// A folder's chats; All workspaces, or a folder that is gone, lists every one.
     private var scopedConversations: [WorkspaceConversationRecord] {
-        guard selectedFolderID != nil else { return conversations }
-        let members = selectedFolder?.memberIDs ?? []
+        guard let members = selectedFolder?.memberIDs else { return conversations }
         return conversations.filter { $0.folderID.map(members.contains) ?? false }
     }
 
-    /// A folder's notes or apps; All workspaces lists every one.
+    /// A folder's notes or apps; All workspaces, or a folder that is gone, lists every one.
     private func scoped(_ documents: [WorkspaceNoteRecord]) -> [WorkspaceNoteRecord] {
-        guard selectedFolderID != nil else { return documents }
-        let members = selectedFolder?.memberIDs ?? []
+        guard let members = selectedFolder?.memberIDs else { return documents }
         return documents.filter { $0.folderID.map(members.contains) ?? false }
     }
 
@@ -597,7 +598,7 @@ struct SidebarNavigationPage: View {
         let index = sectionFolders.firstIndex(where: { $0.id == folder.id })
         let canMoveUp = index.map { $0 > 0 } ?? false
         let canMoveDown = index.map { $0 < sectionFolders.count - 1 } ?? false
-        let selected = workspaceContent == .folder && selectedFolderID == folder.id
+        let selected = workspaceContent == .folder && selectedFolderID.map(folder.memberIDs.contains) == true
         return HStack(spacing: 0) {
             RailRow(
                 icon: selected ? .folderOpen : .folder,

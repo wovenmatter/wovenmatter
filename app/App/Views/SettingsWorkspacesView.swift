@@ -326,7 +326,7 @@ struct SettingsWorkspacesView: View {
     }
 
     private var machineCard: some View {
-        SettingsSection(title: "Machine", detail: "Choose a machine, then check that it can run a workspace. Remote workspaces run Woven Matter directly on Linux.") {
+        SettingsSection(title: "Machine", detail: "Choose a machine, then check that it can run Woven Matter. Linux devices run it directly.") {
             SettingsField("Tailnet machines") {
                 VStack(alignment: .leading, spacing: 8) {
                     let onlineMachines = model.tailnetMachines

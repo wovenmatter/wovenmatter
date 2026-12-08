@@ -78,8 +78,8 @@ struct FolderLinks: Codable, Equatable, Sendable {
         }
         current.subtract(([target] + group).filter { $0 != folderID && machines[$0] == machineID })
         current.insert(folderID)
-        group.removeAll { $0 == folderID }
-        if folderID != target { group.append(folderID) }
+        // A directory already linked keeps its place, which orders the devices.
+        if folderID != target, !group.contains(folderID) { group.append(folderID) }
         members[target] = group.isEmpty ? nil : group
     }
 
@@ -88,13 +88,15 @@ struct FolderLinks: Codable, Equatable, Sendable {
         defaults[key(of: folderID) ?? folderID] = machineID
     }
 
-    /// Takes a device's directories out of a folder. They become a folder of their own,
-    /// with their chats, so nothing is lost.
-    mutating func unlink(machineID: String, from folder: LinkedFolder) {
-        let leaving = folder.members.filter { $0.machineID == machineID }.map(\.id)
-        let staying = folder.members.filter { $0.machineID != machineID }.map(\.id)
+    /// Takes a device's directories out of the folder `folderID` is in, as the links are
+    /// now. They become a folder of their own, with their chats, so nothing is lost.
+    /// `machines` gives each linked library folder's device; one it lacks stays.
+    mutating func unlink(machineID: String, from folderID: String, machines: [String: String]) {
+        let key = key(of: folderID) ?? folderID
+        let linked = [key] + (members[key] ?? [])
+        let leaving = linked.filter { machines[$0] == machineID }
+        let staying = linked.filter { machines[$0] != machineID }
         guard let newAnchor = staying.first, let leavingAnchor = leaving.first else { return }
-        let key = key(of: folder.id) ?? folder.id
         members.removeValue(forKey: key)
         let defaultMachine = defaults.removeValue(forKey: key)
         if staying.count > 1 { members[newAnchor] = Array(staying.dropFirst()) }

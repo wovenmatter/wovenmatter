@@ -431,7 +431,7 @@ when an intentional design change is accepted.
   default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
   new in a settled thread brings it back. Settling the open thread opens the next one, and
   settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
-  bots, chats or bots; Workspace and Folder for chats; Bot (the Forum among them), Group
+  bots, chats or bots; Device and Folder for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
 - **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and

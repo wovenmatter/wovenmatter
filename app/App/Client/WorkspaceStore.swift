@@ -387,13 +387,17 @@ final class WorkspaceStore {
     /// Settles a chat or bot chat, which leaves the Inbox until something newer
     /// comes, and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
-        guard let server = try? server(for: nil) else { return }
+        guard let local = try? server(for: nil) else { return }
+        var server = local
         if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
             workspaceOverview?.conversations[index].isSettled = settled
             if settled { workspaceOverview?.conversations[index].unread = false }
         } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
             workspaceOverview?.botChats[index].isSettled = settled
             if settled { workspaceOverview?.botChats[index].unread = false }
+            // The bots' host also writes the thread as its runtime changes it, so it records
+            // the settle too, and a later change there keeps it.
+            server = (try? self.server(for: workspaceOverview?.botChats[index].machineID)) ?? local
         } else {
             return
         }

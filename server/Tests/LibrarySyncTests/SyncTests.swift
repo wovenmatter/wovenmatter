@@ -23,6 +23,13 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   Set(try await library.pull(after: 0, limit: 100_000).rows)
 }
 
+@Test func aDirectoryThatIsAlreadyAFolderIsFoundNotAddedAgain() async throws {
+  let mac = try await makeLibrary("mac")
+  let work = try await mac.createFolder(name: "Work", path: "/work")
+  #expect(try await mac.createFolder(name: "Site", path: "/work").id == work.id)
+  #expect(try await mac.folders().map(\.id) == [work.id])
+}
+
 @Test func threeLibrariesConvergeWhenTwoEditApartAndOneRelays() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b"), relay = try await makeLibrary("relay")
   // A and B never talk to each other; everything goes through the relay.

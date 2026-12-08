@@ -49,7 +49,7 @@ struct SettingsHarnessAccounts: View {
     /// With other machines listed too, this Mac's part gets a label.
     @ViewBuilder private var localLabel: some View {
         if scope == "global" && !others.isEmpty {
-            Text("Local workspace")
+            Text("This Mac")
                 .font(.settingsBody)
                 .foregroundStyle(WovenPalette.mutedForeground)
         }

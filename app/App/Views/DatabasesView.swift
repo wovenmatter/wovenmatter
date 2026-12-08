@@ -285,11 +285,11 @@ struct DatabasesView: View {
             }
         } else {
             ContentUnavailableView(
-                filter == .remote ? "No Remote Workspaces" : "No Database Location",
+                filter == .remote ? "No Other Devices" : "No Database Location",
                 systemImage: "externaldrive.badge.questionmark",
                 description: Text(filter == .remote
-                    ? "Add a remote workspace in Settings."
-                    : "Choose an available workspace location.")
+                    ? "Add a device in Settings."
+                    : "Choose an available device.")
             )
         }
     }

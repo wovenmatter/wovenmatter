@@ -314,12 +314,12 @@ struct SidebarInboxPage: View {
         return true
     }
 
-    /// What each filter can still choose, so none points at a workspace, folder, bot,
-    /// group or team that is gone.
+    /// What each filter can still choose, so none points at a device, folder, bot, group
+    /// or team that is gone, or a folder that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
-        for folder in folders { choices.insert("folder:\(folder.id)") }
+        for folder in model.linkedFolders { choices.insert("folder:\(folder.id)") }
         choices.insert("bot:\(BotTarget.forumBotID)")
         for bot in bots.bots { choices.insert("bot:\(bot.id)") }
         for group in bots.groups { choices.insert("group:\(group.id)") }
