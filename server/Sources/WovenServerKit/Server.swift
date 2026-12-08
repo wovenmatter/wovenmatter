@@ -141,7 +141,8 @@ public final class WovenServer: Sendable {
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
                               online: { await peers.onlineMachineIDs().union([library.machineID]) },
-                              settled: { await peers.firstRoundDone })
+                              settled: { await peers.firstRoundDone },
+                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) })
     await sessions.settle(on: { await peers.firstRoundDone })
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
@@ -358,7 +359,6 @@ public final class WovenServer: Sendable {
   /// What every server does after the library changes, wherever the change was made.
   private func libraryChanged() async {
     await secrets.sealForEveryMachine()
-    try? await library.settleWorkspaces()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin, router: Router, hello: Hello) async {

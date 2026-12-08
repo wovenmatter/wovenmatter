@@ -1909,6 +1909,9 @@
               },
               "title" : {
                 "type" : "string"
+              },
+              "workspaceID" : {
+                "type" : "string"
               }
             },
             "required" : [
@@ -1927,7 +1930,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on that machine, even while no one has the app open.",
+    "description" : "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its workspace's devices while that one is offline, even while no one has the app open.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1937,7 +1940,7 @@
           "type" : "boolean"
         },
         "machineID" : {
-          "description" : "Run on this machine; default where a new chat in the workspace starts now, else this one.",
+          "description" : "The preferred device: it runs there while that is online, else on the workspace's first online device. Default: the workspace's default device, else this one.",
           "type" : "string"
         },
         "model" : {
@@ -1984,7 +1987,7 @@
           "type" : "string"
         },
         "workspaceID" : {
-          "description" : "Run in this workspace, in its folder on the machine.",
+          "description" : "Run in this workspace, in its current folder on the device running it.",
           "type" : "string"
         }
       },
@@ -2014,7 +2017,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Change a scheduled task: give its id and only the fields to change.\nIts machine cannot change; delete it and create it again instead.",
+    "description" : "Change a scheduled task: give its id and only the fields to change.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -2022,6 +2025,10 @@
         "enabled" : {
           "description" : "Whether it runs (default true).",
           "type" : "boolean"
+        },
+        "machineID" : {
+          "description" : "The preferred device: it runs there while that is online, else on the workspace's first online device. Default: the workspace's default device, else this one.",
+          "type" : "string"
         },
         "model" : {
           "description" : "A model of that runtime; default its default.",
@@ -2068,6 +2075,10 @@
         },
         "title" : {
           "description" : "A short title.",
+          "type" : "string"
+        },
+        "workspaceID" : {
+          "description" : "Run in this workspace, in its current folder on the device running it.",
           "type" : "string"
         }
       },

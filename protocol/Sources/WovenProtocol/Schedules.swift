@@ -195,9 +195,8 @@ public struct ListSchedules: Request {
   public init() {}
 }
 
-/// Creates an entry (`id` nil) or replaces one's fields, on the machine that
-/// owns it. An entry cannot move to another machine: delete it and create it
-/// there.
+/// Creates an entry (`id` nil) or replaces one's fields. Any machine saves a task; a
+/// timer or wake-up is saved on its chat's machine and keeps it.
 public struct SaveSchedule: Request {
   public static let method = "schedules.save"
   public typealias Reply = ScheduleEntry
@@ -209,8 +208,8 @@ public struct SaveSchedule: Request {
   }
 }
 
-/// Deletes an entry, or with `occurrence` only that occurrence of a series,
-/// on the machine that owns it.
+/// Deletes an entry, or with `occurrence` only that occurrence of a series. Any
+/// machine deletes a task; a timer or wake-up is deleted on its chat's machine.
 public struct DeleteSchedule: Request {
   public static let method = "schedules.delete"
   public typealias Reply = Done
@@ -219,6 +218,20 @@ public struct DeleteSchedule: Request {
   public init(id: String, occurrence: Int? = nil) {
     self.id = id
     self.occurrence = occurrence
+  }
+}
+
+/// From one server to another of a task's devices: it has taken the occurrence due at
+/// `dueAt` and asks to run it. Granted unless the one asked took it too and has the
+/// lower machine identifier; once granted, the one asked does not run it.
+public struct ClaimScheduledRun: Request {
+  public static let method = "schedules.claimRun"
+  public typealias Reply = Bool
+  public var scheduleID: String
+  public var dueAt: Date
+  public init(scheduleID: String, dueAt: Date) {
+    self.scheduleID = scheduleID
+    self.dueAt = dueAt
   }
 }
 

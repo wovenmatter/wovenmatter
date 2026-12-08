@@ -489,6 +489,8 @@ public enum Schema {
       // The scheduled time of the occurrence last fired, and when it fired.
       .integer("last_fired_at"),
       .integer("fired_at"),
+      // The latest occurrence of a task another machine claimed from this one.
+      .integer("yielded_at"),
       .text("session_id"),
       .text("error"),
     ]),
@@ -577,7 +579,9 @@ public enum Schema {
   /// stamp and counter, so every library makes the same rows from the same folder,
   /// whatever it had synced, and later writes sync over them as usual. Notes and apps
   /// go to their folder's workspace, and a scheduled task to its folder's workspace,
-  /// preferring the machine it ran on.
+  /// preferring the machine it ran on. Every row it writes is given a new `changed`,
+  /// so each other machine pulls them again past its cursor, and none shares a
+  /// counter that a page could end between.
   static func convertFolders(_ connection: Connection) throws {
     func has(_ table: String, _ column: String) throws -> Bool {
       try !connection.query("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [.text(table), .text(column)]).isEmpty
@@ -598,23 +602,39 @@ public enum Schema {
         UPDATE folders SET workspace_id = id, linked_at = created_at, chosen_at = created_at
         WHERE workspace_id = '' AND deleted = 0
         """)
+      // Every live folder gets its row, even with none, so a list cleared on one machine
+      // wins over one another machine still had.
       if try has("folders", "other_directories") {
         try connection.execute("""
           INSERT OR IGNORE INTO folder_references (id, stamp, changed, deleted, folder_id, directories)
-          SELECT id, stamp, changed, 0, id, other_directories FROM folders
-          WHERE deleted = 0 AND other_directories NOT IN ('', '[]')
+          SELECT id, stamp, changed, 0, id, CASE other_directories WHEN '' THEN '[]' ELSE other_directories END
+          FROM folders WHERE deleted = 0
           """)
       }
+      var moved: [(table: String, id: String)] = []
       if try has("artifacts", "folder_id") {
-        try connection.execute("UPDATE artifacts SET workspace_id = folder_id WHERE workspace_id IS NULL AND folder_id IS NOT NULL")
+        let filter = "workspace_id IS NULL AND folder_id IS NOT NULL"
+        moved += try connection.query("SELECT id FROM artifacts WHERE \(filter)").compactMap { $0.text("id") }.map { ("artifacts", $0) }
+        try connection.execute("UPDATE artifacts SET workspace_id = folder_id WHERE \(filter)")
       }
       if try has("schedules", "folder_id") {
+        // The folder's id, whether or not this library holds the folder: every library writes the same.
+        let filter = "kind = 'task' AND deleted = 0"
+        moved += try connection.query("SELECT id FROM schedules WHERE \(filter)").compactMap { $0.text("id") }.map { ("schedules", $0) }
         try connection.execute("""
-          UPDATE schedules SET
-            workspace_id = (SELECT f.id FROM folders f WHERE f.id = schedules.folder_id AND f.deleted = 0),
-            preferred_machine_id = machine_id, machine_id = ''
-          WHERE kind = 'task' AND deleted = 0
+          UPDATE schedules SET workspace_id = folder_id, preferred_machine_id = machine_id, machine_id = '' WHERE \(filter)
           """)
+      }
+      var touched: [(table: String, id: String)] = []
+      for table in ["workspaces", "folders", "folder_references"] {
+        touched += try connection.query("SELECT id FROM \(table) ORDER BY changed, id").compactMap { $0.text("id") }.map { (table, $0) }
+      }
+      if var counter = try connection.query("SELECT changed FROM this_machine").first?.integer("changed") {
+        for row in touched + moved {
+          counter += 1
+          try connection.run("UPDATE \(row.table) SET changed = ? WHERE id = ?", [.integer(counter), .text(row.id)])
+        }
+        try connection.run("UPDATE this_machine SET changed = ?", [.integer(counter)])
       }
       for (table, column) in [("folders", "name"), ("folders", "pinned"), ("folders", "position"),
                               ("folders", "other_directories"), ("artifacts", "folder_id"), ("schedules", "folder_id")]

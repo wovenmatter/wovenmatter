@@ -46,7 +46,7 @@ extension Library {
         return nil
       }
       // Whether it is current depends on the workspace's other folders on its machine.
-      let rows = try db.query("SELECT * FROM folders WHERE machine_id = ? AND deleted = 0", [.text(row.text("machine_id") ?? "")])
+      let rows = try Self.folderRows(db).filter { $0.text("machine_id") == row.text("machine_id") }
       return Self.linkedFolders(rows, try WorkspaceMap(db)).first { $0.folder.id == id }?.folder
     }
   }

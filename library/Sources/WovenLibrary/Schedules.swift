@@ -25,8 +25,9 @@ extension Library {
   public func schedules() async throws -> [ScheduleEntry] {
     let machineID = machineID
     return try await read { db in
-      try db.query(Self.scheduleQuery("s.deleted = 0") + " ORDER BY s.starts_at, s.id")
-        .compactMap { try Self.schedule($0, here: machineID) }
+      let map = try WorkspaceMap(db)
+      return try db.query(Self.scheduleQuery("s.deleted = 0") + " ORDER BY s.starts_at, s.id")
+        .compactMap { try Self.schedule($0, here: machineID, map) }
     }
   }
 
@@ -49,6 +50,13 @@ extension Library {
       if let row = try writer.row("schedules", id), !row.bool("deleted") {
         try Self.checkOwner(row, machineID)
         guard row.text("kind") == draft.kind.rawValue else { throw LibraryError(.invalid, "An entry keeps its kind.") }
+        // A task read through a join keeps the workspace it names, so a removal of the
+        // target made apart from the join still leaves it with that workspace.
+        let map = try WorkspaceMap(writer.db)
+        if let stored = row.text("workspace_id"), let given = draft.workspaceID, stored != given,
+           let live = map.live(stored), live == map.live(given) {
+          values["workspace_id"] = .text(stored)
+        }
         values["edited_by"] = sessionID.map(SQLValue.text) ?? .null
         values["edited_at"] = .integer(Writer.now())
       } else {
@@ -96,6 +104,8 @@ extension Library {
     public var stateStamp: String?
     /// When this machine last fired it, however late.
     public var firedAt: Date?
+    /// The latest occurrence of a task another machine claimed from this one.
+    public var yieldedAt: Date?
     /// A task's latest run, on whichever machine.
     public var run: ScheduleRun?
   }
@@ -108,12 +118,26 @@ extension Library {
     try await write { writer in
       try writer.db.run("DELETE FROM schedule_state WHERE schedule_id NOT IN (SELECT s.id FROM schedules s WHERE \(condition))",
                         [.text(machineID)])
+      // A task this machine fired before tasks' runs were recorded: recorded now, so no
+      // other machine runs that occurrence again.
+      for row in try writer.db.query("""
+        SELECT st.schedule_id, st.last_fired_at, st.fired_at, st.session_id FROM schedule_state st
+        JOIN schedules s ON s.id = st.schedule_id AND s.deleted = 0 AND s.kind = 'task' AND s.preferred_machine_id = ?
+        WHERE st.last_fired_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id = st.schedule_id)
+        """, [.text(machineID)]) {
+        guard let id = row.text("schedule_id"), let due = row.integer("last_fired_at") else { continue }
+        try writer.put("schedule_runs", id: id, [
+          "schedule_id": .text(id), "due_at": .integer(due), "ran_at": .integer(row.integer("fired_at") ?? due),
+          "machine_id": .text(machineID), "session_id": row.text("session_id").map(SQLValue.text) ?? .null,
+        ])
+      }
     }
     return try await read { db in
-      try db.query(Self.scheduleQuery(condition), [.text(machineID)]).compactMap { row in
-        guard let entry = try Self.schedule(row, here: machineID) else { return nil }
+      let map = try WorkspaceMap(db)
+      return try db.query(Self.scheduleQuery(condition), [.text(machineID)]).compactMap { row in
+        guard let entry = try Self.schedule(row, here: machineID, map) else { return nil }
         return RunnableSchedule(entry: entry, stamp: row.text("stamp") ?? "", stateStamp: row.text("st_stamp"),
-                                firedAt: Self.date(row, "st_fired"), run: Self.run(row))
+                                firedAt: Self.date(row, "st_fired"), yieldedAt: Self.date(row, "st_yielded"), run: Self.run(row))
       }
     }
   }
@@ -129,30 +153,58 @@ extension Library {
   }
 
   /// Takes the occurrence due at `due` for firing: in one write, records it as fired
-  /// and moves `next_fire_at` on to `next`. Returns false when it is no longer due:
-  /// already taken here, or, for a task, already run on another machine. So an
-  /// occurrence is fired at most once here, whatever stops the server afterwards, and
-  /// a task's run is recorded for every machine before it starts.
-  public func takeFire(_ id: String, due: Date, next: Date?, at now: Date) async throws -> Bool {
-    let machineID = machineID
-    return try await write { writer in
+  /// here and moves `next_fire_at` on to `next`. Returns false when it is no longer
+  /// due: already taken here, the entry changed or went since `stamp` was read, or, for
+  /// a task, it was run on another machine or claimed by one. So an occurrence is
+  /// fired at most once here, whatever stops the server afterwards.
+  public func takeFire(_ id: String, due: Date, next: Date?, at now: Date, stamp: String) async throws -> Bool {
+    try await write { writer in
+      guard let row = try writer.row("schedules", id), !row.bool("deleted"), row.bool("enabled"),
+            row.text("stamp") == stamp else { return false }
+      if row.text("kind") == ScheduleKind.task.rawValue {
+        if let run = try writer.row("schedule_runs", id), !run.bool("deleted"), (run.integer("due_at") ?? 0) >= Self.millis(due) {
+          return false
+        }
+        if let state = try writer.db.query("SELECT yielded_at FROM schedule_state WHERE schedule_id = ?", [.text(id)]).first,
+           (state.integer("yielded_at") ?? 0) >= Self.millis(due) {
+          return false
+        }
+      }
       try writer.db.run("""
         UPDATE schedule_state SET next_fire_at = ?, last_fired_at = ?, fired_at = ?, error = NULL
         WHERE schedule_id = ? AND next_fire_at = ?
         """, [next.map { .integer(Self.millis($0)) } ?? .null, .integer(Self.millis(due)), .integer(Self.millis(now)),
               .text(id), .integer(Self.millis(due))])
-      guard writer.db.changes > 0 else { return false }
-      guard let row = try writer.row("schedules", id), !row.bool("deleted"), row.text("kind") == ScheduleKind.task.rawValue else {
-        return true
-      }
-      if let run = try writer.row("schedule_runs", id), !run.bool("deleted"), (run.integer("due_at") ?? 0) >= Self.millis(due) {
-        return false
-      }
+      return writer.db.changes > 0
+    }
+  }
+
+  /// Answers another machine that has taken a task's occurrence and asks to run it.
+  /// Refused when this machine took the same occurrence and its identifier is the
+  /// lower, so of two that took it at once exactly one runs it. Otherwise this machine
+  /// will not take it.
+  public func yieldOccurrence(_ id: String, due: Date, to claimant: String) async throws -> Bool {
+    let machineID = machineID
+    return try await write { writer in
+      let state = try writer.db.query("SELECT last_fired_at FROM schedule_state WHERE schedule_id = ?", [.text(id)]).first
+      if state?.integer("last_fired_at") == Self.millis(due), machineID < claimant { return false }
+      try writer.db.run("""
+        INSERT INTO schedule_state (schedule_id, yielded_at) VALUES (?, ?)
+        ON CONFLICT(schedule_id) DO UPDATE SET yielded_at = MAX(COALESCE(yielded_at, 0), excluded.yielded_at)
+        """, [.text(id), .integer(Self.millis(due))])
+      return true
+    }
+  }
+
+  /// Records for every machine that this one runs a task's occurrence, before it starts.
+  public func recordTaken(_ id: String, due: Date, at now: Date) async throws {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("schedules", id), !row.bool("deleted") else { return }
       try writer.put("schedule_runs", id: id, [
         "schedule_id": .text(id), "due_at": .integer(Self.millis(due)), "ran_at": .integer(Self.millis(now)),
         "machine_id": .text(machineID), "session_id": .null, "error": .null,
       ])
-      return true
     }
   }
 
@@ -191,6 +243,7 @@ extension Library {
     """
     SELECT s.*, st.next_fire_at AS st_next, st.last_fired_at AS st_last, st.session_id AS st_session,
       st.error AS st_error, st.schedule_id AS st_id, st.stamp AS st_stamp, st.fired_at AS st_fired,
+      st.yielded_at AS st_yielded,
       r.id AS run_id, r.due_at AS run_due, r.ran_at AS run_at, r.machine_id AS run_machine,
       r.session_id AS run_session, r.error AS run_error, r.sessions AS run_sessions
     FROM schedules s LEFT JOIN schedule_state st ON st.schedule_id = s.id
@@ -240,7 +293,8 @@ extension Library {
                        sessions: sessions(row.text("run_sessions")))
   }
 
-  private static func schedule(_ row: Row, here: String) throws -> ScheduleEntry? {
+  /// An entry from its row. A task's workspace is the one its stored id stands for now.
+  private static func schedule(_ row: Row, here: String, _ map: WorkspaceMap) throws -> ScheduleEntry? {
     guard let name = row.text("kind"), let kind = ScheduleKind(rawValue: name) else { return nil }
     let task = kind == .task
     let machineID = (task ? row.text("preferred_machine_id") : row.text("machine_id")) ?? ""
@@ -248,7 +302,7 @@ extension Library {
       machineID: machineID, kind: kind, title: row.text("title") ?? "",
       details: row.text("details") ?? "", prompt: row.text("prompt") ?? "", sessionID: row.text("session_id"),
       newSessionEachRun: row.bool("new_session"), runtime: row.text("runtime").map(RuntimeKind.init(rawValue:)),
-      workspaceID: row.text("workspace_id"), directory: row.text("directory"), model: row.text("model"),
+      workspaceID: row.text("workspace_id").map { map.live($0) ?? $0 }, directory: row.text("directory"), model: row.text("model"),
       thinking: row.text("thinking"), permission: row.text("permission"), startsAt: date(row, "starts_at") ?? .distantPast,
       timeZone: (row.text("time_zone") ?? "").isEmpty ? TimeZone.current.identifier : row.text("time_zone")!,
       recurrence: try row.text("recurrence").map { try Wire.decoder.decode(Recurrence.self, from: Data($0.utf8)) },

@@ -14,9 +14,12 @@ import WovenProtocol
 ///   machine works it out for every task, and moves it on when another machine
 ///   records a run in `schedule_runs`.
 /// - An occurrence is taken for firing in one write that also moves the entry on
-///   to its next occurrence and, for a task, records the run for every machine, and
-///   only then delivered. A server that stops at any point therefore never fires an
-///   occurrence twice, and no machine runs a task's occurrence another has run.
+///   to its next occurrence, and only then delivered. A server that stops at any
+///   point therefore never fires an occurrence twice.
+/// - A task's occurrence, once taken, is claimed from each other device of the task
+///   that is online, which tells apart two that took it at once (the lower machine
+///   identifier runs it), and is then recorded in `schedule_runs` before it starts,
+///   so no machine runs an occurrence another has run.
 /// - A machine that has just started fires no task until it has pulled from every
 ///   machine it can reach, so it knows what they ran while it was away.
 /// - Missed runs: an entry that came due while its machines were off fires once,
@@ -40,6 +43,7 @@ actor Scheduler {
   private let now: @Sendable () -> Date
   private let online: @Sendable () async -> Set<String>
   private let settled: @Sendable () async -> Bool
+  private let claim: @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool
   private var loop: Task<Void, Never>?
   private var watcher: Task<Void, Never>?
   private var sleeper: Task<Void, Never>?
@@ -48,13 +52,17 @@ actor Scheduler {
 
   /// `online`: the machines that can be reached now, this one included. `settled`: this
   /// server has pulled once from every machine it could reach since it started.
+  /// `claim`: asks another machine's server to let this one run a task's occurrence;
+  /// true when granted or when it cannot answer.
   init(library: Library, sessions: SessionManager, now: @escaping @Sendable () -> Date,
-       online: @escaping @Sendable () async -> Set<String>, settled: @escaping @Sendable () async -> Bool) {
+       online: @escaping @Sendable () async -> Set<String>, settled: @escaping @Sendable () async -> Bool,
+       claim: @escaping @Sendable (_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool) {
     self.library = library
     self.sessions = sessions
     self.now = now
     self.online = online
     self.settled = settled
+    self.claim = claim
   }
 
   func start() {
@@ -113,11 +121,13 @@ actor Scheduler {
         continue
       }
       var next = item.entry.state?.nextFireAt
-      // Another machine ran this occurrence, or a later one.
-      let ranElsewhere = item.stateStamp != nil && item.run.map { run in next.map { run.dueAt >= $0 } ?? false } ?? false
+      // Another machine ran or claimed this occurrence, or a later one.
+      let elsewhere = [item.run?.dueAt, item.yieldedAt].compactMap { $0 }.max()
+      let ranElsewhere = item.stateStamp != nil && elsewhere.map { done in next.map { done >= $0 } ?? false } ?? false
       if item.stateStamp != item.stamp || ranElsewhere {
         let floor = item.stateStamp != item.stamp ? now.addingTimeInterval(-Self.grace) : .distantPast
-        let after = [item.entry.state?.lastFiredAt, item.firedAt, item.run?.dueAt, item.run?.ranAt, floor].compactMap { $0 }.max()!
+        let after = [item.entry.state?.lastFiredAt, item.firedAt, item.run?.dueAt, item.run?.ranAt, item.yieldedAt, floor]
+          .compactMap { $0 }.max()!
         next = item.entry.draft.enabled ? item.entry.draft.firstOccurrence(after: after) : nil
         guard (try? await library.setNextFire(item.entry.id, at: next, stamp: item.stamp)) != nil else { continue }
       }
@@ -132,33 +142,43 @@ actor Scheduler {
           continue
         }
         if reachable == nil { reachable = await online() }
-        guard await runner(of: item.entry, online: reachable!) == library.machineID else {
+        let devices = await devices(of: item.entry).filter(reachable!.contains)
+        guard devices.first == library.machineID else {
           soonest = min(soonest, Self.recheck)
           continue
         }
+        // Look again at once: what it fired may come due again soon.
+        if await fire(item, due: due, at: now, others: Array(devices.dropFirst())) { soonest = 0 }
+        continue
       }
-      // Look again at once: what it fired may come due again soon.
-      if await fire(item, due: due, at: now) { soonest = 0 }
+      if await fire(item, due: due, at: now, others: []) { soonest = 0 }
     }
     return poked ? 0 : soonest
   }
 
-  /// The machine that runs a task now: its preferred device while online, else the
-  /// first of its workspace's devices online, in the order they joined it.
-  private func runner(of entry: ScheduleEntry, online: Set<String>) async -> String? {
-    var devices = [entry.draft.machineID]
-    if let id = entry.draft.workspaceID, let workspace = try? await library.workspace(id) {
-      devices += workspace.machineIDs.filter { $0 != entry.draft.machineID }
+  /// The devices that may run a task, first the one that should: its workspace's
+  /// devices in the order they joined it, its preferred device first while that is one
+  /// of them. A task in no workspace, or one since removed, runs on its preferred device.
+  private func devices(of entry: ScheduleEntry) async -> [String] {
+    let preferred = entry.draft.machineID
+    guard let id = entry.draft.workspaceID, let workspace = try? await library.workspace(id), !workspace.machineIDs.isEmpty else {
+      return [preferred]
     }
-    return devices.first(where: online.contains)
+    let members = workspace.machineIDs
+    return members.contains(preferred) ? [preferred] + members.filter { $0 != preferred } : members
   }
 
-  /// Returns whether it took the occurrence.
-  private func fire(_ item: Library.RunnableSchedule, due: Date, at now: Date) async -> Bool {
+  /// Returns whether it took the occurrence. A task's occurrence is claimed from
+  /// `others`, its other devices online, before it runs.
+  private func fire(_ item: Library.RunnableSchedule, due: Date, at now: Date, others: [String]) async -> Bool {
     let entry = item.entry
     let draft = entry.draft
     let next = draft.recurrence == nil ? nil : draft.firstOccurrence(after: now)
-    guard (try? await library.takeFire(entry.id, due: due, next: next, at: now)) == true else { return false }
+    guard (try? await library.takeFire(entry.id, due: due, next: next, at: now, stamp: item.stamp)) == true else { return false }
+    if entry.kind == .task {
+      for machineID in others where await !claim(machineID, entry.id, due) { return false }
+      try? await library.recordTaken(entry.id, due: due, at: now)
+    }
     do {
       let sessionID = try await deliver(entry, run: item.run)
       try? await library.recordRun(entry.id, sessionID: sessionID, error: nil)
@@ -189,8 +209,11 @@ actor Scheduler {
     case .task:
       let author = ItemAuthor(botID: nil, name: draft.title, source: .scheduledTask)
       // The session this machine's runs continue: the one it last ran in, else the one chosen for the task.
+      var workspaceID: String?
+      if let id = draft.workspaceID { workspaceID = try await library.workspace(id)?.id }
       if !draft.newSessionEachRun, let sessionID = run?.sessions[here] ?? draft.sessionID,
-         let session = try await library.session(sessionID), session.machineID == here, session.runtime == draft.runtime {
+         let session = try await library.session(sessionID), session.machineID == here, session.runtime == draft.runtime,
+         try await Self.workspace(of: session, library: library) == workspaceID {
         do {
           try await sessions.host(for: sessionID).send(draft.prompt, attachments: [], author: author, delivered: draft.prompt,
                                                        steers: false)
@@ -202,7 +225,7 @@ actor Scheduler {
       guard let runtime = draft.runtime else { throw ProtocolError(.badRequest, "This task has no runtime.") }
       // The folder chosen last in the task's workspace on this machine.
       var folderID: String?
-      if let workspaceID = draft.workspaceID { folderID = try await library.currentFolder(of: workspaceID, on: here)?.id }
+      if let workspaceID { folderID = try await library.currentFolder(of: workspaceID, on: here)?.id }
       var directory = draft.directory
       var isDirectory: ObjCBool = false
       if let path = directory, !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -216,6 +239,14 @@ actor Scheduler {
       try await host.send(draft.prompt, attachments: [], author: author, delivered: draft.prompt)
       return session.id
     }
+  }
+
+  /// The workspace a session's folder is in now, if any.
+  private static func workspace(of session: Session, library: Library) async throws -> String? {
+    guard let folderID = session.folderID, let folder = try await library.folder(folderID), !folder.workspaceID.isEmpty else {
+      return nil
+    }
+    return folder.workspaceID
   }
 
   /// What the runtime is told when a timer or wake-up reaches it.
@@ -258,7 +289,6 @@ enum ScheduleBook {
       guard !draft.title.isEmpty, !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "A task needs a title and a prompt.") }
       if let workspaceID = draft.workspaceID {
         guard let workspace = try await library.workspace(workspaceID) else { throw ProtocolError(.notFound, "No workspace \(workspaceID).") }
-        draft.workspaceID = workspace.id
         if draft.machineID.isEmpty { draft.machineID = workspace.defaultMachineID ?? workspace.machineIDs.first ?? here }
       }
       if draft.machineID.isEmpty { draft.machineID = here }
@@ -310,6 +340,10 @@ enum ScheduleBook {
 }
 
 func registerSchedules(_ router: inout Router, library: Library, sessions: SessionManager) {
+  router.on(ClaimScheduledRun.self) { request, caller in
+    guard caller.hello.role == .server else { throw ProtocolError(.refused, "Only another machine's server claims a run.") }
+    return try await library.yieldOccurrence(request.scheduleID, due: request.dueAt, to: caller.hello.machine.id)
+  }
   router.on(ListSchedules.self) { _, _ in
     try await library.schedules()
   }

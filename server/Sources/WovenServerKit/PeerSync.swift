@@ -277,12 +277,23 @@ actor PeerSync {
     }
   }
 
+  /// Pulls everything past the cursor, then puts right what devices did apart, only
+  /// once the whole of it has arrived, so a part of it is never acted on.
   private func pull(from client: Client, machineID: String) async throws {
     while true {
       let cursor = try await library.cursor(for: machineID)
       let page = try await client.call(SyncPull(after: cursor))
       try await library.apply(page, from: machineID)
-      if !page.more { return }
+      if !page.more { break }
     }
+    try await library.settleWorkspaces()
+  }
+
+  /// Asks `machineID`'s server to let this one run a task's occurrence. True when it
+  /// grants it, and when it cannot be reached or does not answer in time, as then it
+  /// is not running it either.
+  func claimRun(_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool {
+    guard let client = clients[machineID] else { return true }
+    return (try? await client.call(ClaimScheduledRun(scheduleID: scheduleID, dueAt: due), timeout: .seconds(10))) ?? true
   }
 }

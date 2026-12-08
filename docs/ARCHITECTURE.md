@@ -37,8 +37,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 9. No version numbers on anything inside the codebase: not on schemas,
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
-10. No code for old data, old releases or old behaviour. There is nothing to
-    migrate and nothing to stay compatible with.
+10. No code for old data, old releases or old behaviour, and nothing to stay
+    compatible with. The one exception is the conversion of folders from
+    before workspaces into workspaces, described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -561,8 +562,9 @@ folders it left behind. When two devices unlink each other at once, the
 workspace is left with no folders. A server that sees that, and sees every
 folder one unlink left behind in another split, joins the first workspace split
 from it back in, so its notes and apps keep a device; every server that does it
-writes the same, and one still receiving the folders never does it. Removing a
-workspace removes its folders; its chats, notes and apps stay, in no workspace.
+writes the same. A server looks only after a whole pull, so one still receiving
+the folders never does it. Removing a workspace removes its folders; its chats,
+notes and apps stay, in no workspace.
 A folder's other directories are a row of their own, so editing them never
 undoes a move. A server makes its folders, and removes their directories, one at
 a time, so a directory is never linked again while it is being removed.
@@ -743,7 +745,11 @@ first of the workspace's devices that is, in the order they joined it. The
 machine that runs an occurrence records it in `schedule_runs` in the same write
 that takes it, before it starts, and every machine moves past an occurrence
 another has run. A server that has just started runs no task until it has
-pulled from every machine it can reach. On each device a task continues its
+pulled from every machine it can reach. Before running a task's occurrence, a
+server claims it from each other online device of the task, so two that took it
+at once agree that the one with the lower machine identifier runs it. A task
+runs only on its workspace's devices; its preferred device goes first while it
+is one of them. On each device a task continues its
 own session there, unless it starts a new one each run. An entry that came due
 while the machines that run it were off fires once, late, when one is back. No
 occurrence fires twice, unless the devices that could run it cannot reach each
