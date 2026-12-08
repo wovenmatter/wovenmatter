@@ -129,15 +129,20 @@ import os, signal, subprocess, sys
 # Its own process group, so passing the limit stops every tool it started:
 # asked first, so it detaches its disk images and removes its files.
 process = subprocess.Popen([sys.executable, *sys.argv[2:]], start_new_session=True)
-try:
-    sys.exit(process.wait(timeout=int(sys.argv[1])))
-except subprocess.TimeoutExpired:
+def stop():
     os.killpg(process.pid, signal.SIGTERM)
     try:
         process.wait(timeout=60)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
+try:
+    sys.exit(process.wait(timeout=int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    stop()
     sys.exit(124)
+except KeyboardInterrupt:
+    stop()
+    raise
 PY
 if [ "$status" -eq 0 ]; then
   cp "$assembly/assembly.json" "$assembly/WovenMatter_${version}_${build}_arm64.pack" "$output/"

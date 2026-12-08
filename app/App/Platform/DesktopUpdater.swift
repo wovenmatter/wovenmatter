@@ -98,6 +98,7 @@ final class DesktopUpdater: NSObject {
             return isInstalling ? nil : "Woven Matter can't update itself on this Mac right now."
         }
         errorMessage = nil
+        isAssembling = true
         installRequested = false
         // A background check downloads and installs without asking only with
         // automatic downloads on, so they are on for this one check.
@@ -143,6 +144,7 @@ final class DesktopUpdater: NSObject {
     private func check() {
         guard let controller, !isAssembling else { return }
         guard !controller.updater.sessionInProgress else { return controller.checkForUpdates(nil) }
+        isAssembling = true
         Task {
             await assemble(within: .seconds(300))
             assembledCheck = assembled != nil
@@ -154,6 +156,8 @@ final class DesktopUpdater: NSObject {
     /// pieces it lacks, when that downloads clearly less than the disk image.
     /// Any failure, or passing `limit`, leaves the check to the plain feed.
     private func assemble(within limit: Duration) async {
+        isAssembling = true
+        defer { isAssembling = false }
         discardAssembled()
         guard !hasStagedUpdate else { return }
         let bundle = Bundle.main
@@ -161,8 +165,6 @@ final class DesktopUpdater: NSObject {
               let key = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
               let installed = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init),
               let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
-        isAssembling = true
-        defer { isAssembling = false }
         // Each attempt has its own folder, so one abandoned at its deadline
         // can only clear up after itself.
         let parent = caches.appending(path: "\(bundle.bundleIdentifier ?? "wovenmatter.desktop")/Assembled update")
@@ -306,6 +308,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         assembledCheck = false
         if retryWithFeed {
             retryWithFeed = false
+            errorMessage = nil
             return controller?.checkForUpdates(nil) ?? ()
         }
         guard unattended != nil else { return }
