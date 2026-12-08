@@ -11,7 +11,7 @@ import Observation
 }
 
 /// One recording per interface process. No provider credentials, RPC, audio
-/// files, or network transcription are involved, including remote workspaces.
+/// files, or network transcription are involved, including on other devices.
 @MainActor @Observable public final class DictationSession {
   public static let shared = DictationSession()
   public enum Phase { case idle, preparing, recording, finishing }

@@ -194,7 +194,7 @@ do; that runs in the Woven Matter app there, so bots on a Linux machine don't
 have it.
 
 A bot can also send work off to your agents on any of your machines: it starts
-a session there in a folder you have, sends it more, stops it, and reads how it
+a session there in a workspace you have, sends it more, stops it, and reads how it
 is going. Tell it the harness, model, reasoning level (or thinking or effort
 level) and permission mode to use, and it starts the session with them or
 switches a session it started to them; it can see what every session runs

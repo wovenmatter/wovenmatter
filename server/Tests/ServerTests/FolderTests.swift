@@ -35,7 +35,7 @@ func deletingAFolderDeletesTheDirectoryTheServerMadeAndNeverALinkedOne() async t
 
   #expect(FileManager.default.fileExists(atPath: linkedDirectory.path))
   #expect(!FileManager.default.fileExists(atPath: made.path))
-  #expect(try await client.call(ListFolders()).isEmpty)
+  #expect(try await client.call(ListWorkspaces()).flatMap(\.folders).isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)), .enabled(if: getuid() != 0))

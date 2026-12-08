@@ -138,6 +138,12 @@ final class UpdatesStore {
     var updatingSoftware: Bool { isUpdating(.apps) || isUpdating(.harnesses) }
     /// Some machine has something to update.
     var anyUpdate: Bool { machines.values.contains(where: \.hasUpdate) }
+    /// An update the Updates page offers: Woven Matter, a harness or the bots on a machine
+    /// that is online.
+    var updateOffered: Bool {
+        let states = machines
+        return machineStore?.onlineMachines.contains { states[$0.id]?.hasUpdate == true } ?? false
+    }
     /// Machines with something to update.
     var availableCount: Int { machines.values.filter(\.hasUpdate).count }
     var summary: String {

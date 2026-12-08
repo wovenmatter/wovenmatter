@@ -12,38 +12,27 @@ enum ConversationMenuAction {
 /// AppKit can retain a context menu across SwiftUI updates. Recreate its host
 /// only when an action or target changes, not for new messages, previews or dates.
 struct RowMenuIdentity: Hashable {
-    struct Folder: Hashable {
-        let id: String
-        let name: String
-    }
-
     let id: String
     let title: String
     let isPinned: Bool
-    let folderID: String?
     let actionsRestricted: Bool
-    let folders: [Folder]
-
-    init(id: String, title: String, isPinned: Bool, folderID: String?, actionsRestricted: Bool,
-         folders: [WorkspaceFolderRecord]) {
-        self.id = id
-        self.title = title
-        self.isPinned = isPinned
-        self.folderID = folderID
-        self.actionsRestricted = actionsRestricted
-        self.folders = folders.map { Folder(id: $0.id, name: $0.name) }
-    }
+    var settles: String? = nil
 }
 
 struct ConversationContextMenu: ViewModifier {
     let conversation: WorkspaceConversationRecord
-    let folders: [WorkspaceFolderRecord]
     let isRunning: Bool
+    /// Settle or Un-settle, where the list offers it (the Inbox).
+    var inboxAction: InboxRowAction? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
 
     func body(content: Content) -> some View {
         content
             .contextMenu {
+                if let inboxAction {
+                    Button(inboxAction.title, action: inboxAction.action)
+                    Divider()
+                }
                 Button(conversation.isPinned ? "Unpin" : "Pin") {
                     onAction(conversation, .setPinned(!conversation.isPinned))
                 }
@@ -58,32 +47,8 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders
+                actionsRestricted: isRunning, settles: inboxAction?.title
             ))
-    }
-}
-
-struct MoveToFolderMenu: View {
-    let folderID: String?
-    let folders: [WorkspaceFolderRecord]
-    let onMove: (String?) -> Void
-
-    var body: some View {
-        target(title: "Workspace", id: nil)
-        ForEach(folders) { folder in
-            target(title: folder.name, id: folder.id)
-        }
-    }
-
-    private func target(title: String, id: String?) -> some View {
-        Button { onMove(id) } label: {
-            if folderID == id {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
-        .disabled(folderID == id)
     }
 }
 

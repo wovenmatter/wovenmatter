@@ -95,11 +95,12 @@ final class ApplicationModel {
         machines.attach(machineConnections)
         usage.attach(server, machines: machines)
         workspace.attach(server, machines: machines)
+        machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
         settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
-        library.attach(server, machines: machines, settings: settings)
+        library.attach(server)
         documents.attach(server, machines: machines, databases: databases)
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
@@ -152,10 +153,10 @@ final class ApplicationModel {
     /// those written, when the library named them and wrote nothing else they list.
     private func reload(_ tables: Set<String>, sessions: Set<String>?) async {
         func any(_ names: String...) -> Bool { !tables.isDisjoint(with: names) }
-        // The machines and the folders and chats under them are read together.
+        // The machines and the workspaces and chats under them are read together.
         let readsMachines = any("machines")
-        let readsWorkspace = any("machines", "sessions", "folders", "session_items", "artifacts")
-        let readsOnlyChats = !any("machines", "folders", "artifacts") && sessions != nil
+        let readsWorkspace = any("machines", "sessions", "workspaces", "folders", "session_items", "artifacts")
+        let readsOnlyChats = !any("machines", "workspaces", "folders", "artifacts") && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.
         let readsSettings = any("settings", "sealed_secrets")
         async let machinesRead: Void = readsMachines ? machines.reload() : ()
@@ -170,7 +171,7 @@ final class ApplicationModel {
         if any("schedules", "sessions") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
-        if any("sessions", "session_items", "folders", "bot_chats") { library.libraryChanged() }
+        if any("sessions", "session_items", "workspaces", "folders", "bot_chats") { library.libraryChanged() }
     }
 
     /// A server left running by another release of the app is restarted once,

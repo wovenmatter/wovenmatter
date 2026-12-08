@@ -9,7 +9,7 @@ private enum HarnessSettingsOrigin: Equatable {
         switch self {
         case .agents: .agents
         case .general: .general
-        case .machine(let id): .workspaces(id)
+        case .machine(let id): .devices(id)
         }
     }
 }
@@ -54,7 +54,7 @@ private enum SettingsRoute: Equatable {
     case wovenMCP
     /// A bot's own Woven MCP page.
     case wovenMCPBot(String)
-    case workspaces(String?)
+    case devices(String?)
     case backgroundServer
     case dictation
     case analytics
@@ -164,8 +164,8 @@ struct SettingsView: View {
                     onBack: { route = .wovenMCP },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
                 )
-            case .workspaces(let machineID):
-                SettingsWorkspacesView(
+            case .devices(let machineID):
+                SettingsDevicesView(
                     model: model.machines,
                     application: model,
                     reservesRailControlSpace: reservesRailControlSpace,
@@ -269,9 +269,9 @@ struct SettingsView: View {
         }
         switch scope {
         case "general": route = .general
+        case "updates": if route != .updates { open(.updates, .updates, from: .landing) }
         #if DEBUG
         case "agents": route = .agents
-        case "updates": route = .updates
         case "woven-mcp": route = .wovenMCP
         case "opencode": route = harnessRoute(.opencode, machineID: nil, origin: .agents)
         case "codex": route = harnessRoute(.codex, machineID: nil, origin: .agents)
@@ -281,7 +281,7 @@ struct SettingsView: View {
         case "github": route = .github
         case "dictation": route = .dictation
         case "analytics": route = .analytics
-        case "workspaces": route = .workspaces(nil)
+        case "devices": route = .devices(nil)
         case "background-server": route = .backgroundServer
         #endif
         case "permissions": if route != .permissions { open(.permissions, .permissions, from: .landing) }
@@ -318,7 +318,7 @@ struct SettingsView: View {
         case .harness(let kind, _, _): kind.displayName
         case .wovenMCP: "Woven MCP"
         case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
-        case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Workspaces"
+        case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
@@ -337,7 +337,7 @@ struct SettingsView: View {
         switch origin {
         case .agents: "Agents"
         case .general: "General"
-        case .machine(let id): model.machines.machine(id: id)?.name ?? "Workspaces"
+        case .machine(let id): model.machines.machine(id: id)?.name ?? "Devices"
         }
     }
 
@@ -414,10 +414,10 @@ struct SettingsView: View {
                     action: { open(.wovenMCP, .wovenMCP, from: .landing) }
                 )
                 SettingsDestinationRow(
-                    title: "Workspaces",
-                    detail: "Agents and files on this Mac and on remote Linux machines.",
+                    title: "Devices",
+                    detail: "This Mac and your other machines, where chats run.",
                     icon: { LucideIcon(glyph: .container, size: 15) },
-                    action: { route = .workspaces(nil) }
+                    action: { route = .devices(nil) }
                 )
                 SettingsDestinationRow(
                     title: "Background Server",

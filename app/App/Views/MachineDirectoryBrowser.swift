@@ -3,7 +3,7 @@ import SwiftUI
 /// Chooses a directory on another machine. `load` lists the directories inside
 /// a path, or inside the machine's home when the path is nil.
 struct MachineDirectoryBrowser: View {
-    let workspaceTitle: String
+    let deviceName: String
     let load: @MainActor (String?) async throws -> MachineDirectoryListing
     let initialPath: String?
     let onChoose: (String) -> Void
@@ -40,7 +40,7 @@ struct MachineDirectoryBrowser: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Choose Directory").font(.system(size: 14, weight: .semibold))
-            Text(workspaceTitle)
+            Text(deviceName)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             TextField("Go to a directory, such as /srv/projects", text: $typedPath)

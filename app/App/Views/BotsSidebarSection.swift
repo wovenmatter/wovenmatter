@@ -26,14 +26,13 @@ struct SidebarBotsPage: View {
     @Binding var disclosureRaw: String
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
-    let onMove: (() -> Void)?
     let actions: SidebarActions
 
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Bots", subtitle: subtitle)
                     .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
             }
@@ -134,7 +133,6 @@ struct BotsSidebarSection: View {
         VStack(alignment: .leading, spacing: 0) {
             content
         }
-        .padding(.bottom, 10)
         .task(id: selectedTarget) {
             // A thread opened from chat must be visible in the sidebar.
             if let target = selectedTarget, target.conversationID != nil { setExpanded(target.botID, true) }
@@ -151,8 +149,7 @@ struct BotsSidebarSection: View {
         forumRow
         ForEach(layout.pinned) { row in botRow(row) }
         ForEach(layout.ungrouped) { row in botRow(row) }
-        // Groups come last. Like the workspaces under Folders: no space between groups, and
-        // 8 points between them and the rows above, as under All workspaces.
+        // Groups come last: no space between groups, and 8 points between them and the rows above.
         if !layout.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(layout.groups) { group in groupSection(group) }
@@ -171,7 +168,7 @@ struct BotsSidebarSection: View {
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: WovenMetrics.rowHeight, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -192,7 +189,7 @@ struct BotsSidebarSection: View {
             || (!expanded && bots.isAnyThreadRunning(botID: BotTarget.forumBotID))
         let unread = bots.isUnread(.forum(machineID: machineID))
             || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
-        return VStack(alignment: .leading, spacing: 1) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 RailRow(
                     icon: .messageSquareReply,
@@ -226,7 +223,7 @@ struct BotsSidebarSection: View {
 
     @ViewBuilder private var forumThreadRows: some View {
         let threads = PiBotForumThread.sorted(bots.forum?.threads ?? [])
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             if threads.isEmpty {
                 Text(bots.forum == nil ? "Loading threads…" : "No threads yet")
                     .font(.system(size: 11))
@@ -344,7 +341,7 @@ struct BotsSidebarSection: View {
         // While its threads are hidden, the bot's row also shows theirs.
         let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
         let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
-        return AnyView(VStack(alignment: .leading, spacing: 1) {
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 RailRow(
                     icon: bot.manager ? .circleUser : .bot,
@@ -404,7 +401,7 @@ struct BotsSidebarSection: View {
 
     @ViewBuilder private func threadRows(_ bot: PiBotSummary) -> some View {
         let threads = bots.threads(for: bot.id)
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             if threads.isEmpty {
                 Text(bots.threadsByBot[bot.id] == nil ? "Loading threads…" : "No threads yet")
                     .font(.system(size: 11))

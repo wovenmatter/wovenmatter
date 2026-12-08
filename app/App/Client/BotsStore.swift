@@ -613,6 +613,38 @@ final class BotsStore {
             : savedChat(botID: target.botID, conversationID: target.conversationID))?.session.id
     }
 
+    /// Every bot's main channel and own threads, the Forum and its threads, newest first.
+    var chatSummaries: [BotChatSummary] {
+        guard let host = hostMachineID, let workspace else { return [] }
+        let names = Dictionary(bots.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let records = Dictionary((workspace.workspaceOverview?.botChats ?? []).map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        return savedChats.compactMap { chat -> BotChatSummary? in
+            guard let record = records[chat.session.id] else { return nil }
+            let target: BotTarget
+            let title: String
+            let botName: String?
+            switch chat.kind {
+            case .forum, .forumThread:
+                target = .forum(machineID: host, roomID: chat.kind == .forumThread ? chat.conversationID : nil)
+                title = chat.kind == .forum ? "Forum" : record.title
+                botName = nil
+            case .main, .thread:
+                // A deleted bot's chats stay in the library, but not here.
+                guard let botID = chat.botID, !hasLoadedBots || names[botID] != nil else { return nil }
+                target = BotTarget(machineID: host, botID: botID, conversationID: chat.kind == .thread ? chat.conversationID : nil)
+                botName = names[botID]
+                title = chat.kind == .main ? (botName ?? record.title) : record.title
+            }
+            return BotChatSummary(
+                sessionID: record.id, target: target, kind: chat.kind, title: title,
+                botName: botName, preview: record.lastMessagePreview,
+                lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
+                isPinned: record.isPinned, isSettled: record.isSettled)
+        }
+        .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
+    }
+
     /// A bot's saved conversation: its main channel when `conversationID` is nil.
     func savedChat(botID: String, conversationID: Int?) -> SavedBotChat? {
         savedChats.first { chat in
@@ -746,6 +778,16 @@ final class BotsStore {
                                                     "pinned": .bool(pinned)])
         }
         await loadThreads(botID: botID)
+    }
+
+    /// Pins or unpins a bot's thread or a Forum thread in the runtime that keeps its pin.
+    func setPinned(_ chat: BotChatSummary, pinned: Bool) async {
+        guard let conversationID = chat.target.conversationID else { return }
+        switch chat.kind {
+        case .thread: await setPinned(botID: chat.target.botID, conversationID: conversationID, pinned: pinned)
+        case .forumThread: await setForumThreadPinned(roomID: conversationID, pinned: pinned)
+        case .main, .forum: break
+        }
     }
 
     func loadThreads(botID: String) async {
