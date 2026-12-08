@@ -19,8 +19,9 @@ actor GatewayBots {
     self.changed = changed
   }
 
-  /// Each server the bots get now, with its tools; a server that doesn't
-  /// answer in time is left out until the next ask.
+  /// Each server the bots get now, with its tools (`servers`); a server
+  /// that doesn't answer in time is left out, and `incomplete` says to ask
+  /// again.
   func list() async -> JSONValue {
     let names = await gateway.store.launchNames()
     for name in connections.keys where !names.contains(name) { connections.removeValue(forKey: name)?.client.close() }
@@ -34,9 +35,10 @@ actor GatewayBots {
       for await (name, tools) in group { if let tools { listed[name] = tools } }
       return listed
     }
-    return .array(names.compactMap { name in
-      listed[name].map { .object(["server": .string(name), "tools": $0]) }
-    })
+    return .object([
+      "servers": .array(names.compactMap { name in listed[name].map { .object(["server": .string(name), "tools": $0]) } }),
+      "incomplete": .bool(listed.count < names.count),
+    ])
   }
 
   /// One tool call, answered as MCP answers it.

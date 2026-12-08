@@ -14,6 +14,8 @@ import WovenProtocol
 final class GatewayRelay: Sendable {
   private let input: AsyncStream<Data>.Continuation
   private let closed = Flag()
+  /// The relay's work, cancelled on close so a stalled request ends with it.
+  private let work = Mutex<Task<Void, Never>?>(nil)
 
   /// `deliver` takes each line for the agent; `end` is called once the
   /// server is gone, so the bridge can close. It may be called more than once.
@@ -22,7 +24,7 @@ final class GatewayRelay: Sendable {
     let (lines, input) = AsyncStream<Data>.makeStream()
     self.input = input
     let closed = closed
-    Task {
+    let task = Task {
       var upstream: (any GatewayUpstream)?
       var opened: ResolvedGatewayServer?
       for await line in lines {
@@ -59,9 +61,12 @@ final class GatewayRelay: Sendable {
         }
         await upstream?.handle(line)
       }
-      await upstream?.close()
+      // Cleaned up outside this task, which a close cancels.
+      let started = upstream
+      await Task { await started?.close() }.value
       end()
     }
+    work.withLock { $0 = task }
   }
 
   func receive(_ line: Data) { input.yield(line) }
@@ -70,6 +75,7 @@ final class GatewayRelay: Sendable {
   func close() {
     closed.set()
     input.finish()
+    work.withLock { $0?.cancel() }
   }
 
   /// A JSON-RPC error answering `message`, when it is a request.
@@ -142,6 +148,8 @@ private actor HTTPUpstream: GatewayUpstream {
   private var listening: (id: UUID, task: Task<Void, Never>)?
   private var calls: [UUID: Task<Void, Never>] = [:]
   private var closed = false
+  /// The last new handshake failed: the next request tries again.
+  private var lost = false
 
   init(server: ResolvedGatewayServer, oauth: GatewayOAuth, deliver: @escaping @Sendable (Data) -> Void) {
     self.server = server
@@ -214,6 +222,10 @@ private actor HTTPUpstream: GatewayUpstream {
   /// server left unanswered. `quietly` sends the relay's own new handshake,
   /// after the server forgot the session: nothing of it reaches the agent.
   private func post(_ line: Data, message: JSONValue, quietly: Bool = false, retried: Bool = false) async {
+    if !quietly, lost {
+      lost = false
+      reopen()
+    }
     if !quietly, let reopening { await reopening.value }
     var request = await request("POST")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -225,7 +237,7 @@ private actor HTTPUpstream: GatewayUpstream {
     let isHandshake = message["method"]?.string == "initialize"
     let response: GatewayHTTP.Response
     do {
-      response = try await GatewayHTTP.send(request, timeout: 3600)
+      response = try await GatewayHTTP.send(request, timeout: isHandshake ? 60 : 3600)
     } catch {
       if !quietly { fail(message, "\(server.name) couldn't be reached.") }
       return
@@ -274,6 +286,12 @@ private actor HTTPUpstream: GatewayUpstream {
 
   private func reopened() {
     reopening = nil
+    // A server that forgot one session issues another; without one, the
+    // handshake failed.
+    guard sessionID != nil else {
+      lost = true
+      return
+    }
     listen()
   }
 
@@ -298,6 +316,8 @@ private actor HTTPUpstream: GatewayUpstream {
             forward(message)
             if answered { break reading }
           }
+          // An event that never ends is dropped with its stream.
+          if parser.buffered > 64 << 20 { break reading }
         }
       } catch {}
     } else if let data = try? await response.data(limit: 64 << 20), !data.isEmpty,

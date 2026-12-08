@@ -85,8 +85,8 @@ struct BotsHostInterface: Sendable {
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
                                                       botGroups: access.groups(for: botID), botFile: file))
     case "gateway.list":
-      guard let gateway = gateway.current else { return .object(["servers": .array([])]) }
-      return .object(["servers": await gateway.list()])
+      guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
+      return await gateway.list()
     case "gateway.call":
       guard let server = params["server"]?.string, let name = params["name"]?.string else {
         throw RuntimeError.failed("gateway.call needs a server and a name.")

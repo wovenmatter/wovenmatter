@@ -15,6 +15,14 @@ export const gatewayToolsSlot: Extension = defineExtension({ name: GATEWAY });
 const RETRY_MS = [1_000, 5_000, 15_000];
 
 /**
+ * Longer than the server gives each server's handshake and answer (60 seconds, then 30 to list
+ * or an hour to call), so the server answers first and a call never runs on after the bot was
+ * told it failed.
+ */
+const LIST_TIMEOUT_MS = 100_000;
+const CALL_TIMEOUT_MS = 3_700_000;
+
+/**
  * The tools of the MCP gateway's servers, which every bot gets: set up once in Woven Matter and
  * reached through the server, which holds their keys and sign-ins. Asked every time the server
  * connects and on `tools.refresh` (the gateway or a server's tools changed); what it lists replaces
@@ -29,19 +37,24 @@ export function gatewayTools(host: HostChannel, install: (extension: Extension) 
     clearTimeout(retry);
     if (closed || !host.connected) return;
     const asked = ++asks;
+    const again = () => {
+      const delay = RETRY_MS[attempt];
+      if (delay === undefined) return;
+      retry = setTimeout(() => void ask(attempt + 1), delay);
+      retry.unref?.();
+    };
     try {
-      const { servers } = await host.call("gateway.list", {});
+      const { servers, incomplete } = await host.call("gateway.list", {}, { timeoutMs: LIST_TIMEOUT_MS });
       if (closed || asked !== asks) return;
+      // A server left out because it didn't answer yet is asked for again.
+      if (incomplete) again();
       const listing = servers.length ? JSON.stringify(servers) : "";
       if (listing === offered) return;
       install(servers.length ? extension(host, servers) : gatewayToolsSlot);
       offered = listing;
     } catch {
       if (closed || asked !== asks) return;
-      const delay = RETRY_MS[attempt];
-      if (delay === undefined) return;
-      retry = setTimeout(() => void ask(attempt + 1), delay);
-      retry.unref?.();
+      again();
     }
   };
   const stopConnected = host.onConnected(() => void ask());
@@ -84,7 +97,7 @@ function extension(host: HostChannel, servers: { server: string; tools: GatewayT
                 server,
                 name: tool.name,
                 arguments: (args ?? {}) as Record<string, unknown>,
-              });
+              }, { timeoutMs: CALL_TIMEOUT_MS });
               return { output: output(result), isError: result.isError === true };
             } catch (error) {
               return {

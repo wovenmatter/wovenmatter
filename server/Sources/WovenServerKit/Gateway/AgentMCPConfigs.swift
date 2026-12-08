@@ -67,23 +67,24 @@ enum AgentMCPConfigs {
   private static let sensitive = #"(?i)(key|token|secret|passw|auth|sig|credential|cookie|session)"#
   private static let credentialShape = #"^(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|glpat-|AKIA|AIza|ya29\.)"#
 
-  /// `url` without the values of query parameters that look like
-  /// credentials; each one left out is to be entered again.
-  static func redacted(url: String, _ toEnter: inout [String]) -> String {
-    guard var components = URLComponents(string: url), let items = components.queryItems, !items.isEmpty else { return url }
-    components.queryItems = items.map { item in
+  /// `url` without a user or password and without the values of query
+  /// parameters that look like credentials; each one left out is to be
+  /// entered again. Nil when it can't be read, so it is never shown.
+  static func redacted(url: String, _ toEnter: inout [String]) -> String? {
+    guard var components = URLComponents(string: url) else { return nil }
+    components.queryItems = components.queryItems.map { $0.map { item in
       guard let value = item.value, !value.isEmpty, !isReference(value),
             item.name.range(of: sensitive, options: .regularExpression) != nil
               || value.range(of: credentialShape, options: .regularExpression) != nil else { return item }
       toEnter.append("\(item.name) in the URL")
       return URLQueryItem(name: item.name, value: "")
-    }
+    } }
     if components.user != nil || components.password != nil {
       components.user = nil
       components.password = nil
       toEnter.append("the URL's sign-in")
     }
-    return components.string ?? url
+    return components.string
   }
 
   /// `arguments` with each credential-looking value moved into a secret
@@ -142,8 +143,8 @@ enum AgentMCPConfigs {
   }
 
   /// A URL server, its credentials kept back.
-  private static func http(_ name: String, _ url: String, _ headers: [GatewayValue], enabled: Bool, _ toEnter: inout [String]) -> GatewayServer {
-    GatewayServer(name: name, transport: .http(url: redacted(url: url, &toEnter), headers: headers), isEnabled: enabled)
+  private static func http(_ name: String, _ url: String, _ headers: [GatewayValue], enabled: Bool, _ toEnter: inout [String]) -> GatewayServer? {
+    redacted(url: url, &toEnter).map { GatewayServer(name: name, transport: .http(url: $0, headers: headers), isEnabled: enabled) }
   }
 
   private static func values(_ record: Any?, _ toEnter: inout [String], label: (String) -> String = { $0 }) -> [GatewayValue] {
@@ -168,7 +169,7 @@ enum AgentMCPConfigs {
     }
     guard let url = (entry["url"] ?? entry["serverUrl"] ?? entry["httpUrl"]) as? String, entry["type"] as? String != "sse" else { return nil }
     let headers = values(entry["headers"], &toEnter) { "\($0) header" }
-    let server = http(name, url, headers, enabled: enabled, &toEnter)
+    guard let server = http(name, url, headers, enabled: enabled, &toEnter) else { return nil }
     return Found(server: server, valuesToEnter: toEnter)
   }
 
@@ -210,7 +211,7 @@ enum AgentMCPConfigs {
       }
       guard entry["type"] as? String == "remote", let url = entry["url"] as? String else { return nil }
       let headers = values(entry["headers"], &toEnter) { "\($0) header" }
-      let server = http(name, url, headers, enabled: enabled, &toEnter)
+      guard let server = http(name, url, headers, enabled: enabled, &toEnter) else { return nil }
       return Found(server: server, valuesToEnter: toEnter)
     }
   }
@@ -240,7 +241,7 @@ enum AgentMCPConfigs {
       for (header, variable) in (entry["env_http_headers"] as? [String: Any]) ?? [:] {
         if let variable = variable as? String { add(GatewayValue(name: header, value: "${\(variable):-}")) }
       }
-      let server = http(name, url, headers, enabled: enabled, &toEnter)
+      guard let server = http(name, url, headers, enabled: enabled, &toEnter) else { return nil }
       return Found(server: server, valuesToEnter: toEnter)
     }
   }

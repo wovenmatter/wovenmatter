@@ -132,6 +132,11 @@ func registerMCPGateway(_ router: inout Router, gateway: GatewayService) {
     }
     return await gateway.settings()
   }
+  router.on(CancelGatewaySignIn.self) { request, caller in
+    try local(caller)
+    await gateway.oauth.cancel(request.name)
+    return await gateway.settings()
+  }
   router.on(SignOutGatewayServer.self) { request, caller in
     try local(caller)
     try await gateway.oauth.signOut(request.name)

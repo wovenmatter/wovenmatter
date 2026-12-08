@@ -221,7 +221,7 @@ actor GatewayOAuth {
           "resource": url.absoluteString,
         ], client: (client.id, client.secret), basicAuth: discovery.basicAuthOnly)
         try Task.checkCancellation()
-        try await store.storeToken(name, GatewayToken(
+        try await store.signIn(name, GatewayToken(
           accessToken: granted.accessToken, refreshToken: granted.refreshToken, expiresAt: granted.expiresAt,
           tokenEndpoint: discovery.tokenEndpoint, issuer: discovery.issuer, clientID: client.id,
           issuedClientSecret: client.configured ? nil : client.secret, configuredClient: client.configured,
@@ -243,9 +243,14 @@ actor GatewayOAuth {
     try await task.value
   }
 
+  /// Stops the sign-in started for `name`, closing its listener.
+  func cancel(_ name: String) {
+    pending.removeValue(forKey: name)?.cancel()
+  }
+
   func signOut(_ name: String) async throws {
     pending.removeValue(forKey: name)?.cancel()
-    try await store.storeToken(name, nil)
+    try await store.signOut(name)
     forgetLocal(name)
   }
 
@@ -347,8 +352,8 @@ actor GatewayOAuth {
 
   private func current(_ name: String) async -> GatewayToken? {
     if let held = unsaved[name] {
-      if (try? await store.storeToken(name, held)) != nil { unsaved[name] = nil }
-      return held
+      guard (try? await store.keepToken(name, held)) != nil else { return held }
+      unsaved[name] = nil
     }
     return await store.token(name)
   }

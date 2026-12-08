@@ -70,15 +70,18 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
                              "headers": {"Authorization": "Bearer ghp_written"}}},
    "projects": {"/work": {"mcpServers": {"old": {"type": "sse", "url": "https://old.example/sse"},
                                          "search": {"command": "search-mcp", "args": ["--api-key", "abc123", "--root", "/work"]},
-                                         "maps": {"url": "https://maps.example/mcp?key=AIzaWritten&region=eu"}}}}}
+                                         "maps": {"url": "https://maps.example/mcp?key=AIzaWritten&region=eu"},
+                                         "notes": {"url": "https://me:hunter2@notes.example/mcp"}}}}}
   """#)
-  #expect(claude.map(\.server.name) == ["github", "maps", "search"])
+  #expect(claude.map(\.server.name) == ["github", "maps", "notes", "search"])
   #expect(claude[0].valuesToEnter == ["Authorization header"])
   // Credentials in a URL or the arguments stay behind too.
   #expect(claude[1].project == "/work")
   #expect(claude[1].server.transport == .http(url: "https://maps.example/mcp?key=&region=eu", headers: []))
   #expect(claude[1].valuesToEnter == ["key in the URL"])
-  #expect(claude[2].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
+  #expect(claude[2].server.transport == .http(url: "https://notes.example/mcp", headers: []))
+  #expect(claude[2].valuesToEnter == ["the URL's sign-in"])
+  #expect(claude[3].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
                                                  environment: [GatewayValue(name: "API_KEY", isSecret: true)]))
 }
 
@@ -104,12 +107,22 @@ func botsListAndCallAGatewayServersTools() async throws {
   try await gateway.store.setEnabled(true)
   let bots = GatewayBots(gateway: gateway) {}
 
-  let listed = await bots.list()
-  #expect(listed.array?.first?["server"]?.string == "lookup")
-  #expect(listed.array?.first?["tools"]?.array?.first?["name"]?.string == "find")
+  let listed = await bots.list()["servers"]
+  #expect(listed?.array?.first?["server"]?.string == "lookup")
+  #expect(listed?.array?.first?["tools"]?.array?.first?["name"]?.string == "find")
   let result = await bots.call(server: "lookup", name: "find", arguments: .object([:]))
   #expect(result["content"]?.array?.first?["text"]?.string == "from the gateway")
 
   try await gateway.store.setEnabled(false)
-  #expect(await bots.list() == .array([]))
+  #expect(await bots.list()["servers"] == .array([]))
+
+  // A sign-out outlasts a refreshed sign-in that another machine saves later.
+  try await gateway.store.signIn("lookup", GatewayToken(
+    accessToken: "a", refreshToken: "r", tokenEndpoint: "https://id.example/token", issuer: "https://id.example",
+    clientID: "c", configuredClient: false, basicAuth: false, url: "https://lookup.example/mcp"))
+  var refreshed = try #require(await gateway.store.token("lookup"))
+  try await gateway.store.signOut("lookup")
+  refreshed.accessToken = "b"
+  try await secrets.setSecret(GatewayStore.secretPrefix + "token.lookup", try JSONEncoder().encode(refreshed))
+  #expect(await gateway.store.token("lookup") == nil)
 }

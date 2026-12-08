@@ -694,7 +694,8 @@ runs gets them, whatever its harness. Agents never connect to them directly.
   environment (a command's arguments may also name its own values). A value
   marked secret and a server's OAuth client secret are sealed for every
   machine (`mcp-gateway.values.<name>`), never come back to a UI, and serve
-  only the address or command they were entered for. Only the gateway's own
+  only the address, or the command with its arguments, they were entered
+  for, as each machine resolves it. Only the gateway's own
   requests write that setting and those secrets.
 - Each session is given each server under its own name as a stdio server: the
   same bridge as the Woven MCP, with a key of its own for that server. The
@@ -717,7 +718,9 @@ runs gets them, whatever its harness. Agents never connect to them directly.
   UI on that Mac starts it. The tokens are sealed for every machine
   (`mcp-gateway.token.<name>`), so one sign-in serves every machine; any
   server refreshes them, and a sign-in serves only the address and client it
-  was given for. A configured client secret goes only to the sign-in server
+  was given for. The setting names each server's current sign-in, which a
+  refresh never writes, so a sign-out or a new sign-in outlasts a refresh
+  another machine saves later. A configured client secret goes only to the sign-in server
   the person names, or else one on the MCP server's own origin. The relay
   never follows a redirect and sends credentials only over HTTPS, or HTTP on
   the same machine.

@@ -925,7 +925,8 @@ export type HostMethods = {
    * `tools/list` shape); a server that doesn't answer is left out. Asked on every connection and on
    * `tools.refresh`.
    */
-  "gateway.list": { params: Empty; data: { servers: { server: string; tools: GatewayTool[] }[] } };
+  /** `incomplete`: a server didn't answer in time and was left out; ask again later. */
+  "gateway.list": { params: Empty; data: { servers: { server: string; tools: GatewayTool[] }[]; incomplete?: boolean } };
   /** One tool call to a gateway server, relayed by the server; MCP's `tools/call` result. */
   "gateway.call": {
     params: { server: string; name: string; arguments: Record<string, unknown> };

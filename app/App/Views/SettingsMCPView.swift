@@ -103,9 +103,11 @@ final class MCPGatewayModel {
         }
     }
 
-    /// Stops waiting for the browser; signing in again starts afresh.
+    /// Stops the sign-in, so the browser coming back saves nothing; signing
+    /// in again starts afresh.
     func cancelSignIn() {
         signInGeneration += 1
+        if let name = signingIn, let server { Task { _ = try? await server.call(CancelGatewaySignIn(name: name)) } }
         signingIn = nil
     }
 

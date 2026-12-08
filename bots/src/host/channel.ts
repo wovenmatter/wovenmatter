@@ -17,6 +17,7 @@ type Pending = {
 export type HostCall = <M extends HostMethod>(
   method: M,
   params: HostMethods[M]["params"],
+  options?: { readonly timeoutMs?: number },
 ) => Promise<HostMethods[M]["data"]>;
 
 /**
@@ -84,7 +85,8 @@ export class HostChannel {
     else pending.reject(new HostError(reply.message || "The Woven server refused the request."));
   }
 
-  readonly call: HostCall = (method, params) => {
+  /** `timeoutMs` is for a call the server itself gives longer, so it gives up first. */
+  readonly call: HostCall = (method, params, options) => {
     const send = this.#send;
     if (!send) return Promise.reject(new HostError("The Woven server is not connected."));
     const id = randomUUID();
@@ -92,7 +94,7 @@ export class HostChannel {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
         reject(new HostError(`The Woven server did not answer ${method} in time.`));
-      }, this.#timeoutMs);
+      }, options?.timeoutMs ?? this.#timeoutMs);
       timer.unref?.();
       this.#pending.set(id, { resolve: resolve as (data: unknown) => void, reject, timer });
       try {

@@ -184,11 +184,11 @@ actor BotsHost {
     let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
     guard !Task.isCancelled else { return }
     setting = newSetting
-    // The gateway's servers changed: the bots ask for their tools again.
+    // The gateway's servers or sign-ins changed, the first set up included:
+    // the bots ask for their tools again.
     if newGateway != gatewaySetting {
-      let changed = gatewaySetting != nil
       gatewaySetting = newGateway
-      if changed { refreshTools() }
+      refreshTools()
     }
     if let newTools, newTools != wovenTools {
       let changed = wovenTools != nil

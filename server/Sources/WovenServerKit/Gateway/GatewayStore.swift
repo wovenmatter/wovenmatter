@@ -7,7 +7,10 @@ import WovenProtocol
 /// and what is kept sealed for each: its secret values and client secret
 /// (`mcp-gateway.values.<name>`) and Woven Matter's sign-in to it
 /// (`mcp-gateway.token.<name>`). The two are apart because any machine
-/// refreshes a sign-in while the person edits the values.
+/// refreshes a sign-in while the person edits the values. The setting also
+/// names each server's current sign-in (`signIns`), which a refresh never
+/// writes: a sign-out or new sign-in on one machine outlasts a refresh
+/// another machine finishes later.
 actor GatewayStore {
   static let settingKey = "mcpGateway"
   static let secretPrefix = "mcp-gateway."
@@ -30,14 +33,19 @@ actor GatewayStore {
     var origin: String?
   }
 
-  /// Where a server's secrets go: a URL's scheme, host and port, or a command.
+  /// Where a server's secrets go, as this machine reaches it: a URL's
+  /// scheme, host and port, or the program with its arguments. `${NAME}`
+  /// references are filled in from this machine's environment, so a machine
+  /// that would reach somewhere else doesn't get the secrets.
   static func origin(of transport: GatewayTransport) -> String {
     switch transport {
     case .http(let url, _):
-      guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespaces)) else { return "url:" + url }
+      let trimmed = url.trimmingCharacters(in: .whitespaces)
+      guard let components = URLComponents(string: (try? expanded(trimmed)) ?? trimmed) else { return "url:" + url }
       return "url:\(components.scheme?.lowercased() ?? "")://\(components.host?.lowercased() ?? "")\(components.port.map { ":\($0)" } ?? "")"
-    case .command(let command, _, _):
-      return "command:" + command.trimmingCharacters(in: .whitespaces)
+    case .command(let command, let arguments, _):
+      let trimmed = command.trimmingCharacters(in: .whitespaces)
+      return (["command:" + ((try? expanded(trimmed)) ?? trimmed)] + arguments).joined(separator: "\n")
     }
   }
 
@@ -79,8 +87,14 @@ actor GatewayStore {
       guard gatewayCredentialDestination((try? Self.expanded(url)) ?? url) != nil || url.contains("${") else {
         throw ProtocolError(.badRequest, "A server's address is https, or http on this machine.")
       }
-    case .command(let command, _, _):
-      guard !command.trimmingCharacters(in: .whitespaces).isEmpty else { throw ProtocolError(.badRequest, "Give the command that starts the server.") }
+    case .command(let command, _, let environment):
+      let command = command.trimmingCharacters(in: .whitespaces)
+      guard !command.isEmpty else { throw ProtocolError(.badRequest, "Give the command that starts the server.") }
+      // A path inside the chat's folder is a different program in each folder.
+      let program = (try? Self.expanded(command)) ?? command
+      if program.contains("/"), !program.hasPrefix("/"), environment.contains(where: \.isSecret) {
+        throw ProtocolError(.badRequest, "A command with secret values is a full path or a program on the PATH.")
+      }
     }
     let current = await config()
     var servers = current.servers
@@ -112,15 +126,18 @@ actor GatewayStore {
     servers.append(server)
     servers.sort { $0.name < $1.name }
     try await setSaved(server.name, saved)
+    var signIns = await signIns()
     if let previous, previous.name != server.name {
       try await setSaved(previous.name, nil)
       try await setToken(previous.name, nil)
+      signIns[previous.name] = nil
     }
     // A sign-in serves the address and client it was given for.
     if let previous, Self.signInChanged(previous, server) || previous.name != server.name {
       try await setToken(server.name, nil)
+      signIns[server.name] = nil
     }
-    try await write(isEnabled: current.isEnabled, servers: servers)
+    try await write(isEnabled: current.isEnabled, servers: servers, signIns: signIns)
   }
 
   func remove(_ name: String) async throws {
@@ -132,9 +149,22 @@ actor GatewayStore {
     }
   }
 
-  private func write(isEnabled: Bool, servers: [GatewayServer]) async throws {
+  /// Writes the setting; a sign-in is kept only for a server still in it.
+  private func write(isEnabled: Bool, servers: [GatewayServer], signIns: [String: String]? = nil) async throws {
     let encoded = try servers.map { try JSONValue(encoding: Self.stored($0)) }
-    _ = try await library.setSetting(Self.settingKey, to: .object(["enabled": .bool(isEnabled), "servers": .array(encoded)]))
+    var kept: [String: String]
+    if let signIns { kept = signIns } else { kept = await self.signIns() }
+    let names = Set(servers.map(\.name))
+    kept = kept.filter { names.contains($0.key) }
+    _ = try await library.setSetting(Self.settingKey, to: .object([
+      "enabled": .bool(isEnabled), "servers": .array(encoded), "signIns": .object(kept.mapValues { .string($0) }),
+    ]))
+  }
+
+  /// Each server's current sign-in, by name.
+  private func signIns() async -> [String: String] {
+    let value = (try? await library.setting(Self.settingKey))?.value
+    return (value?["signIns"]?.objectValue ?? [:]).compactMapValues(\.string)
   }
 
   /// A server as the setting keeps it: secret values blank, nothing derived.
@@ -189,14 +219,45 @@ actor GatewayStore {
     try await secrets.setSecret(Self.secretPrefix + "values." + name, empty ? nil : try JSONEncoder().encode(saved))
   }
 
+  /// The server's sign-in, while it is the one the setting names.
   func token(_ name: String) async -> GatewayToken? {
-    guard let data = try? await secrets.secret(Self.secretPrefix + "token." + name), !data.isEmpty else { return nil }
-    return try? JSONDecoder().decode(GatewayToken.self, from: data)
+    guard let data = try? await secrets.secret(Self.secretPrefix + "token." + name), !data.isEmpty,
+          let token = try? JSONDecoder().decode(GatewayToken.self, from: data),
+          await signIns()[name] == token.signIn else { return nil }
+    return token
   }
 
-  /// Saves or forgets a sign-in, after any other write.
-  func storeToken(_ name: String, _ token: GatewayToken?) async throws {
-    try await writing.run { try await self.setToken(name, token) }
+  /// Saves a new sign-in, after any other write, and names it current.
+  func signIn(_ name: String, _ token: GatewayToken) async throws {
+    try await writing.run {
+      var token = token
+      token.signIn = UUID().uuidString
+      try await self.setToken(name, token)
+      var signIns = await self.signIns()
+      signIns[name] = token.signIn
+      let current = await self.config()
+      try await self.write(isEnabled: current.isEnabled, servers: current.servers, signIns: signIns)
+    }
+  }
+
+  /// Forgets a sign-in everywhere, after any other write.
+  func signOut(_ name: String) async throws {
+    try await writing.run {
+      try await self.setToken(name, nil)
+      var signIns = await self.signIns()
+      guard signIns.removeValue(forKey: name) != nil else { return }
+      let current = await self.config()
+      try await self.write(isEnabled: current.isEnabled, servers: current.servers, signIns: signIns)
+    }
+  }
+
+  /// Saves a refreshed sign-in that couldn't be saved before, while its
+  /// sign-in is still current.
+  func keepToken(_ name: String, _ token: GatewayToken) async throws {
+    try await writing.run {
+      guard await self.signIns()[name] == token.signIn else { return }
+      try await self.setToken(name, token)
+    }
   }
 
   /// Saves a refreshed sign-in only while the one it replaces is still
@@ -341,6 +402,8 @@ struct GatewayToken: Codable, Sendable {
   var basicAuth: Bool
   /// The address it was given for; another address needs a new sign-in.
   var url: String
+  /// Which sign-in it is: the store names it when it saves a new one.
+  var signIn = ""
 }
 
 struct GatewayFailure: Error, CustomStringConvertible {

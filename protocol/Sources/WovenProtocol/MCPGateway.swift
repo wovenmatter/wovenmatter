@@ -201,6 +201,14 @@ public struct FinishGatewaySignIn: Request {
   public init(name: String) { self.name = name }
 }
 
+/// Stops the sign-in started for `name`: the browser coming back later saves nothing.
+public struct CancelGatewaySignIn: Request {
+  public static let method = "mcp.gateway.signIn.cancel"
+  public typealias Reply = MCPGatewaySettings
+  public var name: String
+  public init(name: String) { self.name = name }
+}
+
 /// Forgets Woven Matter's sign-in to a server on every machine.
 public struct SignOutGatewayServer: Request {
   public static let method = "mcp.gateway.signOut"
