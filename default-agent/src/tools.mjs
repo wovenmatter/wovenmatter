@@ -145,11 +145,25 @@ export async function connectMcp(servers = [], cwd) {
     else if (!server.type || server.type === 'stdio') transport = new StdioTransport({ command: server.command, args: server.args ?? [], env: pairs(server.env), cwd, stderr: 'pipe' });
     else continue;
     const client = new McpClient({ name: 'pi-durable', version: 'current' });
-    try { await client.connect(transport); } catch (error) { throw new Error(`The MCP server ${server.name} could not be reached: ${error.message}`); }
+    let listed;
+    try {
+      await client.connect(transport);
+      listed = await client.listTools();
+    } catch (error) {
+      await Promise.resolve(client.close()).catch(() => {});
+      // Woven's own tools are needed; any other server that fails (an MCP gateway server waiting for its
+      // sign-in, say) is left out of this session rather than keeping it from opening.
+      if (server.name === 'woven') {
+        await Promise.allSettled(clients.map(opened => opened.close()));
+        throw new Error(`The MCP server ${server.name} could not be reached: ${error.message}`);
+      }
+      process.stderr.write(`pi-durable: the MCP server ${server.name} was left out: ${error.message}\n`);
+      continue;
+    }
     clients.push(client);
     if (client.instructions) instructions.push(client.instructions);
     const tools = [];
-    for (const tool of await client.listTools()) {
+    for (const tool of listed) {
       const name = createMcpToolName(server.name, tool.name, candidate => taken.has(candidate));
       taken.add(name);
       const outputSchema = outputSchemaOf(tool);

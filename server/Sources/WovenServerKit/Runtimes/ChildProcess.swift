@@ -72,11 +72,12 @@ final class ChildProcess: Sendable {
 
   var isRunning: Bool { process.isRunning }
 
-  /// Ends the process group: closes stdin, then SIGTERM, then SIGKILL after
-  /// a grace period.
+  /// Ends the process group: closes stdin once what was sent is written,
+  /// then SIGTERM, then SIGKILL after a grace period. A child that stopped
+  /// reading holds up nothing: the signals come regardless.
   func stop(grace: Duration = .seconds(2)) async {
     let input = input
-    writes.sync { try? input.close() }
+    writes.async { try? input.close() }
     let pid = pid
     guard process.isRunning else { return }
     if killpg(pid, SIGTERM) != 0 { kill(pid, SIGTERM) }

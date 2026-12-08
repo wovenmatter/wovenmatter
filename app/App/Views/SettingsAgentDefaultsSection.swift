@@ -110,7 +110,7 @@ struct SettingsAgentDefaultsSection: View {
             Button("Use shared defaults") { save(.tools, selections: SessionSelections(tools: nil)) }
                 .buttonStyle(SettingsQuietButtonStyle())
         }
-        SettingsNote("Scheduled task access, session limits, and connected apps are set in Settings → Woven MCP.")
+        SettingsNote("Scheduled task access, session limits, and connected apps are set in Settings → MCP → Woven MCP.")
     }
 
     private func selectionRow(_ title: String, field: SessionSelectionField, value: String?, effective: String?,

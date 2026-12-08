@@ -132,9 +132,10 @@ public final class WovenServer: Sendable {
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
     let toolKeys = ToolKeys(socketPath: try SocketFolder.path("tools.sock", for: options.dataFolder))
+    let gateway = GatewayService(library: library, secrets: secrets)
     let sessions = SessionManager(library: library, runtimes: options.runtimes,
                                   scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true),
-                                  toolKeys: toolKeys)
+                                  toolKeys: toolKeys, gateway: gateway)
     await sessions.start()
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
@@ -172,8 +173,10 @@ public final class WovenServer: Sendable {
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
     registerTools(&routes, tools: tools)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
+    registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
-    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools)
+    await bots.offerGateway(gateway)
+    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
     #if os(macOS)
     let install: LinuxInstall? = LinuxInstall(bundle: LinuxInstall.standardBundle, instance: options.instance,
@@ -551,6 +554,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // What runtimes were last used with and offer is written by the servers they ran on.
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
       throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
+    }
+    // The gateway's servers are saved with their secrets, through its own requests.
+    guard request.key != GatewayStore.settingKey else {
+      throw ProtocolError(.badRequest, "MCP gateway servers are changed in Settings → MCP → MCP Gateway.")
     }
     return try await library.setSetting(request.key, to: request.value)
   }

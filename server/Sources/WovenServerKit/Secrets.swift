@@ -105,7 +105,7 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Sealing: each synced secret (provider API keys and GitHub credentials) is sealed separately
+/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins) is sealed separately
 /// for every machine with that machine's public key (HPKE, X25519 with
 /// ChaCha20-Poly1305), so only that machine can open its copy.
 enum Sealing {
@@ -166,7 +166,9 @@ actor Secrets {
 
   /// Sets an API key for every machine that has a public key, or removes it everywhere.
   func setAPIKey(_ provider: String, _ key: String?) async throws {
-    guard !Self.gitHubSecrets.contains(provider) else { throw RuntimeError.failed("\(provider) is not an API key.") }
+    guard !Self.gitHubSecrets.contains(provider), !provider.hasPrefix(GatewayStore.secretPrefix) else {
+      throw RuntimeError.failed("\(provider) is not an API key.")
+    }
     try await setSecret(provider, key.map { Data($0.utf8) })
   }
 
@@ -190,9 +192,11 @@ actor Secrets {
     return try Sealing.open(sealed, name: name, with: privateKey)
   }
 
-  /// The API keys sealed for this machine, opened, by provider.
+  /// The API keys sealed for this machine, opened, by provider; not the
+  /// GitHub credentials or the MCP gateway's values and sign-ins.
   func apiKeys() async throws -> [String: String] {
-    try await openedSecrets().filter { !Self.gitHubSecrets.contains($0.key) }.mapValues { String(decoding: $0, as: UTF8.self) }
+    try await openedSecrets().filter { !Self.gitHubSecrets.contains($0.key) && !$0.key.hasPrefix(GatewayStore.secretPrefix) }
+      .mapValues { String(decoding: $0, as: UTF8.self) }
   }
 
   /// Every secret sealed for this machine, opened, by name.

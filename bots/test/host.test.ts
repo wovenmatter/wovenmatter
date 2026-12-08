@@ -18,7 +18,7 @@ import type {
 import { type DisplayEntry, displayEntry } from "../src/transcript.ts";
 import { echoModels, tempDir } from "./helpers.ts";
 import { startTestRuntime, type TestRuntime } from "./runtime.ts";
-import { FakeServer } from "./ws-client.ts";
+import { FakeServer, type HostHandlers } from "./ws-client.ts";
 
 describe("the host interface", () => {
   let dir: Awaited<ReturnType<typeof tempDir>>;
@@ -257,7 +257,7 @@ describe("the host interface", () => {
    * A runtime whose server lists Woven tools with `list`, and one bot, Ada: how often the bot has
    * asked, and a check that its next turn offers the Woven tools expected.
    */
-  const withWovenTools = async (list: () => Listing) => {
+  const withWovenTools = async (list: () => Listing, extra: HostHandlers = {}) => {
     // The tools each model request offered: its system messages, replayed.
     const offered: string[][] = [];
     const faux = fauxProvider({ tokensPerSecond: 5000 });
@@ -283,6 +283,7 @@ describe("the host interface", () => {
       "mirror.forum": () => ({}),
       "mirror.purge": () => ({}),
       "tools.list": () => list(),
+      ...extra,
     });
     const { bot } = await server.request<{ bot: BotSummary }>("bots.create", { name: "Ada" });
     const asked = () => server.calls("tools.list").filter((call) => call.botId === bot.id).length;
@@ -290,7 +291,8 @@ describe("the host interface", () => {
       const before = offered.length;
       await server.request("message.send", { botId: bot.id, text: "again" });
       await vi.waitFor(() => expect(offered.length).toBeGreaterThan(before), { timeout: 5000 });
-      return (offered.at(-1) ?? []).filter((name) => name.startsWith("woven_"));
+      // The Woven tools, and the gateway's (`<server>__<tool>`).
+      return (offered.at(-1) ?? []).filter((name) => name.startsWith("woven_") || name.includes("__"));
     };
     // The list is installed once its reply arrives, so a turn may start just before.
     const offers = (expected: string[]) =>
@@ -313,6 +315,21 @@ describe("the host interface", () => {
       listing = { allowed: false };
       await server.request("tools.refresh");
       await vi.waitFor(() => expect(asked()).toBe(3), { timeout: 5000 });
+      await offers([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("offers every bot the MCP gateway's tools, again when the server says they changed", async () => {
+    let servers = [{ server: "lookup", tools: [tool("find")] }];
+    const { server, offers } = await withWovenTools(() => ({ allowed: false }), {
+      "gateway.list": () => ({ servers }),
+    });
+    try {
+      await offers(["lookup__find"]);
+      servers = [];
+      await server.request("tools.refresh");
       await offers([]);
     } finally {
       await server.close();

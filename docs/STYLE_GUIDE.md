@@ -98,8 +98,9 @@ when an intentional design change is accepted.
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Devices, Apple
-  Devices, Background Server, Dictation, then Analytics and Privacy. Subscriptions & API Keys, Permissions &
+  Subscriptions & API Keys, GitHub, Agents, Bots, MCP, Devices, Apple
+  Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
+  two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
 - **Updates:** the one home for versions and updates.
   - **The top row:** "This Mac · Woven Matter X" ("Woven Matter development
@@ -254,8 +255,13 @@ when an intentional design change is accepted.
   share one line. Unavailable data is never shown as zero usage or a full allowance.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
-  **Settings → Woven MCP** holds tool defaults, connected apps, bots, and outside
+  **Settings → MCP → Woven MCP** holds tool defaults, connected apps, bots, and outside
   agents; agent pages show one Woven MCP summary row for their own defaults.
+  **Settings → MCP → MCP Gateway** holds one "Give agents these servers" switch,
+  the servers (each row its name, address, and one status or action: Sign in,
+  Signed in, Add key, Not reachable, Ready or Off, with Edit, Turn off, Sign out
+  and Remove in its menu), Add server, which opens the form in place, and "Found
+  in your agents" with an Add on each.
   Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
   row with the same group switches as the tools for new chats, and one summary
   link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A

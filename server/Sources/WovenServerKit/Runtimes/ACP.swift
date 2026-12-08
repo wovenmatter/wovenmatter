@@ -236,7 +236,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
       // The Woven MCP as a stdio server, and Woven's instructions as ACP's
       // system prompt addition, or Grok's rules where that is not offered.
       var sessionParams: [String: JSONValue] = [
-        "cwd": .string(start.directory), "mcpServers": .array(profile.tools.map { [$0.acpServer] } ?? []),
+        "cwd": .string(start.directory), "mcpServers": .array(profile.tools?.acpServers ?? []),
       ]
       if let instructions = profile.tools?.instructions {
         if initialized["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] != nil {
