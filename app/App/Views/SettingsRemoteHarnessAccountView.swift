@@ -53,7 +53,7 @@ struct SettingsRemoteHarnessAccountView: View {
                 }
                 if let keyMethod { keyEntry(keyMethod) }
             } else {
-                SettingsEmpty("Connect this workspace to check sign-in.")
+                SettingsEmpty("Connect this device to check sign-in.")
                 Button("Refresh") { model.refreshHarnesses(on: machine.id) }.buttonStyle(SettingsQuietButtonStyle())
                     .disabled(model.isBusy(machine.id))
             }

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 enum NoteMenuAction {
     case setPinned(Bool)
     case rename
-    case moveToFolder(String?)
+    case moveToWorkspace(String?)
     case export(WorkspaceNoteExportFormat)
     case moveToTrash
 }
@@ -12,7 +12,9 @@ enum NoteMenuAction {
 struct NoteContextMenu: ViewModifier {
     @Environment(\.workspaceApplicationModel) private var model
     let note: WorkspaceNoteRecord
-    let folders: [WorkspaceFolderRecord]
+    var workspaceChoices: [WorkspaceRecord] = []
+    var workspaceID: String? = nil
+    var onMoveToWorkspace: ((String?) -> Void)? = nil
     let onAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
 
     private var isBusy: Bool { model?.workspace.noteActionIDs.contains(note.id) == true }
@@ -23,24 +25,36 @@ struct NoteContextMenu: ViewModifier {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }
                     Button("Rename") { onAction(note, .rename) }
-                    Menu("Move to folder") {
-                        MoveToFolderMenu(folderID: note.folderID, folders: folders) {
-                            onAction(note, .moveToFolder($0))
+                    if let onMoveToWorkspace, !workspaceChoices.isEmpty {
+                        Menu("Move to workspace") {
+                            workspaceTarget("None", id: nil, move: onMoveToWorkspace)
+                            ForEach(workspaceChoices) { workspace in
+                                workspaceTarget(workspace.name, id: workspace.id, move: onMoveToWorkspace)
+                            }
                         }
                     }
                     Divider()
-                    Button("Export artifact") { onAction(note, .export(.standard)) }
+                    Button("Export \(note.kind.displayName.lowercased())") { onAction(note, .export(.standard)) }
                     Button("Export document") { onAction(note, .export(.document)) }
-                        .help("Save the complete Note, Page, Sheet, or App as JSON.")
+                        .help("Save the complete \(note.kind.displayName.lowercased()) as JSON.")
                     Divider()
                     Button("Move to Trash", role: .destructive) { onAction(note, .moveToTrash) }
                 }
                 .disabled(isBusy)
             }
-            .id(RowMenuIdentity(
-                id: note.id, title: note.title, isPinned: note.isPinned,
-                folderID: note.folderID, actionsRestricted: isBusy, folders: folders
-            ))
+            .id(RowMenuIdentity(id: note.id, title: note.title, isPinned: note.isPinned, actionsRestricted: isBusy))
+            .id(workspaceChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (workspaceID ?? ""))
+    }
+
+    private func workspaceTarget(_ title: String, id: String?, move: @escaping (String?) -> Void) -> some View {
+        Button { move(id) } label: {
+            if workspaceID == id {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+        .disabled(workspaceID == id)
     }
 }
 
@@ -49,7 +63,7 @@ enum NoteExport {
     static func save(_ export: WorkspaceNoteExport) async throws -> Bool {
         try await StagedExport.save(
             url: export.url,
-            panelTitle: "Export artifact",
+            panelTitle: "Export",
             suggestedFilename: export.suggestedFilename,
             contentType: UTType(filenameExtension: export.fileExtension) ?? .data
         )

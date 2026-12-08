@@ -111,6 +111,10 @@ final class MachinesStore {
     /// Reads this Mac's harnesses again when the person comes back to the app.
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
 
+    /// Called when a machine comes online or goes offline, which moves where new chats
+    /// in a workspace start.
+    @ObservationIgnored var onOnlineChange: (@MainActor () -> Void)?
+
     /// A machine that joins while an install runs reads as starting until it connects.
     private func setStatuses(_ new: [MachineStatus]) {
         if let host = installingHostnames.first, !statuses.isEmpty {
@@ -119,8 +123,10 @@ final class MachinesStore {
                 markJoining(status.machine.id, host: host)
             }
         }
+        let wasOnline = Set(statuses.filter(\.online).map(\.machine.id))
         statuses = new
         connections?.update(new)
+        if Set(new.filter(\.online).map(\.machine.id)) != wasOnline { onOnlineChange?() }
     }
 
     /// Reads as starting until it connects, its install fails, or two minutes pass.
@@ -190,7 +196,7 @@ final class MachinesStore {
     private(set) var serverLogs: [String: String] = [:]
     /// Each machine's disk, as its own server last reported it.
     private(set) var machineStorage: [String: MachineStorage] = [:]
-    /// Why the machine list could not be read, for the Workspaces list.
+    /// Why the machine list could not be read, for Settings → Devices.
     private(set) var listError: String?
     /// The last failed action on each machine, by machine id, for its own page;
     /// cleared when its next action starts.

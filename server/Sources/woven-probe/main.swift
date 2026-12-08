@@ -13,7 +13,7 @@ let usage = """
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
     set-key PROVIDER [KEY]           set (or, without KEY, remove) an API key everywhere
-    machines | sessions | folders | settings | folder-create NAME
+    machines | sessions | workspaces | settings | workspace-create NAME
     machines-to-add                  tailnet machines without a Woven server
     machine-install HOST [USER]      install the Linux server there over SSH
     machine-update MACHINE | remove MACHINE | rename NAME [MACHINE]
@@ -30,14 +30,14 @@ let usage = """
     continue SESSION                 continue a chat whose native session the runtime lost
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
-    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
+    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--workspace ID]
                                      schedule a task on this machine, by default in 5 seconds
     schedule-delete ID
-    artifacts                        notes, pages, sheets and apps, with their stamps
+    artifacts                        notes and apps, with their stamps
     artifact ID                      print an artifact's document
     artifact-create KIND TITLE [FILE]
     artifact-delete ID
-                                     create one (note, canvas, spreadsheet, html), FILE its document
+                                     create one (note, html), FILE its document
     artifact-write ID FILE [--based-on STAMP]
                                      write a document, by default based on an old stamp so it conflicts
     versions ID                      an artifact's version history
@@ -292,11 +292,13 @@ do {
     for session in try await client.call(ListSessions(includeArchived: true)) {
       out("\(session.id)\t\(session.runtime.rawValue)\t\(session.title)\t\(session.directory)\t\(session.model ?? "-")")
     }
-  case "folders":
-    for folder in try await client.call(ListFolders()) { out("\(folder.id)\t\(folder.name)\t\(folder.machineID)\t\(folder.path)") }
-  case "folder-create":
+  case "workspaces":
+    for workspace in try await client.call(ListWorkspaces()) {
+      for folder in workspace.folders { out("\(workspace.id)\t\(workspace.name)\t\(folder.id)\t\(folder.machineID)\t\(folder.path)") }
+    }
+  case "workspace-create":
     let folder = try await client.call(CreateFolder(name: argument(0, "NAME")))
-    out("\(folder.id)\t\(folder.path)")
+    out("\(folder.workspaceID)\t\(folder.id)\t\(folder.path)")
   case "settings":
     for setting in try await client.call(ListSettings()) { out("\(setting.key)\t\(json(setting.value))") }
   case "create":
@@ -366,11 +368,11 @@ do {
   case "task":
     let delay = TimeInterval(options("--in").first ?? "5") ?? 5
     let every = options("--every").first.flatMap(Recurrence.Unit.init(rawValue:))
-    let model = options("--model").first, folder = options("--folder").first
+    let model = options("--model").first, workspace = options("--workspace").first
     guard let machineID = await client.remote?.machine.id else { fail("no server hello") }
     let entry = try await client.call(SaveSchedule(draft: ScheduleDraft(
       machineID: machineID, kind: .task, title: argument(1, "TITLE"), prompt: argument(2, "PROMPT"),
-      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), folderID: folder, model: model,
+      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), workspaceID: workspace, model: model,
       startsAt: Date().addingTimeInterval(delay), recurrence: every.map { Recurrence(unit: $0) })))
     out("task \(entry.id) at \(entry.draft.startsAt.formatted(.iso8601))")
   case "schedule-delete":

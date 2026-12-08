@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-// Typed reads and writes for notes, pages, sheets and apps, and their version
+// Typed reads and writes for notes and apps, and their version
 // history. Rows travel by the newest-wins-loser-kept rule; a local write that
 // replaces a version its writer had not seen keeps that version the same way.
 
@@ -11,8 +11,10 @@ extension Library {
 
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
-      try db.query("SELECT id, kind, title, folder_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
-                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id").map(Self.artifact)
+      let map = try WorkspaceMap(db)
+      return try db.query("SELECT id, kind, title, workspace_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
+                          "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
+        .map { Self.artifact($0, map) }
     }
   }
 
@@ -21,16 +23,16 @@ extension Library {
       guard let row = try db.query("SELECT * FROM artifacts WHERE id = ? AND deleted = 0", [.text(id)]).first else {
         throw LibraryError(.notFound, "No artifact \(id).")
       }
-      return ArtifactDocument(artifact: Self.artifact(row), body: row.text("body") ?? "")
+      return ArtifactDocument(artifact: Self.artifact(row, try WorkspaceMap(db)), body: row.text("body") ?? "")
     }
   }
 
   public func createArtifact(id: String = UUID().uuidString.lowercased(), kind: NoteArtifactKind, title: String,
-                             folderID: String?, body: String?) async throws -> ArtifactDocument {
+                             workspaceID: String?, body: String?) async throws -> ArtifactDocument {
     let body = try body ?? NoteDocument(kind: kind).encoded()
     _ = try await write { writer in
       try writer.put("artifacts", id: id, [
-        "kind": .text(kind.rawValue), "title": .text(title), "folder_id": folderID.map(SQLValue.text) ?? .null,
+        "kind": .text(kind.rawValue), "title": .text(title), "workspace_id": workspaceID.map(SQLValue.text) ?? .null,
         "body": .text(body), "preview": .text(Self.preview(body)), "created_at": .integer(Writer.now()),
       ])
     }
@@ -70,12 +72,12 @@ extension Library {
   }
 
   /// Renames, moves, pins, trashes or restores. Nil leaves a field;
-  /// `folderID` of `.some(nil)` takes it out of its folder.
-  public func updateArtifact(_ id: String, title: String? = nil, folderID: String?? = nil, pinned: Bool? = nil,
+  /// `workspaceID` of `.some(nil)` takes it out of its workspace.
+  public func updateArtifact(_ id: String, title: String? = nil, workspaceID: String?? = nil, pinned: Bool? = nil,
                              trashed: Bool? = nil) async throws -> Artifact {
     var values: [String: SQLValue] = [:]
     if let title { values["title"] = .text(title) }
-    if let folderID { values["folder_id"] = folderID.map(SQLValue.text) ?? .null }
+    if let workspaceID { values["workspace_id"] = workspaceID.map(SQLValue.text) ?? .null }
     if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
     if let trashed { values["trashed"] = .integer(trashed ? 1 : 0) }
     let changes = values
@@ -148,21 +150,6 @@ extension Library {
     }
   }
 
-  /// Changes an artifact's document with `change`, against its current
-  /// version, as one write. For the server's own edits, such as recording
-  /// the session a page task runs in.
-  public func changeArtifact(_ id: String, _ change: @escaping @Sendable (inout NoteDocument) throws -> Void) async throws {
-    try await write { writer in
-      let current = try Self.liveArtifact(writer, id)
-      var document = try NoteDocument.editableDocument(from: current.text("body") ?? "")
-      let before = document
-      try change(&document)
-      guard document != before else { return }
-      let body = try document.encoded()
-      try writer.put("artifacts", id: id, ["body": .text(body), "preview": .text(Self.preview(body))])
-    }
-  }
-
   // MARK: Helpers
 
   private static func liveArtifact(_ writer: Writer, _ id: String) throws -> Row {
@@ -190,7 +177,6 @@ extension Library {
   private static func isBlank(_ row: Row) -> Bool {
     let document = NoteDocument.decode(row.text("body") ?? "")
     return document.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && document.html.isEmpty
-      && (document.kind != .canvas || document.blocks.isEmpty)
   }
 
   /// One line under the title.
@@ -201,22 +187,17 @@ extension Library {
       let line = document.plainText.split(whereSeparator: \.isNewline)
         .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
       return String((line ?? "").trimmingCharacters(in: .whitespaces).prefix(160))
-    case .spreadsheet:
-      guard case .table(let table)? = document.blocks.first else { return "" }
-      return "\(table.rows.count) × \(table.columns.count)"
-    case .canvas:
-      let count = document.blocks.count
-      return count == 1 ? "1 component" : "\(count) components"
     case .html:
       return ""
     }
   }
 
-  private static func artifact(_ row: Row) -> Artifact {
+  /// An artifact from its row, filed in the workspace its workspace stands for now.
+  private static func artifact(_ row: Row, _ map: WorkspaceMap) -> Artifact {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0
     return Artifact(id: row.text("id") ?? "", kind: NoteArtifactKind(rawValue: row.text("kind") ?? "") ?? .note,
-                    title: row.text("title") ?? "", folderID: row.text("folder_id"), pinned: row.bool("pinned"),
+                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id").flatMap(map.live), pinned: row.bool("pinned"),
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
                     preview: row.text("preview") ?? "")

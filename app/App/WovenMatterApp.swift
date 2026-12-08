@@ -69,7 +69,7 @@ struct WorkspaceMenuCommands: Commands {
             Button("New Chat") { actions?.newChat() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(actions == nil)
-            Button("New Artifact") { actions?.newNote() }
+            Button("New Note") { actions?.newNote() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(actions == nil)
             Button("New Browser Tab") { actions?.newBrowserTab() }
@@ -81,7 +81,7 @@ struct WorkspaceMenuCommands: Commands {
                 .disabled(DictationModel.shared.shortcutEditor?.ticket() == nil
                     || DictationModel.shared.phase == .finishing)
             Divider()
-            Button("Refresh Workspace") { actions?.refresh() }
+            Button("Refresh") { actions?.refresh() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(actions == nil)
         }
@@ -141,7 +141,7 @@ struct WovenMatterApp: App {
                 HarnessSetupView(model: applicationModel)
                     .environment(applicationModel.settings)
             } else {
-                ProgressView("Opening workspace…").frame(width: 740, height: 640)
+                ProgressView("Opening Woven Matter…").frame(width: 740, height: 640)
             }
         }
         .defaultPosition(.center)

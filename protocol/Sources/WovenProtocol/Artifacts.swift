@@ -1,15 +1,15 @@
 import Foundation
 
-// Notes, pages, sheets and apps: documents in the library that any machine
-// edits through its own server. The newest write wins and the write that lost
+// Notes and apps: documents in the library that any machine edits through its
+// own server. The newest write wins and the write that lost
 // is kept in the artifact's version history.
 
-/// A note, page, sheet or app as lists show it, without its document.
+/// A note or app as lists show it, without its document.
 public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var kind: NoteArtifactKind
   public var title: String
-  public var folderID: String?
+  public var workspaceID: String?
   public var pinned: Bool
   /// In the Trash. It is kept until it is deleted for good.
   public var trashed: Bool
@@ -18,16 +18,15 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var updatedAt: Date
   /// This write. A later write names it as what it was based on.
   public var stamp: String
-  /// One line under the title: the start of a note's text, a sheet's size, a
-  /// page's component count.
+  /// One line under the title: the start of a note's text.
   public var preview: String
 
-  public init(id: String, kind: NoteArtifactKind, title: String, folderID: String?, pinned: Bool, trashed: Bool,
+  public init(id: String, kind: NoteArtifactKind, title: String, workspaceID: String?, pinned: Bool, trashed: Bool,
               createdAt: Date, updatedAt: Date, stamp: String, preview: String) {
     self.id = id
     self.kind = kind
     self.title = title
-    self.folderID = folderID
+    self.workspaceID = workspaceID
     self.pinned = pinned
     self.trashed = trashed
     self.createdAt = createdAt
@@ -135,12 +134,12 @@ public struct CreateArtifact: Request {
   public typealias Reply = ArtifactDocument
   public var kind: NoteArtifactKind
   public var title: String
-  public var folderID: String?
+  public var workspaceID: String?
   public var body: String?
-  public init(kind: NoteArtifactKind, title: String = "", folderID: String? = nil, body: String? = nil) {
+  public init(kind: NoteArtifactKind, title: String = "", workspaceID: String? = nil, body: String? = nil) {
     self.kind = kind
     self.title = title
-    self.folderID = folderID
+    self.workspaceID = workspaceID
     self.body = body
   }
 }
@@ -169,17 +168,17 @@ public struct UpdateArtifact: Request {
   public typealias Reply = Artifact
   public var artifactID: String
   public var title: String?
-  public var folderID: String?
-  /// Takes it out of its folder; wins over `folderID`.
-  public var removeFromFolder: Bool?
+  public var workspaceID: String?
+  /// Takes it out of its workspace; wins over `workspaceID`.
+  public var removeFromWorkspace: Bool?
   public var pinned: Bool?
   public var trashed: Bool?
-  public init(artifactID: String, title: String? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil,
+  public init(artifactID: String, title: String? = nil, workspaceID: String? = nil, removeFromWorkspace: Bool? = nil,
               pinned: Bool? = nil, trashed: Bool? = nil) {
     self.artifactID = artifactID
     self.title = title
-    self.folderID = folderID
-    self.removeFromFolder = removeFromFolder
+    self.workspaceID = workspaceID
+    self.removeFromWorkspace = removeFromWorkspace
     self.pinned = pinned
     self.trashed = trashed
   }
@@ -230,19 +229,5 @@ public struct EditAppState: Request {
   public init(artifactID: String, edits: [ArtifactStateEdit]) {
     self.artifactID = artifactID
     self.edits = edits
-  }
-}
-
-/// Carries out what a page task's assignees now say: starts a session on this
-/// machine for each one being sent, and stops each one being stopped. The page
-/// records the session that runs each assignee.
-public struct DispatchPageTask: Request {
-  public static let method = "pages.dispatch"
-  public typealias Reply = Done
-  public var artifactID: String
-  public var taskID: String
-  public init(artifactID: String, taskID: String) {
-    self.artifactID = artifactID
-    self.taskID = taskID
   }
 }

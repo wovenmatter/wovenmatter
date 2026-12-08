@@ -128,7 +128,7 @@ struct SettingsDefaultAgentView: View {
                     title: "Use shared chat settings",
                     detail: agent.inherits
                         ? "Model, thinking, permissions, and tool preferences follow All workspaces. Accounts stay independent."
-                        : "Chat settings apply only to this workspace. Accounts stay independent.",
+                        : "Chat settings apply only to this device. Accounts stay independent.",
                     isOn: Binding(get: { agent.inherits }, set: { setSharing($0) })
                 )
             }

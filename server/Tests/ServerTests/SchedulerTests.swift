@@ -12,12 +12,13 @@ private struct TestServer {
   let folder: URL
   let socket: String
 
-  static func start(folder: URL? = nil, store: StandInRuntime.NativeStore, offset: TimeInterval = 0) async throws -> TestServer {
+  static func start(folder: URL? = nil, store: StandInRuntime.NativeStore, offset: TimeInterval = 0,
+                    tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
     let folder = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
     let socket = "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock"
     var options = WovenServer.Options(
-      dataFolder: folder, socketPath: socket, listen: nil, appVersion: appVersion, machineName: "test",
-      tailnet: StandInTailnet(), runtimes: [StandInRuntime(store: store)], discoveryInterval: .seconds(3600))
+      dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
+      machineName: "test", tailnet: tailnet, runtimes: [StandInRuntime(store: store)], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
     options.schedulerClock = { Date().addingTimeInterval(offset) }
     return TestServer(server: try await WovenServer.start(options), folder: folder, socket: socket)
@@ -95,6 +96,50 @@ func runsMissedWhileTheServerWasOffRunOnceLateThenCarryOn() async throws {
   let next = try #require(state.nextFireAt)
   #expect(next > now && next <= now.addingTimeInterval(60))
   #expect(abs((state.lastFiredAt ?? .distantPast).timeIntervalSince(start)) < 0.01)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aTaskRunsOnAnotherDeviceOfItsWorkspaceWhileThePreferredOneIsOffAndOnlyThere() async throws {
+  let store = StandInRuntime.NativeStore()
+  let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
+  let a = try await TestServer.start(store: store, tailnet: tailnetA, listen: true)
+  let b = try await TestServer.start(store: store, tailnet: tailnetB, listen: true)
+  defer { b.server.stopLater() }
+  tailnetA.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  tailnetB.setMachines([TailnetMachine(name: "a", host: "127.0.0.1", port: a.server.port!)])
+  await a.server.discoverMachines()
+  await b.server.discoverMachines()
+  let onA = try await a.connect(), onB = try await b.connect()
+  let directories = FileManager.default.temporaryDirectory.appendingPathComponent("woven-dirs-\(UUID().uuidString)")
+  for name in ["a", "b"] {
+    try FileManager.default.createDirectory(at: directories.appendingPathComponent(name), withIntermediateDirectories: true)
+  }
+  let work = try await onA.call(CreateFolder(name: "Work", path: directories.appendingPathComponent("a").path))
+  try await waitFor { try await onB.call(ListWorkspaces()).contains { $0.id == work.workspaceID } }
+  let onBFolder = try await onB.call(CreateFolder(name: "Work", path: directories.appendingPathComponent("b").path,
+                                                  workspaceID: work.workspaceID))
+
+  // A, the preferred device, goes away; B runs the task in its folder of the workspace.
+  await a.server.stop()
+  try await waitFor { try await onB.call(ListMachines()).first { $0.machine.id == a.server.machineID }?.online == false }
+  var draft = task(on: a.server.machineID, startsAt: Date().addingTimeInterval(1))
+  draft.workspaceID = work.workspaceID
+  _ = try await onB.call(SaveSchedule(draft: draft))
+  try await waitFor { try await runs(onB).count == 1 }
+  let ran = try await onB.call(ListSessions()).filter { $0.machineID == b.server.machineID }
+  #expect(ran.map(\.folderID) == [onBFolder.id])
+
+  // Back, A learns of B's run and does not run it again.
+  let tailnetA2 = StandInTailnet()
+  tailnetA2.setMachines([TailnetMachine(name: "b", host: "127.0.0.1", port: b.server.port!)])
+  let again = try await TestServer.start(folder: a.folder, store: store, tailnet: tailnetA2, listen: true)
+  defer { again.server.stopLater() }
+  await again.server.discoverMachines()
+  let onA2 = try await again.connect()
+  try await waitFor { try await onA2.call(ListSchedules()).first?.state?.lastFiredAt != nil }
+  try await Task.sleep(for: .seconds(2))
+  #expect(try await runs(onA2).count == 1)
+  #expect(try await onA2.call(ListSessions()).allSatisfy { $0.machineID == b.server.machineID })
 }
 
 @Test(.timeLimit(.minutes(1)))

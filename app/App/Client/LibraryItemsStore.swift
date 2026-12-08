@@ -12,9 +12,9 @@ final class LibraryItemsStore {
     var query = LibraryQuery()
     /// The items that match the last query.
     private(set) var items: [WorkspaceLibraryItem] = []
-    /// Every place, folder and runtime with items, for the filters.
+    /// Every place, workspace and runtime with items, for the filters.
     private(set) var places: [LibraryPlace] = []
-    private(set) var folders: [LibraryFolder] = []
+    private(set) var workspaces: [LibraryWorkspace] = []
     private(set) var runtimes: [RuntimeKind] = []
     /// The page shown, from 0, and whether another follows it.
     var page = 0
@@ -34,19 +34,15 @@ final class LibraryItemsStore {
     private(set) var loadError: String?
 
     @ObservationIgnored private weak var server: ServerConnection?
-    @ObservationIgnored private weak var machines: MachinesStore?
-    @ObservationIgnored private weak var settings: SettingsStore?
     @ObservationIgnored private var generation = 0
 
     init() {}
 
-    func attach(_ server: ServerConnection, machines: MachinesStore, settings: SettingsStore) {
+    func attach(_ server: ServerConnection) {
         self.server = server
-        self.machines = machines
-        self.settings = settings
     }
 
-    /// Chats or folders changed in the library.
+    /// Chats or workspaces changed in the library.
     func libraryChanged() { revision += 1 }
 
     /// Items on one page, so a long history is read and drawn a page at a time.
@@ -78,7 +74,7 @@ final class LibraryItemsStore {
                 page -= 1
                 return
             }
-            folders = read.folders
+            workspaces = read.workspaces
             items = read.items.map(workspaceItem)
             hasNextPage = read.more
             places = read.places
@@ -96,7 +92,7 @@ final class LibraryItemsStore {
         guard let server, server.isConnected else { return }
         do {
             let page = try await server.call(ListLibraryItems(kinds: [.image], limit: 500))
-            folders = page.folders
+            workspaces = page.workspaces
             var seen = Set<String>()
             images = page.items.filter { seen.insert($0.attachment?.digest ?? $0.id).inserted }.map(workspaceItem)
         } catch {
@@ -181,18 +177,11 @@ final class LibraryItemsStore {
 
     // MARK: Names
 
-    /// The workspace a machine's chats are listed under in the sidebar.
-    func workspaceName(_ machineID: String) -> String {
-        if let machine = machines?.machine(id: machineID) {
-            return settings?.sidebarName(of: machine) ?? machine.name
-        }
-        return "Removed machine"
-    }
-
-    func folderName(_ place: LibraryPlace) -> String {
-        guard let folderID = place.folderID else { return place.machineID.map(workspaceName) ?? "Bots" }
-        if folderID.isEmpty { return "No folder" }
-        return folders.first { $0.id == folderID }?.name ?? "Folder"
+    /// A place's name in the filters: a workspace, No workspace or Bots.
+    func placeName(_ place: LibraryPlace) -> String {
+        guard let workspaceID = place.workspaceID else { return "Bots" }
+        if workspaceID.isEmpty { return "No workspace" }
+        return workspaces.first { $0.id == workspaceID }?.name ?? "Workspace"
     }
 
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
@@ -200,8 +189,7 @@ final class LibraryItemsStore {
         if item.runtime == .bots {
             place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Bots"
         } else {
-            let folder = item.folderID.flatMap { id in folders.first { $0.id == id }?.name }
-            place = [workspaceName(item.machineID), folder].compactMap { $0 }.joined(separator: " › ")
+            place = item.workspaceID.flatMap { id in workspaces.first { $0.id == id }?.name } ?? "No workspace"
         }
         return WorkspaceLibraryItem(item: item, placeName: place)
     }

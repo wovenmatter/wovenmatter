@@ -1,30 +1,7 @@
 import SwiftUI
 
-/// Presentation-only preferences, independent of runtime visibility and section expansion.
-enum WorkspaceSidebarVisibility: String {
-    case localWorkspace
-    case remoteWorkspaces
-
-    var storageKey: String {
-        "wovenmatter.sidebar.show-\(rawValue)"
-    }
-
-    var title: String {
-        switch self {
-        case .localWorkspace: "Local workspace"
-        case .remoteWorkspaces: "Remote workspaces"
-        }
-    }
-}
-
 enum AgentDisclosureKey {
-    static let folders = "section:folders"
-    static let localWorkspace = "section:local-workspace"
-    static let remoteWorkspaces = "section:remote-workspaces"
-
-    static func machine(_ id: String) -> String {
-        "workspace:\(id)"
-    }
+    static let workspaces = "section:workspaces"
 }
 
 enum AgentDisclosureStore {
@@ -59,40 +36,6 @@ enum AgentDisclosureStore {
     }
 }
 
-/// The sidebar's order for remote workspaces, kept on this Mac. Their names
-/// are synced settings (`SettingsStore.sidebarName(of:)`).
-enum RemoteWorkspaceSidebarStore {
-    static let orderKey = "wovenmatter.sidebar.remote-workspace-order"
-
-    static func order(_ raw: String) -> [String] {
-        guard let data = raw.data(using: .utf8),
-              let order = try? JSONDecoder().decode([String].self, from: data) else { return [] }
-        return order
-    }
-
-    /// Machines the person moved keep their place; the rest follow in the order given.
-    static func ordered(_ machines: [Machine], in raw: String) -> [Machine] {
-        let rank = Dictionary(order(raw).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return machines.enumerated().sorted { lhs, rhs in
-            (rank[lhs.element.id] ?? Int.max, lhs.offset) < (rank[rhs.element.id] ?? Int.max, rhs.offset)
-        }.map(\.element)
-    }
-
-    static func move(_ machineID: String, by offset: Int, among ordered: [Machine], in raw: inout String) {
-        var ids = ordered.map(\.id)
-        guard let index = ids.firstIndex(of: machineID), ids.indices.contains(index + offset) else { return }
-        ids.swapAt(index, index + offset)
-        raw = encode(ids)
-    }
-
-    private static func encode<Value: Encodable>(_ value: Value) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(value), let raw = String(data: data, encoding: .utf8) else { return "" }
-        return raw
-    }
-}
-
 struct AgentPresentation: Equatable {
     let displayName: String
     let iconKey: String
@@ -111,12 +54,12 @@ extension HarnessLogo {
 }
 
 enum SidebarStyle: String, CaseIterable, Identifiable {
-    case adaptive
     case single
     case split
+    case adaptive
 
     static let storageKey = "wovenmatter.layout.sidebar-style"
-    static let defaultStyle = SidebarStyle.split
+    static let defaultStyle = SidebarStyle.single
 
     var id: String { rawValue }
 
@@ -130,8 +73,8 @@ enum SidebarStyle: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .adaptive: "Keep navigation visible and open folder contents beside it."
-        case .single: "Open folder contents in place of the movable navigation sidebar."
+        case .adaptive: "Keep navigation visible and open workspace contents beside it."
+        case .single: "Open workspace contents in place of the navigation sidebar."
         case .split: "Keep navigation and workspace sidebars visible on opposite sides."
         }
     }
@@ -141,17 +84,7 @@ enum SidebarSide: String, CaseIterable, Identifiable {
     case left
     case right
 
-    static let storageKey = "wovenmatter.layout.single-sidebar-side"
-    static let defaultSide = SidebarSide.left
-
     var id: String { rawValue }
-
-    var opposite: SidebarSide {
-        switch self {
-        case .left: .right
-        case .right: .left
-        }
-    }
 }
 
 enum SidebarPage: Hashable, Sendable {
@@ -159,24 +92,23 @@ enum SidebarPage: Hashable, Sendable {
     case workspace
 }
 
-/// What the workspace page lists: the selected folder's contents, or the bots.
+/// What the workspace page lists: the selected workspace's chats, notes and apps,
+/// the Inbox or the bots.
 enum SidebarWorkspaceContent: Hashable, Sendable {
-    case folder
+    case workspace
+    case inbox
     case bots
 }
 
 struct SidebarNavigationState: Equatable, Sendable {
     private(set) var singlePage = SidebarPage.navigation
     private(set) var adaptiveWorkspaceVisible = false
-    private(set) var content = SidebarWorkspaceContent.folder
+    private(set) var content = SidebarWorkspaceContent.workspace
 
-    mutating func selectFolder() {
-        open(.folder)
-    }
-
-    /// The bots open where a folder's contents do, and take their place.
-    mutating func showBots() {
-        open(.bots)
+    /// A workspace's contents, the Inbox or the bots, each in the workspace page in
+    /// place of the others.
+    mutating func show(_ next: SidebarWorkspaceContent) {
+        open(next)
     }
 
     mutating func showNavigation() {
@@ -184,13 +116,12 @@ struct SidebarNavigationState: Equatable, Sendable {
         adaptiveWorkspaceVisible = false
     }
 
-    /// Whether the bot list is on screen: Split always shows the workspace page.
-    func showsBots(style: SidebarStyle) -> Bool {
-        guard content == .bots else { return false }
+    /// The workspace page on screen, if any: Split always shows it.
+    func shownContent(style: SidebarStyle) -> SidebarWorkspaceContent? {
         switch style {
-        case .adaptive: return adaptiveWorkspaceVisible
-        case .single: return singlePage == .workspace
-        case .split: return true
+        case .adaptive: adaptiveWorkspaceVisible ? content : nil
+        case .single: singlePage == .workspace ? content : nil
+        case .split: content
         }
     }
 
@@ -201,7 +132,7 @@ struct SidebarNavigationState: Equatable, Sendable {
     }
 
     /// A compact window has room for one rail page, so Adaptive then shows the
-    /// folder's contents alone, with a back button, as Single does.
+    /// workspace's contents alone, with a back button, as Single does.
     func pages(
         for side: SidebarSide,
         style: SidebarStyle,
@@ -210,10 +141,7 @@ struct SidebarNavigationState: Equatable, Sendable {
         switch style {
         case .adaptive:
             guard adaptiveWorkspaceVisible else { return [.navigation] }
-            if collapsesAdaptivePages { return [.workspace] }
-            return side == .left
-                ? [.navigation, .workspace]
-                : [.workspace, .navigation]
+            return collapsesAdaptivePages ? [.workspace] : [.navigation, .workspace]
         case .single:
             return [singlePage]
         case .split:
@@ -250,7 +178,6 @@ struct WorkspaceLayoutState: Equatable {
         leftRailRequested: Bool,
         rightRailRequested: Bool,
         sidebarStyle: SidebarStyle = .defaultStyle,
-        singleSidebarSide: SidebarSide = .defaultSide,
         singleRailRequested: Bool = true,
         compactRail: SidebarSide? = nil
     ) -> WorkspaceLayoutState {
@@ -262,12 +189,9 @@ struct WorkspaceLayoutState: Equatable {
         let showsRightRail: Bool
         switch sidebarStyle {
         case .adaptive, .single:
-            showsLeftRail = compact
-                ? compactRail == .left && singleSidebarSide == .left
-                : singleRailRequested && singleSidebarSide == .left
-            showsRightRail = compact
-                ? compactRail == .right && singleSidebarSide == .right
-                : singleRailRequested && singleSidebarSide == .right
+            // One sidebar, on the left.
+            showsLeftRail = compact ? compactRail == .left : singleRailRequested
+            showsRightRail = false
         case .split:
             showsLeftRail = compact ? compactRail == .left : leftRailRequested
             showsRightRail = compact ? compactRail == .right : rightRailRequested

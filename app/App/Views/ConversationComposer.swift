@@ -22,15 +22,13 @@ struct PanelControlButton: View {
     }
 }
 
-/// Someone a draft can "@": a name, and a word on what naming them does.
-/// One workspace's folders in a composer's folder picker.
-struct ComposerFolderGroup: Identifiable, Equatable {
-    /// The workspace's machine.
+/// A workspace in a composer's workspace picker.
+struct ComposerWorkspace: Identifiable, Equatable {
     let id: String
-    let title: String
-    let folders: [WorkspaceFolderRecord]
+    let name: String
 }
 
+/// Someone a draft can "@": a name, and a word on what naming them does.
 struct ComposerMention: Equatable {
     let name: String
     var detail: String?
@@ -122,13 +120,20 @@ struct ConversationComposer: View {
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     let onSend: () -> Void
     var onStop: (() -> Void)? = nil
-    var folderLabel: String? = nil
-    /// The folders it can move to, by workspace, in the sidebar's order.
-    var folderGroups: [ComposerFolderGroup] = []
-    var selectedFolderID: String? = nil
-    var folderSelectionHelp = "Choose a folder"
-    var folderSelectionDisabled = true
-    var onSelectFolder: ((String?) -> Void)? = nil
+    var workspaceLabel: String? = nil
+    /// The workspaces it can move to, in the sidebar's order.
+    var workspaceChoices: [ComposerWorkspace] = []
+    var selectedWorkspaceID: String? = nil
+    var workspaceSelectionHelp = "Choose a workspace"
+    var workspaceSelectionDisabled = true
+    var deviceLabel: String? = nil
+    var devices: [ComposerDevice] = []
+    var selectedDeviceID: String? = nil
+    var deviceSelectionDisabled = true
+    /// Why the device can't be changed, when that isn't the first message.
+    var deviceFixedHelp = "The device is fixed after the first message."
+    var onSelectDevice: ((String) -> Void)? = nil
+    var onSelectWorkspace: ((String?) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
     var harnesses: [ComposerHarness] = []
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
@@ -163,30 +168,54 @@ struct ConversationComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if let folderLabel {
+            if let workspaceLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All workspaces") { onSelectFolder?(nil) }
-                            .disabled(selectedFolderID == nil)
-                        ForEach(folderGroups) { group in
-                            Section(group.title) {
-                                ForEach(group.folders) { folder in
-                                    Button(folder.name) { onSelectFolder?(folder.id) }
-                                        .disabled(selectedFolderID == folder.id)
+                        Button("All workspaces") { onSelectWorkspace?(nil) }
+                            .disabled(selectedWorkspaceID == nil)
+                        if !workspaceChoices.isEmpty {
+                            Section("Workspaces") {
+                                ForEach(workspaceChoices) { workspace in
+                                    Button(workspace.name) { onSelectWorkspace?(workspace.id) }
+                                        .disabled(selectedWorkspaceID == workspace.id)
                                 }
                             }
                         }
                     } label: {
-                        Label(folderLabel, systemImage: "folder")
+                        Label(workspaceLabel, systemImage: "folder")
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
                     }
                     .menuStyle(.borderlessButton)
-                    .menuIndicator(folderSelectionDisabled || onSelectFolder == nil ? .hidden : .visible)
+                    .menuIndicator(workspaceSelectionDisabled || onSelectWorkspace == nil ? .hidden : .visible)
                     .fixedSize(horizontal: false, vertical: true)
-                    .disabled(folderSelectionDisabled || onSelectFolder == nil)
-                    .help(folderSelectionDisabled ? "The folder is fixed after the first message." : folderSelectionHelp)
-                    .accessibilityLabel("Chat folder: \(folderLabel)")
+                    .disabled(workspaceSelectionDisabled || onSelectWorkspace == nil)
+                    .help(workspaceSelectionDisabled ? "The workspace is fixed after the first message." : workspaceSelectionHelp)
+                    .accessibilityLabel("Chat workspace: \(workspaceLabel)")
+                    if let deviceLabel {
+                        Menu {
+                            ForEach(devices) { device in
+                                Button { onSelectDevice?(device.id) } label: {
+                                    if device.id == selectedDeviceID {
+                                        Label(device.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(device.name)
+                                    }
+                                }
+                                .disabled(device.id == selectedDeviceID || !device.available)
+                            }
+                        } label: {
+                            Label(deviceLabel, systemImage: "desktopcomputer")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(deviceSelectionDisabled ? .hidden : .visible)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .disabled(deviceSelectionDisabled)
+                        .help(deviceSelectionDisabled ? deviceFixedHelp : "Choose the device this chat runs on")
+                        .accessibilityLabel("Chat device: \(deviceLabel)")
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -1524,4 +1553,12 @@ extension View {
 
 func sessionThinkingLabel(_ value: String) -> String {
     value.replacingOccurrences(of: "_", with: " ").capitalized
+}
+
+/// A device the composer offers a new chat: one its workspace has a folder on.
+struct ComposerDevice: Identifiable, Hashable {
+    let id: String
+    let name: String
+    /// Online.
+    let available: Bool
 }
