@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Download the latest published release's signed update disk image as the one
-delta base for a new release. Never a draft or prerelease.
+"""Download the latest published release's signed update disk image, with its
+assembled update's index when it has one: the new release keeps that release's
+unchanged signed code and continues its patch chains. Never a draft or
+prerelease.
 
-Leaves the folder empty when there is no usable base (no published release,
-an older release record, or a build not older than the new one), so the
-release ships full-only. A base whose bytes do not match its published
-checksum stops the release."""
+Leaves the folder empty when there is no usable release (none published, an
+older release record, or a build not older than the new one), so the new
+release's assembled update starts fresh. A release whose bytes do not match its
+published checksum stops the release."""
 import argparse
 import hashlib
 import json
@@ -30,14 +32,14 @@ def digest(path):
 
 
 def skip(reason):
-    print(f'No delta base: {reason}. This release ships full-only.', file=sys.stderr)
+    print(f'No previous release: {reason}. The assembled update starts fresh.', file=sys.stderr)
     sys.exit(0)
 
 
 def main(folder, build):
     folder.mkdir(parents=True, exist_ok=True)
     if any(folder.iterdir()):
-        raise SystemExit('Delta base folder must start empty')
+        raise SystemExit('Previous release folder must start empty')
     releases = json.loads(gh('release', 'list', '--exclude-drafts', '--exclude-pre-releases',
                              '--limit', '1', '--json', 'tagName,isDraft,isPrerelease'))
     if not releases:
@@ -70,9 +72,14 @@ def main(folder, build):
     gh('release', 'download', tag, '--pattern', asset, '--dir', str(folder))
     if checksums.get(asset) != digest(folder / asset):
         raise SystemExit(f'Published update {asset} does not match its checksum')
+    # The published assembled update's index, whose patch chains the new one continues.
+    if 'assembly.json' in names:
+        gh('release', 'download', tag, '--pattern', 'assembly.json', '--dir', str(folder))
+        if checksums.get('assembly.json') != digest(folder / 'assembly.json'):
+            raise SystemExit(f'Published assembly.json for {tag} does not match its checksum')
     (folder / 'release-build.json').unlink()
     (folder / 'SHA256SUMS.txt').unlink()
-    print(f'Prepared delta base {asset}.', file=sys.stderr)
+    print(f'Prepared previous release {asset}.', file=sys.stderr)
 
 
 if __name__ == '__main__':

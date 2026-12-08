@@ -4,7 +4,7 @@
 # x86_64 and aarch64, and OUTPUT/node.json, the Linux Node release and its
 # SHA-256 for each, which the target downloads from nodejs.org at install.
 # The servers stay uncompressed: the disk image compresses them as well, and an
-# update's delta then carries only the bytes that changed.
+# assembled update then patches only the bytes that changed.
 #
 # It cross-compiles on this Mac with the swift.org toolchain and its Static
 # Linux SDK (musl); Xcode's compiler cannot use that SDK. Every download is
