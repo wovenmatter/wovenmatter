@@ -17,7 +17,7 @@ or key label and the date added, never the secret. **Remove** disconnects a
 connection.
 
 Pi Durable, the bots and Usage use these connections. Codex, Claude Code, Grok
-Build and OpenCode keep their own sign-ins.
+Build, Antigravity and OpenCode keep their own sign-ins.
 
 ## GitHub
 

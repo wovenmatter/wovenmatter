@@ -12,7 +12,7 @@ version, service, or product without written permission. Ask at
 Names and marks of third parties belong to their respective owners, including:
 
 - **Harnesses and providers:** Codex and OpenAI; Claude and Anthropic; Grok and
-  xAI; OpenCode; Pi.
+  xAI; Antigravity, Gemini and Google; OpenCode; Pi.
 - **Platforms and components:** Apple, macOS, Tailscale,
   Docker, Ubuntu, and Chromium.
 

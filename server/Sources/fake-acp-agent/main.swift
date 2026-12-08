@@ -9,6 +9,10 @@ import Foundation
 // one containing "thinks" first thinks without text, as Claude Code reports it;
 // after one containing "idle compaction" the agent compacts by itself a moment
 // later, as Claude Code's adapter does a session left idle (see `compactByItself`).
+// With FAKE_ACP_ANTIGRAVITY set it behaves as `agy acp` does: it asks for
+// authentication until told `oauth-personal`, and a turn containing "hold"
+// waits for a second `session/prompt`, which steers it: the first prompt's
+// reply comes, then the steer's text and its reply, then a `usage_update`.
 
 let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FAKE_ACP_STORE"] ?? NSTemporaryDirectory())
 let pid = ProcessInfo.processInfo.processIdentifier
@@ -17,6 +21,10 @@ var waiting: [Int: @MainActor ([String: Any]) -> Void] = [:]
 var turns: [String: Int] = [:]
 /// Whether the client takes ACP's `compaction_update`s (`session.compaction`).
 var compactionUpdates = false
+let antigravity = ProcessInfo.processInfo.environment["FAKE_ACP_ANTIGRAVITY"] != nil
+var authenticated = !antigravity
+/// A held turn's prompt, waiting for the prompt that steers it.
+var held: Any?
 
 func send(_ message: [String: Any]) {
   var object = message
@@ -125,6 +133,26 @@ while let line = readLine() {
     let capabilities = params["clientCapabilities"] as? [String: Any]
     compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
     send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
+  case "authenticate":
+    authenticated = params["methodId"] as? String == "oauth-personal"
+    send(["id": id!, "result": [:]])
+  case "session/new" where !authenticated, "session/load" where !authenticated:
+    send(["id": id!, "error": ["code": -32000, "message": "Authentication required"]])
+  case "session/prompt" where antigravity:
+    let session = params["sessionId"] as? String ?? ""
+    let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
+    if let first = held {
+      held = nil
+      send(["id": first, "result": ["stopReason": "end_turn"]])
+      update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "steered: \(text)"]])
+      send(["id": id!, "result": ["stopReason": "end_turn"]])
+      update(session, ["sessionUpdate": "usage_update", "used": 10, "size": 100])
+    } else if text.contains("hold") {
+      update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "holding "]])
+      held = id
+    } else {
+      prompt(id!, session, text)
+    }
   case "session/new":
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)

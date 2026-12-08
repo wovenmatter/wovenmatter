@@ -85,8 +85,9 @@ struct Harness: Decodable, Sendable {
   }
 }
 
-/// The runtimes this machine offers: Codex, Claude Code and Grok Build over
-/// ACP, OpenCode over its HTTP API, and Pi Durable as a Node child process.
+/// The runtimes this machine offers: Codex, Claude Code, Grok Build and
+/// Antigravity over ACP, OpenCode over its HTTP API, and Pi Durable as a Node
+/// child process.
 /// Adapters, Pi Durable's data and runtime logs live under `dataFolder`.
 public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
   [
@@ -95,6 +96,7 @@ public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
     },
     acpHarness(.claudeCode, dataFolder: dataFolder, cliVariable: "CLAUDE_CODE_EXECUTABLE") { $0.code == ACPError.notFound },
     grokBuild(dataFolder: dataFolder),
+    antigravity(dataFolder: dataFolder),
     OpenCodeRuntime(dataFolder: dataFolder),
     PiDurableRuntime(dataFolder: dataFolder),
   ]
@@ -252,11 +254,47 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
   })
 }
 
-/// What the CLI reports about itself: its version and whether it is signed in.
-private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, missing: String?) async -> RuntimeStatus {
-  guard let cli else { return RuntimeStatus(runtime: kind, name: harness.displayName, installed: false, detail: missing) }
-  // The version and every status command run at once: the reply waits only for the slowest.
-  async let running = ChildProcess.run(cli, ["--version"], timeout: .seconds(20))
+/// Antigravity's own CLI, `agy acp`, speaking ACP on its standard I/O. Its
+/// one permission mode is a launch flag; it remembers which sign-in it was
+/// last told to use and is told the Google sign-in `agy acp --login` keeps.
+private func antigravity(dataFolder: URL) -> ACPRuntime {
+  let kind = RuntimeKind.antigravity
+  let harness = Harness.named(kind)
+  let name = harness?.displayName ?? "Antigravity"
+  let modes = (harness?.permissionModes ?? []).map { SessionOption(id: $0.id, name: $0.name) }
+  return ACPRuntime(kind: kind, profile: { start in
+    guard let harness, let agy = ChildProcess.find(harness.command) else {
+      throw RuntimeError.failed("\(name) is not installed on this machine.")
+    }
+    // Each permission mode's id is its launch flag.
+    let permission = start.choices.permission.flatMap { choice in modes.contains { $0.id == choice } ? choice : nil }
+      ?? harness.defaultPermission
+    let signIn = ACPSignIn(name: name, method: "oauth-personal") { await signedIn(harness, cli: agy) == true }
+    return ACPProfile(kind: kind, executable: agy, arguments: harness.arguments + (permission.map { ["--\($0)"] } ?? []),
+                      environment: [:], launchPermissions: modes, launchedPermission: permission, permissionFixedAtLaunch: true,
+                      signIn: signIn, steering: .prompt, repliesEndWithUsage: true,
+                      logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
+  }, statusCheck: {
+    guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
+    let cli = ChildProcess.find(harness.command)
+    return await cliStatus(kind, harness, cli: cli, missing: cli == nil ? "agy is not installed." : nil)
+  }, installer: {
+    guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
+    try await installCLI(harness)
+  }, forget: { handle, directory in
+    // Antigravity keeps a session from its start; it is deleted from its history.
+    guard let harness, let agy = ChildProcess.find(harness.command) else { return }
+    await ChildProcess.run(agy, ["conversations", "clean", "--yes", handle], directory: directory, timeout: .seconds(20))
+  })
+}
+
+/// Whether every status command the catalog gives says the CLI is signed in;
+/// nil when it gives none.
+private func signedIn(_ harness: Harness, cli: String) async -> Bool? {
+  await statusResults(harness, cli: cli).signedIn
+}
+
+private func statusResults(_ harness: Harness, cli: String) async -> (signedIn: Bool?, outputs: [String]) {
   let commands = harness.authentication?.statusCommands ?? []
   let results = await withTaskGroup(of: (Int, Int32, String).self) { group in
     for (index, command) in commands.enumerated() {
@@ -269,8 +307,16 @@ private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, mi
     for await result in group { results.append(result) }
     return results.sorted { $0.0 < $1.0 }
   }
-  let signedIn: Bool? = commands.isEmpty ? nil : results.allSatisfy { $0.1 == 0 }
-  let accounts = results.flatMap { reportedAccounts(kind, $0.2) }
+  return (commands.isEmpty ? nil : results.allSatisfy { $0.1 == 0 }, results.map(\.2))
+}
+
+/// What the CLI reports about itself: its version and whether it is signed in.
+private func cliStatus(_ kind: RuntimeKind, _ harness: Harness, cli: String?, missing: String?) async -> RuntimeStatus {
+  guard let cli else { return RuntimeStatus(runtime: kind, name: harness.displayName, installed: false, detail: missing) }
+  // The version and every status command run at once: the reply waits only for the slowest.
+  async let running = ChildProcess.run(cli, ["--version"], timeout: .seconds(20))
+  let (signedIn, outputs) = await statusResults(harness, cli: cli)
+  let accounts = outputs.flatMap { reportedAccounts(kind, $0) }
   let version = await running
   return RuntimeStatus(runtime: kind, name: harness.displayName, installed: true,
                        version: version.status == 0 ? versionNumber(version.output) : nil,

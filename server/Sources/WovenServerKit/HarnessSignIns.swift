@@ -99,6 +99,7 @@ func harnessSignOut(_ runtime: RuntimeKind, credential: String?) async throws {
         let cli = (harness.cliCommand ?? harness.command).nilIfEmpty.flatMap({ ChildProcess.find($0) }) else {
     throw ProtocolError(.failed, "\(runtime.rawValue) is not installed on this machine.")
   }
+  if runtime == .antigravity { return try await acpSignOut(harness, cli: cli) }
   let result: (status: Int32, output: String, errors: String)
   if runtime == .openCode {
     let parts = (credential ?? "").split(separator: " ").map(String.init)
@@ -113,6 +114,32 @@ func harnessSignOut(_ runtime: RuntimeKind, credential: String?) async throws {
   }
   guard result.status == 0 else {
     throw ProtocolError(.failed, "\(harness.displayName) could not sign out: \(result.output.suffix(1000))")
+  }
+}
+
+/// Signs out a harness whose CLI has no command for it, over its own ACP
+/// (`logout`), as Antigravity offers.
+private func acpSignOut(_ harness: Harness, cli: String) async throws {
+  let child = try ChildProcess(executable: cli, arguments: harness.arguments,
+                               directory: FileManager.default.homeDirectoryForCurrentUser.path,
+                               environment: harnessEnvironment(cli: cli), logFile: nil)
+  let connection = ACPConnection(child: child)
+  await connection.start(receive: { _ in }, ended: {})
+  let limit = Task {
+    try await Task.sleep(for: .seconds(30))
+    await connection.stop()
+  }
+  defer { limit.cancel() }
+  do {
+    _ = try await connection.request("initialize", .object([
+      "protocolVersion": .integer(1), "clientCapabilities": .object([:]),
+      "clientInfo": .object(["name": .string("Woven Matter"), "version": .string("1")]),
+    ]))
+    _ = try await connection.request("logout", .object([:]))
+    await connection.stop()
+  } catch {
+    await connection.stop()
+    throw ProtocolError(.failed, "\(harness.displayName) could not sign out: \(error)")
   }
 }
 

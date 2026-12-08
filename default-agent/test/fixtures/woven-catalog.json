@@ -207,7 +207,7 @@
           "type" : "string"
         },
         "runtime" : {
-          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable).",
+          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, antigravity, openCode, piDurable).",
           "type" : "string"
         },
         "thinking" : {
@@ -1971,7 +1971,7 @@
           "type" : "string"
         },
         "runtime" : {
-          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable).",
+          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, antigravity, openCode, piDurable).",
           "type" : "string"
         },
         "startsAt" : {
@@ -2058,7 +2058,7 @@
           "type" : "string"
         },
         "runtime" : {
-          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable).",
+          "description" : "The runtime, as `list_places` names it (codex, claudeCode, grokBuild, antigravity, openCode, piDurable).",
           "type" : "string"
         },
         "scheduleID" : {

@@ -7,7 +7,8 @@ import WovenProtocol
 extension RuntimeKind {
   /// The runtime keeps its own record of what it did, and its usage is
   /// counted only from there, inside Woven Matter or not, into
-  /// `usage_hours`. Every runtime does.
+  /// `usage_hours`. Every runtime does but Antigravity, whose history is not
+  /// read.
   public var usageFromHistory: Bool { Self.keepingHistory.contains(self) }
 
   static let keepingHistory: [RuntimeKind] = [.codex, .claudeCode, .grokBuild, .openCode, .piCLI, .piDurable, .bots]

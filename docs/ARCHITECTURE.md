@@ -233,8 +233,8 @@ carry that machine's identifier in a column. Ownership is never held in a side t
 ## Sessions
 
 A session is one conversation with one runtime on one machine. The runtimes are
-Codex, Claude Code, Grok Build, OpenCode, Pi Durable and bots. All six sit
-behind one adapter interface in the server and are treated alike:
+Codex, Claude Code, Grok Build, Antigravity, OpenCode, Pi Durable and bots. All
+seven sit behind one adapter interface in the server and are treated alike:
 
 - Codex and Claude Code run behind ACP adapters. The server installs an
   adapter by itself, with the npm bundled beside it, as soon as it finds that
@@ -408,9 +408,10 @@ next message resumes it.
 
 ## Usage
 
-Each server counts the usage of every runtime on its own machine, whether the
-work was done in Woven Matter or not, from the runtime's own record there,
-and writes it to the library, where it syncs like any other rows. The Usage
+Each server counts the usage of every runtime on its own machine but
+Antigravity, whether the work was done in Woven Matter or not, from the
+runtime's own record there, and writes it to the library, where it syncs like
+any other rows. The Usage
 page on any machine reads its own library and so shows every machine.
 
 - **Codex, Claude Code, Grok Build, OpenCode and the Pi CLI** are counted only
@@ -428,6 +429,9 @@ page on any machine reads its own library and so shows every machine.
   of which native session each of its sessions is (`native_sessions`, and
   `earlier_native_sessions` for those a session had before) names
   the session and marks it as made in Woven Matter.
+- **Antigravity** is not counted. Its history is a SQLite database for each
+  conversation (`~/.gemini/antigravity-cli/conversations`) whose records are
+  undocumented protobuf, which nothing reads yet.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data
@@ -871,6 +875,12 @@ transfer.
   workspace admin, allow it; when it is refused or the code expires, the
   sign-in says so and names that setting. Grok's sign-in is a device code
   everywhere.
+- Antigravity's sign-in runs its own `agy acp --login`: a Google link, and
+  the code its page shows pasted back in the app. `agy acp` keeps which
+  sign-in it was last told to use; a session told none yet is told the Google
+  one, only while `agy models` reports a sign-in, since otherwise it opens a
+  browser on its machine and waits. Remove signs out over its ACP
+  (`logout`).
 - API keys for Pi Durable and bots, and the GitHub SSH key and access token,
   sync. Each is sealed separately for each machine with that machine's public
   key, so only that machine can open its copy.

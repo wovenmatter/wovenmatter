@@ -71,6 +71,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
     case codex
     case claudeCode = "claude_code"
     case grokBuild = "grok_build"
+    case antigravity
     case opencode
 
     static let presentationOrder: [Self] = allCases
@@ -82,6 +83,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: self = .codex
         case .claudeCode: self = .claudeCode
         case .grokBuild: self = .grokBuild
+        case .antigravity: self = .antigravity
         case .openCode: self = .opencode
         default: return nil
         }
@@ -94,6 +96,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: .codex
         case .claudeCode: .claudeCode
         case .grokBuild: .grokBuild
+        case .antigravity: .antigravity
         case .opencode: .openCode
         }
     }
@@ -108,6 +111,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: "Codex"
         case .claudeCode: "Claude Code"
         case .grokBuild: "Grok Build"
+        case .antigravity: "Antigravity"
         case .opencode: "OpenCode"
         }
     }
@@ -117,6 +121,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .codex: "agent-full-access"
         case .claudeCode, .grokBuild: "bypassPermissions"
+        case .antigravity: "dangerously-skip-permissions"
         case .defaultAgent: "full"
         case .opencode: "allow"
         }
@@ -127,7 +132,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .codex: "agent"
         case .claudeCode, .grokBuild: "auto"
-        case .defaultAgent, .opencode: nil
+        case .antigravity, .defaultAgent, .opencode: nil
         }
     }
 

@@ -310,7 +310,7 @@ private let sessionTools: [WovenTool] = [
   WovenTool(
     name: "start_session",
     description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
-    input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
+    input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, antigravity, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "workspaceID": text("Work in this workspace, in its folder on the machine."),
                    "machineID": text("Run on this machine; default where a new chat in the workspace starts now, else this one.")]

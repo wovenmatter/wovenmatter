@@ -837,7 +837,7 @@ struct SettingsQuietButtonStyle: ButtonStyle {
 }
 
 /// Shared native-harness account controls for setup and settings: the signed-in
-/// account with Remove account, or Sign in. Codex, Claude Code, and Grok Build sign in
+/// account with Remove account, or Sign in. Codex, Claude Code, Grok Build and Antigravity sign in
 /// inside the app; OpenCode adds keys with its own picker in Terminal. The machine's
 /// server runs the harness's own commands; `machineID` nil is this Mac.
 struct SettingsHarnessSignInControl: View {

@@ -94,8 +94,8 @@ when an intentional design change is accepted.
   dropdowns and `SettingsStatus` (dot and text) for readiness. Use the `Font.settings*`
   tokens and palette tokens, not literal sizes, `.secondary`, or `.red`. Hide
   what does not apply. Each capability has one home; other pages show status and link to it.
-- **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
-  OpenCode under **Settings → Agents**. Agent pages return to Agents unless
+- **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build,
+  Antigravity, and OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
   Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Devices, Apple

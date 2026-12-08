@@ -213,6 +213,58 @@
       "runtime": "openCode"
     },
     {
+      "id": "antigravity",
+      "displayName": "Antigravity",
+      "transport": "acp",
+      "command": "agy",
+      "arguments": [
+        "acp"
+      ],
+      "cliCommand": "agy",
+      "install": {
+        "kind": "official-script",
+        "source": "https://antigravity.google/cli/install.sh",
+        "command": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "interpreter": "bash",
+        "arguments": []
+      },
+      "update": {
+        "command": "agy update",
+        "arguments": [
+          "update"
+        ]
+      },
+      "authentication": {
+        "statusCommands": [
+          "agy models >/dev/null 2>&1"
+        ],
+        "discoveries": [
+          {
+            "displayName": "Google account",
+            "statusCommand": "agy models >/dev/null 2>&1"
+          }
+        ],
+        "methods": [
+          {
+            "id": "google-account",
+            "displayName": "Sign in with Google",
+            "kind": "browser-code",
+            "command": "agy acp --login",
+            "acceptsInput": true,
+            "inputLabel": "Authorization code"
+          }
+        ]
+      },
+      "runtime": "antigravity",
+      "permissionModes": [
+        {
+          "id": "dangerously-skip-permissions",
+          "name": "Full access"
+        }
+      ],
+      "defaultPermission": "dangerously-skip-permissions"
+    },
+    {
       "id": "pi_durable",
       "latestPackage": "@earendil-works/pi-durable",
       "runtime": "piDurable",

@@ -3,8 +3,8 @@ import Synchronization
 import WovenProtocol
 
 // The Agent Client Protocol core: JSON-RPC over a runtime's stdio, shared by
-// Codex, Claude Code, Grok Build and Pi Durable. Each differs only in its
-// `ACPProfile`.
+// Codex, Claude Code, Grok Build, Antigravity and Pi Durable. Each differs
+// only in its `ACPProfile`.
 
 /// An error the agent answered a request with.
 struct ACPError: Error, CustomStringConvertible {
@@ -14,6 +14,17 @@ struct ACPError: Error, CustomStringConvertible {
 
   /// ACP's "resource not found".
   static let notFound = -32002
+  /// ACP's "authentication required".
+  static let authRequired = -32000
+}
+
+/// How a runtime that must be told which sign-in to use is told: the ACP
+/// auth method, and whether its CLI reports a sign-in. It is told only then,
+/// since without one it opens a browser on this machine and waits.
+struct ACPSignIn: Sendable {
+  var name: String
+  var method: String
+  var isSignedIn: @Sendable () async -> Bool
 }
 
 /// What makes one ACP runtime different from another.
@@ -38,6 +49,12 @@ struct ACPProfile: Sendable {
   var launchPermissions: [SessionOption] = []
   /// The one of them this process was started with.
   var launchedPermission: String?
+  /// The permission is the launch flag alone. The modes the agent reports
+  /// over ACP describe something else (Antigravity says `default` under
+  /// `--dangerously-skip-permissions`), so they are not taken.
+  var permissionFixedAtLaunch = false
+  /// Told its sign-in when it answers "authentication required" (Antigravity).
+  var signIn: ACPSignIn?
   /// Answers a request the agent makes that ACP does not define; nil to
   /// refuse it.
   var handleRequest: (@Sendable (String, JSONValue) async throws -> JSONValue)?
@@ -48,6 +65,9 @@ struct ACPProfile: Sendable {
   /// The runtime says nothing when a turn it started by itself ends, so one
   /// ends after `ACPState.quietEnd` without output.
   var ownTurnsEndQuietly = false
+  /// The runtime ends every reply with a `usage_update`, also one it started
+  /// by itself (Antigravity, woken by a finished background command).
+  var repliesEndWithUsage = false
   /// The runtime lists its models in the order to show them, so they are not
   /// put newest first (Pi Durable: the person's list from its settings, whose
   /// first model is a new chat's).
@@ -64,6 +84,9 @@ enum ACPSteering: Sendable {
   case sessionSteering
   /// Grok Build's `_x.ai/interject`, which takes text only.
   case interject
+  /// Another `session/prompt` while the turn's is open, which Antigravity
+  /// takes into the running turn. The turn ends when the last one returns.
+  case prompt
 }
 
 /// A runtime spoken to over ACP, one process per session.
@@ -242,6 +265,8 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         if initialized["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] != nil {
           sessionParams["systemPrompt"] = .object(["mode": .string("append"),
                                                    "content": .array([.object(["type": .string("text"), "text": .string(instructions)])])])
+        } else if initialized["agentCapabilities"]?["_meta"]?["antigravity"]?["systemPrompt"]?["append"]?.bool == true {
+          sessionParams["_meta"] = .object(["antigravity": .object(["systemPrompt": .object(["append": .string(instructions)])])])
         } else if profile.kind == .grokBuild {
           sessionParams["_meta"] = .object(["rules": .string(instructions)])
         }
@@ -253,29 +278,45 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           .object(["type": .string("system"), "subtype": .string("thinking_tokens")]),
         ])])])
       }
-      let handle: String
-      if let existing = start.nativeHandle {
-        guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
-          throw RuntimeError.failed("\(profile.kind.rawValue) cannot resume a session.")
+      let parameters = sessionParams
+      @Sendable func establish() async throws -> String {
+        if let existing = start.nativeHandle {
+          guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
+            throw RuntimeError.failed("\(profile.kind.rawValue) cannot resume a session.")
+          }
+          await state.setReplaying(true)
+          do {
+            var params = parameters
+            params["sessionId"] = .string(existing)
+            let loaded = try await connection.request("session/load", .object(params))
+            await state.setReplaying(false)
+            await state.capture(loaded)
+          } catch let error as ACPError where profile.isMissingSession(error) {
+            throw RuntimeError.nativeSessionGone
+          } catch {
+            await state.setReplaying(false)
+            throw error
+          }
+          return existing
         }
-        await state.setReplaying(true)
-        do {
-          var params = sessionParams
-          params["sessionId"] = .string(existing)
-          let loaded = try await connection.request("session/load", .object(params))
-          await state.setReplaying(false)
-          await state.capture(loaded)
-        } catch let error as ACPError where profile.isMissingSession(error) {
-          throw RuntimeError.nativeSessionGone
-        }
-        handle = existing
-      } else {
-        let created = try await connection.request("session/new", .object(sessionParams))
+        let created = try await connection.request("session/new", .object(parameters))
         guard let id = created["sessionId"]?.string, !id.isEmpty else {
           throw RuntimeError.failed("\(profile.kind.rawValue) did not start a session.")
         }
-        handle = id
         await state.capture(created)
+        return id
+      }
+      let handle: String
+      do {
+        handle = try await establish()
+      } catch let error as ACPError where error.code == ACPError.authRequired && profile.signIn != nil {
+        // It keeps the sign-in it was last told to use; until it is told one,
+        // it asks for one.
+        guard let signIn = profile.signIn, await signIn.isSignedIn() else {
+          throw RuntimeError.failed("\(profile.signIn?.name ?? profile.kind.rawValue) is not signed in on this machine.")
+        }
+        _ = try await connection.request("authenticate", .object(["methodId": .string(signIn.method)]))
+        handle = try await establish()
       }
       await state.setSession(handle)
       let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
@@ -334,6 +375,10 @@ actor ACPState {
   private var usesSetMode = false
 
   private var turnRunning = false
+  /// The `session/prompt` requests the running turn has open, and which turn
+  /// they belong to: a steer sent as a prompt is one more.
+  private var openPrompts = 0
+  private var promptGeneration = 0
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
   private var ownTurn = false
   private var lastOutput = ContinuousClock.now
@@ -381,11 +426,19 @@ actor ACPState {
   func prompt(_ turn: Turn) throws {
     guard let sessionID else { throw RuntimeError.failed("The session is not open.") }
     guard !turnRunning else { throw RuntimeError.failed("A turn is already running.") }
+    let blocks = try Self.blocks(turn)
     turnRunning = true
     // A prompt sent during a turn the agent started itself takes that turn
     // over: its reply ends it.
     if ownTurn { ownTurn = false } else { turnNumber += 1 }
-    let blocks = try Self.blocks(turn)
+    sendPrompt(blocks, in: sessionID)
+  }
+
+  /// Sends a `session/prompt` for the running turn, which ends when the last
+  /// one open returns.
+  private func sendPrompt(_ blocks: [JSONValue], in sessionID: String) {
+    openPrompts += 1
+    let generation = promptGeneration
     let connection = connection
     Task {
       let result: Result<JSONValue, any Error>
@@ -396,8 +449,14 @@ actor ACPState {
       } catch {
         result = .failure(error)
       }
-      self.promptEnded(result)
+      self.promptReturned(result, generation: generation)
     }
+  }
+
+  private func promptReturned(_ result: Result<JSONValue, any Error>, generation: Int) {
+    guard generation == promptGeneration else { return }
+    openPrompts -= 1
+    if openPrompts <= 0 { promptEnded(result) }
   }
 
   /// Hands the running turn a message. The turn's own `session/prompt` goes
@@ -409,6 +468,11 @@ actor ACPState {
     guard let sessionID, turnRunning || ownTurn else { return false }
     let taken: Bool
     switch profile.steering {
+    case .prompt where !turnRunning:
+      taken = false
+    case .prompt:
+      sendPrompt(try Self.blocks(turn), in: sessionID)
+      taken = true
     case .interject where !turnRunning:
       // Grok takes an interjection even after its own turn ended, which it
       // does not report, so the message would reach no turn. As a prompt it
@@ -490,6 +554,8 @@ actor ACPState {
   private func promptEnded(_ result: Result<JSONValue, any Error>) {
     guard turnRunning else { return }
     turnRunning = false
+    openPrompts = 0
+    promptGeneration += 1
     closeActivity()
     switch result {
     case .success(let value):
@@ -637,6 +703,7 @@ actor ACPState {
           configuration.thinking = current
           configuration.thinkingLevels = values
         case "mode", "permission":
+          guard !profile.permissionFixedAtLaunch else { continue }
           permissionOption = id
           configuration.permission = current
           configuration.permissionModes = values
@@ -656,12 +723,15 @@ actor ACPState {
       }
       configuration.models = profile.ordersModels ? models : ModelOrder.newestFirst(models)
     }
-    if permissionOption == nil, let modes = value["modes"], case .array(let available)? = modes["availableModes"] {
+    if permissionOption == nil, !profile.permissionFixedAtLaunch, let modes = value["modes"],
+       case .array(let available)? = modes["availableModes"] {
       usesSetMode = true
       configuration.permission = modes["currentModeId"]?.string
       configuration.permissionModes = Self.choices(.array(available), key: "id")
     }
-    if permissionOption == nil, let current = value["currentModeId"]?.string { configuration.permission = current }
+    if permissionOption == nil, !profile.permissionFixedAtLaunch, let current = value["currentModeId"]?.string {
+      configuration.permission = current
+    }
     if let commands = value["availableCommands"]?.array {
       configuration.commands = commands.compactMap { command in
         command["name"]?.string.map { SessionCommand(name: $0, detail: command["description"]?.string, hint: command["input"]?["hint"]?.string) }
@@ -715,7 +785,7 @@ actor ACPState {
     case "usage_update":
       // Claude Code reports the cost of a model cycle at its end, also of
       // one it started by itself. The cost itself is counted from its history.
-      if update["cost"] != nil { endOwnTurn() }
+      if update["cost"] != nil || profile.repliesEndWithUsage { endOwnTurn() }
       return
     case "session_info_update":
       // Codex says when its thread goes idle.
