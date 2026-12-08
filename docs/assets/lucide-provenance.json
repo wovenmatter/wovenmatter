@@ -66,9 +66,9 @@
       "upstream": "circle-alert.svg",
       "sha256": "67002a27723525b0eda695ca43d2803ff9140ca4a9108f7eee6f257a855cf2b9"
     },
-    "app/App/SharedAssets.xcassets/Lucide/lucide-circle-arrow-down-s15.imageset/lucide-circle-arrow-down-s15.svg": {
-      "upstream": "circle-arrow-down.svg",
-      "sha256": "89029d9916c7263d776fd5fa3be5c01068f50f8b8a053de87735b24695248c3d"
+    "app/App/SharedAssets.xcassets/Lucide/lucide-circle-arrow-up-s15.imageset/lucide-circle-arrow-up-s15.svg": {
+      "upstream": "circle-arrow-up.svg",
+      "sha256": "2c558dfddfa864413871fbd7a639ffa0e8d5ebdc9d0e879fb5bbc88824335e68"
     },
     "app/App/SharedAssets.xcassets/Lucide/lucide-circle-check-s20.imageset/lucide-circle-check-s20.svg": {
       "upstream": "circle-check.svg",

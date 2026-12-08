@@ -494,10 +494,10 @@ struct SidebarNavigationPage: View {
             .buttonStyle(WovenIconButtonStyle())
             .help("New browser tab")
             .accessibilityLabel("New browser tab")
-            // Only while Woven Matter, a harness or the bots have an update.
-            if model.updates.anyUpdate {
+            // Only while the Updates page offers an update.
+            if model.updates.updateOffered {
                 Button(action: actions.onOpenUpdates) {
-                    LucideIcon(glyph: .circleArrowDown, size: 14)
+                    LucideIcon(glyph: .circleArrowUp, size: 14)
                         .foregroundStyle(WovenPalette.foreground)
                         .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
                 }
