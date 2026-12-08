@@ -14,7 +14,8 @@ final class DesktopUpdater: NSObject {
     private(set) var errorMessage: String?
     private(set) var isInstalling = false
     private(set) var hasStagedUpdate = false
-    /// Building the update from the installed app before Sparkle takes over.
+    /// Building the update from the installed app before Sparkle takes over,
+    /// or waiting to check the plain feed after Sparkle failed it.
     private(set) var isAssembling = false
     /// Tells this Mac's server an updater step, with the release it is for,
     /// for its anonymous usage statistics. Returns once the server has sent it.
@@ -241,12 +242,18 @@ final class DesktopUpdater: NSObject {
 
     /// Checks the plain feed once Sparkle's installer, which may have failed
     /// the assembled update, has exited: a check before then tries to resume
-    /// it and fails.
+    /// it and fails. Until then the update counts as in progress, so no other
+    /// check or request starts in between.
     private func checkPlainFeed(inBackground: Bool) {
+        isAssembling = true
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard let self, let controller = self.controller else { return }
-            guard !controller.updater.sessionInProgress else { return self.restoreAutomaticDownloads() }
+            guard let self else { return }
+            self.isAssembling = false
+            guard let controller = self.controller, !controller.updater.sessionInProgress else {
+                // Only the unattended retry holds the automatic-download setting.
+                return inBackground ? self.restoreAutomaticDownloads() : ()
+            }
             if inBackground { controller.updater.checkForUpdatesInBackground() } else { controller.checkForUpdates(nil) }
         }
     }
