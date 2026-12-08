@@ -66,7 +66,6 @@ struct SidebarInboxPage: View {
     let selectedBotTarget: BotTarget?
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
-    let onMove: (() -> Void)?
     let actions: SidebarActions
 
     @State private var kind = InboxKind.all
@@ -91,7 +90,7 @@ struct SidebarInboxPage: View {
         let settled = items.filter { activity($0) == nil && $0.isSettled && !$0.isPinned }
         let order = attention + working
         VStack(spacing: 0) {
-            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
                 headerButtons(inSearchRow: false)

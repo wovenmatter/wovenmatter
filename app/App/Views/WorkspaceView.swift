@@ -117,7 +117,6 @@ struct WorkspaceView: View {
 
     @AppStorage(WovenTheme.storageKey) private var themeRawValue = WovenTheme.green.rawValue
     @AppStorage(SidebarStyle.storageKey) private var sidebarStyleRawValue = SidebarStyle.defaultStyle.rawValue
-    @AppStorage(SidebarSide.storageKey) private var singleSidebarSideRawValue = SidebarSide.defaultSide.rawValue
     @AppStorage("wovenmatter.layout.left-rail") private var leftRailRequested = true
     @AppStorage("wovenmatter.layout.right-rail") private var rightRailRequested = true
     @AppStorage("wovenmatter.layout.single-rail") private var singleRailRequested = true
@@ -199,7 +198,6 @@ struct WorkspaceView: View {
         [
             themeRawValue,
             sidebarStyleRawValue,
-            singleSidebarSideRawValue,
             String(leftRailRequested),
             String(rightRailRequested),
             String(singleRailRequested),
@@ -210,11 +208,6 @@ struct WorkspaceView: View {
 
     private var sidebarStyle: SidebarStyle {
         SidebarStyle(rawValue: sidebarStyleRawValue) ?? .defaultStyle
-    }
-
-    private var singleSidebarSide: SidebarSide {
-        get { SidebarSide(rawValue: singleSidebarSideRawValue) ?? .defaultSide }
-        nonmutating set { singleSidebarSideRawValue = newValue.rawValue }
     }
 
     var body: some View {
@@ -313,7 +306,6 @@ struct WorkspaceView: View {
                 leftRailRequested: leftRailRequested,
                 rightRailRequested: rightRailRequested,
                 sidebarStyle: sidebarStyle,
-                singleSidebarSide: singleSidebarSide,
                 singleRailRequested: singleRailRequested,
                 compactRail: compactRail
             )
@@ -423,13 +415,6 @@ struct WorkspaceView: View {
         .onChange(of: sidebarStyleRawValue) { _, _ in
             compactRail = nil
         }
-        .onChange(of: singleSidebarSideRawValue) { oldValue, newValue in
-            guard sidebarStyle != .split,
-                  let oldSide = SidebarSide(rawValue: oldValue),
-                  let newSide = SidebarSide(rawValue: newValue),
-                  compactRail == oldSide else { return }
-            compactRail = newSide
-        }
         .onChange(of: surfacePreferenceSignature) { _, _ in
             model.settings.persistMacSurfaceProfileFromUserDefaults()
         }
@@ -501,12 +486,9 @@ struct WorkspaceView: View {
     }
 
     private func desktopShell(layout: WorkspaceLayoutState) -> some View {
-        let showLeftRailButton = sidebarStyle != .split
-            ? !layout.showsLeftRail && singleSidebarSide == .left
-            : !layout.showsLeftRail
-        let showRightRailButton = sidebarStyle != .split
-            ? !layout.showsRightRail && singleSidebarSide == .right
-            : !layout.showsRightRail
+        let showLeftRailButton = !layout.showsLeftRail
+        // Single and Adaptive have one sidebar, on the left.
+        let showRightRailButton = sidebarStyle == .split && !layout.showsRightRail
 
         return HStack(spacing: WovenMetrics.shellGap) {
             if layout.showsLeftRail {
@@ -602,7 +584,6 @@ struct WorkspaceView: View {
             destination: destination,
             actions: sidebarActions.forwarding(SidebarActions(
                 onCollapse: collapseRail,
-                onMoveSingleRail: moveSingleSidebar,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
                 onSelectFolder: selectFolder,
@@ -662,11 +643,6 @@ struct WorkspaceView: View {
         } else {
             rightRailRequested = true
         }
-    }
-
-    private func moveSingleSidebar() {
-        singleRailRequested = true
-        singleSidebarSide = singleSidebarSide.opposite
     }
 
     private func showSidebarNavigation() {

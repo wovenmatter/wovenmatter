@@ -42,7 +42,6 @@ enum CompactWorkspacePane: Equatable {
 
 struct SidebarActions {
     let onCollapse: (SidebarSide) -> Void
-    let onMoveSingleRail: () -> Void
     let onShowNavigation: () -> Void
     let onUtility: (WindowDestination) -> Void
     let onSelectFolder: (String?) -> Void
@@ -87,7 +86,6 @@ final class SidebarActionsForwarder {
 
     private(set) lazy var actions = SidebarActions(
         onCollapse: { [weak self] in self?.current?.onCollapse($0) },
-        onMoveSingleRail: { [weak self] in self?.current?.onMoveSingleRail() },
         onShowNavigation: { [weak self] in self?.current?.onShowNavigation() },
         onUtility: { [weak self] in self?.current?.onUtility($0) },
         onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
@@ -245,13 +243,11 @@ struct SidebarRail: View, Equatable {
             destination: destination,
             agentDisclosureRaw: $agentDisclosureRaw,
             onCollapse: adaptiveExpanded ? nil : { actions.onCollapse(side) },
-            onMove: style == .split ? nil : actions.onMoveSingleRail,
             actions: actions
         )
     }
 
     private var onBack: (() -> Void)? { style == .split ? nil : actions.onShowNavigation }
-    private var onMove: (() -> Void)? { style == .single ? actions.onMoveSingleRail : nil }
 
     private var selectedFolder: LinkedFolder? {
         linkedFolders.first { $0.id == selectedFolderID }
@@ -284,7 +280,6 @@ struct SidebarRail: View, Equatable {
             selection: selection,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
-            onMove: onMove,
             actions: actions
         )
     }
@@ -303,7 +298,6 @@ struct SidebarRail: View, Equatable {
             selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
-            onMove: onMove,
             actions: actions
         )
     }
@@ -317,7 +311,6 @@ struct SidebarRail: View, Equatable {
             disclosureRaw: $agentDisclosureRaw,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
-            onMove: onMove,
             actions: actions
         )
     }
@@ -355,7 +348,6 @@ struct SidebarNavigationPage: View {
     let destination: WindowDestination
     @Binding var agentDisclosureRaw: String
     let onCollapse: (() -> Void)?
-    let onMove: (() -> Void)?
     let actions: SidebarActions
 
     @State private var presentedFolderID: String?
@@ -390,25 +382,12 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    private var mirrorsHeader: Bool {
-        side == .right && onMove != nil
-    }
-
     /// Laid out as a workspace-rail page's header: the buttons in the same band, the
     /// title on the same line. Inbox starts right below the band, as far below the logo
     /// as Workspaces starts below Bots.
     private var railHeader: some View {
         // No gaps but the spacer's, so the title fits beside three buttons.
         HStack(alignment: .top, spacing: 0) {
-            if mirrorsHeader {
-                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
-                    collapseButton
-                    newNoteButton
-                    newChatButton
-                    moveButton
-                }
-                Spacer(minLength: SidebarHeaderMetrics.titleGap)
-            }
             HStack(spacing: SidebarHeaderMetrics.titleGap) {
                 // Overhangs the title's 16-point line rather than making it taller.
                 WovenMark(height: 18)
@@ -421,15 +400,12 @@ struct SidebarNavigationPage: View {
             .layoutPriority(1)
             // Its line where a page title's is; the logo on the rows' icon line.
             .padding(.top, SidebarHeaderMetrics.titleTop)
-            .padding(.leading, mirrorsHeader ? 0 : 8)
-            if !mirrorsHeader {
-                Spacer(minLength: SidebarHeaderMetrics.titleGap)
-                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
-                    moveButton
-                    newChatButton
-                    newNoteButton
-                    collapseButton
-                }
+            .padding(.leading, 8)
+            Spacer(minLength: SidebarHeaderMetrics.titleGap)
+            HStack(spacing: SidebarHeaderMetrics.buttonGap) {
+                newChatButton
+                newNoteButton
+                collapseButton
             }
         }
         .padding(.horizontal, SidebarHeaderMetrics.side)
@@ -440,29 +416,18 @@ struct SidebarNavigationPage: View {
 
     /// A new chat in All workspaces, in no folder: the same button as a page's New.
     private var newChatButton: some View {
-        RailHeaderNewButton(help: "New chat", hintEdge: mirrorsHeader ? .leading : .trailing) {
+        RailHeaderNewButton(help: "New chat") {
             actions.onCreateChatInFolder(nil)
         }
     }
 
     /// A new note in All workspaces, in no folder.
     private var newNoteButton: some View {
-        RailHeaderNewButton(glyph: WorkspaceListMode.notes.newGlyph, help: "New note", hintEdge: mirrorsHeader ? .leading : .trailing) {
+        RailHeaderNewButton(glyph: WorkspaceListMode.notes.newGlyph, help: "New note") {
             actions.onCreateNote(nil)
         }
     }
 
-    @ViewBuilder
-    private var moveButton: some View {
-        if let onMove {
-            Button(action: onMove) {
-                LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help(side == .left ? "Move sidebar right" : "Move sidebar left")
-        }
-    }
 
     @ViewBuilder
     private var collapseButton: some View {
@@ -1083,7 +1048,6 @@ struct SidebarWorkspacePage: View {
     let selection: SidebarSelection
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
-    let onMove: (() -> Void)?
     let actions: SidebarActions
 
     @AppStorage("wovenmatter.layout.workspace-mode") private var modeRaw = WorkspaceListMode.chats.rawValue
@@ -1097,7 +1061,7 @@ struct SidebarWorkspacePage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 if let folder {
                     // The devices it is linked to; clicking them manages them.
                     Button { editingDevices = true } label: {
@@ -1340,8 +1304,6 @@ struct RailHeaderNewButton: View {
     var glyph: LucideGlyph = .squarePen
     let help: String
     var inSearchRow = false
-    /// The side of the button the name lines up with, so it stays inside the rail.
-    var hintEdge: HorizontalAlignment = .trailing
     let action: () -> Void
     @State private var hovered = false
     @State private var hintShown = false
@@ -1373,7 +1335,8 @@ struct RailHeaderNewButton: View {
                 hideHint()
             }
         }
-        .overlay(alignment: Alignment(horizontal: hintEdge, vertical: .top)) {
+        // Lined up with its trailing edge, so it stays inside the rail.
+        .overlay(alignment: .topTrailing) {
             if hintShown {
                 RailButtonHint(text: help)
                     .offset(y: size + 4)
@@ -1833,50 +1796,28 @@ enum ListTimeContext {
     }
 }
 
-/// The header of the page a folder or the bots open in. Single and Adaptive mirror
-/// its buttons when the sidebar sits on the right; the title keeps reading order.
+/// The header of the page a folder, the Inbox or the bots open in.
 struct SidebarPageHeader<Heading: View, Accessory: View>: View {
     let side: SidebarSide
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
-    let onMove: (() -> Void)?
     @ViewBuilder let heading: Heading
     /// Shown only while the page has no back button; otherwise it sits elsewhere.
     @ViewBuilder let accessory: Accessory
-
-    private var mirrorsHeader: Bool {
-        side == .right && onBack != nil
-    }
 
     /// The buttons in one band at the top, the title's first line level with the
     /// navigation rail's, and what follows starting 8 points below the heading.
     var body: some View {
         HStack(alignment: .top, spacing: SidebarHeaderMetrics.titleGap) {
-            if mirrorsHeader {
-                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
-                    collapseButton
-                    moveButton
-                }
-                Spacer()
-            } else {
-                navigationButton
-            }
+            navigationButton
             heading
                 .padding(.top, SidebarHeaderMetrics.titleTop)
                 .padding(.bottom, SidebarHeaderMetrics.belowHeading)
-            if mirrorsHeader {
-                navigationButton
+            Spacer()
+            if onBack == nil {
+                HStack(spacing: SidebarHeaderMetrics.buttonGap) { accessory }
             } else {
-                Spacer()
-                HStack(spacing: SidebarHeaderMetrics.buttonGap) {
-                    if onBack == nil {
-                        accessory
-                    }
-                    moveButton
-                    if onBack != nil {
-                        collapseButton
-                    }
-                }
+                collapseButton
             }
         }
         .padding(.horizontal, SidebarHeaderMetrics.side)
@@ -1906,17 +1847,6 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
         }
     }
 
-    @ViewBuilder
-    private var moveButton: some View {
-        if let onMove {
-            Button(action: onMove) {
-                LucideIcon(glyph: .arrowLeftRight, size: 16)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help(side == .left ? "Move sidebar right" : "Move sidebar left")
-        }
-    }
 
     private var collapseButton: some View {
         Button(action: onCollapse) {
@@ -1936,10 +1866,9 @@ extension SidebarPageHeader where Accessory == EmptyView {
         side: SidebarSide,
         onCollapse: @escaping () -> Void,
         onBack: (() -> Void)?,
-        onMove: (() -> Void)?,
         @ViewBuilder heading: () -> Heading
     ) {
-        self.init(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove, heading: heading) {
+        self.init(side: side, onCollapse: onCollapse, onBack: onBack, heading: heading) {
             EmptyView()
         }
     }

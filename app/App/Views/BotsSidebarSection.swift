@@ -26,14 +26,13 @@ struct SidebarBotsPage: View {
     @Binding var disclosureRaw: String
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
-    let onMove: (() -> Void)?
     let actions: SidebarActions
 
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack, onMove: onMove) {
+            SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Bots", subtitle: subtitle)
                     .modifier(BotsMenu(bots: bots, onOpenSettings: actions.onOpenBotSettings))
             }

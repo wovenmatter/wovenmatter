@@ -434,9 +434,8 @@ when an intentional design change is accepted.
   bots, chats or bots; Workspace and Folder for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
-- **Sidebar headers:** in Single and Adaptive layouts, mirror the header button
-  order when the sidebar moves to the right, and point the workspace back arrow
-  toward the navigation rail. Keep titles and list content in normal reading order.
+- **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and
+  Adaptive keep the one sidebar on the left; the workspace back arrow points left.
 - **Switches:** settings pages use `SettingsSwitchToggleStyle`, with the switch on the right edge of its row like every other control. Elsewhere, use `CompactSwitchToggleStyle` for boolean controls and multi-select toggles. It supplies compact native switches in a 28 × 16-point control frame before their labels on the left, in the shared forest-green action color and is the default at the app root. iPhone Tools popouts keep native switches at 65% scale inside 44 × 44-point touch frames, with labels on the left and padding around the scroll content. Markdown task-list markers remain document content.
 - **Interaction:** keep controls compact, selection fills restrained, and focus
   styling quiet. Popover and sheet text inputs use `quietTextInput()`
