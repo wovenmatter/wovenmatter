@@ -634,6 +634,7 @@ struct CloudConversation: View {
             devices: newChat.devices,
             selectedDeviceID: newChat.draft.machineID,
             deviceSelectionDisabled: sendInProgress || newChat.devices.count < 2,
+            deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
             onSelectFolder: newChat.onSelectFolder,
             harnesses: newChat.harnesses,
@@ -707,15 +708,17 @@ struct CloudConversation: View {
                 return { Task { await session.stop() } }
             },
             folderLabel: conversation.map { current in
-                model.workspace.folder(id: current.folderID)?.name ?? "All workspaces"
-            } ?? starting.map { _ in model.workspace.folder(id: startingFolderID)?.name ?? "All workspaces" },
+                model.folderName(current.folderID) ?? "All workspaces"
+            } ?? starting.map { _ in model.folderName(startingFolderID) ?? "All workspaces" },
             // The folders linked on the chat's device, each by its directory there.
             folderGroups: conversation.map { current in
                 let ordered = LinkedFolder.ordered(model.linkedFolders)
                 return [ComposerFolderGroup(
                     id: current.machineID,
                     title: model.machines.machine(id: current.machineID).map { model.settings.sidebarName(of: $0) } ?? "",
-                    folders: (ordered.pinned + ordered.unpinned).compactMap { $0.current(on: current.machineID) }
+                    folders: (ordered.pinned + ordered.unpinned).compactMap { folder in
+                        folder.current(on: current.machineID).map(folder.named)
+                    }
                 )]
             } ?? [],
             selectedFolderID: conversation?.folderID,

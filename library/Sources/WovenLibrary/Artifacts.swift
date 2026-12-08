@@ -12,8 +12,7 @@ extension Library {
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
       try db.query("SELECT id, kind, title, folder_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
-                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
-        .filter { NoteArtifactKind(rawValue: $0.text("kind") ?? "") != nil }.map(Self.artifact)
+                   "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id").map(Self.artifact)
     }
   }
 

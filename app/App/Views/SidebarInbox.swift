@@ -188,13 +188,15 @@ struct SidebarInboxPage: View {
     /// Threads that pass the search and filter, newest first: unsettled, pinned and settled.
     private var items: [InboxItem] {
         var items: [InboxItem] = []
-        let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let linkedFolders = model.linkedFolders
+        let chosenFolder = folderID.flatMap { id in linkedFolders.first { $0.id == id } }
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
-                    && (folderID == nil || chat.folderID == folderID)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { foldersByID[$0]?.name })
+                    && (folderID == nil || chat.folderID.map { chosenFolder?.memberIDs.contains($0) == true } == true)
+                    && matches(chat.title, chat.lastMessagePreview,
+                               chat.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.name })
             }.map(InboxItem.chat)
         }
         if showsBots {
@@ -301,10 +303,6 @@ struct SidebarInboxPage: View {
 
     // MARK: Filters
 
-    private func workspaceName(_ machine: Machine) -> String {
-        machine.isThisMachine ? machine.name : model.settings.sidebarName(of: machine)
-    }
-
     private var isFiltering: Bool { kind != .all || chatFiltered || botFiltered }
 
     /// The bot passes the Bot, Group and Team choices.
@@ -353,16 +351,19 @@ struct SidebarInboxPage: View {
     }
 
     /// One filter button in the header's corner, as a folder has, opening the
-    /// choices: what to show, then workspace and folder for chats, bot, group and
+    /// choices: what to show, then device and folder for chats, bot, group and
     /// team for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, workspace, folder, bot, group or team") {
+                         help: "Filter by chats or bots, device, folder, bot, group or team") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
-            // A folder of another workspace would hide everything.
-            if let machine, let folderID, folders.first(where: { $0.id == folderID })?.machineID != machine { self.folderID = nil }
+            // A folder not on that device would hide everything.
+            if let machine, let folderID,
+               model.linkedFolders.first(where: { $0.id == folderID })?.machineIDs.contains(machine) != true {
+                self.folderID = nil
+            }
         }
     }
 
@@ -373,12 +374,15 @@ struct SidebarInboxPage: View {
         RailFilterChoice(title: "Chats", chosen: kind == .chats) { chooseChats { kind = .chats } }
         RailFilterChoice(title: "Bots", chosen: kind == .bots) { chooseBots { kind = .bots } }
         if kind != .bots {
-            RailFilterSection(title: "Workspace")
-            RailFilterChoice(title: "All workspaces", chosen: machineID == nil) { machineID = nil }
+            RailFilterSection(title: "Device")
+            RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
             ForEach(machines) { machine in
-                RailFilterChoice(title: workspaceName(machine), chosen: machineID == machine.id) { chooseChats { machineID = machine.id } }
+                RailFilterChoice(title: model.settings.deviceName(of: machine), chosen: machineID == machine.id) {
+                    chooseChats { machineID = machine.id }
+                }
             }
-            let shownFolders = folders.filter { machineID == nil || $0.machineID == machineID }
+            let ordered = LinkedFolder.ordered(model.linkedFolders)
+            let shownFolders = (ordered.pinned + ordered.unpinned).filter { folder in machineID.map(folder.machineIDs.contains) ?? true }
             if !shownFolders.isEmpty {
                 RailFilterSection(title: "Folder")
                 RailFilterChoice(title: "All folders", chosen: folderID == nil) { folderID = nil }
@@ -416,7 +420,7 @@ struct SidebarInboxPage: View {
     }
 
 
-    /// A workspace or folder choice clears the bot choices, which would hide every chat.
+    /// A device or folder choice clears the bot choices, which would hide every chat.
     private func chooseChats(_ choose: () -> Void) {
         choose()
         botID = nil

@@ -193,7 +193,7 @@ struct DatabasesView: View {
             .buttonStyle(WovenPrimaryButtonStyle())
             .disabled(selectedSource?.allowsCreation != true)
             .help(selectedSource?.allowsCreation == true
-                ? "Create a database owned by this workspace."
+                ? "Create a database owned by this machine."
                 : "Connect the owning workspace to create a database.")
         }
         .padding(.horizontal, 32)
@@ -388,7 +388,7 @@ struct DatabasesView: View {
             Label("No databases yet", systemImage: "cylinder")
         } description: {
             Text(source.allowsCreation
-                ? "Create a managed database owned by this workspace."
+                ? "Create a managed database owned by this machine."
                 : "Connect the workspace to create a database.")
         } actions: {
             if source.allowsCreation {

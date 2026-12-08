@@ -87,14 +87,14 @@ struct RemoteHarnessSetupView: View {
 
     private var choices: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Choose the harnesses to use in this workspace.").font(.system(size: 13))
+            Text("Choose the harnesses to use on this device.").font(.system(size: 13))
             VStack(spacing: 0) {
                 ForEach(AgentRuntimeKind.allCases.sorted { $0.presentationRank < $1.presentationRank }, id: \.self) { kind in
                     HStack(spacing: 12) {
                         HarnessLogoIcon(logo: HarnessLogo(runtimeKind: kind), size: 24)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(kind.displayName).font(.system(size: 13, weight: .medium))
-                            Text(kind == .defaultAgent ? "Included" : model.harness(kind, on: machine.id)?.isInstalled == true ? "Installed" : "Install in this workspace")
+                            Text(kind == .defaultAgent ? "Included" : model.harness(kind, on: machine.id)?.isInstalled == true ? "Installed" : "Install on this device")
                                 .font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground)
                         }
                         Spacer()

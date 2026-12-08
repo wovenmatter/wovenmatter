@@ -119,7 +119,7 @@ struct SettingsRemoteHarnessSoftware: View {
                     }
                 }
                 if let error = model.harnessError(runtimeKind, on: machine.id) { SettingsError(error) }
-            } else { SettingsEmpty("Connect this workspace to manage software.") }
+            } else { SettingsEmpty("Connect this device to manage software.") }
         }
     }
 }

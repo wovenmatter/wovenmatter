@@ -8,11 +8,14 @@ struct FolderLinks: Codable, Equatable, Sendable {
     static let setting = "mac.folderLinks"
 
     /// For each sidebar folder, by its first library folder's id, the library folders linked
-    /// to it after that one, in the order they were linked. A device's last one is current;
-    /// earlier ones on that device stay linked so their chats stay in the folder.
+    /// to it after that one, in the order they were linked. A device's earlier directories
+    /// stay linked so their chats stay in the folder.
     var members: [String: [String]] = [:]
     /// For each sidebar folder, the device new chats start on while it is online.
     var defaults: [String: String] = [:]
+    /// The library folders chosen as their device's current directory in their folder. A
+    /// device with none chosen uses its first.
+    var current: Set<String> = []
 
     init() {}
 
@@ -44,9 +47,11 @@ struct FolderLinks: Codable, Equatable, Sendable {
         }
         return records.compactMap { record in
             if let group = groups[record.id] {
-                return LinkedFolder(anchor: record, members: group.members, defaultMachineID: group.defaultMachineID)
+                return LinkedFolder(anchor: record, members: group.members, defaultMachineID: group.defaultMachineID,
+                                    currentIDs: current)
             }
-            return linked.contains(record.id) ? nil : LinkedFolder(anchor: record, members: [record], defaultMachineID: nil)
+            return linked.contains(record.id) ? nil
+                : LinkedFolder(anchor: record, members: [record], defaultMachineID: nil, currentIDs: [])
         }
     }
 
@@ -55,10 +60,11 @@ struct FolderLinks: Codable, Equatable, Sendable {
         members[folderID] != nil ? folderID : members.first { $0.value.contains(folderID) }?.key
     }
 
-    /// Links a library folder to the sidebar folder `anchorID` is in, as the current directory
-    /// on its device. A folder linked to others brings them along, before the folder's own
-    /// directories, so those current on other devices stay current.
-    mutating func link(_ folderID: String, to anchorID: String) {
+    /// Links library folder `folderID`, on `machineID`, to the sidebar folder `anchorID` is
+    /// in, as the current directory on that device. A folder linked to others brings them
+    /// along; on the devices this folder already has, its current directories stay current.
+    /// `machines` gives each linked library folder's device.
+    mutating func link(_ folderID: String, on machineID: String, to anchorID: String, machines: [String: String]) {
         let target = key(of: anchorID) ?? anchorID
         var group = members[target] ?? []
         if let source = key(of: folderID), source != target {
@@ -66,8 +72,12 @@ struct FolderLinks: Codable, Equatable, Sendable {
             if let defaultMachine = defaults.removeValue(forKey: source), defaults[target] == nil {
                 defaults[target] = defaultMachine
             }
-            group.insert(contentsOf: carried, at: 0)
+            let held = Set(([target] + group).compactMap { machines[$0] })
+            current.subtract(carried.filter { machines[$0].map(held.contains) == true })
+            group += carried
         }
+        current.subtract(([target] + group).filter { $0 != folderID && machines[$0] == machineID })
+        current.insert(folderID)
         group.removeAll { $0 == folderID }
         if folderID != target { group.append(folderID) }
         members[target] = group.isEmpty ? nil : group
@@ -94,6 +104,7 @@ struct FolderLinks: Codable, Equatable, Sendable {
 
     /// Forgets library folders that are gone, and folders whose links all went.
     mutating func remove(_ folderIDs: Set<String>) {
+        current.subtract(folderIDs)
         for (anchor, linked) in members {
             let rest = linked.filter { !folderIDs.contains($0) }
             if folderIDs.contains(anchor) {
@@ -119,6 +130,8 @@ struct LinkedFolder: Identifiable, Hashable, Sendable {
     /// Every linked library folder, the first first.
     let members: [WorkspaceFolderRecord]
     let defaultMachineID: String?
+    /// The library folders chosen as their device's current directory.
+    let currentIDs: Set<String>
 
     var id: String { anchor.id }
     var name: String { anchor.name }
@@ -132,9 +145,18 @@ struct LinkedFolder: Identifiable, Hashable, Sendable {
         return members.map(\.machineID).filter { seen.insert($0).inserted }
     }
 
-    /// The directory new chats on `machineID` use: the one linked there last.
+    /// The directory new chats on `machineID` use: the one chosen there, else its first.
     func current(on machineID: String) -> WorkspaceFolderRecord? {
-        members.last { $0.machineID == machineID }
+        let onDevice = members.filter { $0.machineID == machineID }
+        return onDevice.last { currentIDs.contains($0.id) } ?? onDevice.first
+    }
+
+    /// `record`, one of its directories, under the folder's name, for menus that list folders
+    /// by directory.
+    func named(_ record: WorkspaceFolderRecord) -> WorkspaceFolderRecord {
+        var named = record
+        named.name = name
+        return named
     }
 
     /// The default device when it is online, else the first online one, else the default.
@@ -170,5 +192,10 @@ extension ApplicationModel {
     func linkedFolder(containing folderID: String?) -> LinkedFolder? {
         guard let folderID else { return nil }
         return linkedFolders.first { $0.memberIDs.contains(folderID) }
+    }
+
+    /// The sidebar name of the folder a library folder is linked to.
+    func folderName(_ folderID: String?) -> String? {
+        linkedFolder(containing: folderID)?.name ?? workspace.folder(id: folderID)?.name
     }
 }

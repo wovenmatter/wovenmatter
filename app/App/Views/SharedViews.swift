@@ -1032,8 +1032,7 @@ func shortTime(_ date: Date?) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day())
 }
 
-
-/// A folder holds only chats; notes and apps have their own pages.
+/// The chats in a folder, as its hover card counts them.
 struct FolderContentCounts: Equatable {
     var chats = 0
     var total: Int { chats }

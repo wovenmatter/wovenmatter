@@ -178,11 +178,12 @@ struct WorkspaceView: View {
         (overview?.conversations ?? []).filter(\.hasMessages)
     }
 
-    /// The notes the sidebar lists. Apps are on the Apps page.
+    /// The notes the sidebar lists.
     private var listedNotes: [WorkspaceNoteRecord] {
         (overview?.notes ?? []).filter { $0.kind == .note }
     }
 
+    /// The apps the sidebar lists.
     private var listedApps: [WorkspaceNoteRecord] {
         (overview?.notes ?? []).filter { $0.kind == .html }
     }
@@ -555,7 +556,9 @@ struct WorkspaceView: View {
         page: SidebarPage,
         adaptiveExpanded: Bool
     ) -> some View {
-        SidebarRail(
+        // Each library folder goes by the name of the folder it is linked to.
+        let linkedFolders = model.linkedFolders
+        return SidebarRail(
             model: model,
             side: side,
             page: page,
@@ -563,8 +566,8 @@ struct WorkspaceView: View {
             adaptiveExpanded: adaptiveExpanded,
             agents: allAgents,
             machines: model.machines.machines,
-            folders: overview?.folders ?? [],
-            linkedFolders: model.linkedFolders,
+            folders: linkedFolders.flatMap { folder in folder.members.map(folder.named) },
+            linkedFolders: linkedFolders,
             conversations: listedConversations,
             notes: listedNotes,
             apps: listedApps,
@@ -1036,7 +1039,10 @@ struct WorkspaceView: View {
                 }
                 linkedID = created
             }
-            await saveFolderLinks { $0.link(linkedID, to: folder.id) }
+            let machines = Dictionary((model.workspace.workspaceOverview?.folders ?? []).map { ($0.id, $0.machineID) },
+                                      uniquingKeysWith: { first, _ in first })
+                .merging([linkedID: machineID]) { _, given in given }
+            await saveFolderLinks { $0.link(linkedID, on: machineID, to: folder.id, machines: machines) }
             for member in joining?.members ?? [] where member.name != folder.name {
                 _ = await model.workspace.renameFolder(id: member.id, name: folder.name)
             }
@@ -1248,7 +1254,7 @@ struct WorkspaceView: View {
             harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
             settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
             harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime, locked: false),
-            folderName: model.workspace.folder(id: draft.folderID)?.name,
+            folderName: model.folderName(draft.folderID),
             folderGroups: newChatFolderGroups,
             deviceName: model.machines.machine(id: draft.machineID).map { model.settings.deviceName(of: $0) },
             devices: newChatDevices(draft),
@@ -1285,7 +1291,7 @@ struct WorkspaceView: View {
     /// new chat in it goes to.
     private var newChatFolderGroups: [ComposerFolderGroup] {
         let ordered = LinkedFolder.ordered(model.linkedFolders)
-        let folders = (ordered.pinned + ordered.unpinned).compactMap(preferredFolderRecord(of:))
+        let folders = (ordered.pinned + ordered.unpinned).compactMap { folder in preferredFolderRecord(of: folder).map(folder.named) }
         return folders.isEmpty ? [] : [ComposerFolderGroup(id: "workspaces", title: "Workspaces", folders: folders)]
     }
 

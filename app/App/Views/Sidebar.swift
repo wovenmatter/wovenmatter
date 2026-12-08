@@ -748,6 +748,9 @@ struct SidebarNavigationPage: View {
                             .modifier(NoteContextMenu(
                                 note: note,
                                 folders: folders,
+                                pageFolders: LinkedFolder.ordered(linkedFolders).pinned + LinkedFolder.ordered(linkedFolders).unpinned,
+                                pageFolderID: note.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.id },
+                                onMoveToPageFolder: { actions.onNoteAction(note, .moveToFolder($0)) },
                                 onAction: actions.onNoteAction
                             ))
                         }
@@ -980,7 +983,7 @@ struct FolderReferencesPopover: View {
             if let rootPath = folder.rootPath {
                 Text("Root: \(rootPath)").font(.system(size: 11.5)).textSelection(.enabled)
             }
-            Text("Additional locations on this workspace are available to its sessions. Linking does not read project instruction files. Unlinking does not revoke operating system permissions.")
+            Text("Additional locations on this device are available to its sessions. Linking does not read project instruction files. Unlinking does not revoke operating system permissions.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             ScrollView {
@@ -1004,7 +1007,7 @@ struct FolderReferencesPopover: View {
                 Button("Link location…", action: chooseLocations)
             } else {
                 HStack {
-                    TextField("Absolute path in this workspace", text: $newPath)
+                    TextField("Absolute path on this device", text: $newPath)
                         .quietTextInput()
                         .focused($pathFocused)
                         .onSubmit(addPath)
@@ -1271,7 +1274,6 @@ struct SidebarWorkspacePage: View {
     private var contentTaskID: RightRailContentTaskID {
         RightRailContentTaskID(
             conversations: conversations,
-            notes: [],
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
@@ -1474,7 +1476,6 @@ struct RailFilterChoice: View {
 
 struct RightRailContentTaskID: Equatable {
     let conversations: [WorkspaceConversationRecord]
-    let notes: [WorkspaceNoteRecord]
     let scopeID: String?
     let agents: [WorkspaceAgent]
     let machines: [Machine]

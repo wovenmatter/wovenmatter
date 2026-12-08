@@ -48,8 +48,8 @@ when an intentional design change is accepted.
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings,
   and, once the chat has started, the others dimmed. Its folder picker
-  lists this Mac's folders first, then each remote workspace's in the
-  sidebar's order. While its machine reads a harness's models the model
+  lists All workspaces, then every folder in the sidebar's order, each by its
+  directory on the device the chat goes to. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
@@ -96,7 +96,7 @@ when an intentional design change is accepted.
   what does not apply. Each capability has one home; other pages show status and link to it.
 - **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
-  opened from a remote workspace's page. Spell **OpenCode** as one word throughout
+  opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
   Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Workspaces, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. Subscriptions & API Keys, Permissions &
@@ -111,7 +111,7 @@ when an intentional design change is accepted.
     what it covers across your machines. No full-width buttons, and never
     "fleet".
   - **Your machines:** no subtitle. One expandable row per machine, named as on
-    the tailnet, this Mac first, then other Macs, then remote workspaces. The
+    the tailnet, this Mac first, then other Macs, then other machines. The
     closed row shows only its name, its Woven Matter or Woven server version,
     **Bots** on the one machine that runs bots, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
@@ -134,8 +134,8 @@ when an intentional design change is accepted.
   that highlights on hover and opens Updates, with one line saying updates live
   there. Then Appearance, Conversation titles, and Open Links. Open Links defaults
   to the in-app browser. Other settings live on the page for what they affect.
-  Summary rows whose value would be unclear before opening (Sidebar sections,
-  Agent icons) show a one-line description
+  Summary rows whose value would be unclear before opening (Agent icons) show a
+  one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
 - **Analytics and Privacy:** the last Settings page. It is the app part of the
   privacy policy at wovenmatter.com/privacy in the policy's own words, without
@@ -143,7 +143,7 @@ when an intentional design change is accepted.
   one switch, which applies to the library. Change the page and the policy
   together.
 - **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
-  below Inbox and above Notes. It opens the bot list where a folder's
+  below Inbox and above the Workspaces heading. It opens the bot list where a folder's
   contents open, in its place, and changes the main area as opening a folder does;
   opening a folder replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
@@ -275,18 +275,18 @@ when an intentional design change is accepted.
   status with a Permissions & Access link instead of their own controls; the
   Settings landing row shows "All allowed" or "N to allow" as its status. Sessions
   show no notice for missing permissions. Consent is not verification.
-- **Harness lists:** Agents and remote workspace pages use flat rows: logo, name,
+- **Harness lists:** Agents and device pages use flat rows: logo, name,
   status, and a chevron to the agent page. Versions, installation, sign-in, updates,
-  and diagnostics live only on the agent page. Remote workspaces have no global
-  enable switch; saved workspaces reconnect using silent Keychain reads.
-  Installed harnesses are available automatically in local and remote workspaces.
+  and diagnostics live only on the agent page. Other devices have no global
+  enable switch; saved devices reconnect using silent Keychain reads.
+  Installed harnesses are available automatically on every device.
   Do not add harness enable/disable, Use harness, or per-harness sidebar visibility
   controls. Installation, sign-in, and connection status communicate readiness.
   Save remote agents in the library when installed and show them on
   launch, including while disconnected or awaiting sign-in. Background readiness
   checks gate execution, never sidebar membership.
 - **Harness accounts:** sign-in belongs to each harness settings page, scoped to
-  Local workspace or a named remote workspace. Workspace inventory shows status and links
+  This Mac or a named device. The device list shows status and links
   to that scoped page. Never label credentials present as verified sign-in.
   Sign-in happens in the app, never in Terminal, except OpenCode's key picker: the
   same panel as Subscriptions & API Keys (Open sign-in page, Copy link, the one-time
@@ -294,14 +294,14 @@ when an intentional design change is accepted.
   sign-in on this Mac and each harness's headless sign-in on remote machines. A
   signed-in account shows its name or email with **Remove account**; **Sign in**
   shows only when nothing is signed in. There is no "Change sign-in".
-  New remote workspaces offer skippable, reopenable setup with only Pi Durable
+  New devices offer skippable, reopenable setup with only Pi Durable
   selected by default. Installs run each vendor's official installer with no review
   step; the only question is **Replace OpenCode 1?** when OpenCode 2 would replace it.
 - **Chat defaults:** use Defaults for new chats on every harness page. Group
   thinking level and permissions together, with one short explanation.
 - **Agent pages:** one page with no area switcher: the harness's account ("Codex
   account"), Software, then Defaults for new chats, using the same layout for every harness. Pages have one Applies to
-  selector, hidden when there is no remote workspace or local override. Keep Use shared
+  selector, hidden when there is no other device or local override. Keep Use shared
   chat settings inside Defaults for new chats. Changing chat inheritance must not
   change credential selection. Pi Durable uses the sign-ins of the machine it runs on,
   managed in Subscriptions & API Keys; show their labels. Never show

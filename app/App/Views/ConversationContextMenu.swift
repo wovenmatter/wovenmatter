@@ -72,30 +72,6 @@ struct ConversationContextMenu: ViewModifier {
     }
 }
 
-struct MoveToFolderMenu: View {
-    let folderID: String?
-    let folders: [WorkspaceFolderRecord]
-    let onMove: (String?) -> Void
-
-    var body: some View {
-        target(title: "Workspace", id: nil)
-        ForEach(folders) { folder in
-            target(title: folder.name, id: folder.id)
-        }
-    }
-
-    private func target(title: String, id: String?) -> some View {
-        Button { onMove(id) } label: {
-            if folderID == id {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
-        .disabled(folderID == id)
-    }
-}
-
 struct RenameSheet: View {
     let heading: String
     let placeholder: String

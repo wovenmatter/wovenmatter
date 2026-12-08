@@ -15,8 +15,8 @@ Right-click a chat in the sidebar:
 
 Right-click one in the sidebar:
 
-- **Pin / Unpin**, **Rename** and, for a note, **Move to Folder** (a folder, or
-  back to Workspace).
+- **Pin / Unpin**, **Rename** and **Move to folder** (a folder, or **None**),
+  on a folder's page and, for a note, in Recents.
 - **Export note** saves a note as Markdown; **Export app** saves an app as its
   HTML.
 - **Export document** saves the complete document as JSON.

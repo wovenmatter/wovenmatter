@@ -44,8 +44,8 @@ Then:
    in **Tailscale machine**. Enter a **Remote username** if it differs from
    your SSH configuration.
 3. Choose **Inspect machine**.
-4. Read the access note, select **I understand this workspace's access to the
-   machine**, and choose **Create workspace**.
+4. Read the access note, select **I understand Woven Matter's access to the
+   machine**, and choose **Add device**.
 
 The Mac copies the server it carries to that machine and starts it as a
 systemd user service, `woven-server`, under the SSH account, and turns on

@@ -294,7 +294,7 @@ struct SettingsWorkspacesView: View {
             WorkspaceNameRow(settings: application.settings, machine: machine,
                              detail: "How this device is named in the sidebar and chats.")
             if maintaining {
-                SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this workspace waits until they finish.")
+                SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this device waits until they finish.")
             }
         }
     }
@@ -413,12 +413,12 @@ struct SettingsWorkspacesView: View {
     }
 
     private var createCard: some View {
-        SettingsSection(title: "Create workspace", detail: "On \(trimmedHost)") {
+        SettingsSection(title: "Add device", detail: "On \(trimmedHost)") {
             SettingsNote("Files use available disk space on the remote machine.")
             SettingsNote(hostWarning(user: trimmedUser, host: hostName))
-            Toggle("I understand this workspace's access to the machine", isOn: $acknowledgedMachineAccess)
+            Toggle("I understand Woven Matter's access to the machine", isOn: $acknowledgedMachineAccess)
 
-            Button(installing ? "Creating…" : "Create workspace") {
+            Button(installing ? "Adding…" : "Add device") {
                 model.installServer(hostName: trimmedHost, userName: trimmedUser)
             }
             .buttonStyle(WovenPrimaryButtonStyle())

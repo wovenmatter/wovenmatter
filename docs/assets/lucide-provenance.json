@@ -6,10 +6,6 @@
   "source": "https://github.com/lucide-icons/lucide/tree/1.88.0",
   "transform": "Retain asset names, 24-point view boxes, black template strokes, and existing stroke widths; omit CSS classes.",
   "assets": {
-    "app/App/SharedAssets.xcassets/Lucide/lucide-app-window-s15.imageset/lucide-app-window-s15.svg": {
-      "upstream": "app-window.svg",
-      "sha256": "fc55048a1d33e2bddc0012e25007c43e8760f23f489e6f85eab3bf6039cf27aa"
-    },
     "app/App/SharedAssets.xcassets/Lucide/lucide-arrow-down-s25.imageset/lucide-arrow-down-s25.svg": {
       "upstream": "arrow-down.svg",
       "sha256": "a9bde5591a14128dea903414b3501e3859d26e752aa858f250f297842d3f6854"

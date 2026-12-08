@@ -147,10 +147,6 @@ final class WorkspaceStore {
         return folderList.first { $0.id == id }
     }
 
-    func folders(on machineID: String) -> [WorkspaceFolderRecord] {
-        folderList.filter { $0.machineID == machineID }
-    }
-
     func conversation(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.conversations.first { $0.id == id }

@@ -23,9 +23,8 @@ struct PanelControlButton: View {
 }
 
 /// Someone a draft can "@": a name, and a word on what naming them does.
-/// One workspace's folders in a composer's folder picker.
+/// A section of folders in a composer's folder picker.
 struct ComposerFolderGroup: Identifiable, Equatable {
-    /// The workspace's machine.
     let id: String
     let title: String
     let folders: [WorkspaceFolderRecord]
@@ -132,6 +131,8 @@ struct ConversationComposer: View {
     var devices: [ComposerDevice] = []
     var selectedDeviceID: String? = nil
     var deviceSelectionDisabled = true
+    /// Why the device can't be changed, when that isn't the first message.
+    var deviceFixedHelp = "The device is fixed after the first message."
     var onSelectDevice: ((String) -> Void)? = nil
     var onSelectFolder: ((String?) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
@@ -213,7 +214,7 @@ struct ConversationComposer: View {
                         .menuIndicator(deviceSelectionDisabled ? .hidden : .visible)
                         .fixedSize(horizontal: false, vertical: true)
                         .disabled(deviceSelectionDisabled)
-                        .help(deviceSelectionDisabled ? "The device is fixed after the first message." : "Choose the device this chat runs on")
+                        .help(deviceSelectionDisabled ? deviceFixedHelp : "Choose the device this chat runs on")
                         .accessibilityLabel("Chat device: \(deviceLabel)")
                     }
                     Spacer(minLength: 0)
@@ -1559,6 +1560,6 @@ func sessionThinkingLabel(_ value: String) -> String {
 struct ComposerDevice: Identifiable, Hashable {
     let id: String
     let name: String
-    /// Online, with the chat's harness ready.
+    /// Online.
     let available: Bool
 }

@@ -529,13 +529,12 @@ extension Library {
 
   // MARK: Folders
 
-  /// A new folder on this machine, after its other folders. `managed` says
-  /// the server made `path` for it.
+  /// A new folder on this machine, after every machine's folders, which the sidebar
+  /// lists as one. `managed` says the server made `path` for it.
   public func createFolder(name: String, path: String, managed: Bool = false) async throws -> Folder {
     let machineID = machineID
     return try await write { writer in
-      let last = try writer.db.query("SELECT MAX(position) AS last FROM folders WHERE machine_id = ? AND deleted = 0",
-                                     [.text(machineID)]).first?.integer("last")
+      let last = try writer.db.query("SELECT MAX(position) AS last FROM folders WHERE deleted = 0").first?.integer("last")
       let folder = Folder(id: UUID().uuidString.lowercased(), machineID: machineID, name: name, path: path,
                           position: last.map { Int($0) + 1 } ?? 0, managed: managed, createdAt: Self.now())
       try writer.put("folders", id: folder.id, [

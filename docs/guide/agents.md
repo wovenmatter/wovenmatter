@@ -37,7 +37,4 @@ Finish the chats that use a harness before updating it.
 **Settings → Updates** lists every harness on every machine and updates them
 together; see [Updates](updates.md).
 
-**Settings → General → Sidebar sections** shows or hides the local and remote
-workspace sections of the sidebar.
-
 Next: [Conversations](conversations.md).

@@ -63,7 +63,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
 }
 
-/// A note or app as the sidebar and the Apps page list it. The document itself is opened
+/// A note or app as the sidebar lists it. The document itself is opened
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String

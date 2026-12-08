@@ -67,12 +67,13 @@ the server. It has a permanent identifier, created on first start, and a name
 that starts as its tailnet name and can be renamed; the name syncs.
 
 The words for these things are fixed, in the code and in everything a person
-or an agent reads. A **machine** is the computer itself. Its **workspace** is
-where the person works on it: its agents, folders and sessions. Each machine
-has one; the **local workspace** is on the machine in use, and every other
-machine's is a **remote workspace**. The **host** is only the machine the bots
-run on. The **library** is the synced database, never a workspace. A
-**device** is only an iPhone or iPad. What a bot keeps in its container is its
+or an agent reads. A **machine** is the computer itself. A **device** is a
+machine as the person works with it: what a folder is linked to and what a chat
+runs on. A **folder** is one name in the sidebar, linked to a directory on each
+of its devices; the sidebar lists folders under Workspaces, and **All
+workspaces** is the choice of no folder. The **host** is only the machine the
+bots run on. The **library** is the synced database, never a workspace. iPhones
+and iPads are **Apple devices**. What a bot keeps in its container is its
 **files**.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
