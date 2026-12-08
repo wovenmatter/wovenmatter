@@ -56,8 +56,6 @@ struct CloudConversation: View {
     let onRemoveAttachment: (String) -> Void
     let onDropFiles: ([URL]) -> Bool
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
-    /// Starts a new chat in this one's place, when its native session is gone.
-    var onNewSession: (() -> Void)? = nil
     @State private var scrollState = ConversationScrollState()
     @State private var transcriptOwnsScroll = false
     /// Older rows are being paged in, or are settling under the held row.
@@ -200,7 +198,7 @@ struct CloudConversation: View {
                                 ConversationTranscriptRows(
                                     session: session,
                                     firstRowID: firstRowID,
-                                    offersNewSession: conversation?.isArchived == false && onNewSession != nil,
+                                    offersContinue: conversation?.isArchived == false,
                                     heldRowID: heldRowID,
                                     highlightedRowID: libraryHighlightID,
                                     highlight: theme.palette.themeWhisper,
@@ -462,7 +460,7 @@ struct CloudConversation: View {
         // machine its session ran on, so it opens only from a session on this Mac.
         let isOnThisMac = conversation.map { $0.machineID == model.machines.thisMachine?.id } ?? false
         actions.resolveFile = { _, source in try ConversationFileRow.localFile(source, isOnThisMac: isOnThisMac) }
-        actions.newSession = { onNewSession?() }
+        actions.continueSession = { Task { await session?.continueSession() } }
         actions.transcriptInteraction = {
             transcriptOwnsScroll = true
             // Pin where the reader is now, so what they opened or chose
@@ -1226,7 +1224,7 @@ final class ConversationRowActions {
     var openAttachment: (SessionMessageAttachment) -> Void = { _ in }
     /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
-    var newSession: () -> Void = {}
+    var continueSession: () -> Void = {}
     /// The row held in place while older rows are laid out above it moved to this top.
     var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
@@ -1237,7 +1235,7 @@ final class ConversationRowActions {
     func retire() {
         isRetired = true
         openAttachment = { _ in }
-        newSession = {}
+        continueSession = {}
         heldRowMoved = { _ in }
         transcriptInteraction = {}
         activityDetails = { _, _ in nil }
@@ -1266,8 +1264,8 @@ final class ConversationRowActions {
 private struct ConversationTranscriptRows: View, Equatable {
     let session: SessionStore
     let firstRowID: String
-    /// The notice that the chat's native session is gone may offer a new chat.
-    let offersNewSession: Bool
+    /// The notice that the chat's native session is gone may offer to continue it.
+    let offersContinue: Bool
     let heldRowID: String?
     let highlightedRowID: String?
     let highlight: Color
@@ -1277,7 +1275,7 @@ private struct ConversationTranscriptRows: View, Equatable {
     @Environment(\.conversationTranscriptInteraction) private var chatInteraction
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.session === rhs.session && lhs.firstRowID == rhs.firstRowID && lhs.offersNewSession == rhs.offersNewSession
+        lhs.session === rhs.session && lhs.firstRowID == rhs.firstRowID && lhs.offersContinue == rhs.offersContinue
             && lhs.heldRowID == rhs.heldRowID && lhs.highlightedRowID == rhs.highlightedRowID
             && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions && lhs.band === rhs.band
     }
@@ -1309,7 +1307,9 @@ private struct ConversationTranscriptRows: View, Equatable {
     var body: some View {
         let runs = session.runsByAssistantMessageID
         let activities = session.activitiesByRunID
-        let goneNoticeID = session.goneNoticeID
+        // Only while the runtime still has no session and its owner can take the request.
+        let continueNoticeID = offersContinue && session.isNativeSessionGone && session.isOwnerReachable
+            ? session.goneNoticeID : nil
         let held = Self.rows(of: session)
         let rows = held.firstIndex { $0.id == firstRowID }.map { Array(held[$0...]) }
             ?? Array(held.suffix(CloudConversation.firstRows))
@@ -1334,7 +1334,7 @@ private struct ConversationTranscriptRows: View, Equatable {
                         gap: row.id == firstID ? 0 : row.layout.spacingBefore,
                         run: run.flatMap { $0.status == .queued ? nil : $0 },
                         activities: run.map { activities[$0.id] ?? [] } ?? [],
-                        offersNewSession: row.message.id == goneNoticeID && offersNewSession,
+                        offersContinue: continueNoticeID != nil && row.message.id == continueNoticeID,
                         isHeld: row.id == heldRowID,
                         highlight: row.id == highlightedRowID ? highlight : nil,
                         actions: actions,
@@ -1359,7 +1359,7 @@ private struct ConversationTranscriptRow: View, Equatable {
     let gap: CGFloat
     let run: WorkspaceRunRecord?
     let activities: [WorkspaceRunActivityRecord]
-    let offersNewSession: Bool
+    let offersContinue: Bool
     /// The row keeps its place on screen while older rows are laid out above it.
     let isHeld: Bool
     let highlight: Color?
@@ -1371,7 +1371,7 @@ private struct ConversationTranscriptRow: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.layout == rhs.layout && lhs.gap == rhs.gap && lhs.isHeld == rhs.isHeld && lhs.highlight == rhs.highlight
             && lhs.actions === rhs.actions && lhs.band === rhs.band && lhs.message == rhs.message && lhs.run == rhs.run
-            && lhs.activities == rhs.activities && lhs.offersNewSession == rhs.offersNewSession
+            && lhs.activities == rhs.activities && lhs.offersContinue == rhs.offersContinue
     }
 
     var body: some View {
@@ -1380,7 +1380,7 @@ private struct ConversationTranscriptRow: View, Equatable {
             run: run,
             activities: activities,
             layout: layout,
-            offersNewSession: offersNewSession,
+            offersContinue: offersContinue,
             actions: actions
         )
         .equatable()
@@ -1413,8 +1413,8 @@ struct MessageRow: View, Equatable {
     let run: WorkspaceRunRecord?
     let activities: [WorkspaceRunActivityRecord]
     let layout: ConversationMessageLayout.Row
-    /// The notice that the chat's native session is gone offers a new chat.
-    let offersNewSession: Bool
+    /// The notice that the chat's native session is gone offers to continue it.
+    let offersContinue: Bool
     let actions: ConversationRowActions
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
@@ -1423,7 +1423,7 @@ struct MessageRow: View, Equatable {
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.message == rhs.message && lhs.run == rhs.run && lhs.activities == rhs.activities && lhs.layout == rhs.layout
-            && lhs.offersNewSession == rhs.offersNewSession && lhs.actions === rhs.actions
+            && lhs.offersContinue == rhs.offersContinue && lhs.actions === rhs.actions
     }
 
     private var isStreaming: Bool {
@@ -1445,8 +1445,8 @@ struct MessageRow: View, Equatable {
                 Image(systemName: "info.circle")
                 Text(message.content)
                     .lineLimit(1)
-                if offersNewSession {
-                    ConversationTextButton("New Chat") { actions.newSession() }
+                if offersContinue {
+                    ConversationTextButton("Continue") { actions.continueSession() }
                 }
             }
             .font(.system(size: 12))

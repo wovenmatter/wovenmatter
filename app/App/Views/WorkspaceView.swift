@@ -129,9 +129,6 @@ struct WorkspaceView: View {
     /// folder each is started with, so a new chat shows at once instead of
     /// after its start.
     @State private var startingChats: [String: StartingChat] = [:]
-    /// Chats this Mac started for a new chat that have no messages yet. One
-    /// no panel shows any more is deleted (`discardUnsentChats`).
-    @State private var unsentChatIDs: Set<String> = []
     @State private var chatPanels = ChatPanelState() {
         didSet { sidebarSelection.select(chatPanels.activeConversationID) }
     }
@@ -379,8 +376,6 @@ struct WorkspaceView: View {
         .onChange(of: workspaceConversationIDs) { oldIDs, ids in
             reconcileConversations(oldIDs: oldIDs, ids: ids)
         }
-        .onChange(of: chatPanels.panels.compactMap(\.conversationID)) { _, _ in discardUnsentChats() }
-        .onChange(of: submittingConversationIDs) { _, _ in discardUnsentChats() }
         .onChange(of: workspaceNoteIDs) { oldIDs, ids in
             reconcileNotes(oldIDs: oldIDs, ids: ids)
         }
@@ -715,7 +710,6 @@ struct WorkspaceView: View {
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
                         onDropFiles: attachFiles,
-                        onReplaceSession: startChat(replacing:),
                         startingChats: $startingChats,
                         preparedConversationID: preparedConversationID,
                         newChat: newChatPresentation(in:),
@@ -1282,63 +1276,6 @@ struct WorkspaceView: View {
         }
     }
 
-    private func presentCreatedConversation(_ id: String) {
-        // A successful command can precede the next read-projection snapshot.
-        _ = chatPanels.replaceActiveConversation(with: id)
-        selectDefaults()
-        destination = .workspace
-        compactWorkspacePane = .chat
-    }
-
-    private struct ChatCreationSelection {
-        let id = UUID()
-        let previousConversationID: String?
-        let previousAgentID: String?
-        var conversationID: String { id.uuidString.lowercased() }
-    }
-
-    private func beginChatCreation(agentID: String?, folderID: String?) -> ChatCreationSelection {
-        let selection = ChatCreationSelection(previousConversationID: selectedConversationID, previousAgentID: selectedAgentID)
-        selectedAgentID = agentID
-        startingChats[selection.conversationID] = agentID.flatMap { id in model.workspace.agents.first { $0.id == id } }
-            .map { StartingChat(agent: $0, folderID: folderID) }
-        presentCreatedConversation(selection.conversationID)
-        return selection
-    }
-
-    private func finishChatCreation(_ selection: ChatCreationSelection, conversationID: String?) {
-        let starting = startingChats.removeValue(forKey: selection.conversationID)
-        if let conversationID { unsentChatIDs.insert(conversationID) }
-        // A late setup response must not take focus from a newer navigation action.
-        guard selectedConversationID == selection.conversationID else {
-            discardUnsentChats()
-            return
-        }
-        if let conversationID {
-            startingChats[conversationID] = starting
-            presentCreatedConversation(conversationID)
-        }
-        else {
-            _ = chatPanels.replaceActiveConversation(with: selection.previousConversationID)
-            selectedAgentID = selection.previousAgentID
-        }
-    }
-
-    /// Deletes each chat this Mac started for a new chat that no panel shows
-    /// and that has no messages, unless its first message is being sent.
-    /// Its owner's server is asked first, so one a message reached is kept.
-    private func discardUnsentChats() {
-        let shown = Set(chatPanels.panels.compactMap(\.conversationID))
-        for id in unsentChatIDs where !shown.contains(id) && !submittingConversationIDs.contains(id) {
-            unsentChatIDs.remove(id)
-            guard model.workspace.conversation(id: id)?.hasMessages == false else { continue }
-            Task {
-                // One it could not ask about or delete is tried again on the next change.
-                if (try? await model.workspace.deleteIfUnused(id: id)) == nil { unsentChatIDs.insert(id) }
-            }
-        }
-    }
-
     /// `RUNTIME` opens a new chat with that runtime on this Mac, `RUNTIME@MACHINE`
     /// on that machine, with any runtime its server offers (a dev instance's
     /// stand-in, say); its first Send starts it as any new chat's does.
@@ -1349,22 +1286,6 @@ struct WorkspaceView: View {
         updateNewChat(in: chatPanels.activePanelID) { draft in
             draft.move(to: nil, thisMachineID: machineID) { _, preferred in preferred }
             draft.choose(RuntimeKind(rawValue: parts[0]))
-        }
-    }
-
-    /// Starts a chat with the same runtime, machine and folder as one whose
-    /// native session is gone.
-    private func startChat(replacing conversation: WorkspaceConversationRecord) {
-        let selection = beginChatCreation(agentID: conversation.agentID, folderID: conversation.folderID)
-        Task {
-            do {
-                let conversationID = try await model.workspace.startSession(
-                    runtime: conversation.runtime, on: conversation.machineID, folderID: conversation.folderID)
-                finishChatCreation(selection, conversationID: conversationID)
-            } catch {
-                finishChatCreation(selection, conversationID: nil)
-                showNotice(error.localizedDescription)
-            }
         }
     }
 
@@ -1627,8 +1548,6 @@ struct WorkspaceSurface: View {
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String, ChatPanelID) -> Void
     let onDropFiles: ([URL], ChatPanelID) -> Bool
-    /// Starts a new chat in place of one whose native session is gone.
-    let onReplaceSession: (WorkspaceConversationRecord) -> Void
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
     /// The chat whose row is pressed, which the active panel makes ready.
@@ -1865,7 +1784,6 @@ struct WorkspaceSurface: View {
                 actions.removeAttachment = { onRemoveAttachment($0, panelID) }
                 actions.dropFiles = { onDropFiles($0, panelID) }
                 actions.commandNavigation = handleComposerNavigation
-                actions.newSession = { if let shownChat { onReplaceSession(shownChat) } }
             }, navigate: navigatePanels) { inputs, actions in
                 CloudConversation(
                     model: model,
@@ -1890,8 +1808,7 @@ struct WorkspaceSurface: View {
                     onAttachmentAction: { actions.attachmentAction($0) },
                     onRemoveAttachment: { actions.removeAttachment($0) },
                     onDropFiles: { actions.dropFiles($0) },
-                    onCommandNavigation: { actions.commandNavigation($0) },
-                    onNewSession: inputs.offersNewSession ? { actions.newSession() } : nil
+                    onCommandNavigation: { actions.commandNavigation($0) }
                 )
             }
             if showNoteButton { compactAssetsButton }
@@ -1932,8 +1849,7 @@ struct WorkspaceSurface: View {
             showsClosePanel: chatPanels.canClosePanel(panelID),
             showsAddPanel: chatPanels.canAddPanel(from: panelID),
             focusRequestGeneration: focusRequestGeneration,
-            isActivePanel: chatPanels.activePanelID == panelID,
-            offersNewSession: conversation != nil
+            isActivePanel: chatPanels.activePanelID == panelID
         )
     }
 

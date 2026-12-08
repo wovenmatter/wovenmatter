@@ -27,6 +27,7 @@ let usage = """
     items SESSION                    print the saved items
     configure SESSION [--model M] [--thinking T] [--permission P]
     answer SESSION PROMPT ANSWER | interrupt SESSION | stop SESSION | delete SESSION
+    continue SESSION                 continue a chat whose native session the runtime lost
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
     task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
@@ -380,6 +381,9 @@ do {
     out("done")
   case "stop":
     _ = try await client.call(StopSession(sessionID: argument(0, "SESSION")))
+    out("done")
+  case "continue":
+    _ = try await client.call(ContinueSession(sessionID: argument(0, "SESSION")))
     out("done")
   case "delete":
     _ = try await client.call(DeleteSession(sessionID: argument(0, "SESSION")))

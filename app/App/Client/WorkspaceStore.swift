@@ -327,19 +327,6 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
-    /// Starts a session with any runtime the machine's server offers. It
-    /// shows at once, from the owner's reply, and the overview is read again
-    /// meanwhile.
-    func startSession(runtime: RuntimeKind, on machineID: String, folderID: String?) async throws -> String {
-        let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: ConversationTitles.untitled, folderID: folderID))
-        if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
-            unlistedSessions.insert((session, Date()), at: 0)
-            workspaceOverview?.conversations.insert(record(session), at: 0)
-        }
-        Task { await refresh() }
-        return session.id
-    }
-
     /// Starts a new chat with its first message on its machine, with what
     /// was chosen in it, and returns its id. It shows at once, from the
     /// owner's reply. Nothing is left on the owner when it could not start.
@@ -399,15 +386,6 @@ final class WorkspaceStore {
         case .delete: _ = try await server.call(DeleteSession(sessionID: id))
         }
         await refresh()
-    }
-
-    /// Deletes a chat its owner's server holds no items for, and says
-    /// whether it did, so a message that has arrived is never thrown away.
-    func deleteIfUnused(id: String) async throws -> Bool {
-        guard let machineID = conversation(id: id)?.machineID else { return false }
-        guard try await server(for: machineID).call(SessionItems(sessionID: id, limit: 1)).isEmpty else { return false }
-        try await mutateConversation(id: id, mutation: .delete)
-        return true
     }
 
     /// Records that the person has seen everything in the session so far,

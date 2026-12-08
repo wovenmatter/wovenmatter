@@ -525,6 +525,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     await sessions.close(request.sessionID)
     return Done()
   }
+  router.on(ContinueSession.self) { request, _ in
+    try await sessions.host(for: request.sessionID).continueSession()
+    return Done()
+  }
 
   router.on(ListSettings.self) { _, _ in
     try await library.settings()
