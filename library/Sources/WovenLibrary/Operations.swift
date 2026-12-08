@@ -654,9 +654,11 @@ extension Library {
         """, [.text(sessionID), .text(runtime.rawValue), .text(handle), .integer(Writer.now())])
       guard before?.text("runtime") != runtime.rawValue || before?.text("handle") != handle else { return }
       try Self.publishSession(runtime: runtime, nativeSession: handle, writer)
-      if let before, before.text("handle")?.isEmpty == false {
+      if let before, let replaced = before.text("handle"), !replaced.isEmpty {
+        // A replaced one's usage stays filed under the session.
+        try Self.keepEarlierNativeSession(sessionID, runtime: before.text("runtime") ?? "", handle: replaced, writer)
         try Self.publishSession(runtime: RuntimeKind(rawValue: before.text("runtime") ?? ""),
-                                nativeSession: before.text("handle") ?? "", writer)
+                                nativeSession: replaced, writer)
       }
     }
   }
@@ -699,16 +701,19 @@ extension Library {
     try await write { writer in
       guard let row = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?",
                                           [.text(sessionID)]).first else { return }
-      let runtime = row.text("runtime") ?? "", handle = row.text("handle") ?? ""
-      let kept = try !writer.db.query("SELECT 1 AS kept FROM earlier_native_sessions WHERE runtime = ? AND handle = ? AND session_id = ?",
-                                      [.text(runtime), .text(handle), .text(sessionID)]).isEmpty
-      if !handle.isEmpty, !kept {
-        try writer.db.run("INSERT INTO earlier_native_sessions (session_id, runtime, handle) VALUES (?, ?, ?)",
-                          [.text(sessionID), .text(runtime), .text(handle)])
-      }
+      let handle = row.text("handle") ?? ""
+      if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
       try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
     }
+  }
+
+  /// Keeps a native session the session had before among its earlier ones, once.
+  private static func keepEarlierNativeSession(_ sessionID: String, runtime: String, handle: String, _ writer: Writer) throws {
+    guard try writer.db.query("SELECT 1 AS kept FROM earlier_native_sessions WHERE runtime = ? AND handle = ? AND session_id = ?",
+                              [.text(runtime), .text(handle), .text(sessionID)]).isEmpty else { return }
+    try writer.db.run("INSERT INTO earlier_native_sessions (session_id, runtime, handle) VALUES (?, ?, ?)",
+                      [.text(sessionID), .text(runtime), .text(handle)])
   }
 
   /// The new native session of a continued chat has been told where the

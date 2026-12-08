@@ -804,8 +804,11 @@ actor SessionHost {
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
-    // A command such as `/compact` goes as it is; the next message is pointed instead.
-    let pointing = pointsToSaved && !delivered.hasPrefix("/")
+    // A command the runtime offers, such as `/compact`, goes as it is; the
+    // next message is pointed instead.
+    let word = text.hasPrefix("/") ? String(text.dropFirst().prefix { !$0.isWhitespace }) : nil
+    let isCommand = word.map { word in shown.commands.contains { $0.name == word } } ?? false
+    let pointing = pointsToSaved && !isCommand
     let turn = Turn(text: pointing ? await savedConversationNote() + "\n\n" + delivered : delivered, attachments: files)
     if run == .running {
       if try await steer(turn, saving: text, attachments: attachments, author: author, fromMachine: fromMachine) {
@@ -874,10 +877,9 @@ actor SessionHost {
       + "The conversation so far is saved in Woven Matter as session \(sessionID)"
     guard readable else {
       return lost + ", but this chat's Woven tools for conversation history are turned off, so you cannot read it. "
-        + "Ask the person for anything you need from it. This turn's message follows."
+        + "Ask the person for anything you need from it."
     }
-    return lost + "; read what you need of it with the Woven tool `read_session` (sessionID \(sessionID)) before continuing. "
-      + "This turn's message follows."
+    return lost + "; read what you need of it with the Woven tool `read_session` (sessionID \(sessionID)) before continuing."
   }
 
   /// The new native session has been told where the conversation so far is saved.
@@ -1268,7 +1270,7 @@ actor SessionHost {
     "Stopped working toward the goal: the last three turns did nothing. Send a message to resume."
 
   private static let goneError = ProtocolError(
-    .nativeSessionGone, "The runtime no longer has this chat's session. The person can continue the chat to pick it up in a new one.")
+    .nativeSessionGone, "The runtime no longer has this chat's session. Continuing the chat picks it up in a new one.")
 
   private static let goneText = "The runtime no longer has this chat's session."
 

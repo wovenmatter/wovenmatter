@@ -367,8 +367,8 @@ public enum Schema {
       .integer("turn_running", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
-    // Native sessions a session had before the runtime lost them and the
-    // chat continued in a new one, so their usage stays filed under it.
+    // Native sessions a session had before its current one (one the runtime
+    // lost, before the chat continued), so their usage stays filed under it.
     Table("earlier_native_sessions", .local, [
       .text("session_id", ""),
       .text("runtime", ""),
