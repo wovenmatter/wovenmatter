@@ -100,17 +100,17 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
   #expect(try await titles(mac, ListLibraryItems()) == ["https://bots.dev", "report.pdf", "Swift", "https://old.org", "screen.png"])
   #expect(try await titles(mac, ListLibraryItems(fromPerson: false)) == ["https://bots.dev", "Swift"])
   #expect(try await titles(mac, ListLibraryItems(places: [.bots])) == ["https://bots.dev"])
-  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(machineID: mac.machineID, folderID: "")])) == ["report.pdf"])
-  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(machineID: mac.machineID, folderID: work.id), .bots],
+  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(workspaceID: "")])) == ["report.pdf"])
+  #expect(try await titles(mac, ListLibraryItems(places: [LibraryPlace(workspaceID: work.workspaceID), .bots],
                                                  kinds: [.link], since: Date().addingTimeInterval(-86_400)))
           == ["https://bots.dev", "Swift"])
   #expect(try await titles(mac, ListLibraryItems(runtimes: [.codex, .claudeCode], kinds: [.image, .file])) == ["report.pdf", "screen.png"])
   #expect(try await titles(mac, ListLibraryItems(search: "work old")) == ["https://old.org"])
   let page = try await mac.libraryItems(ListLibraryItems(oldestFirst: true, offset: 1, limit: 2))
   #expect(page.items.map(\.title) == ["https://old.org", "Swift"] && page.more)
-  #expect(Set(page.places) == [.bots, LibraryPlace(machineID: mac.machineID, folderID: work.id),
-                               LibraryPlace(machineID: mac.machineID, folderID: "")])
-  #expect(Set(page.runtimes) == [.codex, .claudeCode, .bots] && page.folders.map(\.name) == ["Work"])
+  #expect(Set(page.places) == [.bots, LibraryPlace(workspaceID: work.workspaceID),
+                               LibraryPlace(workspaceID: "")])
+  #expect(Set(page.runtimes) == [.codex, .claudeCode, .bots] && page.workspaces.map(\.name) == ["Work"])
 }
 
 @Test func onlyWebAddressesWrittenInProseAreLinks() {

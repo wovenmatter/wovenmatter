@@ -50,14 +50,14 @@ extension Library {
   }
 
   /// Deletes a machine with its sessions (and their transcripts) and its
-  /// folders, schedules, databases and sealed secrets, and unsets its
-  /// workspace name, in every library.
+  /// folders, schedules, databases and sealed secrets, and unsets the name
+  /// it appears as, in every library.
   public func removeMachine(_ id: String) async throws {
     guard id != machineID else { throw LibraryError(.invalid, "A machine cannot remove itself.") }
     try await write { writer in
       try writer.delete("machines", id: id)
       // Written even when no name has arrived here, so a name given before the removal loses to it.
-      _ = try writer.put("settings", id: workspaceNameSetting(id), ["value": .text("null")])
+      _ = try writer.put("settings", id: deviceNameSetting(id), ["value": .text("null")])
     }
   }
 
@@ -161,9 +161,9 @@ extension Library {
   /// Changes a session's title, folder, archived or pinned flag, goal or tool
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
-  /// Pinning puts it after the pinned ones; `pinOrder` moves it among them.
+  /// `settled` true settles it until a newer item, false brings it back.
   public func updateSession(_ id: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil,
-                            pinOrder: Int64? = nil, read: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
+                            read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
                             tools: Set<ToolGroup>? = nil) async throws -> Session {
     var values: [String: SQLValue] = [:]
     if let tools {
@@ -171,8 +171,7 @@ extension Library {
     }
     if let title { values["title"] = .text(title) }
     if let archived { values["archived"] = .integer(archived ? 1 : 0) }
-    if pinned == false { values["pinned"] = .integer(0) }
-    if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
+    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
     if let folderID { values["folder_id"] = folderID.map(SQLValue.text) ?? .null }
     if let goal { values["goal"] = goal.map(SQLValue.text) ?? .null }
     let fixed = values
@@ -181,13 +180,16 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
-      if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
-      if let read {
-        // Read up to the newest item, by the owner's clock that stamped it.
+      if read != nil || settled != nil {
+        // Up to the newest item, by the owner's clock that stamped it.
         let newest = try writer.db.query(
           "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
           [.text(id)]).first?.integer("newest") ?? 0
-        changes["read_at"] = .integer(read ? newest : 0)
+        if let read { changes["read_at"] = .integer(read ? newest : 0) }
+        // A session with nothing in it yet is settled as of its creation.
+        if let settled {
+          changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
+        }
       }
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
@@ -525,68 +527,6 @@ extension Library {
     return rows
   }
 
-  // MARK: Folders
-
-  /// A new folder on this machine, after its other folders. `managed` says
-  /// the server made `path` for it.
-  public func createFolder(name: String, path: String, managed: Bool = false) async throws -> Folder {
-    let machineID = machineID
-    return try await write { writer in
-      let last = try writer.db.query("SELECT MAX(position) AS last FROM folders WHERE machine_id = ? AND deleted = 0",
-                                     [.text(machineID)]).first?.integer("last")
-      let folder = Folder(id: UUID().uuidString.lowercased(), machineID: machineID, name: name, path: path,
-                          position: last.map { Int($0) + 1 } ?? 0, managed: managed, createdAt: Self.now())
-      try writer.put("folders", id: folder.id, [
-        "machine_id": .text(machineID), "name": .text(name), "path": .text(path),
-        "position": .integer(Int64(folder.position)), "managed": .integer(managed ? 1 : 0),
-        "created_at": .integer(Self.millis(folder.createdAt)),
-      ])
-      return folder
-    }
-  }
-
-  public func folder(_ id: String) async throws -> Folder? {
-    try await read { db in
-      try db.query("SELECT * FROM folders WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.folder)
-    }
-  }
-
-  /// Folders in sidebar order.
-  public func folders(machineID: String? = nil) async throws -> [Folder] {
-    try await read { db in
-      if let machineID {
-        return try db.query("SELECT * FROM folders WHERE deleted = 0 AND machine_id = ? ORDER BY position, name, id",
-                            [.text(machineID)]).map(Self.folder)
-      }
-      return try db.query("SELECT * FROM folders WHERE deleted = 0 ORDER BY position, name, id").map(Self.folder)
-    }
-  }
-
-  /// Changes a folder's name, pinned flag, position or other directories;
-  /// nil leaves a field.
-  public func updateFolder(_ id: String, name: String? = nil, pinned: Bool? = nil, position: Int? = nil,
-                           references: [String]? = nil) async throws -> Folder {
-    var values: [String: SQLValue] = [:]
-    if let references {
-      values["other_directories"] = .text(String(decoding: try Wire.encoder.encode(Array(Set(references)).sorted()), as: UTF8.self))
-    }
-    if let name { values["name"] = .text(name) }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
-    if let position { values["position"] = .integer(Int64(position)) }
-    let requested = values
-    try await write { writer in
-      guard let row = try writer.row("folders", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No folder \(id).") }
-      let changes = requested.filter { row[$0.key] != $0.value }
-      if !changes.isEmpty { try writer.put("folders", id: id, changes) }
-    }
-    guard let folder = try await folder(id) else { throw LibraryError(.notFound, "No folder \(id).") }
-    return folder
-  }
-
-  public func deleteFolder(_ id: String) async throws {
-    try await delete("folders", id: id)
-  }
-
   // MARK: Settings
 
   public func settings() async throws -> [Setting] {
@@ -731,10 +671,6 @@ extension Library {
   // MARK: Mapping
 
   static func now() -> Date { Date(timeIntervalSince1970: Double(Writer.now()) / 1000) }
-
-  /// The `pinned` value of a session or artifact pinned now: higher than
-  /// every earlier pin, so it goes after them.
-  static func newPinOrder() -> Int64 { Writer.now() }
   /// Milliseconds since 1970, held to the years a library can mean, so a
   /// time read from anywhere never overflows.
   static func millis(_ date: Date) -> Int64 {
@@ -751,13 +687,15 @@ extension Library {
   private static func session(_ row: Row) -> Session {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
+    let settledAt = row.integer("settled_at") ?? 0
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
-                   pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
+                   pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
-                   unread: unread, tools: row.text("tools").flatMap(Self.toolGroups),
+                   unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }
 
@@ -776,14 +714,6 @@ extension Library {
                 sequence: Int(row.integer("sequence") ?? 0), createdAt: row.date("created_at"),
                 content: try Wire.decoder.decode(ItemContent.self, from: Data((row.text("body") ?? "").utf8)),
                 author: try row.text("author").map { try Wire.decoder.decode(ItemAuthor.self, from: Data($0.utf8)) })
-  }
-
-  private static func folder(_ row: Row) -> Folder {
-    Folder(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-           path: row.text("path") ?? "", pinned: row.bool("pinned"), position: Int(row.integer("position") ?? 0),
-           managed: row.bool("managed"),
-           references: (try? Wire.decoder.decode([String].self, from: Data((row.text("other_directories") ?? "[]").utf8))) ?? [],
-           createdAt: row.date("created_at"))
   }
 
   private static func setting(_ row: Row) throws -> Setting {

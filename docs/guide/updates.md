@@ -3,6 +3,8 @@
 **Settings → Updates** shows the Woven Matter release each of your machines
 runs and the harnesses installed on each, and updates them. The first row of
 **Settings → General** shows this Mac's version; click it to open the page.
+While an update is available, an update button also appears at the bottom of
+the sidebar, after the browser button, and opens the page.
 
 ## What the page shows
 

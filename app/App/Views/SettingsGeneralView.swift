@@ -11,8 +11,6 @@ struct SettingsGeneralView: View {
 
     @AppStorage(WovenTheme.storageKey) private var storedTheme = WovenTheme.green.rawValue
     @AppStorage(SidebarStyle.storageKey) private var storedSidebarStyle = SidebarStyle.defaultStyle.rawValue
-    @AppStorage(WorkspaceSidebarVisibility.localWorkspace.storageKey) private var showsLocalWorkspace = true
-    @AppStorage(WorkspaceSidebarVisibility.remoteWorkspaces.storageKey) private var showsRemoteWorkspaces = true
 
     @AppStorage(WebLinkDestination.storageKey) private var webLinkDestination = WebLinkDestination.defaultChoice
 
@@ -67,11 +65,6 @@ struct SettingsGeneralView: View {
                     style.title.replacingOccurrences(of: " Sidebar", with: "")
                 }
                 .frame(width: 300)
-            }
-            SettingsSummaryRow("Sidebar sections", detail: "Hide or show the workspace sections in the sidebar.") {
-                Toggle(WorkspaceSidebarVisibility.localWorkspace.title, isOn: $showsLocalWorkspace)
-                Toggle(WorkspaceSidebarVisibility.remoteWorkspaces.title, isOn: $showsRemoteWorkspaces)
-                SettingsNote("Hides or shows these sidebar sections. Workspaces and chats stay active.")
             }
         }
     }

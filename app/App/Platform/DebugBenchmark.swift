@@ -135,7 +135,7 @@ final class DebugBenchmark {
     }
 
     /// The chats the benchmarks read, by shape. `standard`: 40 short chats in
-    /// one folder, as a busy folder has, 6 long tool-heavy chats and 2 long
+    /// one workspace, as a busy workspace has, 6 long tool-heavy chats and 2 long
     /// chats of long Markdown replies.
     private static func shapes(_ name: String) -> [(title: String, turns: Int, turn: String)] {
         var shapes: [(String, Int, String)] = []
@@ -153,7 +153,7 @@ final class DebugBenchmark {
         return shapes.prefix(2).map { ($0.0, 20, $0.2) } + shapes.filter { $0.0.hasPrefix("Bench short") }.prefix(8)
     }
 
-    /// Creates the chats of `shape` that are missing, in a folder of their
+    /// Creates the chats of `shape` that are missing, in a workspace of their
     /// own on this Mac, each with its turns played by the stand-in.
     private func seed(_ shape: String) async -> [String: Any] {
         guard let workspace, let thisMachine = workspace.model.machines.thisMachine?.id,
@@ -163,15 +163,15 @@ final class DebugBenchmark {
         guard (try? await server.call(SetSetting(key: ConversationTitles.enabledSetting, value: .bool(false)))) != nil else {
             return ["error": "could not turn chat titles off"]
         }
-        let folders = (try? await server.call(ListFolders())) ?? []
+        let workspaces = (try? await server.call(ListWorkspaces())) ?? []
         let folderID: String
-        if let folder = folders.first(where: { $0.name == "Bench" && $0.machineID == thisMachine }) {
+        if let folder = workspaces.first(where: { $0.name == "Bench" })?.current(on: thisMachine) {
             folderID = folder.id
         } else {
-            guard let id = await workspace.model.workspace.createFolder(name: "Bench", machineID: thisMachine, externalRoot: nil) else {
-                return ["error": "could not create the folder"]
+            guard let folder = await workspace.model.workspace.createFolder(name: "Bench", machineID: thisMachine, externalRoot: nil) else {
+                return ["error": "could not create the workspace"]
             }
-            folderID = id
+            folderID = folder.id
         }
         let existing = Set(((try? await server.call(ListSessions())) ?? []).map(\.title))
         let missing = Self.shapes(shape).filter { !existing.contains($0.title) }

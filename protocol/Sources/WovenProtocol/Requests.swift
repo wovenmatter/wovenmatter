@@ -130,8 +130,7 @@ public struct StartSession: Request {
 }
 
 /// Changes a session's title, folder, archived or pinned flag, or whether the
-/// person has read it. Fields left nil stay. Pinning puts it after the other
-/// pinned ones; `pinOrder` moves it among them.
+/// person has read it. Fields left nil stay.
 public struct UpdateSession: Request {
   public static let method = "sessions.update"
   public typealias Reply = Session
@@ -139,22 +138,23 @@ public struct UpdateSession: Request {
   public var title: String?
   public var archived: Bool?
   public var pinned: Bool?
-  public var pinOrder: Int64?
   /// True marks everything in it read; false marks it unread again.
   public var read: Bool?
+  /// True settles it until something newer comes; false brings it back.
+  public var settled: Bool?
   public var folderID: String?
   /// Takes the session out of its folder; wins over `folderID`.
   public var removeFromFolder: Bool?
   /// The groups of Woven tools it may use from now on.
   public var tools: Set<ToolGroup>?
-  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, pinOrder: Int64? = nil,
-              read: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
+  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, read: Bool? = nil,
+              settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
     self.sessionID = sessionID
     self.title = title
     self.archived = archived
     self.pinned = pinned
-    self.pinOrder = pinOrder
     self.read = read
+    self.settled = settled
     self.folderID = folderID
     self.removeFromFolder = removeFromFolder
     self.tools = tools
@@ -327,45 +327,89 @@ public struct ContinueSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
-// MARK: Folders
+// MARK: Workspaces and folders
 
-public struct ListFolders: Request {
-  public static let method = "folders.list"
-  public typealias Reply = [Folder]
-  public var machineID: String?
-  public init(machineID: String? = nil) { self.machineID = machineID }
+/// Every workspace, with its folders and where a new chat in it starts now.
+public struct ListWorkspaces: Request {
+  public static let method = "workspaces.list"
+  public typealias Reply = [Workspace]
+  public init() {}
 }
 
-/// Creates a folder on the machine of the server asked, for an existing
-/// directory there, or with `path` nil for a new blank directory it makes.
+/// Changes a workspace's name, pin, place in the sidebar or default device. Fields left
+/// nil stay; `defaultMachineID` empty goes back to its first device.
+public struct UpdateWorkspace: Request {
+  public static let method = "workspaces.update"
+  public typealias Reply = Workspace
+  public var workspaceID: String
+  public var name: String?
+  public var pinned: Bool?
+  public var defaultMachineID: String?
+  public init(workspaceID: String, name: String? = nil, pinned: Bool? = nil, defaultMachineID: String? = nil) {
+    self.workspaceID = workspaceID
+    self.name = name
+    self.pinned = pinned
+    self.defaultMachineID = defaultMachineID
+  }
+}
+
+/// Puts the workspaces in this order in the sidebar.
+public struct OrderWorkspaces: Request {
+  public static let method = "workspaces.order"
+  public typealias Reply = Done
+  public var workspaceIDs: [String]
+  public init(workspaceIDs: [String]) { self.workspaceIDs = workspaceIDs }
+}
+
+/// Takes a device's folders out of a workspace. They become a workspace of their own, of
+/// the same name, with their chats. A workspace's only device stays.
+public struct UnlinkWorkspaceDevice: Request {
+  public static let method = "workspaces.unlink"
+  public typealias Reply = Workspace
+  public var workspaceID: String
+  public var machineID: String
+  public init(workspaceID: String, machineID: String) {
+    self.workspaceID = workspaceID
+    self.machineID = machineID
+  }
+}
+
+/// Removes a workspace and its folders from every library. Its chats, notes and apps stay,
+/// in no workspace. A directory a server made is deleted only by `DeleteFolder` on its
+/// machine first.
+public struct DeleteWorkspace: Request {
+  public static let method = "workspaces.delete"
+  public typealias Reply = Done
+  public var workspaceID: String
+  public init(workspaceID: String) { self.workspaceID = workspaceID }
+}
+
+/// Makes a folder on the machine of the server asked, for an existing directory there or,
+/// with `path` nil, a new blank directory it makes, named `name`. With `workspaceID` it
+/// joins that workspace as the current folder on this machine; a directory already a
+/// folder here is chosen again, and its workspace, if another, joins this one with all its
+/// devices. Without, it is the first folder of a new workspace named `name`.
 public struct CreateFolder: Request {
   public static let method = "folders.create"
   public typealias Reply = Folder
   public var name: String
   public var path: String?
-  public init(name: String, path: String? = nil) {
+  public var workspaceID: String?
+  public init(name: String, path: String? = nil, workspaceID: String? = nil) {
     self.name = name
     self.path = path
+    self.workspaceID = workspaceID
   }
 }
 
-/// Changes a folder's name, pinned flag, position or other directories.
-/// Fields left nil stay.
+/// Changes the other directories on a folder's machine its agents may use.
 public struct UpdateFolder: Request {
   public static let method = "folders.update"
   public typealias Reply = Folder
   public var folderID: String
-  public var name: String?
-  public var pinned: Bool?
-  public var position: Int?
-  /// Other directories on the folder's machine its agents may use.
-  public var references: [String]?
-  public init(folderID: String, name: String? = nil, pinned: Bool? = nil, position: Int? = nil,
-              references: [String]? = nil) {
+  public var references: [String]
+  public init(folderID: String, references: [String]) {
     self.folderID = folderID
-    self.name = name
-    self.pinned = pinned
-    self.position = position
     self.references = references
   }
 }
@@ -378,9 +422,12 @@ public struct DeleteFolder: Request {
   public typealias Reply = Done
   public var folderID: String
   public var deleteDirectory: Bool
-  public init(folderID: String, deleteDirectory: Bool = false) {
+  /// When given, the folder is deleted only while it is still in this workspace.
+  public var workspaceID: String?
+  public init(folderID: String, deleteDirectory: Bool = false, workspaceID: String? = nil) {
     self.folderID = folderID
     self.deleteDirectory = deleteDirectory
+    self.workspaceID = workspaceID
   }
 }
 

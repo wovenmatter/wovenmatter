@@ -70,7 +70,7 @@ seconds and refuses results over 1 MiB.
   Accessibility.
 
 When the person sends a message with the pane open, `WorkspaceVisibleContext`
-records the open artifacts (id, title, kind, last edit) and browser tabs (HTTP(S) URL
+records the open notes and apps (id, title, kind, last edit) and browser tabs (HTTP(S) URL
 without user information or fragment, and title), marking the selected tab. It
 carries no artifact or web page contents, and no cookies.
 

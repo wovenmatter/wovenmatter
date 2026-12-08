@@ -84,25 +84,27 @@ import WovenProtocol
   #expect(abs(bot.lastActivityAt.timeIntervalSince(start.addingTimeInterval(12))) < 0.01)
 }
 
-@Test func aPinGoesAfterThePinnedAndMovesOnlyWhenMoved() async throws {
+@Test func aSettledSessionComesBackWithTheNextShownItem() async throws {
   let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")
-  let first = try await library.createSession(runtime: .codex, title: "First")
-  let second = try await library.createSession(runtime: .codex, title: "Second")
-  let pinnedFirst = try await library.updateSession(first.id, pinned: true).pinOrder
-  let pinnedSecond = try await library.updateSession(second.id, pinned: true).pinOrder
-  #expect(pinnedFirst > 0 && pinnedSecond > pinnedFirst)
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-settle-\(UUID().uuidString)"), machineName: "a")
+  let empty = try await library.createSession(runtime: .codex, title: "Empty")
+  #expect(try await library.updateSession(empty.id, settled: true).settled)
+  let session = try await library.createSession(runtime: .codex, title: "Chat")
+  let start = Date()
+  func listed() async throws -> Session { try #require(try await library.sessions().first { $0.id == session.id }) }
 
-  // New activity and pinning again leave it in place; a move or unpinning changes it.
-  _ = try await library.appendItem(sessionID: first.id, content: .userMessage(text: "Hi"), createdAt: Date())
-  #expect(try await library.updateSession(first.id, pinned: true).pinOrder == pinnedFirst)
-  #expect(try await library.updateSession(first.id, pinOrder: 2).pinOrder == 2)
-  #expect(try await library.updateSession(first.id, pinned: false).pinned == false)
-
-  let note = try await library.createArtifact(kind: .note, title: "Note", folderID: nil, body: nil).artifact
-  let pinnedNote = try await library.updateArtifact(note.id, pinned: true).pinOrder
-  #expect(pinnedNote > 0)
-  #expect(try await library.updateArtifact(note.id, pinned: true).pinOrder == pinnedNote)
-  #expect(try await library.updateArtifact(note.id, pinOrder: 1).pinOrder == 1)
-  #expect(try await library.updateArtifact(note.id, pinned: false).pinned == false)
+  _ = try await library.appendItem(sessionID: session.id, content: .assistantMessage(text: "Done"), createdAt: start)
+  #expect(try await listed().settled == false)
+  let settled = try await library.updateSession(session.id, settled: true)
+  // Settling leaves whether it was read alone.
+  #expect(settled.settled && settled.unread)
+  // A turn's end, which no view draws, leaves it settled.
+  _ = try await library.appendItem(sessionID: session.id, content: .notice(Notice(kind: .turnEnded, text: "")),
+                                   createdAt: start.addingTimeInterval(1))
+  #expect(try await listed().settled)
+  _ = try await library.appendItem(sessionID: session.id, content: .userMessage(text: "One more thing"),
+                                   createdAt: start.addingTimeInterval(2))
+  #expect(try await listed().settled == false)
+  _ = try await library.updateSession(session.id, settled: true)
+  #expect(try await library.updateSession(session.id, settled: false).settled == false)
 }

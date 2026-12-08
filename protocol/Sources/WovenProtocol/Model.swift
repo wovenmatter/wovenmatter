@@ -28,10 +28,9 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// The setting that holds what a machine's workspace is called under Remote
-/// workspaces in every Mac's sidebar. Unset, it goes by the machine's name,
-/// which stays as it is.
-public func workspaceNameSetting(_ machineID: String) -> String { "workspace.name.\(machineID)" }
+/// The setting that holds the name another device appears as in every Mac's sidebar
+/// and composer. Unset, it goes by the machine's name, which stays as it is.
+public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
@@ -105,9 +104,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var archived: Bool
   /// When it was last moved to Trash.
   public var archivedAt: Date?
-  /// Its place among the pinned, lowest first; 0 when it is not pinned.
-  public var pinOrder: Int64
-  public var pinned: Bool { pinOrder != 0 }
+  public var pinned: Bool
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
@@ -121,13 +118,16 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// Its newest item is not the person's own message and came after they
   /// last read it.
   public var unread: Bool
+  /// The person settled it, and nothing newer has come since.
+  public var settled: Bool
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
-              archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, tools: Set<ToolGroup>? = nil, archivedAt: Date? = nil) {
+              archived: Bool, pinned: Bool = false, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
+              preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
+              archivedAt: Date? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -139,12 +139,13 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.permission = permission
     self.archived = archived
     self.archivedAt = archivedAt
-    self.pinOrder = pinOrder
+    self.pinned = pinned
     self.goal = goal
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
     self.unread = unread
+    self.settled = settled
     self.tools = tools
   }
 }
@@ -606,7 +607,7 @@ public struct Notice: Codable, Sendable, Hashable {
 }
 
 /// A visual reply: self-contained HTML an agent published in the chat with
-/// `render_html`. It is not a Page artifact. Its HTML is stored once, in the
+/// `render_html`. It is not an app. Its HTML is stored once, in the
 /// content store by digest; another machine fetches it when it is opened.
 public struct VisualReply: Codable, Sendable, Hashable {
   public var title: String
@@ -1134,33 +1135,75 @@ public enum SessionEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// A name plus a directory on one machine, which owns it.
+/// A directory on one machine, which owns it, in one workspace.
 public struct Folder: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String
-  public var name: String
+  public var workspaceID: String
   public var path: String
-  public var pinned: Bool
-  /// Order in the sidebar among the machine's folders, lowest first.
-  public var position: Int
   /// The server made the directory (rather than the person linking one), so
   /// deleting the folder may delete the directory too.
   public var managed: Bool
   /// Other directories on the machine its agents may use.
   public var references: [String]
+  /// The folder new chats in its workspace use on its machine.
+  public var current: Bool
   public var createdAt: Date
 
-  public init(id: String, machineID: String, name: String, path: String, pinned: Bool = false, position: Int = 0,
-              managed: Bool = false, references: [String] = [], createdAt: Date) {
+  public init(id: String, machineID: String, workspaceID: String, path: String, managed: Bool = false,
+              references: [String] = [], current: Bool = true, createdAt: Date) {
     self.id = id
     self.machineID = machineID
-    self.name = name
+    self.workspaceID = workspaceID
     self.path = path
-    self.pinned = pinned
-    self.position = position
     self.managed = managed
     self.references = references
+    self.current = current
     self.createdAt = createdAt
+  }
+}
+
+/// A workspace: one name in the sidebar, linked to a folder on each of its devices. Its
+/// notes and apps are in the library, whichever devices it has.
+public struct Workspace: Codable, Sendable, Hashable, Identifiable {
+  public var id: String
+  public var name: String
+  public var pinned: Bool
+  /// Order in the sidebar, lowest first.
+  public var position: Int
+  /// The device new chats start on while it is online, as the person chose it; nil for
+  /// its first device.
+  public var defaultMachineID: String?
+  /// Where a new chat starts now, as the server answering sees its machines: the
+  /// default device while it is online, else the first of its devices online, else the
+  /// default. Nil with no folders.
+  public var preferredMachineID: String?
+  /// Its folders, its devices in the order they joined, and on each device the
+  /// earlier folders after the current one.
+  public var folders: [Folder]
+  public var createdAt: Date
+
+  public init(id: String, name: String, pinned: Bool = false, position: Int = 0, defaultMachineID: String? = nil,
+              preferredMachineID: String? = nil, folders: [Folder] = [], createdAt: Date) {
+    self.id = id
+    self.name = name
+    self.pinned = pinned
+    self.position = position
+    self.defaultMachineID = defaultMachineID
+    self.preferredMachineID = preferredMachineID
+    self.folders = folders
+    self.createdAt = createdAt
+  }
+
+  /// Its devices, in the order they joined.
+  public var machineIDs: [String] {
+    var seen = Set<String>()
+    return folders.map(\.machineID).filter { seen.insert($0).inserted }
+  }
+
+  /// The folder new chats on `machineID` use.
+  public func current(on machineID: String) -> Folder? {
+    folders.first { $0.machineID == machineID && $0.current }
   }
 }
 

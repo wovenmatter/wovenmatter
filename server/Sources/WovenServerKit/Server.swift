@@ -138,8 +138,12 @@ public final class WovenServer: Sendable {
     await sessions.start()
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
-    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
+                              online: { await peers.syncingMachineIDs().union([library.machineID]) },
+                              settled: { await peers.firstRoundDone },
+                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
+                              woke: { await peers.newRound() })
     await sessions.settle(on: { await peers.firstRoundDone })
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
@@ -147,11 +151,11 @@ public final class WovenServer: Sendable {
     }
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
                             libraryShape: options.libraryShape, fixedAddress: options.listen?.host, tailnetListener: tailnetListener)
-    registerFolders(&routes, library: library, root: options.foldersRoot)
+    registerWorkspaces(&routes, library: library, peers: peers, root: options.foldersRoot)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
-    registerArtifacts(&routes, library: library, sessions: sessions)
+    registerArtifacts(&routes, library: library)
     registerLibraryItems(&routes, library: library)
     registerSchedules(&routes, library: library, sessions: sessions)
     registerGoals(&routes, library: library, sessions: sessions)
@@ -334,8 +338,8 @@ public final class WovenServer: Sendable {
   private func watchLibrary() {
     let changes = library.changes()
     let task = Task { [weak self] in
-      await self?.secrets.sealForEveryMachine()
-      for await _ in changes { await self?.secrets.sealForEveryMachine() }
+      await self?.libraryChanged()
+      for await _ in changes { await self?.libraryChanged() }
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
@@ -351,6 +355,11 @@ public final class WovenServer: Sendable {
       for waiter in waiters { waiter.resume() }
     }
     watcher.withLock { $0 = task }
+  }
+
+  /// What every server does after the library changes, wherever the change was made.
+  private func libraryChanged() async {
+    await secrets.sealForEveryMachine()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin, router: Router, hello: Hello) async {
@@ -476,7 +485,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
-                                           pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
+                                           pinned: request.pinned, read: request.read, settled: request.settled,
                                            folderID: folder)
   }
   router.on(DeleteSession.self) { request, _ in

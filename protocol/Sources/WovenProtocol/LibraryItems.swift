@@ -11,22 +11,18 @@ public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
   case link, image, file
 }
 
-/// Where a chat is, as the Library's Location filter names it.
+/// Where a chat is, as the Library's Workspace filter names it.
 public struct LibraryPlace: Codable, Sendable, Hashable {
-  /// The machine whose workspace holds the chat. Nil: the bots' chats and the
-  /// Forum, wherever the bots run.
-  public var machineID: String?
-  /// Within the machine, only this folder's chats; empty for chats in no
-  /// folder. Nil: every chat on the machine.
-  public var folderID: String?
+  /// The workspace that holds the chat; empty for chats in no workspace. Nil: the
+  /// bots' chats and the Forum, wherever the bots run.
+  public var workspaceID: String?
 
-  public init(machineID: String?, folderID: String? = nil) {
-    self.machineID = machineID
-    self.folderID = folderID
+  public init(workspaceID: String?) {
+    self.workspaceID = workspaceID
   }
 
   /// The bots' chats and the Forum.
-  public static let bots = LibraryPlace(machineID: nil)
+  public static let bots = LibraryPlace(workspaceID: nil)
 }
 
 /// The bot chat or Forum room an item was sent in, for going to it.
@@ -59,7 +55,8 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   /// The machine that owns the session.
   public var machineID: String
   public var runtime: RuntimeKind
-  public var folderID: String?
+  /// The workspace its chat is in.
+  public var workspaceID: String?
   /// Set when the session is a bot chat or a Forum room.
   public var bot: LibraryBotChat?
   /// Sent by the person; otherwise sent to them by an agent or a bot.
@@ -74,7 +71,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   public var sentAt: Date
 
   public init(id: String, sessionID: String, sessionItemID: String, sequence: Int, sessionTitle: String,
-              machineID: String, runtime: RuntimeKind, folderID: String?, bot: LibraryBotChat?, fromPerson: Bool,
+              machineID: String, runtime: RuntimeKind, workspaceID: String?, bot: LibraryBotChat?, fromPerson: Bool,
               kind: LibraryItemKind, title: String, url: String?, attachment: Attachment?, sentAt: Date) {
     self.id = id
     self.sessionID = sessionID
@@ -83,7 +80,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
     self.sessionTitle = sessionTitle
     self.machineID = machineID
     self.runtime = runtime
-    self.folderID = folderID
+    self.workspaceID = workspaceID
     self.bot = bot
     self.fromPerson = fromPerson
     self.kind = kind
@@ -94,15 +91,13 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// A folder that holds chats with items, for naming it in the filters.
-public struct LibraryFolder: Codable, Sendable, Hashable {
+/// A workspace that holds chats with items, for naming it in the filters.
+public struct LibraryWorkspace: Codable, Sendable, Hashable {
   public var id: String
-  public var machineID: String
   public var name: String
 
-  public init(id: String, machineID: String, name: String) {
+  public init(id: String, name: String) {
     self.id = id
-    self.machineID = machineID
     self.name = name
   }
 }
@@ -112,19 +107,19 @@ public struct LibraryItemsPage: Codable, Sendable, Hashable {
   /// More items match beyond this page.
   public var more: Bool
   /// Every place with items, whatever the filters: the bots, and each
-  /// machine's folders (empty for chats in no folder).
+  /// workspace (empty for chats in no workspace).
   public var places: [LibraryPlace]
-  /// The names of the folders in `places`.
-  public var folders: [LibraryFolder]
+  /// The names of the workspaces in `places`.
+  public var workspaces: [LibraryWorkspace]
   /// Every runtime with items, whatever the filters.
   public var runtimes: [RuntimeKind]
 
-  public init(items: [LibraryItem], more: Bool, places: [LibraryPlace], folders: [LibraryFolder],
+  public init(items: [LibraryItem], more: Bool, places: [LibraryPlace], workspaces: [LibraryWorkspace],
               runtimes: [RuntimeKind]) {
     self.items = items
     self.more = more
     self.places = places
-    self.folders = folders
+    self.workspaces = workspaces
     self.runtimes = runtimes
   }
 }

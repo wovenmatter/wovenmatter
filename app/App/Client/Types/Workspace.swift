@@ -1,23 +1,65 @@
 import Foundation
 import WovenProtocol
 
-/// A name plus a directory on one machine. It belongs to that machine.
-struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
+/// A workspace as the sidebar shows it: one name, with a folder on each of its devices.
+/// Its server works out which folder is current on each device and where a new chat starts.
+struct WorkspaceRecord: Identifiable, Hashable, Sendable {
     let id: String
     var name: String
-    var icon: String?
-    var position: Int
     var isPinned: Bool
+    var position: Int
+    var defaultMachineID: String?
+    /// The device a new chat in it starts on now: its default while online, else the first
+    /// online one, else its default.
+    var preferredMachineID: String?
+    /// Its devices in the order they joined; on each, the current folder first.
+    var folders: [WorkspaceFolderRecord]
+
+    var folderIDs: Set<String> { Set(folders.map(\.id)) }
+
+    /// The devices, in the order they joined, each once.
+    var machineIDs: [String] {
+        var seen = Set<String>()
+        return folders.map(\.machineID).filter { seen.insert($0).inserted }
+    }
+
+    /// The folder new chats on `machineID` use.
+    func current(on machineID: String) -> WorkspaceFolderRecord? {
+        folders.first { $0.machineID == machineID && $0.isCurrent }
+    }
+
+    /// The folder a new chat in it uses now: the current one on the preferred device.
+    var preferredFolder: WorkspaceFolderRecord? { preferredMachineID.flatMap(current(on:)) }
+
+    /// The device named its default, or its first.
+    var defaultMachine: String? {
+        defaultMachineID.flatMap { machineIDs.contains($0) ? $0 : nil } ?? machineIDs.first
+    }
+
+    /// Pinned ones and the others, each in sidebar order.
+    static func split(_ workspaces: [WorkspaceRecord]) -> (pinned: [WorkspaceRecord], unpinned: [WorkspaceRecord]) {
+        (workspaces.filter(\.isPinned), workspaces.filter { !$0.isPinned })
+    }
+}
+
+/// A folder: a directory on one device, in one workspace.
+struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
+    let id: String
+    let workspaceID: String
+    /// Its workspace's name.
+    var name: String
     /// The machine that owns the folder and runs its sessions.
     let machineID: String
     var rootPath: String?
-    /// Woven made the directory, so deleting the folder may delete it too.
+    /// Woven made the directory, so removing the folder may delete it too.
     var managedRoot: Bool
     /// Extra directories the folder's sessions may read.
     var referencePaths: [String]
+    /// New chats in its workspace use it on its machine.
+    var isCurrent: Bool
 }
 
-enum WorkspaceFolderMoveDirection: Sendable {
+enum WorkspaceMoveDirection: Sendable {
     case up
     case down
 }
@@ -48,10 +90,10 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?
-    /// Its place among the pinned chats, lowest first; 0 when not pinned.
-    var pinOrder: Int64
-    var isPinned: Bool { pinOrder != 0 }
+    var isPinned: Bool
     var isArchived: Bool
+    /// The person settled it in the Inbox, and nothing newer has come since.
+    var isSettled: Bool = false
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
@@ -63,20 +105,18 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
 }
 
-/// A note, page or app as the sidebar lists it. The document itself is opened
+/// A note or app as the sidebar lists it. The document itself is opened
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String
-    var folderID: String?
+    var workspaceID: String?
     var title: String
     var kind: NoteArtifactKind
-    /// Its place among the pinned artifacts, lowest first; 0 when not pinned.
-    var pinOrder: Int64
-    var isPinned: Bool { pinOrder != 0 }
+    var isPinned: Bool
     var createdAt: Date?
     var updatedAt: Date?
-    /// One line the sidebar shows under the title: the start of a note's text,
-    /// a sheet's size, a page's component count. The server derives it.
+    /// One line the sidebar shows under the title: the start of a note's text.
+    /// The server derives it.
     var preview: String = ""
 
     /// The title, or what an untitled one of its kind is called.
@@ -84,43 +124,24 @@ struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
 }
 
 extension NoteArtifactKind {
-    /// "Untitled note", "Untitled page", "Untitled sheet" or "Untitled app".
+    /// "Untitled note" or "Untitled app".
     var untitledTitle: String { "Untitled \(displayName.lowercased())" }
-}
-
-/// Pinned chats and artifacts keep the order the person gives them: a new
-/// pin goes last, and one moves only when the person moves it.
-enum PinnedOrder {
-    /// Whether `a` shows before `b` among the pinned.
-    static func precedes(_ a: (order: Int64, id: String), _ b: (order: Int64, id: String)) -> Bool {
-        (a.order, a.id) < (b.order, b.id)
-    }
-
-    /// The new orders that put `id` in `neighborID`'s place among `pinned`
-    /// and number them all 1, 2, 3 in the order shown: only those that change.
-    static func moves(_ id: String, to neighborID: String,
-                      among pinned: [(order: Int64, id: String)]) -> [(id: String, order: Int64)] {
-        var ids = pinned.sorted(by: precedes).map(\.id)
-        guard let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: neighborID), from != to else { return [] }
-        ids.insert(ids.remove(at: from), at: to)
-        let current = Dictionary(pinned.map { ($0.id, $0.order) }, uniquingKeysWith: { first, _ in first })
-        return ids.enumerated().compactMap { index, id in
-            let order = Int64(index + 1)
-            return current[id] == order ? nil : (id, order)
-        }
-    }
 }
 
 /// Everything the sidebar lists, across every machine.
 struct WorkspaceOverview: Equatable, Sendable {
-    var folders: [WorkspaceFolderRecord]
+    /// In sidebar order.
+    var workspaces: [WorkspaceRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
     /// Bot chats and Forum rooms on every machine, which show only in the
-    /// bots' own surfaces.
+    /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 
-    static let empty = WorkspaceOverview(folders: [], conversations: [], notes: [])
+    static let empty = WorkspaceOverview(workspaces: [], conversations: [], notes: [])
+
+    /// Every workspace's folders.
+    var folders: [WorkspaceFolderRecord] { workspaces.flatMap(\.folders) }
 }
 
 struct WorkspaceTrashedConversation: Identifiable, Hashable, Sendable {

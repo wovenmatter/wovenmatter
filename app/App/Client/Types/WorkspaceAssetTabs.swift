@@ -52,7 +52,7 @@ public struct WorkspaceAssetTabs: Equatable, Sendable {
     case notes, browsers, documents
     public var errorDescription: String? {
       switch self {
-      case .notes: "You have \(WorkspaceAssetTabs.maximumNotes) artifacts open. Close one before opening another."
+      case .notes: "You have \(WorkspaceAssetTabs.maximumNotes) notes and apps open. Close one before opening another."
       case .documents: "You have \(WorkspaceAssetTabs.maximumDocuments) document tabs open. Close a document tab before opening another."
       case .browsers: "You have \(WorkspaceAssetTabs.maximumBrowsers) browser tabs open. Close a browser tab before opening another."
       }
