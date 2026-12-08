@@ -210,10 +210,12 @@ fetched by digest when needed.
 - **Append-only**: session items, dictation history. Written
   once by the owning machine, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), workspaces,
-  workspace joins, folders, settings, schedules, sealed secrets, database descriptions, usage hours.
-  Only the owning machine writes its `schedules` and `usage_hours` rows; a
-  request about another machine's schedule entry is refused with the owner's
-  name, so the caller can send it there.
+  workspace joins, folders, folder references, settings, schedules, scheduled
+  task runs, sealed secrets, database descriptions, usage hours.
+  Only the owning machine writes its timers, wake-ups and `usage_hours` rows; a
+  request about another machine's timer or wake-up is refused with the owner's
+  name, so the caller can send it there. A scheduled task belongs to its
+  workspace, and any machine writes it.
 - **Newest write wins, loser kept**: notes and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
@@ -224,8 +226,8 @@ fetched by digest when needed.
   histories have been read, the responses read from them, and the Library's
   index (below), which each library works out from the transcript it holds.
 
-Rows that belong to a machine (sessions, folders, databases, schedules) carry
-that machine's identifier in a column. Ownership is never held in a side table.
+Rows that belong to a machine (sessions, folders, databases, timers, wake-ups)
+carry that machine's identifier in a column. Ownership is never held in a side table.
 
 ## Sessions
 
@@ -546,20 +548,38 @@ On each device the folder chosen last is the workspace's current folder there,
 which its new chats use. A device's earlier folders stay in the workspace when
 its folder is changed, so their chats stay in it. Linking a directory that is
 already a folder in another workspace brings that workspace in, with all its
-devices, chats, notes and apps. The workspace that joined is kept, and a
-`workspace_joins` row points it at the one it joined, so a folder or note filed
-in it by a machine that has not yet synced the join lands in that one, a
-deletion never races the moves, and notes are never rewritten for a join;
-unlinking a device takes its folders out into a
-workspace of their own with the same name. Removing a workspace removes its
-folders; its chats, notes and apps stay, in no workspace.
+devices, chats, notes, apps and scheduled tasks. The workspace that joined is
+kept, and a `workspace_joins` row points it at the one it joined. Nothing filed
+in it is rewritten: its folders, notes, apps and tasks are read through the
+join, so a folder or note filed in it by a machine that has not yet synced the
+join lands in the target, and no edit of a folder can undo the join. On the
+devices the target already had, its current folders stay current until another
+is chosen. A join into a workspace removed meanwhile does not hold, and the
+workspace stays as it was, with everything in it. Unlinking a device takes its
+folders out into a workspace of their own with the same name, which records the
+folders it left behind. When two devices unlink each other at once, the
+workspace is left with no folders. A server that sees that, and sees every
+folder one unlink left behind in another split, joins the first workspace split
+from it back in, so its notes and apps keep a device; every server that does it
+writes the same, and one still receiving the folders never does it. Removing a
+workspace removes its folders; its chats, notes and apps stay, in no workspace.
+A folder's other directories are a row of their own, so editing them never
+undoes a move. A server makes its folders, and removes their directories, one at
+a time, so a directory is never linked again while it is being removed.
+
+A library from before workspaces had folders of its own in the sidebar. When it
+opens, each of them becomes a workspace with the folder's name, pin and place,
+whose only device is the folder's machine, and its notes, apps and scheduled
+tasks go with it. Each workspace takes its folder's id and stamp, so every
+library makes the same rows, whatever it had synced.
 
 The servers own all of this. `workspaces.list` gives each workspace its folders
 in order (devices as they joined, each device's current folder first) and the
 device a new chat in it starts on now: the default while it is online, else the
 first online device, else the default. A UI draws that and reads it again when a
-machine comes online or goes away. A scheduled task names a folder on its own
-machine and runs in its workspace's current folder there.
+machine comes online or goes away. A scheduled task names a workspace and a
+preferred device, and runs in the workspace's current folder on the device
+that runs it.
 
 Devices go by what Settings → Devices sets as "Appears as", a setting that
 syncs, or else the machine's name.
@@ -716,10 +736,18 @@ window holds, and returns a screenshot; it saves nothing.
 ## Scheduling
 
 Each server has one scheduler. Scheduled tasks, timers and wake-ups are
-entries in `schedules`. Each entry belongs to the machine that will run it.
-Only that machine's server writes and fires it. An entry that came due while
-its server was off fires once, late, when the server is back. No occurrence
-fires twice.
+entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
+only that machine's server writes and fires it. A scheduled task belongs to its
+workspace and runs on its preferred device while that is online, else on the
+first of the workspace's devices that is, in the order they joined it. The
+machine that runs an occurrence records it in `schedule_runs` in the same write
+that takes it, before it starts, and every machine moves past an occurrence
+another has run. A server that has just started runs no task until it has
+pulled from every machine it can reach. On each device a task continues its
+own session there, unless it starts a new one each run. An entry that came due
+while the machines that run it were off fires once, late, when one is back. No
+occurrence fires twice, unless the devices that could run it cannot reach each
+other at that moment.
 The Scheduled tasks page lists tasks from every machine and lets the person
 create, edit and delete them.
 

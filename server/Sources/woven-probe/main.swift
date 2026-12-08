@@ -30,7 +30,7 @@ let usage = """
     continue SESSION                 continue a chat whose native session the runtime lost
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
-    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
+    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--workspace ID]
                                      schedule a task on this machine, by default in 5 seconds
     schedule-delete ID
     artifacts                        notes and apps, with their stamps
@@ -368,11 +368,11 @@ do {
   case "task":
     let delay = TimeInterval(options("--in").first ?? "5") ?? 5
     let every = options("--every").first.flatMap(Recurrence.Unit.init(rawValue:))
-    let model = options("--model").first, folder = options("--folder").first
+    let model = options("--model").first, workspace = options("--workspace").first
     guard let machineID = await client.remote?.machine.id else { fail("no server hello") }
     let entry = try await client.call(SaveSchedule(draft: ScheduleDraft(
       machineID: machineID, kind: .task, title: argument(1, "TITLE"), prompt: argument(2, "PROMPT"),
-      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), folderID: folder, model: model,
+      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), workspaceID: workspace, model: model,
       startsAt: Date().addingTimeInterval(delay), recurrence: every.map { Recurrence(unit: $0) })))
     out("task \(entry.id) at \(entry.draft.startsAt.formatted(.iso8601))")
   case "schedule-delete":

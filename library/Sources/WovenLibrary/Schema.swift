@@ -178,14 +178,19 @@ public enum Schema {
       .integer("position", 0),
       // The device new chats start on while it is online; null for its first.
       .text("default_machine_id"),
+      // The workspace a device was unlinked from to make this one, and the folders
+      // the unlink left there, as a JSON array of ids.
+      .text("split_from"),
+      .text("split_kept", "[]"),
       .integer("created_at", 0),
     ]),
-    // A workspace that joined another; `id` is its id. It is no longer shown, and
-    // what is still filed in it, even by a machine that has not synced the join, is
-    // in `target`, the workspace it joined. A row of its own, so an edit of the workspace made apart from the
-    // join cannot undo it.
+    // A workspace that joined another; `id` is its id. It is no longer shown, and its
+    // folders, notes and apps, even those filed in it by a machine that has not synced
+    // the join, are read as in `target`, the workspace it joined, until that is removed.
+    // A row of its own, so no edit of the workspace or its folders can undo it.
     Table("workspace_joins", .newestWins, [
       .text("target", ""),
+      .integer("joined_at", 0),
     ]),
     // A folder: a directory on one machine, in one workspace.
     Table("folders", .newestWins, [
@@ -194,8 +199,6 @@ public enum Schema {
       .text("path", ""),
       // The server made the directory, so deleting the folder may delete it.
       .integer("managed", 0),
-      // Other directories on the machine its agents may use, as a JSON array.
-      .text("other_directories", "[]"),
       // When it joined its workspace; the workspace's devices go in that order.
       .integer("linked_at", 0),
       // When it was chosen for new chats on its machine; the newest of a
@@ -203,14 +206,25 @@ public enum Schema {
       .integer("chosen_at", 0),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines"), Parent(column: "workspace_id", table: "workspaces")]),
+    // The other directories on a folder's machine its agents may use; `id` is the
+    // folder's. A row of its own, so editing them never undoes a move of the folder.
+    Table("folder_references", .newestWins, [
+      .text("folder_id", ""),
+      // Absolute paths, as a JSON array.
+      .text("directories", "[]"),
+    ], parents: [Parent(column: "folder_id", table: "folders")]),
     // `id` is the setting's key, so two machines setting one key write one row.
     Table("settings", .newestWins, [
       .text("value", "null"),
     ], naturalKey: []),
-    // Scheduled tasks, timers and wake-ups; each belongs to
-    // the machine that runs it, and only that machine writes it. What has
-    // fired is local state (`schedule_state`).
+    // Scheduled tasks, timers and wake-ups. A timer or wake-up belongs to its
+    // session's machine, which alone writes and fires it. A task belongs to its
+    // workspace: any machine may write it, and it runs on its preferred device while
+    // that is online, else on the workspace's first online device. What a machine
+    // has worked out about firing is local (`schedule_state`); a task's runs are
+    // `schedule_runs`.
     Table("schedules", .newestWins, [
+      // A timer's or wake-up's machine; empty for a task.
       .text("machine_id", ""),
       // "task", "timer" or "wakeUp".
       .text("kind", ""),
@@ -219,8 +233,10 @@ public enum Schema {
       .text("prompt", ""),
       .text("session_id"),
       .integer("new_session", 0),
-      // A folder on this machine; a new session runs in its workspace's current folder here.
-      .text("folder_id"),
+      // A task's workspace, whose current folder on the running device its session uses.
+      .text("workspace_id"),
+      // The device a task runs on while it is online.
+      .text("preferred_machine_id"),
       .text("runtime"),
       .text("directory"),
       .text("model"),
@@ -238,6 +254,22 @@ public enum Schema {
       .integer("edited_at"),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
+    // The latest run of a task, written by the machine that ran it; `id` is the task's.
+    // Every machine reads it, so an occurrence one device ran is not run by another.
+    Table("schedule_runs", .newestWins, [
+      .text("schedule_id", ""),
+      // The scheduled time of the occurrence, and when it ran.
+      .integer("due_at", 0),
+      .integer("ran_at", 0),
+      .text("machine_id", ""),
+      // The session it went to.
+      .text("session_id"),
+      // The session each machine's runs go to when a task continues one session, as a
+      // JSON object of machine to session.
+      .text("sessions", "{}"),
+      // Why it failed.
+      .text("error"),
+    ], parents: [Parent(column: "schedule_id", table: "schedules")]),
     // One API key sealed for one machine. `id` is `name:machine_id`, so
     // sealing the same key twice for a machine writes one row.
     Table("sealed_secrets", .newestWins, [
@@ -527,6 +559,7 @@ public enum Schema {
         try connection.execute("CREATE INDEX IF NOT EXISTS \(name) ON \(table.name) (\(columns.joined(separator: ", ")))")
       }
     }
+    try convertFolders(connection)
   }
 
   /// Columns earlier releases kept that are gone now, each found by its
@@ -535,6 +568,67 @@ public enum Schema {
     // `bots.kind` told a fixed Admin Bot apart; every bot is the same now.
     if try !connection.query("SELECT 1 FROM pragma_table_info('bots') WHERE name = 'kind'").isEmpty {
       try connection.execute("ALTER TABLE bots DROP COLUMN kind")
+    }
+  }
+
+  /// Earlier releases had no workspaces: each machine's folders were in the sidebar
+  /// themselves, with their own name, pin and place, and notes and scheduled tasks
+  /// named a folder. Each folder becomes a workspace of its own with the folder's id,
+  /// stamp and counter, so every library makes the same rows from the same folder,
+  /// whatever it had synced, and later writes sync over them as usual. Notes and apps
+  /// go to their folder's workspace, and a scheduled task to its folder's workspace,
+  /// preferring the machine it ran on.
+  static func convertFolders(_ connection: Connection) throws {
+    func has(_ table: String, _ column: String) throws -> Bool {
+      try !connection.query("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [.text(table), .text(column)]).isEmpty
+    }
+    guard try has("folders", "name") else { return }
+    try connection.execute("BEGIN IMMEDIATE")
+    do {
+      try connection.execute("""
+        INSERT OR IGNORE INTO workspaces (id, stamp, changed, deleted, name, pinned, position, created_at)
+        SELECT id, stamp, changed, deleted,
+          CASE deleted WHEN 0 THEN COALESCE(name, '') ELSE '' END,
+          CASE deleted WHEN 0 THEN COALESCE(pinned, 0) ELSE 0 END,
+          CASE deleted WHEN 0 THEN COALESCE(position, 0) ELSE 0 END,
+          CASE deleted WHEN 0 THEN COALESCE(created_at, 0) ELSE 0 END
+        FROM folders WHERE workspace_id = ''
+        """)
+      try connection.execute("""
+        UPDATE folders SET workspace_id = id, linked_at = created_at, chosen_at = created_at
+        WHERE workspace_id = '' AND deleted = 0
+        """)
+      if try has("folders", "other_directories") {
+        try connection.execute("""
+          INSERT OR IGNORE INTO folder_references (id, stamp, changed, deleted, folder_id, directories)
+          SELECT id, stamp, changed, 0, id, other_directories FROM folders
+          WHERE deleted = 0 AND other_directories NOT IN ('', '[]')
+          """)
+      }
+      if try has("artifacts", "folder_id") {
+        try connection.execute("UPDATE artifacts SET workspace_id = folder_id WHERE workspace_id IS NULL AND folder_id IS NOT NULL")
+      }
+      if try has("schedules", "folder_id") {
+        try connection.execute("""
+          UPDATE schedules SET
+            workspace_id = (SELECT f.id FROM folders f WHERE f.id = schedules.folder_id AND f.deleted = 0),
+            preferred_machine_id = machine_id, machine_id = ''
+          WHERE kind = 'task' AND deleted = 0
+          """)
+      }
+      for (table, column) in [("folders", "name"), ("folders", "pinned"), ("folders", "position"),
+                              ("folders", "other_directories"), ("artifacts", "folder_id"), ("schedules", "folder_id")]
+      where try has(table, column) {
+        for index in try connection.query("SELECT DISTINCT il.name FROM pragma_index_list(?) il, pragma_index_info(il.name) ii WHERE ii.name = ?",
+                                          [.text(table), .text(column)]).compactMap({ $0.text("name") }) {
+          try connection.execute("DROP INDEX IF EXISTS \(index)")
+        }
+        try connection.execute("ALTER TABLE \(table) DROP COLUMN \(column)")
+      }
+      try connection.execute("COMMIT")
+    } catch {
+      try? connection.execute("ROLLBACK")
+      throw error
     }
   }
 }

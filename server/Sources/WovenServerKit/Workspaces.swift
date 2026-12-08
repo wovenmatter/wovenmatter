@@ -7,6 +7,7 @@ import WovenProtocol
 /// machine that will own it, so a new blank directory is made on that machine's own disk.
 /// Where a new chat in a workspace starts depends on which machines are online now.
 func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSync, root: URL) {
+  let folderQueue = FolderQueue()
   @Sendable func online() async -> Set<String> {
     await peers.onlineMachineIDs().union([library.machineID])
   }
@@ -45,16 +46,18 @@ func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSyn
   router.on(CreateFolder.self) { request, _ in
     let name = request.name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { throw ProtocolError(.badRequest, "A workspace needs a name.") }
-    if let given = request.path {
-      var isDirectory: ObjCBool = false
-      guard FileManager.default.fileExists(atPath: given, isDirectory: &isDirectory), isDirectory.boolValue else {
-        throw ProtocolError(.notFound, "There is no directory \(given).")
+    return try await folderQueue.run {
+      if let given = request.path {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: given, isDirectory: &isDirectory), isDirectory.boolValue else {
+          throw ProtocolError(.notFound, "There is no directory \(given).")
+        }
+        return try await library.createFolder(name: name, path: given, workspaceID: request.workspaceID)
       }
-      return try await library.createFolder(name: name, path: given, workspaceID: request.workspaceID)
+      if let id = request.workspaceID { _ = try await workspace(id) }
+      return try await library.createFolder(name: name, path: try makeDirectory(named: name, in: root).path, managed: true,
+                                            workspaceID: request.workspaceID)
     }
-    if let id = request.workspaceID { _ = try await workspace(id) }
-    return try await library.createFolder(name: name, path: try makeDirectory(named: name, in: root).path, managed: true,
-                                          workspaceID: request.workspaceID)
   }
   router.on(UpdateFolder.self) { request, _ in
     let references = request.references.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -68,17 +71,35 @@ func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSyn
       try await library.deleteFolder(request.folderID, in: request.workspaceID)
       return Done()
     }
-    // Already gone: a retry of a removal that got this far before.
-    guard let folder = try await library.folder(request.folderID) else { return Done() }
-    let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root)
-    // The folder goes first, and only if it is still where the person removed it from,
-    // so a directory that has since moved to another workspace is kept.
-    try await library.deleteFolder(request.folderID, in: request.workspaceID)
-    if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
-    return Done()
+    return try await folderQueue.run {
+      // Already gone: a retry of a removal that got this far before.
+      guard let folder = try await library.folder(request.folderID) else { return Done() }
+      let directory = try managedDirectory(of: folder, machineID: library.machineID, root: root)
+      // The folder goes first, and only if it is still where the person removed it from,
+      // so a directory that has since moved to another workspace is kept. Nothing links
+      // the directory again before it goes: folders here are made one at a time.
+      try await library.deleteFolder(request.folderID, in: request.workspaceID)
+      if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+      return Done()
+    }
   }
   router.on(ListDirectories.self) { request, _ in
     try listDirectories(request.path)
+  }
+}
+
+/// Makes this machine's folders, and removes their directories, one at a time.
+private actor FolderQueue {
+  private var last: Task<Void, Never>?
+
+  func run<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+    let previous = last
+    let task = Task {
+      await previous?.value
+      return try await body()
+    }
+    last = Task { _ = try? await task.value }
+    return try await task.value
   }
 }
 

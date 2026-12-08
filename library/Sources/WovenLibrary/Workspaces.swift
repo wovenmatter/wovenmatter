@@ -6,10 +6,14 @@ import WovenProtocol
 // one new chats there use; the others stay, so their chats stay in the workspace.
 //
 // A workspace that joins another is kept, with a `workspace_joins` row pointing at it,
-// rather than deleted: a deletion would take its folders with it on a machine that
-// receives it before the folders' moves, and a folder or note filed there by a machine
-// that has not synced the join still belongs to the workspace it joined. Notes and apps
-// are never rewritten for a join; they are read through it.
+// and nothing filed in it is rewritten: its folders, notes and apps are read through
+// the join. So a deletion of the target never takes them, a folder or note filed there
+// by a machine that has not synced the join still lands in the target, and no edit of
+// a folder can undo the join. A join into a workspace removed meanwhile does not hold:
+// the workspace stays as it was.
+//
+// Every write here is one a person or agent asked for, except `settleWorkspaces`, which
+// any server may run after a sync and which writes the same rows wherever it runs.
 
 extension Library {
   /// Every workspace in sidebar order, with its folders. `online`: the machines that can
@@ -79,14 +83,18 @@ extension Library {
         let from = map.live(existing.text("workspace_id") ?? "")
         // A folder whose workspace is gone joins the one asked for, or starts its own.
         var chosenIn = target
+        var map = map
         if let from, let target, from != target {
-          try Self.join(from, into: target, map, writer)
+          try Self.join(from, into: target, now: now, writer)
+          map = try WorkspaceMap(writer.db)
         } else if from == nil {
           let into = try target ?? newWorkspace()
           try writer.put("folders", id: existingID, ["workspace_id": .text(into), "linked_at": .integer(now)])
           chosenIn = into
         }
         if let chosenIn {
+          // Only the choice is written: a folder read through a join stays where it is
+          // filed, so removing the workspace it joined never takes it.
           try writer.put("folders", id: existingID,
                          ["chosen_at": .integer(try Self.nextChoice(chosenIn, on: machineID, now: now, map, writer))])
         }
@@ -137,9 +145,8 @@ extension Library {
     }
   }
 
-  /// Takes `machineID`'s folders out of the workspace into a new one of the same name;
-  /// the scheduled tasks that run in them go too. Its notes and apps stay. A
-  /// workspace's only device stays.
+  /// Takes `machineID`'s folders out of the workspace into a new one of the same name.
+  /// Its notes, apps and scheduled tasks stay. A workspace's only device stays.
   public func unlinkDevice(_ machineID: String, from workspaceID: String) async throws {
     try await write { writer in
       let map = try WorkspaceMap(writer.db)
@@ -152,8 +159,10 @@ extension Library {
       guard leaving.count < folders.count else { throw LibraryError(.invalid, "A workspace keeps its only device.") }
       let now = SQLValue.integer(Self.millis(Self.now()))
       let separate = UUID().uuidString.lowercased()
+      let kept = folders.filter { $0.text("machine_id") != machineID }.compactMap { $0.text("id") }.sorted()
       try writer.put("workspaces", id: separate, [
-        "name": row["name"] ?? .text(""), "position": .integer(try Self.nextPosition(writer, map)), "created_at": now,
+        "name": row["name"] ?? .text(""), "position": .integer(try Self.nextPosition(writer, map)), "split_from": .text(live),
+        "split_kept": .text(String(decoding: try Wire.encoder.encode(kept), as: UTF8.self)), "created_at": now,
       ])
       for id in leaving { try writer.put("folders", id: id, ["workspace_id": .text(separate), "linked_at": now]) }
       if row.text("default_machine_id") == machineID {
@@ -179,7 +188,9 @@ extension Library {
     let value = SQLValue.text(String(decoding: try Wire.encoder.encode(Array(Set(references)).sorted()), as: UTF8.self))
     try await write { writer in
       guard let row = try writer.row("folders", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No folder \(id).") }
-      if row["other_directories"] != value { try writer.put("folders", id: id, ["other_directories": value]) }
+      if try writer.row("folder_references", id)?["directories"] != value {
+        try writer.put("folder_references", id: id, ["folder_id": .text(id), "directories": value])
+      }
     }
     guard let folder = try await folder(id) else { throw LibraryError(.notFound, "No folder \(id).") }
     return folder
@@ -199,26 +210,52 @@ extension Library {
     }
   }
 
+  /// Puts right what writes made apart leave behind. Two devices that each unlinked the
+  /// other at once leave the workspace with no folders and each device in a workspace
+  /// split from it. That is known for certain only once every folder one unlink kept
+  /// is seen in another split, so a library still receiving the folders never acts on
+  /// it. Then the first of those splits, by id, joins the workspace back, so its notes
+  /// and apps keep a device. Every server that runs it writes the same.
+  public func settleWorkspaces() async throws {
+    try await write { writer in
+      let map = try WorkspaceMap(writer.db)
+      let rows = try Self.folderRows(writer.db)
+      let placed = Dictionary(rows.compactMap { row in row.text("id").map { ($0, map.live(row.text("workspace_id") ?? "")) } },
+                              uniquingKeysWith: { first, _ in first })
+      let filed = Set(placed.values.compactMap { $0 })
+      var splits: [String: [(id: String, kept: [String])]] = [:]
+      for row in try writer.db.query("SELECT id, split_from, split_kept FROM workspaces WHERE deleted = 0 AND split_from IS NOT NULL") {
+        guard let id = row.text("id"), map.live(id) == id, filed.contains(id), let from = row.text("split_from"),
+              map.live(from) == from, !filed.contains(from) else { continue }
+        let kept = (try? Wire.decoder.decode([String].self, from: Data((row.text("split_kept") ?? "[]").utf8))) ?? []
+        splits[from, default: []].append((id, kept))
+      }
+      for (empty, list) in splits.sorted(by: { $0.key < $1.key }) {
+        let ids = Set(list.map(\.id))
+        let crossed = list.contains { split in
+          !split.kept.isEmpty && split.kept.allSatisfy { folder in
+            guard case let workspace?? = placed[folder] else { return false }
+            return workspace != split.id && ids.contains(workspace)
+          }
+        }
+        guard crossed, let first = ids.min() else { continue }
+        try Self.join(first, into: empty, now: Self.millis(Self.now()), writer)
+      }
+    }
+  }
+
   // MARK: Helpers
 
-  /// Moves workspace `from`'s folders, with their chats and scheduled tasks, into `into`,
-  /// and records that `from` joined it, which brings its notes and apps along without
-  /// writing them. On the devices `into` already has, its current folders stay current.
-  private static func join(_ from: String, into: String, _ map: WorkspaceMap, _ writer: Writer) throws {
+  /// Records that workspace `from` joined `into`, which brings its folders, with their
+  /// chats, and its notes, apps and scheduled tasks along without writing them. On the
+  /// devices `into` already has, its current folders stay current.
+  private static func join(_ from: String, into: String, now: Int64, _ writer: Writer) throws {
     guard let target = try writer.row("workspaces", into) else { throw LibraryError(.notFound, "No workspace \(into).") }
-    let held = Set(try members(of: into, map, writer.db).compactMap { $0.text("machine_id") })
-    let now = SQLValue.integer(millis(Self.now()))
-    for folder in try members(of: from, map, writer.db) {
-      guard let id = folder.text("id") else { continue }
-      var values: [String: SQLValue] = ["workspace_id": .text(into), "linked_at": now]
-      if held.contains(folder.text("machine_id") ?? "") { values["chosen_at"] = .integer(0) }
-      try writer.put("folders", id: id, values)
-    }
     if target.text("default_machine_id") == nil,
        let defaultMachine = try writer.row("workspaces", from)?.text("default_machine_id") {
       try writer.put("workspaces", id: into, ["default_machine_id": .text(defaultMachine)])
     }
-    try writer.put("workspace_joins", id: from, ["target": .text(into)])
+    try writer.put("workspace_joins", id: from, ["target": .text(into), "joined_at": .integer(now)])
   }
 
   /// The live folder rows filed in `workspace`, or in a workspace that joined it.
@@ -227,7 +264,11 @@ extension Library {
   }
 
   private static func folderRows(_ db: Connection) throws -> [Row] {
-    try db.query("SELECT * FROM folders WHERE deleted = 0")
+    try db.query("""
+      SELECT f.*, r.directories AS refs FROM folders f
+      LEFT JOIN folder_references r ON r.id = f.id AND r.deleted = 0
+      WHERE f.deleted = 0
+      """)
   }
 
   private static func nextPosition(_ writer: Writer, _ map: WorkspaceMap) throws -> Int64 {
@@ -238,34 +279,42 @@ extension Library {
   }
 
   /// When a folder chosen now on `machineID` in `workspace` was chosen: after every
-  /// earlier choice there, even when this machine's clock has gone back.
+  /// earlier choice there and every join that brought its folders, even when a clock
+  /// has gone back or another machine's runs ahead.
   private static func nextChoice(_ workspace: String, on machineID: String, now: Int64, _ map: WorkspaceMap,
                                  _ writer: Writer) throws -> Int64 {
-    let latest = try members(of: workspace, map, writer.db)
-      .filter { $0.text("machine_id") == machineID }.compactMap { $0.integer("chosen_at") }.max() ?? 0
-    return max(now, latest + 1)
+    let members = try members(of: workspace, map, writer.db)
+    let chosen = members.filter { $0.text("machine_id") == machineID }.compactMap { $0.integer("chosen_at") }.max() ?? 0
+    let joined = members.compactMap { map.resolve($0.text("workspace_id") ?? "")?.joinedAt }.max() ?? 0
+    return max(now, chosen + 1, joined + 1)
   }
 
-  /// Folders from their rows, each in its live workspace (empty when that is gone),
-  /// marked current when it is the one chosen last among its workspace's folders on
-  /// its machine, and with when it joined its workspace.
+  /// Folders from their rows, each in its live workspace (empty when that is gone), with
+  /// when it joined that workspace, and marked current when it is the one chosen last
+  /// on its machine among the workspace's folders. A folder read through a join and not
+  /// chosen since comes after the rest, the fewer joins away the earlier, so a join
+  /// leaves the current folders as they were on the devices the target already had.
   private static func linkedFolders(_ rows: [Row], _ map: WorkspaceMap) -> [(folder: Folder, linked: Int64)] {
-    let resolved = rows.map { (row: $0, workspace: map.live($0.text("workspace_id") ?? "") ?? "") }
-    var current: [String: (chosen: Int64, id: String)] = [:]
-    for (row, workspace) in resolved {
-      let key = workspace + "\n" + (row.text("machine_id") ?? "")
-      let candidate = (chosen: row.integer("chosen_at") ?? 0, id: row.text("id") ?? "")
-      if let best = current[key], (best.chosen, best.id) >= (candidate.chosen, candidate.id) { continue }
+    let resolved = rows.map { row in
+      (row: row, place: map.resolve(row.text("workspace_id") ?? "") ?? WorkspaceMap.Place(live: "", hops: 0, joinedAt: 0))
+    }
+    var current: [String: (fresh: Int, hops: Int, chosen: Int64, id: String)] = [:]
+    for (row, place) in resolved {
+      let key = place.live + "\n" + (row.text("machine_id") ?? "")
+      let chosen = row.integer("chosen_at") ?? 0
+      let fresh = place.hops == 0 || chosen > place.joinedAt
+      let candidate = (fresh: fresh ? 1 : 0, hops: fresh ? 0 : -place.hops, chosen: chosen, id: row.text("id") ?? "")
+      if let best = current[key], (best.fresh, best.hops, best.chosen, best.id) >= candidate { continue }
       current[key] = candidate
     }
-    return resolved.map { row, workspace in
-      let key = workspace + "\n" + (row.text("machine_id") ?? "")
+    return resolved.map { row, place in
+      let key = place.live + "\n" + (row.text("machine_id") ?? "")
       return (Folder(
-        id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "", workspaceID: workspace,
+        id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "", workspaceID: place.live,
         path: row.text("path") ?? "", managed: row.bool("managed"),
-        references: (try? Wire.decoder.decode([String].self, from: Data((row.text("other_directories") ?? "[]").utf8))) ?? [],
+        references: (try? Wire.decoder.decode([String].self, from: Data((row.text("refs") ?? "[]").utf8))) ?? [],
         current: current[key]?.id == row.text("id"), createdAt: row.date("created_at")),
-              row.integer("linked_at") ?? 0)
+              max(row.integer("linked_at") ?? 0, place.joinedAt))
     }
   }
 
@@ -293,36 +342,51 @@ extension Library {
   }
 }
 
-/// Which workspace each workspace id stands for now: itself, the one it joined, or
-/// none once removed. Two that joined each other at once on different machines both
-/// stand for the one with the lower id, so every library agrees.
+/// Which workspace each workspace id stands for now: itself, the one it joined (and so
+/// on), or none once removed. A join into a workspace that is gone does not hold. Two
+/// that joined each other at once on different machines both stand for the one with
+/// the lower id, so every library agrees.
 struct WorkspaceMap {
-  private var mergedInto: [String: String?] = [:]
+  /// Where an id is read: the live workspace, how many joins away, and when the latest
+  /// of those joins was made (0 for none).
+  struct Place {
+    var live: String
+    var hops: Int
+    var joinedAt: Int64
+  }
+
+  private var joins: [String: (target: String, at: Int64)] = [:]
+  private var present: Set<String> = []
   private(set) var names: [String: String] = [:]
 
   init(_ db: Connection) throws {
-    var joins: [String: String] = [:]
-    for row in try db.query("SELECT id, target FROM workspace_joins WHERE deleted = 0") {
-      if let id = row.text("id"), let target = row.text("target") { joins[id] = target }
-    }
     for row in try db.query("SELECT id, name FROM workspaces WHERE deleted = 0") {
       guard let id = row.text("id") else { continue }
-      mergedInto[id] = .some(joins[id])
+      present.insert(id)
       names[id] = row.text("name") ?? ""
+    }
+    for row in try db.query("SELECT id, target, joined_at FROM workspace_joins WHERE deleted = 0") {
+      if let id = row.text("id"), let target = row.text("target") { joins[id] = (target, row.integer("joined_at") ?? 0) }
     }
   }
 
-  var ids: [String] { Array(mergedInto.keys) }
+  var ids: [String] { Array(present) }
 
-  func live(_ id: String) -> String? {
-    var path: [String] = []
-    var at = id
-    while let next = mergedInto[at] {
-      if let start = path.firstIndex(of: at) { return path[start...].min() }
-      path.append(at)
-      guard let next else { return at }
-      at = next
+  func live(_ id: String) -> String? { resolve(id)?.live }
+
+  func resolve(_ id: String) -> Place? {
+    guard present.contains(id) else { return nil }
+    var path = [id]
+    var times: [Int64] = []
+    while let join = joins[path.last!], present.contains(join.target) {
+      if let start = path.firstIndex(of: join.target) {
+        let lowest = path[start...].min()!
+        let hops = path.firstIndex(of: lowest)!
+        return Place(live: lowest, hops: hops, joinedAt: times.prefix(hops).max() ?? 0)
+      }
+      times.append(join.at)
+      path.append(join.target)
     }
-    return nil
+    return Place(live: path.last!, hops: path.count - 1, joinedAt: times.max() ?? 0)
   }
 }

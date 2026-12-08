@@ -33,23 +33,26 @@ public struct Recurrence: Codable, Sendable, Hashable {
 
 /// What a person or an agent sets on an entry.
 public struct ScheduleDraft: Codable, Sendable, Hashable {
-  /// The machine that runs it.
+  /// A timer's or wake-up's machine: its session's. A task's preferred device: it
+  /// runs there while that is online, else on the first of its workspace's devices
+  /// that is.
   public var machineID: String
   public var kind: ScheduleKind
   public var title: String
   public var details: String
   /// A task's prompt, a timer's instruction, a wake-up's message.
   public var prompt: String
-  /// The session a timer or wake-up prompts. For a task, the session its
-  /// runs go to; when nil, the first run starts one and later runs use it.
+  /// The session a timer or wake-up prompts. For a task, the session its runs go
+  /// to on that session's machine; when nil, a machine's first run starts one and
+  /// its later runs use it.
   public var sessionID: String?
   /// A task starts a new session for every run.
   public var newSessionEachRun: Bool
-  /// A task's runtime, folder, working directory and choices. The folder is one on
-  /// the task's machine; a new session runs in its workspace's current folder
-  /// there. Nil choices are the runtime's defaults on that machine.
+  /// A task's runtime, workspace, working directory and choices. A new session runs
+  /// in the workspace's current folder on the device running it, and in the working
+  /// directory where that device has it. Nil choices are the runtime's defaults there.
   public var runtime: RuntimeKind?
-  public var folderID: String?
+  public var workspaceID: String?
   public var directory: String?
   public var model: String?
   public var thinking: String?
@@ -64,7 +67,7 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
 
   public init(machineID: String, kind: ScheduleKind, title: String, details: String = "", prompt: String = "",
               sessionID: String? = nil, newSessionEachRun: Bool = false, runtime: RuntimeKind? = nil,
-              folderID: String? = nil, directory: String? = nil, model: String? = nil, thinking: String? = nil,
+              workspaceID: String? = nil, directory: String? = nil, model: String? = nil, thinking: String? = nil,
               permission: String? = nil, startsAt: Date,
               timeZone: String = TimeZone.current.identifier, recurrence: Recurrence? = nil, excluded: [Int] = [],
               enabled: Bool = true) {
@@ -76,7 +79,7 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
     self.sessionID = sessionID
     self.newSessionEachRun = newSessionEachRun
     self.runtime = runtime
-    self.folderID = folderID
+    self.workspaceID = workspaceID
     self.directory = directory
     self.model = model
     self.thinking = thinking
@@ -89,7 +92,8 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
   }
 }
 
-/// What the owning machine has fired of an entry. Only the owner knows it.
+/// What has fired of an entry: a task's runs, from whichever machine ran them, and when
+/// the machine answering fires it next; a timer's or wake-up's, from its machine only.
 public struct ScheduleState: Codable, Sendable, Hashable {
   /// When it fires next; nil when it never will again.
   public var nextFireAt: Date?
@@ -118,7 +122,7 @@ public struct ScheduleEntry: Codable, Sendable, Hashable, Identifiable {
   /// The session that last changed it, or nil for the person.
   public var editedBy: String?
   public var editedAt: Date?
-  /// Filled in by the owner's server only.
+  /// For every task, and for a timer or wake-up from its own machine's server only.
   public var state: ScheduleState?
 
   public init(id: String, draft: ScheduleDraft, createdBy: String?, createdAt: Date, editedBy: String? = nil,

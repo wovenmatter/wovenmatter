@@ -138,8 +138,10 @@ public final class WovenServer: Sendable {
     await sessions.start()
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
-    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
+                              online: { await peers.onlineMachineIDs().union([library.machineID]) },
+                              settled: { await peers.firstRoundDone })
     await sessions.settle(on: { await peers.firstRoundDone })
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
@@ -334,8 +336,8 @@ public final class WovenServer: Sendable {
   private func watchLibrary() {
     let changes = library.changes()
     let task = Task { [weak self] in
-      await self?.secrets.sealForEveryMachine()
-      for await _ in changes { await self?.secrets.sealForEveryMachine() }
+      await self?.libraryChanged()
+      for await _ in changes { await self?.libraryChanged() }
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
@@ -351,6 +353,12 @@ public final class WovenServer: Sendable {
       for waiter in waiters { waiter.resume() }
     }
     watcher.withLock { $0 = task }
+  }
+
+  /// What every server does after the library changes, wherever the change was made.
+  private func libraryChanged() async {
+    await secrets.sealForEveryMachine()
+    try? await library.settleWorkspaces()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin, router: Router, hello: Hello) async {
