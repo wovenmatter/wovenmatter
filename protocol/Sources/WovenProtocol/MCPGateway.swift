@@ -53,14 +53,18 @@ public struct GatewayServer: Codable, Sendable, Hashable, Identifiable {
   public var clientID: String?
   /// Whether that client's secret is saved.
   public var hasClientSecret: Bool
+  /// The sign-in server trusted with that secret, when it is not on the
+  /// server's own origin (Google's is accounts.google.com).
+  public var issuer: String?
 
   public init(name: String, transport: GatewayTransport, isEnabled: Bool = true, clientID: String? = nil,
-              hasClientSecret: Bool = false) {
+              hasClientSecret: Bool = false, issuer: String? = nil) {
     self.name = name
     self.transport = transport
     self.isEnabled = isEnabled
     self.clientID = clientID
     self.hasClientSecret = hasClientSecret
+    self.issuer = issuer
   }
 
   /// Whether `name` can name a gateway server.
@@ -78,6 +82,8 @@ public enum GatewaySignIn: String, Codable, Sendable, Hashable {
   case signedOut
   /// It answers but offers no sign-in; its headers are all it takes.
   case noSignIn
+  /// It offers no sign-in and refuses its headers: a key is missing or wrong.
+  case refused
   /// Nothing answered.
   case unreachable
 }
@@ -98,17 +104,20 @@ public struct GatewayServerState: Codable, Sendable, Hashable, Identifiable {
 /// can be added to the gateway. Values the file writes out come blank and
 /// secret, to be entered again; `${NAME}` references come as written.
 public struct FoundGatewayServer: Codable, Sendable, Hashable, Identifiable {
-  public var id: String { server.name + "\n" + agents.joined(separator: ",") }
+  public var id: String { [server.name, agents.joined(separator: ","), project ?? "", "\(server.transport)"].joined(separator: "\n") }
   public var server: GatewayServer
   /// The values to enter again.
   public var valuesToEnter: [String]
   /// The agents whose config names it, such as Claude Code and Codex.
   public var agents: [String]
+  /// The one project folder it is set for, when it is not for every project.
+  public var project: String?
 
-  public init(server: GatewayServer, valuesToEnter: [String], agents: [String]) {
+  public init(server: GatewayServer, valuesToEnter: [String], agents: [String], project: String? = nil) {
     self.server = server
     self.valuesToEnter = valuesToEnter
     self.agents = agents
+    self.project = project
   }
 }
 

@@ -202,9 +202,8 @@ private final class MCPConnection: @unchecked Sendable {
             grant = found
             if case .upstream(let owner, let server) = found {
               guard let gateway else { break reading }
-              let fd = fd
               relay = gateway.relay(owner: owner, server: server, deliver: { [weak self] in self?.send(raw: $0) },
-                                    end: { shutdown(fd, Int32(SHUT_RDWR)) })
+                                    end: { [weak self] in self?.hangUp() })
             }
           } else {
             grant = .outside
@@ -293,6 +292,14 @@ private final class MCPConnection: @unchecked Sendable {
       return ToolCaller(machineID: tools.machineID)
     case .upstream:
       return nil
+    }
+  }
+
+  /// Ends the bridge's connection, so `run` sees it close; never a
+  /// descriptor already closed and perhaps reused.
+  private func hangUp() {
+    closed.withLock { closed in
+      if !closed { shutdown(fd, Int32(SHUT_RDWR)) }
     }
   }
 

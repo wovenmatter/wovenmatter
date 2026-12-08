@@ -24,7 +24,13 @@ actor GatewayOAuth {
   private let store: GatewayStore
   private var discovered: [String: (at: Date, value: Discovery?)] = [:]
   private var pending: [String: Task<Void, any Error>] = [:]
+  /// Refreshes under way, by server, address and client, so one runs at a time.
   private var refreshing: [String: Task<GatewayToken?, Never>] = [:]
+  /// Rotated sign-ins whose save failed; this process keeps using them
+  /// until one saves, since the issuer may have retired the old one.
+  private var unsaved: [String: GatewayToken] = [:]
+  /// Refresh tokens the issuer refused, so they are not sent again.
+  private var refused: Set<String> = []
 
   init(store: GatewayStore) { self.store = store }
 
@@ -43,20 +49,42 @@ actor GatewayOAuth {
   // MARK: Status
 
   func status(_ server: ResolvedGatewayServer) async -> GatewaySignIn? {
-    guard case .http(let url, _) = server.transport else { return nil }
+    guard case .http(let url, let headers) = server.transport else { return nil }
     if await accessToken(server) != nil { return .signedIn }
     if await discover(url) != nil { return .signedOut }
-    if await answers(url) { return .noSignIn }
-    discovered[url.absoluteString] = nil
-    return .unreachable
+    switch await probe(url, headers: headers) {
+    case nil:
+      discovered[url.absoluteString] = nil
+      return .unreachable
+    case 401?, 403?: return .refused
+    default: return .noSignIn
+    }
   }
 
-  /// Whether anything answers at the address. HEAD, since a GET to an MCP
-  /// endpoint may open an event stream; even a 405 is an answer.
-  private func answers(_ url: URL) async -> Bool {
+  /// The status an MCP handshake gets with the server's headers and no
+  /// token; nil when nothing answers. A session it opens is closed again.
+  private func probe(_ url: URL, headers: [String: String]) async -> Int? {
+    var request = Self.handshake(url)
+    for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+    guard let response = try? await GatewayHTTP.send(request, timeout: 8) else { return nil }
+    if let session = response.header("mcp-session-id") {
+      var close = URLRequest(url: url)
+      close.httpMethod = "DELETE"
+      for (name, value) in headers { close.setValue(value, forHTTPHeaderField: name) }
+      close.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")
+      _ = try? await GatewayHTTP.send(close, timeout: 5)
+    }
+    return response.status
+  }
+
+  /// An MCP `initialize` as the first request a client makes.
+  private static func handshake(_ url: URL) -> URLRequest {
     var request = URLRequest(url: url)
-    request.httpMethod = "HEAD"
-    return (try? await GatewayHTTP.send(request, timeout: 8)) != nil
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+    request.httpBody = Data(#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Woven Matter","version":"current"}}}"#.utf8)
+    return request
   }
 
   // MARK: Discovery
@@ -68,9 +96,9 @@ actor GatewayOAuth {
   }
 
   /// A server may name its resource metadata only in the challenge to a
-  /// request without a token. Only an address on its own origin is followed.
+  /// handshake without a token. Only an address on its own origin is followed.
   private func challengedMetadata(_ resource: URL) async -> [String: Any]? {
-    guard let answer = try? await GatewayHTTP.send(URLRequest(url: resource), timeout: 8), answer.status == 401,
+    guard let answer = try? await GatewayHTTP.send(Self.handshake(resource), timeout: 8), answer.status == 401,
           let challenge = answer.header("www-authenticate"),
           let range = challenge.range(of: #"resource_metadata="([^"]+)""#, options: [.regularExpression, .caseInsensitive])
     else { return nil }
@@ -117,6 +145,19 @@ actor GatewayOAuth {
                      basicAuthOnly: methods.map { $0.contains("client_secret_basic") && !$0.contains("client_secret_post") } ?? true)
   }
 
+  /// Whether a client secret from the server's settings may go to this
+  /// issuer's token endpoint. The resource names the issuer, so discovery
+  /// alone never decides: the issuer must be the one the person named, or,
+  /// with none named, live on the server's own origin, with its token
+  /// endpoint on the issuer's origin. Without a configured secret,
+  /// everything sent there came from that issuer, and its metadata decides.
+  private static func trusts(_ server: ResolvedGatewayServer, issuer: String, tokenEndpoint: String) -> Bool {
+    guard server.clientSecret != nil, case .http(let url, _) = server.transport else { return true }
+    if let pinned = server.issuer { return sameIdentifier(pinned, issuer) }
+    guard let issuerURL = URL(string: issuer), let endpoint = URL(string: tokenEndpoint) else { return false }
+    return origin(issuerURL) == origin(url) && origin(endpoint) == origin(issuerURL)
+  }
+
   // MARK: Signing in
 
   /// Starts a sign-in and returns the page to approve on. The browser comes
@@ -125,7 +166,11 @@ actor GatewayOAuth {
     guard case .http(let url, _) = server.transport else { throw GatewayFailure("\(server.name) runs as a command; it has no sign-in.") }
     discovered[url.absoluteString] = nil
     guard let discovery = await discover(url) else { throw GatewayFailure("\(server.name) doesn't offer a sign-in.") }
-    let listener = try LoopbackListener()
+    guard Self.trusts(server, issuer: discovery.issuer, tokenEndpoint: discovery.tokenEndpoint) else {
+      throw GatewayFailure("\(server.name) sends its sign-in to \(discovery.issuer), which Woven Matter won't give its client secret. Name that issuer in the server's OAuth client to trust it.")
+    }
+    let state = Self.randomText(16)
+    let listener = try LoopbackListener(state: state)
     let redirect = "http://127.0.0.1:\(listener.port)/callback"
     let client: (id: String, secret: String?, configured: Bool)
     do {
@@ -142,7 +187,6 @@ actor GatewayOAuth {
       throw error
     }
     let verifier = Self.randomText(32)
-    let state = Self.randomText(16)
     let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
     guard var components = URLComponents(string: discovery.authorizationEndpoint) else {
       listener.close()
@@ -167,21 +211,27 @@ actor GatewayOAuth {
     pending[name]?.cancel()
     pending[name] = Task {
       defer { listener.close() }
-      let callback = try await listener.callback(limit: Self.signInLimit)
-      guard callback["state"] == state else { throw GatewayFailure("That sign-in did not come from Woven Matter. Start again.") }
-      guard let code = callback["code"] else {
-        throw GatewayFailure(callback["error"] == "access_denied" ? "The sign-in to \(name) was declined." : "\(name) didn't finish the sign-in. Start again.")
+      do {
+        let callback = try await listener.callback(limit: Self.signInLimit)
+        guard let code = callback["code"] else {
+          throw GatewayFailure(callback["error"] == "access_denied" ? "The sign-in to \(name) was declined." : "\(name) didn't finish the sign-in. Start again.")
+        }
+        let granted = try await Self.tokenRequest(name, endpoint: discovery.tokenEndpoint, form: [
+          "grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier,
+          "resource": url.absoluteString,
+        ], client: (client.id, client.secret), basicAuth: discovery.basicAuthOnly)
+        try Task.checkCancellation()
+        try await store.storeToken(name, GatewayToken(
+          accessToken: granted.accessToken, refreshToken: granted.refreshToken, expiresAt: granted.expiresAt,
+          tokenEndpoint: discovery.tokenEndpoint, issuer: discovery.issuer, clientID: client.id,
+          issuedClientSecret: client.configured ? nil : client.secret, configuredClient: client.configured,
+          basicAuth: discovery.basicAuthOnly, url: url.absoluteString))
+        self.forgetLocal(name)
+        listener.answer("Signed in to \(name). You can close this tab and return to Woven Matter.")
+      } catch {
+        listener.answer("The sign-in to \(name) didn't finish. Return to Woven Matter to see why.")
+        throw error
       }
-      let granted = try await Self.tokenRequest(name, endpoint: discovery.tokenEndpoint, form: [
-        "grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier,
-        "resource": url.absoluteString,
-      ], client: (client.id, client.secret), basicAuth: discovery.basicAuthOnly)
-      try Task.checkCancellation()
-      try await store.setToken(name, GatewayToken(
-        accessToken: granted.accessToken, refreshToken: granted.refreshToken, expiresAt: granted.expiresAt,
-        tokenEndpoint: discovery.tokenEndpoint, issuer: discovery.issuer, clientID: client.id,
-        issuedClientSecret: client.configured ? nil : client.secret, configuredClient: client.configured,
-        basicAuth: discovery.basicAuthOnly, url: url.absoluteString))
     }
     return page
   }
@@ -195,7 +245,12 @@ actor GatewayOAuth {
 
   func signOut(_ name: String) async throws {
     pending.removeValue(forKey: name)?.cancel()
-    try await store.setToken(name, nil)
+    try await store.storeToken(name, nil)
+    forgetLocal(name)
+  }
+
+  private func forgetLocal(_ name: String) {
+    unsaved[name] = nil
   }
 
   private func register(_ name: String, endpoint: String, redirect: String) async throws -> (id: String, secret: String?) {
@@ -262,28 +317,49 @@ actor GatewayOAuth {
 
   // MARK: Tokens
 
-  /// A token a request can carry now, refreshed when it is about to expire or
-  /// the server just refused `refused`; nil without a usable sign-in.
+  /// A token a request to this server can carry now, refreshed when it is
+  /// about to expire or the server just refused `refused`; nil without a
+  /// usable sign-in for its address and client.
   func accessToken(_ server: ResolvedGatewayServer, refused: String? = nil) async -> String? {
-    if let running = refreshing[server.name] {
+    guard case .http(let url, _) = server.transport else { return nil }
+    let key = [server.name, url.absoluteString, server.clientID ?? ""].joined(separator: "\n")
+    // One refresh at a time per sign-in; a caller whose token was refused
+    // waits for the running one, then checks again.
+    while let running = refreshing[key] {
       let token = await running.value
-      if refused == nil || token?.accessToken != refused { return token?.accessToken }
+      if let token, token.accessToken != refused, Self.serves(token, server) { return token.accessToken }
+      if refreshing[key] == running { break }
     }
     let task = Task { await self.fresh(server, refused: refused) }
-    refreshing[server.name] = task
+    refreshing[key] = task
     let token = await task.value
-    if refreshing[server.name] == task { refreshing[server.name] = nil }
-    return token?.accessToken
+    if refreshing[key] == task { refreshing[key] = nil }
+    guard let token, Self.serves(token, server) else { return nil }
+    return token.accessToken
+  }
+
+  /// A sign-in serves the address and client it was given for.
+  private static func serves(_ token: GatewayToken, _ server: ResolvedGatewayServer) -> Bool {
+    guard case .http(let url, _) = server.transport, token.url == url.absoluteString else { return false }
+    guard token.configuredClient ? server.clientID == token.clientID : server.clientID == nil else { return false }
+    return trusts(server, issuer: token.issuer, tokenEndpoint: token.tokenEndpoint)
+  }
+
+  private func current(_ name: String) async -> GatewayToken? {
+    if let held = unsaved[name] {
+      if (try? await store.storeToken(name, held)) != nil { unsaved[name] = nil }
+      return held
+    }
+    return await store.token(name)
   }
 
   private func fresh(_ server: ResolvedGatewayServer, refused: String?) async -> GatewayToken? {
-    guard case .http(let url, _) = server.transport, let token = await store.token(server.name),
-          token.url == url.absoluteString, Self.clientMatches(server, token) else { return nil }
+    guard let token = await current(server.name), Self.serves(token, server) else { return nil }
     let now = Date().timeIntervalSince1970
     let rejected = refused != nil && refused == token.accessToken
     if !rejected, token.expiresAt.map({ $0 - now > Self.refreshMargin }) ?? true { return token }
     let stillGood = !rejected && (token.expiresAt.map { $0 > now } ?? false)
-    guard let refreshToken = token.refreshToken else { return stillGood ? token : nil }
+    guard let refreshToken = token.refreshToken, !self.refused.contains(refreshToken) else { return stillGood ? token : nil }
     do {
       let refreshed = try await Self.tokenRequest(server.name, endpoint: token.tokenEndpoint, form: [
         "grant_type": "refresh_token", "refresh_token": refreshToken, "resource": token.url,
@@ -293,12 +369,20 @@ actor GatewayOAuth {
       next.accessToken = refreshed.accessToken
       next.refreshToken = refreshed.refreshToken ?? token.refreshToken
       next.expiresAt = refreshed.expiresAt
-      try? await store.setToken(server.name, next)
-      return next
+      do {
+        // A sign-out or a new sign-in while it waited wins over this refresh.
+        let saved = try await store.replaceToken(server.name, replacing: token, with: next)
+        return saved
+      } catch {
+        unsaved[server.name] = next
+        return next
+      }
     } catch is Refused {
-      // Another machine may have refreshed it first; its grant replaced this one.
-      if let newer = await store.token(server.name), newer.refreshToken != refreshToken, newer.url == token.url {
-        return newer
+      self.refused.insert(refreshToken)
+      // Another machine may have refreshed first; its grant arrives by sync.
+      for _ in 0..<3 {
+        if let newer = await store.token(server.name), newer.refreshToken != refreshToken, Self.serves(newer, server) { return newer }
+        try? await Task.sleep(for: .seconds(1))
       }
       return stillGood ? token : nil
     } catch {
@@ -306,17 +390,12 @@ actor GatewayOAuth {
     }
   }
 
-  /// A sign-in serves the client it was given for.
-  private static func clientMatches(_ server: ResolvedGatewayServer, _ token: GatewayToken) -> Bool {
-    token.configuredClient ? server.clientID == token.clientID : server.clientID == nil
-  }
-
   // MARK: Helpers
 
   private static func origin(_ url: URL) -> String {
     var components = URLComponents()
-    components.scheme = url.scheme
-    components.host = url.host
+    components.scheme = url.scheme?.lowercased()
+    components.host = url.host?.lowercased()
     components.port = url.port
     return components.string ?? ""
   }
@@ -342,15 +421,24 @@ actor GatewayOAuth {
   }
 }
 
-/// One HTTP listener on 127.0.0.1 for a sign-in's return. It answers the
-/// first request to `/callback` and gives its query; anything else is 404.
+/// One HTTP listener on 127.0.0.1 for a sign-in's return. Only a request to
+/// `/callback` with the sign-in's state ends the wait; its page is held until
+/// the sign-in has saved or failed, so it says which.
 final class LoopbackListener: Sendable {
   let port: Int
   private let fd: Int32
+  private let state: String
   private let closed = Mutex(false)
-  private let result = Mutex<(waiting: CheckedContinuation<[String: String], any Error>?, query: [String: String]?)>((nil, nil))
+  private struct Waiting {
+    var continuation: CheckedContinuation<[String: String], any Error>?
+    var outcome: Result<[String: String], any Error>?
+    var page: String?
+  }
+  private let waiting = Mutex(Waiting())
+  private let answered = DispatchSemaphore(value: 0)
 
-  init() throws {
+  init(state: String) throws {
+    self.state = state
     #if canImport(Glibc)
     let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
     #else
@@ -377,13 +465,19 @@ final class LoopbackListener: Sendable {
     Thread.detachNewThread { [self] in accepting() }
   }
 
+  private var isClosed: Bool { closed.withLock { $0 } }
+
+  /// Waits for connections a second at a time, so closing ends it. The
+  /// socket is closed here, after the last poll, so a reused descriptor is
+  /// never polled.
   private func accepting() {
-    while true {
+    defer { closeDescriptor(fd) }
+    while !isClosed {
+      var watch = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+      let ready = poll(&watch, 1, 1000)
+      if ready <= 0 { continue }
       let client = accept(fd, nil, nil)
-      if client < 0 {
-        if errno == EINTR { continue }
-        return
-      }
+      if client < 0 { continue }
       handle(client)
     }
   }
@@ -392,6 +486,10 @@ final class LoopbackListener: Sendable {
     defer { closeDescriptor(client) }
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    #if canImport(Darwin)
+    var one: Int32 = 1
+    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+    #endif
     var request = Data()
     var chunk = [UInt8](repeating: 0, count: 4096)
     while request.count < 16_384, request.range(of: Data("\r\n".utf8)) == nil {
@@ -408,26 +506,44 @@ final class LoopbackListener: Sendable {
     }
     var query: [String: String] = [:]
     for item in components.queryItems ?? [] { query[item.name] = item.value ?? "" }
-    let finished = query["code"] != nil
-    respond(client, status: "200 OK", body: finished
-      ? "Signed in. You can close this tab and return to Woven Matter."
-      : "The sign-in didn't finish. You can close this tab and start again in Woven Matter.")
-    deliver(.success(query))
+    // Another page can't end the sign-in: only its own state counts.
+    guard query["state"] == state, deliver(.success(query)) else {
+      respond(client, status: "400 Bad Request", body: "This isn't the sign-in Woven Matter is waiting for.")
+      return
+    }
+    _ = answered.wait(timeout: .now() + 30)
+    let page = waiting.withLock { $0.page } ?? "Return to Woven Matter to finish signing in."
+    respond(client, status: "200 OK", body: page)
+  }
+
+  /// The page the browser is shown once the sign-in saved or failed.
+  func answer(_ page: String) {
+    waiting.withLock { $0.page = page }
+    answered.signal()
   }
 
   private func respond(_ client: Int32, status: String, body: String) {
-    let page = "<!doctype html><meta charset=utf-8><title>Woven Matter</title><body style=\"font: 15px -apple-system, system-ui, sans-serif; margin: 48px\">\(body)</body>"
-    let response = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n\(page)"
-    _ = response.withCString { write(client, $0, strlen($0)) }
+    let escaped = body.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    let page = "<!doctype html><meta charset=utf-8><title>Woven Matter</title><body style=\"font: 15px -apple-system, system-ui, sans-serif; margin: 48px\">\(escaped)</body>"
+    let response = Array("HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n\(page)".utf8)
+    #if canImport(Glibc)
+    _ = response.withUnsafeBytes { send(client, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
+    #else
+    _ = response.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
+    #endif
   }
 
-  private func deliver(_ outcome: Result<[String: String], any Error>) {
-    let waiting = result.withLock { state -> CheckedContinuation<[String: String], any Error>? in
-      if case .success(let query) = outcome, state.query == nil { state.query = query }
-      defer { state.waiting = nil }
-      return state.waiting
+  /// Settles the wait once; false when it was already settled.
+  @discardableResult
+  private func deliver(_ outcome: Result<[String: String], any Error>) -> Bool {
+    let (settled, continuation) = waiting.withLock { state -> (Bool, CheckedContinuation<[String: String], any Error>?) in
+      guard state.outcome == nil else { return (false, nil) }
+      state.outcome = outcome
+      defer { state.continuation = nil }
+      return (true, state.continuation)
     }
-    waiting?.resume(with: outcome)
+    continuation?.resume(with: outcome)
+    return settled
   }
 
   /// The callback's query, once the browser returns; fails after `limit`.
@@ -439,12 +555,12 @@ final class LoopbackListener: Sendable {
     defer { timer.cancel() }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        let ready = result.withLock { state -> [String: String]? in
-          if let query = state.query { return query }
-          state.waiting = continuation
+        let ready = waiting.withLock { state -> Result<[String: String], any Error>? in
+          if let outcome = state.outcome { return outcome }
+          state.continuation = continuation
           return nil
         }
-        if let ready { continuation.resume(returning: ready) }
+        if let ready { continuation.resume(with: ready) }
       }
     } onCancel: {
       self.deliver(.failure(CancellationError()))
@@ -454,8 +570,8 @@ final class LoopbackListener: Sendable {
   func close() {
     let wasOpen = closed.withLock { closed -> Bool in defer { closed = true }; return !closed }
     guard wasOpen else { return }
-    shutdown(fd, Int32(SHUT_RDWR))
-    closeDescriptor(fd)
+    deliver(.failure(CancellationError()))
+    answered.signal()
   }
 }
 

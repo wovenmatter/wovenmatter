@@ -67,8 +67,16 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
   let claude = AgentMCPConfigs.claudeJSON(#"""
   {"mcpServers": {"github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/",
                              "headers": {"Authorization": "Bearer ghp_written"}}},
-   "projects": {"/work": {"mcpServers": {"old": {"type": "sse", "url": "https://old.example/sse"}}}}}
+   "projects": {"/work": {"mcpServers": {"old": {"type": "sse", "url": "https://old.example/sse"},
+                                         "search": {"command": "search-mcp", "args": ["--api-key", "abc123", "--root", "/work"]},
+                                         "maps": {"url": "https://maps.example/mcp?key=AIzaWritten&region=eu"}}}}}
   """#)
-  #expect(claude.map(\.server.name) == ["github"])
+  #expect(claude.map(\.server.name) == ["github", "maps", "search"])
   #expect(claude[0].valuesToEnter == ["Authorization header"])
+  // Credentials in a URL or the arguments stay behind too.
+  #expect(claude[1].project == "/work")
+  #expect(claude[1].server.transport == .http(url: "https://maps.example/mcp?key=&region=eu", headers: []))
+  #expect(claude[1].valuesToEnter == ["key in the URL"])
+  #expect(claude[2].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
+                                                 environment: [GatewayValue(name: "API_KEY", isSecret: true)]))
 }

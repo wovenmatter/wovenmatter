@@ -556,13 +556,19 @@ actor SessionManager {
     }
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
     let botReplyConversations = try await library.botReplyConversations(in: sessionID)
-    // The MCP gateway's servers as they are now; a session gets a change when its runtime next opens.
-    let gatewayServers = await gateway?.store.launchNames() ?? []
     if let host = hosts[sessionID] { return host }
+    let grant: ToolGrant = runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)
+    // The MCP gateway's servers are read each time the runtime opens, so a change reaches the session's next opening.
+    var tools: (@Sendable () async -> ToolAccess?)?
+    if let toolKeys {
+      let gateway = gateway
+      tools = { @Sendable () async -> ToolAccess? in
+        let servers = await gateway?.store.launchNames() ?? []
+        return toolKeys.access(grant, servers: servers)
+      }
+    }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
-                           configurations: configurations,
-                           tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID),
-                                                   servers: gatewayServers),
+                           configurations: configurations, tools: tools,
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
                            botReplyConversations: botReplyConversations)
@@ -607,7 +613,9 @@ actor SessionHost {
   private let runtime: any Runtime
   private let board: RunBoard
   private let configurations: RuntimeConfigurations
-  private let tools: ToolAccess?
+  /// The Woven MCP and the gateway's servers as the runtime opens with them;
+  /// nil without Woven tools.
+  private let tools: (@Sendable () async -> ToolAccess?)?
   private var live: (any RuntimeSession)?
   /// The runtime while it opens, which everyone who needs it meanwhile
   /// waits for, so it opens once (`openLive`).
@@ -683,7 +691,7 @@ actor SessionHost {
   private var pointsToSaved = false
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
-       configurations: RuntimeConfigurations, tools: ToolAccess? = nil, firstMessages: FirstMessageHook? = nil,
+       configurations: RuntimeConfigurations, tools: (@Sendable () async -> ToolAccess?)? = nil, firstMessages: FirstMessageHook? = nil,
        historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
        botReplyConversations: [String: BotConversation] = [:]) {
     self.botReplyConversations = botReplyConversations
@@ -1343,7 +1351,7 @@ actor SessionHost {
     try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
     let start = RuntimeStart(sessionID: sessionID, directory: directory, nativeHandle: handle, choices: choices,
-                             tools: tools)
+                             tools: await tools?())
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {

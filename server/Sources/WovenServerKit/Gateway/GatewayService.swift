@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WovenLibrary
 import WovenProtocol
 
@@ -30,15 +31,19 @@ final class GatewayService: Sendable {
     }, gateway: self, deliver: deliver, end: end)
   }
 
+  /// Each URL server's last sign-in status, by name and address.
+  private let statuses = Mutex<[String: (address: String, signIn: GatewaySignIn)]>([:])
+
   /// The gateway as the UI shows it, with each URL server's sign-in.
-  func settings() async -> MCPGatewaySettings {
+  /// `probing` asks each server again, for a few seconds at most; otherwise
+  /// the last answer stands, so a change replies at once.
+  func settings(probing: Bool = false) async -> MCPGatewaySettings {
     let config = await store.config()
     let states = await withTaskGroup(of: GatewayServerState.self) { group in
       for server in config.servers {
         group.addTask {
-          guard case .http = server.transport else { return GatewayServerState(server: server, signIn: nil) }
-          let resolved = try? await self.store.resolved(server.name, forSettings: true)
-          return GatewayServerState(server: server, signIn: await resolved.asyncMap { await self.oauth.status($0) } ?? .unreachable)
+          guard case .http(let address, _) = server.transport else { return GatewayServerState(server: server, signIn: nil) }
+          return GatewayServerState(server: server, signIn: await self.signIn(server.name, address: address, probing: probing))
         }
       }
       var states: [GatewayServerState] = []
@@ -49,12 +54,32 @@ final class GatewayService: Sendable {
     let found = AgentMCPConfigs.found(environment: ChildProcess.environment()).filter { !names.contains($0.server.name) }
     return MCPGatewaySettings(isEnabled: config.isEnabled, servers: states, found: found)
   }
-}
 
-private extension Optional {
-  func asyncMap<T>(_ transform: (Wrapped) async -> T?) async -> T? {
-    guard let self else { return nil }
-    return await transform(self)
+  private func signIn(_ name: String, address: String, probing: Bool) async -> GatewaySignIn {
+    let cached = statuses.withLock { $0[name] }.flatMap { $0.address == address ? $0.signIn : nil }
+    if !probing, let cached {
+      // Signing in or out is known here; nothing else changes without a probe.
+      let signedIn = await store.token(name) != nil
+      if signedIn { return .signedIn }
+      return cached == .signedIn ? .signedOut : cached
+    }
+    let probed = await Self.within(.seconds(12)) { () async -> GatewaySignIn in
+      guard let resolved = try? await self.store.resolved(name, forSettings: true) else { return .unreachable }
+      return await self.oauth.status(resolved) ?? .unreachable
+    } ?? .unreachable
+    statuses.withLock { $0[name] = (address, probed) }
+    return probed
+  }
+
+  /// What `work` returns, or nil once `limit` passes.
+  private static func within<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async -> T) async -> T? {
+    await withTaskGroup(of: T?.self) { group in
+      group.addTask { await work() }
+      group.addTask { try? await Task.sleep(for: limit); return nil }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
   }
 }
 
@@ -69,7 +94,7 @@ func registerMCPGateway(_ router: inout Router, gateway: GatewayService) {
   }
   router.on(GetMCPGateway.self) { _, caller in
     try local(caller)
-    return await gateway.settings()
+    return await gateway.settings(probing: true)
   }
   router.on(SetMCPGatewayEnabled.self) { request, caller in
     try local(caller)

@@ -57,48 +57,81 @@ final class MCPGatewayModel {
         return count == 1 ? "1 server" : "\(count) servers"
     }
 
-    func refresh() async { _ = await perform(GetMCPGateway()) }
+    /// Asks each server again; the page stays usable meanwhile.
+    func refresh() async { _ = await perform(GetMCPGateway(), blocking: false) }
 
-    func setEnabled(_ enabled: Bool) async { _ = await perform(SetMCPGatewayEnabled(isEnabled: enabled)) }
+    func setEnabled(_ enabled: Bool) async { await change(SetMCPGatewayEnabled(isEnabled: enabled)) }
 
-    func save(_ request: SaveGatewayServer) async -> Bool { await perform(request) }
+    func save(_ request: SaveGatewayServer) async -> Bool { await change(request) }
 
-    func remove(_ name: String) async { _ = await perform(RemoveGatewayServer(name: name)) }
+    func remove(_ name: String) async { await change(RemoveGatewayServer(name: name)) }
 
     func setServer(_ server: GatewayServer, enabled: Bool) async {
         var changed = server
         changed.isEnabled = enabled
-        _ = await perform(SaveGatewayServer(server: changed, replacing: server.name))
+        await change(SaveGatewayServer(server: changed, replacing: server.name))
     }
 
-    func signOut(_ name: String) async { _ = await perform(SignOutGatewayServer(name: name)) }
+    func signOut(_ name: String) async { await change(SignOutGatewayServer(name: name)) }
+
+    @ObservationIgnored private var signInGeneration = 0
+    @ObservationIgnored private var requests = 0
+    @ObservationIgnored private var applied = 0
 
     /// Opens the server's sign-in page, then waits for the browser to come back.
     func signIn(_ name: String, open: (URL) -> Void) async {
         guard signingIn == nil, let server, server.isConnected else { return }
+        signInGeneration += 1
+        let generation = signInGeneration
         signingIn = name
-        defer { signingIn = nil }
+        defer { if generation == signInGeneration { signingIn = nil } }
         do {
             let page = try await server.call(StartGatewaySignIn(name: name))
-            guard let url = URL(string: page.authorizationURL) else { return }
+            guard generation == signInGeneration, let url = URL(string: page.authorizationURL) else { return }
             open(url)
-            settings = try await server.call(FinishGatewaySignIn(name: name))
+            let signedIn = try await server.call(FinishGatewaySignIn(name: name))
+            guard generation == signInGeneration else { return }
+            requests += 1
+            applied = requests
+            settings = signedIn
             error = nil
         } catch {
+            guard generation == signInGeneration else { return }
             self.error = error.localizedDescription
         }
     }
 
+    /// Stops waiting for the browser; signing in again starts afresh.
+    func cancelSignIn() {
+        signInGeneration += 1
+        signingIn = nil
+    }
+
+    /// Makes a change, then asks the servers again, since a new key or
+    /// address can change how they answer.
     @discardableResult
-    private func perform<R: Request>(_ request: R) async -> Bool where R.Reply == MCPGatewaySettings {
+    private func change<R: Request>(_ request: R) async -> Bool where R.Reply == MCPGatewaySettings {
+        let changed = await perform(request)
+        if changed { Task { await refresh() } }
+        return changed
+    }
+
+    @discardableResult
+    private func perform<R: Request>(_ request: R, blocking: Bool = true) async -> Bool where R.Reply == MCPGatewaySettings {
         guard let server, server.isConnected else {
             error = ClientError.notConnected.localizedDescription
             return false
         }
-        busy = true
-        defer { busy = false }
+        if blocking { busy = true }
+        defer { if blocking { busy = false } }
+        requests += 1
+        let number = requests
         do {
-            settings = try await server.call(request)
+            let reply = try await server.call(request)
+            // A slow probe that started before a change must not undo it.
+            guard number > applied else { return true }
+            applied = number
+            settings = reply
             error = nil
             return true
         } catch {
@@ -139,7 +172,7 @@ struct SettingsMCPGatewayView: View {
                 }
                 serversSection(settings)
                 if !settings.found.isEmpty { foundSection(settings) }
-            } else if gateway.busy {
+            } else if gateway.error == nil {
                 SettingsEmpty("Loading…")
             }
             if let error = gateway.error { SettingsError(error) }
@@ -226,7 +259,11 @@ struct SettingsMCPGatewayView: View {
             Button("Add key") { draft = GatewayDraft(server: server) }
                 .buttonStyle(SettingsQuietButtonStyle())
         } else if gateway.signingIn == server.name {
-            SettingsStatus("Waiting for browser")
+            HStack(spacing: 8) {
+                SettingsStatus("Waiting for browser")
+                Button("Cancel") { gateway.cancelSignIn() }
+                    .buttonStyle(SettingsQuietButtonStyle())
+            }
         } else {
             switch state.signIn {
             case .signedIn: SettingsStatus("Signed in", tone: .good)
@@ -234,6 +271,7 @@ struct SettingsMCPGatewayView: View {
                 Button("Sign in") { Task { await gateway.signIn(server.name) { openURL($0) } } }
                     .buttonStyle(SettingsQuietButtonStyle())
                     .disabled(gateway.signingIn != nil)
+            case .refused: SettingsStatus("Key refused", tone: .warning)
             case .unreachable: SettingsStatus("Not reachable", tone: .warning)
             case .noSignIn, nil: SettingsStatus("Ready", tone: .good)
             }
@@ -245,14 +283,20 @@ struct SettingsMCPGatewayView: View {
     private func foundSection(_ settings: MCPGatewaySettings) -> some View {
         SettingsSection(title: "Found in your agents", detail: "Servers your agents on this Mac load from their own settings.") {
             ForEach(settings.found) { found in
-                SettingsRow(title: found.server.name,
-                            detail: found.agents.joined(separator: ", ") + " · " + GatewayDraft.address(of: found.server.transport)) {
+                SettingsRow(title: found.server.name, detail: foundDetail(found)) {
                     Button("Add") { add(found) }
                         .buttonStyle(SettingsQuietButtonStyle())
                         .disabled(gateway.busy || draft != nil)
                 }
             }
         }
+    }
+
+    private func foundDetail(_ found: FoundGatewayServer) -> String {
+        var parts = [found.agents.joined(separator: ", ")]
+        if let project = found.project { parts.append("Only in " + (project as NSString).lastPathComponent) }
+        parts.append(GatewayDraft.address(of: found.server.transport))
+        return parts.joined(separator: " · ")
     }
 
     /// Adds a found server at once, or opens it in the form when it has
@@ -303,6 +347,7 @@ struct GatewayDraft: Equatable {
     var clientID = ""
     var clientSecret = ""
     var hasClientSecret = false
+    var issuer = ""
 
     init() {}
 
@@ -312,6 +357,7 @@ struct GatewayDraft: Equatable {
         isEnabled = server.isEnabled
         clientID = server.clientID ?? ""
         hasClientSecret = server.hasClientSecret
+        issuer = server.issuer ?? ""
         switch server.transport {
         case .http(let url, let headers):
             kind = .url
@@ -349,9 +395,10 @@ struct GatewayDraft: Equatable {
             secrets[value.name.trimmingCharacters(in: .whitespaces)] = value.value
         }
         let client = kind == .url ? clientID.trimmingCharacters(in: .whitespaces) : ""
+        let trustedIssuer = client.isEmpty ? "" : issuer.trimmingCharacters(in: .whitespaces)
         return SaveGatewayServer(
             server: GatewayServer(name: name.trimmingCharacters(in: .whitespaces), transport: transport, isEnabled: isEnabled,
-                                  clientID: client.isEmpty ? nil : client),
+                                  clientID: client.isEmpty ? nil : client, issuer: trustedIssuer.isEmpty ? nil : trustedIssuer),
             replacing: replacing, secrets: secrets, clientSecret: clientSecret.isEmpty ? nil : clientSecret)
     }
 
@@ -465,6 +512,10 @@ private struct GatewayServerForm: View {
                         SecureField(draft.hasClientSecret ? "Saved" : "Optional", text: $draft.clientSecret)
                             .wovenInput()
                             .privacySensitive()
+                    }
+                    SettingsField("Sign-in server") {
+                        TextField("Only when it isn't on the server's own address", text: $draft.issuer)
+                            .wovenInput()
                     }
                 }
             }

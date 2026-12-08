@@ -3,12 +3,20 @@ import Foundation
 import FoundationNetworking
 #endif
 import Synchronization
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
-/// HTTP for the gateway: a response's status and headers as soon as they
-/// come, then its body as it streams. Redirects are never followed, so a
-/// token or secret goes only to the address it was meant for. Streams with
-/// a delegate because `URLSession.bytes(for:)` is not on Linux.
-enum GatewayHTTP {
+/// HTTP for the gateway, on one session so connections are reused: a
+/// response's status and headers as soon as they come, then its body as it
+/// streams. Redirects are never followed, so a token or secret goes only to
+/// the address it was meant for. Streams with a delegate because
+/// `URLSession.bytes(for:)` is not on Linux.
+final class GatewayHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  static let shared = GatewayHTTP()
+
   struct Response: Sendable {
     var status: Int
     /// Header names in lowercase.
@@ -28,27 +36,45 @@ enum GatewayHTTP {
     }
   }
 
-  struct Failure: Error, CustomStringConvertible {
-    var description: String
+  private struct Pending {
+    var opened: CheckedContinuation<Response, any Error>?
+    var stream: AsyncThrowingStream<Data, any Error>?
+    var body: AsyncThrowingStream<Data, any Error>.Continuation
   }
 
-  /// Sends `request` and returns once the response's headers are in. The
-  /// body stream ends with the response; cancelling the task reading it, or
-  /// dropping it, cancels the request.
-  static func send(_ request: URLRequest, timeout: TimeInterval = 30) async throws -> Response {
-    var request = request
-    request.timeoutInterval = timeout
+  private let pending = Mutex<[Int: Pending]>([:])
+  private var session: URLSession!
+
+  override private init() {
+    super.init()
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpShouldSetCookies = false
+    configuration.httpCookieAcceptPolicy = .never
+    configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-    configuration.timeoutIntervalForRequest = timeout
+    configuration.timeoutIntervalForRequest = 3600
     configuration.timeoutIntervalForResource = 365 * 86_400
-    let reader = Reader()
-    let session = URLSession(configuration: configuration, delegate: reader, delegateQueue: nil)
+    session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+  }
+
+  /// Sends `request` and returns once the response's headers are in.
+  /// `timeout` is how long it may go without a byte. The body stream ends
+  /// with the response; cancelling the calling task, or dropping the body,
+  /// cancels the request.
+  static func send(_ request: URLRequest, timeout: TimeInterval = 30) async throws -> Response {
+    try await shared.send(request, timeout: timeout)
+  }
+
+  private func send(_ request: URLRequest, timeout: TimeInterval) async throws -> Response {
+    var request = request
+    request.timeoutInterval = timeout
     let task = session.dataTask(with: request)
+    let id = task.taskIdentifier
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        reader.start(continuation: continuation, task: task, session: session)
+        let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
+        body.onTermination = { _ in task.cancel() }
+        pending.withLock { $0[id] = Pending(opened: continuation, stream: stream, body: body) }
         task.resume()
       }
     } onCancel: {
@@ -66,93 +92,88 @@ enum GatewayHTTP {
     return (response.status, object, response.headers)
   }
 
-  private final class Reader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private struct State {
-      var opened: CheckedContinuation<Response, any Error>?
-      var stream: AsyncThrowingStream<Data, any Error>?
-      var body: AsyncThrowingStream<Data, any Error>.Continuation?
+  /// Hands over the response once its headers are known, once.
+  private func open(_ task: URLSessionTask) {
+    let taken = pending.withLock { all -> (CheckedContinuation<Response, any Error>, AsyncThrowingStream<Data, any Error>)? in
+      guard let opened = all[task.taskIdentifier]?.opened, let stream = all[task.taskIdentifier]?.stream else { return nil }
+      all[task.taskIdentifier]?.opened = nil
+      all[task.taskIdentifier]?.stream = nil
+      return (opened, stream)
     }
-    private let state = Mutex(State())
+    guard let (continuation, stream) = taken else { return }
+    let http = task.response as? HTTPURLResponse
+    var headers: [String: String] = [:]
+    for (key, value) in http?.allHeaderFields ?? [:] {
+      if let key = key as? String, let value = value as? String { headers[key.lowercased()] = value }
+    }
+    continuation.resume(returning: Response(status: http?.statusCode ?? 0, headers: headers, body: stream))
+  }
 
-    func start(continuation: CheckedContinuation<Response, any Error>, task: URLSessionTask, session: URLSession) {
-      let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
-      body.onTermination = { _ in
-        task.cancel()
-        session.invalidateAndCancel()
-      }
-      state.withLock {
-        $0.opened = continuation
-        $0.stream = stream
-        $0.body = body
-      }
-    }
+  #if canImport(Darwin)
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+    completionHandler(.allow)
+    open(dataTask)
+  }
 
-    /// The continuation waiting for the response, taken once.
-    private func takeOpened() -> (CheckedContinuation<Response, any Error>, AsyncThrowingStream<Data, any Error>)? {
-      state.withLock { state in
-        guard let opened = state.opened, let stream = state.stream else { return nil }
-        state.opened = nil
-        state.stream = nil
-        return (opened, stream)
-      }
-    }
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+  #else
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                  completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    completionHandler(.allow)
+    open(dataTask)
+  }
 
-    /// Hands over the response once its headers are known: at its first
-    /// bytes or, for one with no body, when it ends.
-    private func open(_ task: URLSessionTask) {
-      guard let (continuation, stream) = takeOpened() else { return }
-      let http = task.response as? HTTPURLResponse
-      var headers: [String: String] = [:]
-      for (key, value) in http?.allHeaderFields ?? [:] {
-        if let key = key as? String, let value = value as? String { headers[key.lowercased()] = value }
-      }
-      continuation.resume(returning: Response(status: http?.statusCode ?? 0, headers: headers, body: stream))
-    }
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+  #endif
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-      open(dataTask)
-      _ = state.withLock { $0.body?.yield(data) }
-    }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    open(dataTask)
+    let body = pending.withLock { $0[dataTask.taskIdentifier]?.body }
+    body?.yield(data)
+  }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-      if let error, let (continuation, _) = takeOpened() {
-        continuation.resume(throwing: error)
-      } else if error == nil {
-        open(task)
-      }
-      state.withLock {
-        if let error { $0.body?.finish(throwing: error) } else { $0.body?.finish() }
-        $0.body = nil
-      }
-      session.finishTasksAndInvalidate()
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    if error == nil { open(task) }
+    let finished = pending.withLock { $0.removeValue(forKey: task.taskIdentifier) }
+    guard let finished else { return }
+    if let error {
+      finished.opened?.resume(throwing: error)
+      finished.body.finish(throwing: error)
+    } else {
+      finished.body.finish()
     }
-
-    #if canImport(Darwin)
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-      completionHandler(nil)
-    }
-    #else
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-      completionHandler(nil)
-    }
-    #endif
   }
 }
 
 /// Where the gateway may send a credential: HTTPS anywhere, plain HTTP only
-/// to this machine. An address with a user or password is refused, since it
-/// would carry a credential of its own.
+/// to this machine's own addresses. An address with a user or password is
+/// refused, since it would carry a credential of its own.
 func gatewayCredentialDestination(_ text: String) -> URL? {
   guard let url = URL(string: text), let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
         components.user == nil, components.password == nil, let host = components.host, !host.isEmpty else { return nil }
   switch components.scheme?.lowercased() {
   case "https": return url
-  case "http":
-    let bare = host.hasPrefix("[") ? String(host.dropFirst().dropLast()) : host
-    let loopback = bare == "localhost" || bare.hasSuffix(".localhost") || bare.hasPrefix("127.") || bare == "::1"
-    return loopback ? url : nil
+  case "http": return isLoopbackHost(host) ? url : nil
   default: return nil
   }
+}
+
+/// `localhost` and its names, an IPv4 loopback address (127.x.x.x), or `::1`;
+/// never a DNS name that merely starts with `127.`.
+private func isLoopbackHost(_ host: String) -> Bool {
+  let bare = host.hasPrefix("[") ? String(host.dropFirst().dropLast()) : host
+  let lower = bare.lowercased()
+  if lower == "localhost" || lower.hasSuffix(".localhost") { return true }
+  var v4 = in_addr()
+  if inet_pton(AF_INET, bare, &v4) == 1 { return bare.hasPrefix("127.") }
+  var v6 = in6_addr()
+  if inet_pton(AF_INET6, bare, &v6) == 1 { return withUnsafeBytes(of: &v6) { Array($0) } == Array(repeating: 0, count: 15) + [1] }
+  return false
 }

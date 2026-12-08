@@ -166,7 +166,9 @@ actor Secrets {
 
   /// Sets an API key for every machine that has a public key, or removes it everywhere.
   func setAPIKey(_ provider: String, _ key: String?) async throws {
-    guard !Self.gitHubSecrets.contains(provider) else { throw RuntimeError.failed("\(provider) is not an API key.") }
+    guard !Self.gitHubSecrets.contains(provider), !provider.hasPrefix(GatewayStore.secretPrefix) else {
+      throw RuntimeError.failed("\(provider) is not an API key.")
+    }
     try await setSecret(provider, key.map { Data($0.utf8) })
   }
 

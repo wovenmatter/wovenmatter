@@ -12,9 +12,11 @@ enum AgentMCPConfigs {
     var parse: (String) -> [Found]
   }
 
-  struct Found {
+  struct Found: Equatable {
     var server: GatewayServer
     var valuesToEnter: [String]
+    /// The project folder it is set for, when it is not for every project.
+    var project: String?
   }
 
   static func files(home: String, environment: [String: String]) -> [File] {
@@ -41,14 +43,16 @@ enum AgentMCPConfigs {
     for file in files(home: home, environment: environment) {
       guard let text = try? String(contentsOfFile: file.path, encoding: .utf8) else { continue }
       for found in file.parse(text) where GatewayServer.isValidName(found.server.name) {
-        if let index = merged.firstIndex(where: { $0.found.server == found.server }) {
+        if let index = merged.firstIndex(where: { $0.found.server == found.server && $0.found.project == found.project }) {
           if !merged[index].agents.contains(file.agent) { merged[index].agents.append(file.agent) }
         } else {
           merged.append((found, [file.agent]))
         }
       }
     }
-    return merged.map { FoundGatewayServer(server: $0.found.server, valuesToEnter: $0.found.valuesToEnter, agents: $0.agents) }
+    return merged.map {
+      FoundGatewayServer(server: $0.found.server, valuesToEnter: $0.found.valuesToEnter, agents: $0.agents, project: $0.found.project)
+    }
   }
 
   // MARK: Shapes
@@ -57,6 +61,89 @@ enum AgentMCPConfigs {
   /// it, a fallback included, can hold the secret itself.
   private static func isReference(_ value: String) -> Bool {
     value.range(of: #"^((Bearer|Basic|Token) )?\$\{(env:)?[A-Za-z_][A-Za-z0-9_]*\}$"#, options: .regularExpression) != nil
+  }
+
+  /// A query parameter, flag or value that likely holds a credential.
+  private static let sensitive = #"(?i)(key|token|secret|passw|auth|sig|credential|cookie|session)"#
+  private static let credentialShape = #"^(sk-|sk_|ghp_|gho_|github_pat_|xox[abpr]-|glpat-|AKIA|AIza|ya29\.)"#
+
+  /// `url` without the values of query parameters that look like
+  /// credentials; each one left out is to be entered again.
+  static func redacted(url: String, _ toEnter: inout [String]) -> String {
+    guard var components = URLComponents(string: url), let items = components.queryItems, !items.isEmpty else { return url }
+    components.queryItems = items.map { item in
+      guard let value = item.value, !value.isEmpty, !isReference(value),
+            item.name.range(of: sensitive, options: .regularExpression) != nil
+              || value.range(of: credentialShape, options: .regularExpression) != nil else { return item }
+      toEnter.append("\(item.name) in the URL")
+      return URLQueryItem(name: item.name, value: "")
+    }
+    if components.user != nil || components.password != nil {
+      components.user = nil
+      components.password = nil
+      toEnter.append("the URL's sign-in")
+    }
+    return components.string ?? url
+  }
+
+  /// `arguments` with each credential-looking value moved into a secret
+  /// environment value the argument names, to be entered again.
+  static func redacted(arguments: [String], environment: inout [GatewayValue], _ toEnter: inout [String]) -> [String] {
+    func variable(_ flag: Substring) -> String {
+      let name = flag.drop { $0 == "-" }.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }
+      let joined = String(name)
+      return joined.isEmpty || joined.first!.isNumber ? "SECRET_\(joined)" : joined
+    }
+    func secret(_ name: String) -> String {
+      if !environment.contains(where: { $0.name == name }) {
+        environment.append(GatewayValue(name: name, isSecret: true))
+        toEnter.append(name)
+      }
+      return "${\(name)}"
+    }
+    func isCredential(_ value: Substring) -> Bool {
+      !value.isEmpty && !isReference(String(value)) && value.range(of: credentialShape, options: .regularExpression) != nil
+    }
+    var result: [String] = []
+    var index = 0
+    while index < arguments.count {
+      let argument = arguments[index]
+      if argument.hasPrefix("-"), let equals = argument.firstIndex(of: "=") {
+        let flag = argument[..<equals], value = argument[argument.index(after: equals)...]
+        if !value.isEmpty, !isReference(String(value)),
+           flag.range(of: sensitive, options: .regularExpression) != nil || isCredential(value) {
+          result.append("\(flag)=\(secret(variable(flag)))")
+        } else {
+          result.append(argument)
+        }
+      } else if argument.hasPrefix("-"), argument.range(of: sensitive, options: .regularExpression) != nil,
+                index + 1 < arguments.count, !isReference(arguments[index + 1]),
+                !arguments[index + 1].hasPrefix("-"), !arguments[index + 1].hasPrefix("/"), !arguments[index + 1].hasPrefix("~"),
+                !arguments[index + 1].hasPrefix(".") {
+        result.append(argument)
+        result.append(secret(variable(Substring(argument))))
+        index += 1
+      } else if isCredential(Substring(argument)) {
+        result.append(secret("SECRET_\(result.count)"))
+      } else {
+        result.append(argument)
+      }
+      index += 1
+    }
+    return result
+  }
+
+  /// A command server, its credentials kept back.
+  private static func command(_ name: String, _ command: String, _ arguments: [String], _ environment: [GatewayValue],
+                              enabled: Bool, _ toEnter: inout [String]) -> GatewayServer {
+    var environment = environment
+    let arguments = redacted(arguments: arguments, environment: &environment, &toEnter)
+    return GatewayServer(name: name, transport: .command(command: command, arguments: arguments, environment: environment), isEnabled: enabled)
+  }
+
+  /// A URL server, its credentials kept back.
+  private static func http(_ name: String, _ url: String, _ headers: [GatewayValue], enabled: Bool, _ toEnter: inout [String]) -> GatewayServer {
+    GatewayServer(name: name, transport: .http(url: redacted(url: url, &toEnter), headers: headers), isEnabled: enabled)
   }
 
   private static func values(_ record: Any?, _ toEnter: inout [String], label: (String) -> String = { $0 }) -> [GatewayValue] {
@@ -76,13 +163,13 @@ enum AgentMCPConfigs {
     let enabled = entry["disabled"] as? Bool != true && entry["enabled"] as? Bool != false
     if let command = entry["command"] as? String {
       let environment = values(entry["env"], &toEnter)
-      return Found(server: GatewayServer(name: name, transport: .command(command: command, arguments: entry["args"] as? [String] ?? [],
-                                                                       environment: environment), isEnabled: enabled),
-                   valuesToEnter: toEnter)
+      let server = Self.command(name, command, entry["args"] as? [String] ?? [], environment, enabled: enabled, &toEnter)
+      return Found(server: server, valuesToEnter: toEnter)
     }
     guard let url = (entry["url"] ?? entry["serverUrl"] ?? entry["httpUrl"]) as? String, entry["type"] as? String != "sse" else { return nil }
     let headers = values(entry["headers"], &toEnter) { "\($0) header" }
-    return Found(server: GatewayServer(name: name, transport: .http(url: url, headers: headers), isEnabled: enabled), valuesToEnter: toEnter)
+    let server = http(name, url, headers, enabled: enabled, &toEnter)
+    return Found(server: server, valuesToEnter: toEnter)
   }
 
   private static func object(_ text: String) -> [String: Any]? {
@@ -100,7 +187,13 @@ enum AgentMCPConfigs {
   static func claudeJSON(_ text: String) -> [Found] {
     guard let file = object(text) else { return [] }
     let projects = (file["projects"] as? [String: Any]) ?? [:]
-    return jsonServers(file["mcpServers"]) + projects.keys.sorted().flatMap { jsonServers((projects[$0] as? [String: Any])?["mcpServers"]) }
+    return jsonServers(file["mcpServers"]) + projects.keys.sorted().flatMap { project in
+      jsonServers((projects[project] as? [String: Any])?["mcpServers"]).map { found in
+        var found = found
+        found.project = project
+        return found
+      }
+    }
   }
 
   /// OpenCode's `opencode.json` `mcp` entries.
@@ -112,13 +205,13 @@ enum AgentMCPConfigs {
       let enabled = entry["enabled"] as? Bool != false
       if entry["type"] as? String == "local", let command = entry["command"] as? [String], let executable = command.first {
         let environment = values(entry["environment"], &toEnter)
-        return Found(server: GatewayServer(name: name, transport: .command(command: executable, arguments: Array(command.dropFirst()),
-                                                                         environment: environment), isEnabled: enabled),
-                     valuesToEnter: toEnter)
+        let server = Self.command(name, executable, Array(command.dropFirst()), environment, enabled: enabled, &toEnter)
+        return Found(server: server, valuesToEnter: toEnter)
       }
       guard entry["type"] as? String == "remote", let url = entry["url"] as? String else { return nil }
       let headers = values(entry["headers"], &toEnter) { "\($0) header" }
-      return Found(server: GatewayServer(name: name, transport: .http(url: url, headers: headers), isEnabled: enabled), valuesToEnter: toEnter)
+      let server = http(name, url, headers, enabled: enabled, &toEnter)
+      return Found(server: server, valuesToEnter: toEnter)
     }
   }
 
@@ -134,9 +227,9 @@ enum AgentMCPConfigs {
       if let command = entry["command"] as? String {
         var environment = values(entry["env"], &toEnter)
         environment += passed.filter { value in !environment.contains { $0.name == value.name } }
-        return Found(server: GatewayServer(name: name, transport: .command(command: command, arguments: (entry["args"] as? [Any])?.compactMap { $0 as? String } ?? [],
-                                                                         environment: environment), isEnabled: enabled),
-                     valuesToEnter: toEnter)
+        let arguments = (entry["args"] as? [Any])?.compactMap { $0 as? String } ?? []
+        let server = Self.command(name, command, arguments, environment, enabled: enabled, &toEnter)
+        return Found(server: server, valuesToEnter: toEnter)
       }
       guard let url = entry["url"] as? String else { return nil }
       var headers = values(entry["http_headers"], &toEnter) { "\($0) header" }
@@ -147,7 +240,8 @@ enum AgentMCPConfigs {
       for (header, variable) in (entry["env_http_headers"] as? [String: Any]) ?? [:] {
         if let variable = variable as? String { add(GatewayValue(name: header, value: "${\(variable):-}")) }
       }
-      return Found(server: GatewayServer(name: name, transport: .http(url: url, headers: headers), isEnabled: enabled), valuesToEnter: toEnter)
+      let server = http(name, url, headers, enabled: enabled, &toEnter)
+      return Found(server: server, valuesToEnter: toEnter)
     }
   }
 }

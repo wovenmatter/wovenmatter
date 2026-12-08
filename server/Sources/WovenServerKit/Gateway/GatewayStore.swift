@@ -14,15 +14,31 @@ actor GatewayStore {
 
   let library: Library
   let secrets: Secrets
+  /// Every write, held across its awaits, so two never interleave.
+  private let writing = AsyncLock()
 
   init(library: Library, secrets: Secrets) {
     self.library = library
     self.secrets = secrets
   }
 
+  /// A server's secret values, kept only for the destination they were
+  /// entered for (`origin`): a server pointed elsewhere needs them again.
   struct Saved: Codable, Sendable {
     var values: [String: String] = [:]
     var clientSecret: String?
+    var origin: String?
+  }
+
+  /// Where a server's secrets go: a URL's scheme, host and port, or a command.
+  static func origin(of transport: GatewayTransport) -> String {
+    switch transport {
+    case .http(let url, _):
+      guard let components = URLComponents(string: url.trimmingCharacters(in: .whitespaces)) else { return "url:" + url }
+      return "url:\(components.scheme?.lowercased() ?? "")://\(components.host?.lowercased() ?? "")\(components.port.map { ":\($0)" } ?? "")"
+    case .command(let command, _, _):
+      return "command:" + command.trimmingCharacters(in: .whitespaces)
+    }
   }
 
   // MARK: The setting
@@ -31,9 +47,10 @@ actor GatewayStore {
   /// whether each secret is saved.
   func config() async -> (isEnabled: Bool, servers: [GatewayServer]) {
     let value = (try? await library.setting(Self.settingKey))?.value
-    var servers = value?["servers"]?.array?.compactMap { try? $0.decode(GatewayServer.self) } ?? []
+    var servers = value?["servers"]?.array?.compactMap { try? $0.decode(GatewayServer.self) }
+      .filter { GatewayServer.isValidName($0.name) } ?? []
     for index in servers.indices {
-      let saved = await saved(servers[index].name)
+      let saved = await saved(servers[index].name, for: servers[index].transport)
       servers[index] = Self.marked(servers[index], saved: saved)
     }
     return (value?["enabled"]?.bool == true, servers)
@@ -44,10 +61,14 @@ actor GatewayStore {
   }
 
   func setEnabled(_ isEnabled: Bool) async throws {
-    try await write(isEnabled: isEnabled, servers: config().servers)
+    try await writing.run { try await self.write(isEnabled: isEnabled, servers: self.config().servers) }
   }
 
   func save(_ request: SaveGatewayServer) async throws {
+    try await writing.run { try await self.saveNow(request) }
+  }
+
+  private func saveNow(_ request: SaveGatewayServer) async throws {
     var server = request.server
     server.name = server.name.trimmingCharacters(in: .whitespaces)
     guard GatewayServer.isValidName(server.name) else {
@@ -67,9 +88,11 @@ actor GatewayStore {
     if server.name != request.replacing, servers.contains(where: { $0.name == server.name }) {
       throw ProtocolError(.badRequest, "There is already a server named \(server.name).")
     }
-    // Secret values: what was entered, else what was saved under the old name.
-    let old = await saved(request.replacing ?? server.name)
-    var saved = Saved()
+    // Secret values: what was entered, else what was saved under the old
+    // name, while the server still goes to the same place.
+    let origin = Self.origin(of: server.transport)
+    let old = await saved(request.replacing ?? server.name, origin: origin)
+    var saved = Saved(origin: origin)
     for value in server.transport.values where value.isSecret {
       if let entered = request.secrets[value.name], !entered.isEmpty {
         saved.values[value.name] = entered
@@ -79,8 +102,10 @@ actor GatewayStore {
     }
     if server.clientID?.isEmpty == false {
       saved.clientSecret = request.clientSecret.map { $0.isEmpty ? nil : $0 } ?? old.clientSecret
+      if server.issuer?.trimmingCharacters(in: .whitespaces).isEmpty != false { server.issuer = nil }
     } else {
       server.clientID = nil
+      server.issuer = nil
     }
     server = Self.stored(server)
     servers.removeAll { $0.name == request.replacing || $0.name == server.name }
@@ -99,10 +124,12 @@ actor GatewayStore {
   }
 
   func remove(_ name: String) async throws {
-    let current = await config()
-    try await write(isEnabled: current.isEnabled, servers: current.servers.filter { $0.name != name })
-    try await setSaved(name, nil)
-    try await setToken(name, nil)
+    try await writing.run {
+      let current = await self.config()
+      try await self.write(isEnabled: current.isEnabled, servers: current.servers.filter { $0.name != name })
+      try await self.setSaved(name, nil)
+      try await self.setToken(name, nil)
+    }
   }
 
   private func write(isEnabled: Bool, servers: [GatewayServer]) async throws {
@@ -141,14 +168,19 @@ actor GatewayStore {
 
   private static func signInChanged(_ old: GatewayServer, _ new: GatewayServer) -> Bool {
     guard case .http(let oldURL, _) = old.transport, case .http(let newURL, _) = new.transport else { return true }
-    return oldURL != newURL || old.clientID != new.clientID
+    return oldURL != newURL || old.clientID != new.clientID || old.issuer != new.issuer
   }
 
   // MARK: Sealed
 
-  func saved(_ name: String) async -> Saved {
+  /// What is saved for a server, only while it goes where it was entered for.
+  func saved(_ name: String, for transport: GatewayTransport) async -> Saved {
+    await saved(name, origin: Self.origin(of: transport))
+  }
+
+  private func saved(_ name: String, origin: String) async -> Saved {
     guard let data = try? await secrets.secret(Self.secretPrefix + "values." + name), !data.isEmpty,
-          let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return Saved() }
+          let saved = try? JSONDecoder().decode(Saved.self, from: data), saved.origin == origin else { return Saved() }
     return saved
   }
 
@@ -162,7 +194,24 @@ actor GatewayStore {
     return try? JSONDecoder().decode(GatewayToken.self, from: data)
   }
 
-  func setToken(_ name: String, _ token: GatewayToken?) async throws {
+  /// Saves or forgets a sign-in, after any other write.
+  func storeToken(_ name: String, _ token: GatewayToken?) async throws {
+    try await writing.run { try await self.setToken(name, token) }
+  }
+
+  /// Saves a refreshed sign-in only while the one it replaces is still
+  /// current: a sign-out or a new sign-in meanwhile wins. Returns what is
+  /// current afterwards.
+  func replaceToken(_ name: String, replacing old: GatewayToken, with new: GatewayToken) async throws -> GatewayToken? {
+    try await writing.run {
+      let current = await self.token(name)
+      guard let current, current.accessToken == old.accessToken, current.refreshToken == old.refreshToken else { return current }
+      try await self.setToken(name, new)
+      return new
+    }
+  }
+
+  private func setToken(_ name: String, _ token: GatewayToken?) async throws {
     try await secrets.setSecret(Self.secretPrefix + "token." + name, try token.map { try JSONEncoder().encode($0) })
   }
 
@@ -178,7 +227,7 @@ actor GatewayStore {
     guard let server = current.servers.first(where: { $0.name == name }), server.isEnabled || forSettings else {
       throw GatewayFailure("\(name) is not in Woven Matter's MCP gateway, or is turned off there.")
     }
-    let saved = await saved(name)
+    let saved = await saved(name, for: server.transport)
     func fill(_ values: [GatewayValue]) throws -> [String: String] {
       var filled: [String: String] = [:]
       for value in values {
@@ -200,13 +249,15 @@ actor GatewayStore {
       guard let destination = gatewayCredentialDestination(expanded) else {
         throw GatewayFailure("\(name)'s address is not https, or http on this machine.")
       }
-      return ResolvedGatewayServer(name: name, clientID: server.clientID, clientSecret: saved.clientSecret,
+      return ResolvedGatewayServer(name: name, clientID: server.clientID, clientSecret: saved.clientSecret, issuer: server.issuer,
                                    transport: .http(url: destination, headers: try fill(headers)))
     case .command(let command, let arguments, let environment):
-      return ResolvedGatewayServer(name: name, clientID: nil, clientSecret: nil,
+      // Arguments may name the server's own values, secrets included.
+      let filled = try fill(environment)
+      return ResolvedGatewayServer(name: name, clientID: nil, clientSecret: nil, issuer: nil,
                                    transport: .command(command: try Self.expand(command, server: name),
-                                                       arguments: try arguments.map { try Self.expand($0, server: name) },
-                                                       environment: try fill(environment)))
+                                                       arguments: try arguments.map { try Self.expand($0, server: name, values: filled) },
+                                                       environment: filled))
     }
   }
 
@@ -214,20 +265,22 @@ actor GatewayStore {
   func launchNames() async -> [String] {
     let current = await config()
     guard current.isEnabled else { return [] }
-    return current.servers.filter(\.isEnabled).map(\.name)
+    return current.servers.filter(\.isEnabled).map(\.name).filter(GatewayServer.isValidName)
   }
 
   // MARK: References
 
   /// `text` with each `${NAME}`, `${NAME:-default}` and `${env:NAME}` filled
-  /// in from the environment the server's children get.
-  static func expand(_ text: String, server: String) throws -> String {
-    try expanded(text, missing: { throw GatewayFailure("\(server) names \($0), which is not set where Woven Matter runs.") }) ?? text
+  /// in from `values`, then the environment the server's children get.
+  static func expand(_ text: String, server: String, values: [String: String] = [:]) throws -> String {
+    try expanded(text, values: values, missing: {
+      throw GatewayFailure("\(server) names \($0), which is not set where Woven Matter runs.")
+    }) ?? text
   }
 
-  static func expanded(_ text: String, missing: (String) throws -> Void = { _ in }) rethrows -> String? {
+  static func expanded(_ text: String, values: [String: String] = [:], missing: (String) throws -> Void = { _ in }) rethrows -> String? {
     guard text.contains("${") else { return text }
-    let environment = ChildProcess.environment()
+    let environment = ChildProcess.environment().merging(values) { $1 }
     var result = ""
     var rest = Substring(text)
     while let start = rest.range(of: "${") {
@@ -258,14 +311,16 @@ actor GatewayStore {
 }
 
 /// A gateway server as a relay reaches it, secrets included. Never sent anywhere.
-struct ResolvedGatewayServer: Sendable {
-  enum Transport: Sendable {
+struct ResolvedGatewayServer: Sendable, Equatable {
+  enum Transport: Sendable, Equatable {
     case http(url: URL, headers: [String: String])
     case command(command: String, arguments: [String], environment: [String: String])
   }
   var name: String
   var clientID: String?
   var clientSecret: String?
+  /// The issuer the person trusts with the client secret.
+  var issuer: String?
   var transport: Transport
 }
 
@@ -291,4 +346,20 @@ struct GatewayToken: Codable, Sendable {
 struct GatewayFailure: Error, CustomStringConvertible {
   var description: String
   init(_ description: String) { self.description = description }
+}
+
+/// A lock held across awaits: each `run` waits for the one before it.
+actor AsyncLock {
+  private var held = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func run<T: Sendable>(_ body: @Sendable () async throws -> T) async rethrows -> T {
+    while held { await withCheckedContinuation { waiting.append($0) } }
+    held = true
+    defer {
+      held = false
+      if !waiting.isEmpty { waiting.removeFirst().resume() }
+    }
+    return try await body()
+  }
 }

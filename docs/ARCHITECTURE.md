@@ -691,27 +691,36 @@ runs gets them, whatever its harness. Agents never connect to them directly.
 - The servers are in the synced setting `mcpGateway`, with one switch for all
   of them: by URL (Streamable HTTP) or by a command, each with its headers or
   environment, which may name `${NAME}` variables of the server's
-  environment. A value marked secret and a server's OAuth client secret are
-  sealed for every machine (`mcp-gateway.values.<name>`) and never come back
-  to a UI.
+  environment (a command's arguments may also name its own values). A value
+  marked secret and a server's OAuth client secret are sealed for every
+  machine (`mcp-gateway.values.<name>`), never come back to a UI, and serve
+  only the address or command they were entered for. Only the gateway's own
+  requests write that setting and those secrets.
 - Each session is given each server under its own name as a stdio server: the
   same bridge as the Woven MCP, with a key of its own for that server. The
   server of the machine the session runs on relays the bridge: it starts a
   command server itself, in the session's folder, or reaches a URL server
   with its headers and Woven Matter's sign-in, added on that last hop. A
-  session gets the servers as they are when its runtime opens.
+  session gets the list of servers as it is when its runtime opens; the relay
+  checks each message against the gateway as it is then, and ends once its
+  server is turned off, removed or changed. OpenCode, one process for every
+  session, gets the list as it is when that process starts, and starts its
+  command servers in the home folder.
 - Woven Matter signs in to a URL server itself (MCP authorization: resource
   and server metadata, client registration or the client given, PKCE). The
   browser returns to a listener on the Mac it was started from, so only the
   UI on that Mac starts it. The tokens are sealed for every machine
   (`mcp-gateway.token.<name>`), so one sign-in serves every machine; any
   server refreshes them, and a sign-in serves only the address and client it
-  was given for. The relay never follows a redirect and sends credentials
-  only over HTTPS, or HTTP on the same machine.
+  was given for. A configured client secret goes only to the sign-in server
+  the person names, or else one on the MCP server's own origin. The relay
+  never follows a redirect and sends credentials only over HTTPS, or HTTP on
+  the same machine.
 - **Found in your agents** lists the servers Claude Code, Codex, Grok Build
   (Cursor's file) and OpenCode load from their own config on that machine.
   Adding one copies it; `${NAME}` references come along, and values the file
-  writes out are entered again as secrets. Woven Matter never changes those
+  writes out, credential-looking URL parameters and arguments among them,
+  are entered again as secrets. Woven Matter never changes those
   files.
 
 ## Scheduling

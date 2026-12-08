@@ -9,48 +9,68 @@ import WovenProtocol
 /// the server and the server's come back, in order. A command server runs as
 /// this server's child in the session's folder; a URL server is reached over
 /// Streamable HTTP with its headers and Woven Matter's sign-in, added here
-/// and nowhere else.
+/// and nowhere else. Before each message the server is resolved again, so a
+/// server turned off, removed, or given other values ends the relay.
 final class GatewayRelay: Sendable {
   private let input: AsyncStream<Data>.Continuation
-  private let worker: Task<Void, Never>
+  private let closed = Flag()
 
-  /// `deliver` takes each line for the agent; `end` is called once when
-  /// the server is gone, so the bridge can close.
+  /// `deliver` takes each line for the agent; `end` is called once the
+  /// server is gone, so the bridge can close. It may be called more than once.
   init(name: String, directory: @escaping @Sendable () async -> String, gateway: GatewayService,
        deliver: @escaping @Sendable (Data) -> Void, end: @escaping @Sendable () -> Void) {
     let (lines, input) = AsyncStream<Data>.makeStream()
     self.input = input
-    worker = Task {
+    let closed = closed
+    Task {
       var upstream: (any GatewayUpstream)?
-      var failure: String?
+      var opened: ResolvedGatewayServer?
       for await line in lines {
-        if upstream == nil, failure == nil {
+        if closed.isSet { break }
+        let message = try? JSONDecoder().decode(JSONValue.self, from: line)
+        func fail(_ text: String) {
+          if let message, let reply = GatewayRelay.error(to: message, text) { deliver(reply) }
+        }
+        let server: ResolvedGatewayServer
+        do {
+          server = try await gateway.store.resolved(name)
+        } catch {
+          fail("\(error)")
+          if upstream != nil { break }
+          continue
+        }
+        if let opened, opened != server {
+          fail("\(name) changed in Woven Matter. Start the chat again to use it.")
+          break
+        }
+        if upstream == nil {
           do {
-            let server = try await gateway.store.resolved(name)
             switch server.transport {
             case .command:
               upstream = try CommandUpstream(server: server, directory: await directory(), deliver: deliver, end: end)
             case .http:
               upstream = HTTPUpstream(server: server, oauth: gateway.oauth, deliver: deliver)
             }
+            opened = server
           } catch {
-            failure = "\(error)"
+            fail("\(error)")
+            continue
           }
         }
-        if let upstream {
-          await upstream.handle(line)
-        } else if let failure, let message = try? JSONDecoder().decode(JSONValue.self, from: line),
-                  let reply = GatewayRelay.error(to: message, failure) {
-          deliver(reply)
-        }
+        await upstream?.handle(line)
       }
       await upstream?.close()
+      end()
     }
   }
 
   func receive(_ line: Data) { input.yield(line) }
 
-  func close() { input.finish() }
+  /// Ends the relay; lines still queued are dropped.
+  func close() {
+    closed.set()
+    input.finish()
+  }
 
   /// A JSON-RPC error answering `message`, when it is a request.
   static func error(to message: JSONValue, _ text: String) -> Data? {
@@ -59,6 +79,12 @@ final class GatewayRelay: Sendable {
       "jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .integer(-32001), "message": .string(text)]),
     ]))
   }
+}
+
+private final class Flag: Sendable {
+  private let value = Mutex(false)
+  var isSet: Bool { value.withLock { $0 } }
+  func set() { value.withLock { $0 = true } }
 }
 
 protocol GatewayUpstream: Sendable {
@@ -74,6 +100,16 @@ private final class CommandUpstream: GatewayUpstream {
        end: @escaping @Sendable () -> Void) throws {
     guard case .command(let command, let arguments, let environment) = server.transport else {
       throw GatewayFailure("\(server.name) is not a command.")
+    }
+    let found: String?
+    if command.contains("/") {
+      let path = command.hasPrefix("/") ? command : URL(fileURLWithPath: directory).appendingPathComponent(command).path
+      found = FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    } else {
+      found = ChildProcess.find(command, path: ChildProcess.environment(environment)["PATH"])
+    }
+    guard found != nil else {
+      throw GatewayFailure("\(server.name) runs \(command), which isn't installed on the machine running this chat.")
     }
     process = try ChildProcess(executable: command, arguments: arguments, directory: directory, environment: environment)
     let lines = process.lines
@@ -100,7 +136,10 @@ private actor HTTPUpstream: GatewayUpstream {
   private var sessionID: String?
   private var protocolVersion: String?
   private var handshake: Data?
-  private var listening: Task<Void, Never>?
+  /// A new handshake after the server forgot the session, which every
+  /// request that found it gone waits for.
+  private var reopening: Task<Void, Never>?
+  private var listening: (id: UUID, task: Task<Void, Never>)?
   private var calls: [UUID: Task<Void, Never>] = [:]
   private var closed = false
 
@@ -120,11 +159,10 @@ private actor HTTPUpstream: GatewayUpstream {
   func handle(_ line: Data) async {
     guard !closed, let message = try? JSONDecoder().decode(JSONValue.self, from: line) else { return }
     let method = message["method"]?.string
-    let isRequest = method != nil && message["id"].map { $0 != .null } == true
     if method == "initialize" {
       handshake = line
       await post(line, message: message)
-    } else if isRequest {
+    } else if Self.isRequest(message) {
       // Requests run side by side, so a long tool call holds up nothing.
       let id = UUID()
       calls[id] = Task {
@@ -138,11 +176,17 @@ private actor HTTPUpstream: GatewayUpstream {
     }
   }
 
+  private static func isRequest(_ message: JSONValue) -> Bool {
+    message["method"]?.string != nil && message["id"].map { $0 != .null } == true
+  }
+
   private func finished(_ id: UUID) { calls[id] = nil }
 
   func close() async {
     closed = true
-    listening?.cancel()
+    listening?.task.cancel()
+    listening = nil
+    reopening?.cancel()
     for call in calls.values { call.cancel() }
     calls.removeAll()
     guard let sessionID else { return }
@@ -164,15 +208,21 @@ private actor HTTPUpstream: GatewayUpstream {
     return request
   }
 
-  /// Sends one message and passes on what answers it. `quietly` sends it for
-  /// the relay's own sake, after the server forgot the session: nothing of
-  /// it reaches the agent.
+  private var signInText: String { "Sign in to \(server.name) in Woven Matter: Settings → MCP → MCP Gateway." }
+
+  /// Sends one message, passes on what answers it, and answers a request the
+  /// server left unanswered. `quietly` sends the relay's own new handshake,
+  /// after the server forgot the session: nothing of it reaches the agent.
   private func post(_ line: Data, message: JSONValue, quietly: Bool = false, retried: Bool = false) async {
+    if !quietly, let reopening { await reopening.value }
     var request = await request("POST")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
     request.httpBody = line
+    let sentSession = sessionID
     let sentToken = request.value(forHTTPHeaderField: "Authorization").flatMap { $0.hasPrefix("Bearer ") ? String($0.dropFirst(7)) : nil }
+    let isRequest = Self.isRequest(message)
+    let isHandshake = message["method"]?.string == "initialize"
     let response: GatewayHTTP.Response
     do {
       response = try await GatewayHTTP.send(request, timeout: 3600)
@@ -180,32 +230,26 @@ private actor HTTPUpstream: GatewayUpstream {
       if !quietly { fail(message, "\(server.name) couldn't be reached.") }
       return
     }
-    let isHandshake = message["method"]?.string == "initialize"
     switch response.status {
     case 200..<300:
       if isHandshake, let issued = response.header("mcp-session-id") { sessionID = issued }
-      guard response.status != 202 else { return }
-      await pass(response, quietly: quietly, handshakeID: isHandshake ? message["id"] : nil)
+      let answered = response.status == 202 ? false
+        : await pass(response, quietly: quietly, answering: isRequest ? message["id"] : nil, handshake: isHandshake)
+      if isRequest, !answered, !quietly { fail(message, "\(server.name) didn't answer.") }
     case 401 where !retried:
       // The server may have revoked the token early: refresh it once.
       if let sentToken, let next = await oauth.accessToken(server, refused: sentToken), next != sentToken {
         await post(line, message: message, quietly: quietly, retried: true)
       } else if !quietly {
-        fail(message, "Sign in to \(server.name) in Woven Matter: Settings → MCP → MCP Gateway.")
+        fail(message, signInText)
       }
     case 401:
-      if !quietly { fail(message, "Sign in to \(server.name) in Woven Matter: Settings → MCP → MCP Gateway.") }
-    case 404 where sessionID != nil && !isHandshake && !retried:
-      // The server forgot the session: open a new one as the agent did, then send again.
-      sessionID = nil
-      protocolVersion = nil
-      if let handshake, let opening = try? JSONDecoder().decode(JSONValue.self, from: handshake) {
-        await post(handshake, message: opening, quietly: true, retried: true)
-        if let initialized = try? Wire.encoder.encode(JSONValue.object(["jsonrpc": .string("2.0"), "method": .string("notifications/initialized")])) {
-          await post(initialized, message: .object(["method": .string("notifications/initialized")]), quietly: true, retried: true)
-        }
-      }
-      await post(line, message: message, quietly: quietly, retried: true)
+      if !quietly { fail(message, signInText) }
+    case 404 where sentSession != nil && !isHandshake && !retried && !quietly:
+      // The server forgot the session: open a new one as the agent did, once
+      // for every request that found it gone, then send again.
+      if sessionID == sentSession { reopen() }
+      await post(line, message: message, retried: true)
     case 300..<400:
       if !quietly { fail(message, "\(server.name) answered with a redirect, which Woven Matter does not follow.") }
     default:
@@ -213,12 +257,35 @@ private actor HTTPUpstream: GatewayUpstream {
     }
   }
 
-  /// Passes on a JSON or event-stream answer, one line per message.
-  private func pass(_ response: GatewayHTTP.Response, quietly: Bool, handshakeID: JSONValue?) async {
-    let deliver = deliver
+  private func reopen() {
+    guard reopening == nil, let handshake, let opening = try? JSONDecoder().decode(JSONValue.self, from: handshake) else { return }
+    sessionID = nil
+    protocolVersion = nil
+    listening?.task.cancel()
+    listening = nil
+    reopening = Task {
+      await self.post(handshake, message: opening, quietly: true, retried: true)
+      if let initialized = try? Wire.encoder.encode(JSONValue.object(["jsonrpc": .string("2.0"), "method": .string("notifications/initialized")])) {
+        await self.post(initialized, message: .object(["method": .string("notifications/initialized")]), quietly: true, retried: true)
+      }
+      self.reopened()
+    }
+  }
+
+  private func reopened() {
+    reopening = nil
+    listen()
+  }
+
+  /// Passes on a JSON or event-stream answer, one line per message, and says
+  /// whether the request `answering` names got its answer. A stream is left
+  /// once that answer has come.
+  private func pass(_ response: GatewayHTTP.Response, quietly: Bool, answering id: JSONValue?, handshake: Bool) async -> Bool {
+    var answered = false
     func forward(_ message: JSONValue) {
-      if let handshakeID, message["id"] == handshakeID, let version = message["result"]?["protocolVersion"]?.string {
-        protocolVersion = version
+      if let id, message["id"] == id, message["method"] == nil {
+        answered = true
+        if handshake, let version = message["result"]?["protocolVersion"]?.string { protocolVersion = version }
       }
       guard !quietly, let data = try? Wire.encoder.encode(message) else { return }
       deliver(data)
@@ -226,35 +293,52 @@ private actor HTTPUpstream: GatewayUpstream {
     if response.header("content-type")?.lowercased().hasPrefix("text/event-stream") == true {
       var parser = OpenCodeSSEParser()
       do {
-        for try await chunk in response.body {
-          for message in parser.append(chunk) { forward(message) }
+        reading: for try await chunk in response.body {
+          for message in parser.append(chunk) {
+            forward(message)
+            if answered { break reading }
+          }
         }
       } catch {}
     } else if let data = try? await response.data(limit: 64 << 20), !data.isEmpty,
-              let message = try? JSONDecoder().decode(JSONValue.self, from: data) {
-      forward(message)
+              let decoded = try? JSONDecoder().decode(JSONValue.self, from: data) {
+      for message in decoded.array ?? [decoded] { forward(message) }
     }
+    return answered
   }
 
   private func fail(_ message: JSONValue, _ text: String) {
     if let reply = GatewayRelay.error(to: message, text) { deliver(reply) }
   }
 
-  /// The GET stream for what the server sends unasked, kept open while it
-  /// answers one; a server that offers none says 405.
+  /// The GET stream for what the server sends unasked, opened again while
+  /// the session lasts. A server that offers none says 405; one that forgot
+  /// the session says 404, and the next request opens a new one.
   private func listen() {
-    guard listening == nil else { return }
-    listening = Task {
+    guard listening == nil, !closed else { return }
+    let id = UUID()
+    let task = Task {
       var wait = Duration.seconds(1)
       while !Task.isCancelled {
         var request = await self.request("GET")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        guard let response = try? await GatewayHTTP.send(request, timeout: 3600), response.status == 200,
-              response.header("content-type")?.lowercased().hasPrefix("text/event-stream") == true else { return }
-        await self.pass(response, quietly: false, handshakeID: nil)
+        let response = try? await GatewayHTTP.send(request, timeout: 3600)
+        if let response, response.status == 405 || response.status == 404 { break }
+        if let response, response.status == 200,
+           response.header("content-type")?.lowercased().hasPrefix("text/event-stream") == true {
+          _ = await self.pass(response, quietly: false, answering: nil, handshake: false)
+          wait = .seconds(1)
+        } else {
+          wait = min(wait * 2, .seconds(60))
+        }
         try? await Task.sleep(for: wait)
-        wait = min(wait * 2, .seconds(30))
       }
+      self.stoppedListening(id)
     }
+    listening = (id, task)
+  }
+
+  private func stoppedListening(_ id: UUID) {
+    if listening?.id == id { listening = nil }
   }
 }

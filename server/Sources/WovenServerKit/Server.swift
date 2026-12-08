@@ -544,6 +544,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
       throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
     }
+    // The gateway's servers are saved with their secrets, through its own requests.
+    guard request.key != GatewayStore.settingKey else {
+      throw ProtocolError(.badRequest, "MCP gateway servers are changed in Settings → MCP → MCP Gateway.")
+    }
     return try await library.setSetting(request.key, to: request.value)
   }
 
