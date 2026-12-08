@@ -11,7 +11,7 @@ extension Library {
 
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
-      try db.query("SELECT id, kind, title, folder_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
+      try db.query("SELECT id, kind, title, workspace_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
                    "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id").map(Self.artifact)
     }
   }
@@ -26,11 +26,11 @@ extension Library {
   }
 
   public func createArtifact(id: String = UUID().uuidString.lowercased(), kind: NoteArtifactKind, title: String,
-                             folderID: String?, body: String?) async throws -> ArtifactDocument {
+                             workspaceID: String?, body: String?) async throws -> ArtifactDocument {
     let body = try body ?? NoteDocument(kind: kind).encoded()
     _ = try await write { writer in
       try writer.put("artifacts", id: id, [
-        "kind": .text(kind.rawValue), "title": .text(title), "folder_id": folderID.map(SQLValue.text) ?? .null,
+        "kind": .text(kind.rawValue), "title": .text(title), "workspace_id": workspaceID.map(SQLValue.text) ?? .null,
         "body": .text(body), "preview": .text(Self.preview(body)), "created_at": .integer(Writer.now()),
       ])
     }
@@ -70,12 +70,12 @@ extension Library {
   }
 
   /// Renames, moves, pins, trashes or restores. Nil leaves a field;
-  /// `folderID` of `.some(nil)` takes it out of its folder.
-  public func updateArtifact(_ id: String, title: String? = nil, folderID: String?? = nil, pinned: Bool? = nil,
+  /// `workspaceID` of `.some(nil)` takes it out of its workspace.
+  public func updateArtifact(_ id: String, title: String? = nil, workspaceID: String?? = nil, pinned: Bool? = nil,
                              trashed: Bool? = nil) async throws -> Artifact {
     var values: [String: SQLValue] = [:]
     if let title { values["title"] = .text(title) }
-    if let folderID { values["folder_id"] = folderID.map(SQLValue.text) ?? .null }
+    if let workspaceID { values["workspace_id"] = workspaceID.map(SQLValue.text) ?? .null }
     if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
     if let trashed { values["trashed"] = .integer(trashed ? 1 : 0) }
     let changes = values
@@ -194,7 +194,7 @@ extension Library {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0
     return Artifact(id: row.text("id") ?? "", kind: NoteArtifactKind(rawValue: row.text("kind") ?? "") ?? .note,
-                    title: row.text("title") ?? "", folderID: row.text("folder_id"), pinned: row.bool("pinned"),
+                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id"), pinned: row.bool("pinned"),
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
                     preview: row.text("preview") ?? "")

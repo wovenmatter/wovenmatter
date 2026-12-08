@@ -5,7 +5,7 @@ when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
   menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
-  and Refresh Workspace. Route creation through the active workspace's existing
+  and Refresh. Route creation through the selected workspace's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
   Keep Window for native close, minimize, zoom, layout, and window-switching
@@ -41,15 +41,15 @@ when an intentional design change is accepted.
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
   area above this row. A chat's composer draws its model, thinking level,
-  permission, Tools and folder controls in its first frame, with the values
+  permission, Tools and workspace controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
   A new chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings,
-  and, once the chat has started, the others dimmed. Its folder picker
-  lists All workspaces, then every folder in the sidebar's order, each by its
-  directory on the device the chat goes to. While its machine reads a harness's models the model
+  and, once the chat has started, the others dimmed. Its workspace picker
+  lists All workspaces, then every workspace in the sidebar's order; a chat
+  already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
@@ -98,7 +98,7 @@ when an intentional design change is accepted.
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Workspaces, Apple
+  Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Devices, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
 - **Updates:** the one home for versions and updates.
@@ -143,9 +143,9 @@ when an intentional design change is accepted.
   one switch, which applies to the library. Change the page and the policy
   together.
 - **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
-  below Inbox and above the Workspaces heading. It opens the bot list where a folder's
-  contents open, in its place, and changes the main area as opening a folder does;
-  opening a folder replaces the bot list again. The row is selected while the list is
+  below Inbox and above the Workspaces heading. It opens the bot list where a workspace's
+  contents open, in its place, and changes the main area as opening a workspace does;
+  opening a workspace replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
   Set up bots row. A bot's row shows only its name and
@@ -351,47 +351,49 @@ when an intentional design change is accepted.
     Matter. Say machine when the text is about the thing itself: adding or
     removing it, updating, restarting, storage, the tailnet, sync, usage per
     machine.
-  - **Device:** a machine as the person works with it: what a folder is linked
-    to, what a chat runs on, and Settings → Devices. Add device picks and inspects
+  - **Device:** a machine as the person works with it: what a workspace has a
+    folder on, what a chat runs on, and Settings → Devices. Add device picks and inspects
     a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
     devices** (Settings → Apple Devices).
-  - **Folder:** one name in the sidebar, linked to a directory on each of its
-    devices, with one device its default.
+  - **Workspace:** one name in the sidebar, with a folder on each of its devices
+    and one device its default. Never a machine or the app's window.
+  - **Folder:** a directory on one device, in one workspace. Change folder… picks
+    another directory for a device.
   - **Host:** only the machine the bots run on, "the bots' host". Never a machine
     in general, and never a verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
     Never a workspace.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
   - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
-    the no-folder choice.
+    the choice of no workspace.
 - **Devices:** Settings → Devices lists This Mac as a status row and the other devices
   as rows that open their detail. Forms for adding
   a device open from Add device. Another device shows status with a Manage
   menu, its agents, and Details; do not lay actions out as a strip of buttons.
-  Dev workspaces include `(Dev)` and their instance name. Hide retained snapshot
+  Dev devices include `(Dev)` and their instance name. Hide retained snapshot
   owners and stopped Dev connections from the active inventory.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
-  workspaces; do not add per-machine workspace permissions or
-  execution-sharing switches.
-- **Folder sidebar:** one Workspaces heading, collapsing like Recents, holds the
-  All workspaces row, New workspace, every folder on every device, then Trash, all at
-  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned folders lead the list without a
+  the others; do not add per-machine permissions or execution-sharing switches.
+- **Workspace sidebar:** one Workspaces heading, collapsing like Recents, holds the
+  All workspaces row, New workspace, every workspace, then Trash, all at
+  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned workspaces lead the list without a
   separate Pinned section. Do not list agents in the sidebar. New workspace asks for a
-  device first, then creates a directory there or links an existing one. A folder's
-  page shows its devices under its chat count; clicking them, or Devices… on the
-  folder's menu, lists each device with its directory, marks the default, and offers
+  device first, then creates a directory there or links an existing one. A workspace's
+  menu has Pin, Move up, Move down, Rename, Export content, Devices… and Remove
+  workspace…. Its page shows its devices under its chat count; clicking them, or
+  Devices…, lists each device with its folder, marks the default, and offers
   Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
-  chat in a folder starts on its default device while that is online, else on its
-  first online device; the composer shows the device beside the folder, and before
-  the first message it can be changed to another of the folder's devices. Recents
+  chat in a workspace starts on its default device while that is online, else on its
+  first online device; the composer shows the device beside the workspace, and before
+  the first message it can be changed to another of the workspace's devices. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
-  Unassigned section: folderless chats appear in All workspaces and still have an
-  execution owner. Folder hover cards match chat previews and show the chat count
+  Unassigned section: chats in no workspace appear in All workspaces and still have an
+  execution owner. Workspace hover cards match chat previews and show the chat count
   and each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a workspace-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, New chat and then New note start a
-  chat or a note in All workspaces, in no folder; they are the same button as a page's New.
+  chat or a note in All workspaces, in no workspace; they are the same button as a page's New.
   These New buttons show their names in a small label under them soon after the pointer
   rests on them. The header and the top actions, Workspaces and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
@@ -404,23 +406,23 @@ when an intentional design change is accepted.
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
   inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the workspace rail, as
-  a folder does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
+  a workspace does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
   The icon bar is only on the navigation
-  rail, never on a folder, the Inbox or another workspace-rail page.
-- **Workspace rail pages:** a folder (or All workspaces) and the Inbox share one shape:
+  rail, never on a workspace, the Inbox or another workspace-rail page.
+- **Workspace rail pages:** a workspace (or All workspaces) and the Inbox share one shape:
   the header's title and count, then **New** and the filter in its corner, then the
   search field, then the list, in every layout; with a back button, Hide sidebar follows
-  them in the corner. A folder's page has a Chats / Notes / Apps switch, its
+  them in the corner. A workspace's page has a Chats / Notes / Apps switch, its
   choices as tall as a sidebar row and the whole as tall as the search field, above the
   search field, 8 points apart; the count, the search, the list and New (a new chat, note or app in
-  that folder, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All workspaces lists
+  that workspace, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All workspaces lists
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
-- **Inbox:** opens in the workspace rail as a folder does. Its header reads **Inbox** and
+- **Inbox:** opens in the workspace rail as a workspace does. Its header reads **Inbox** and
   the number of chats in it. At the top, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
   every workspace that is not settled and not working, pinned first, then newest first,
@@ -431,7 +433,7 @@ when an intentional design change is accepted.
   default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
   new in a settled thread brings it back. Settling the open thread opens the next one, and
   settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
-  bots, chats or bots; Device and Folder for chats; Bot (the Forum among them), Group
+  bots, chats or bots; Device and Workspace for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
 - **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and
@@ -467,10 +469,10 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
-- **Notes and apps:** Woven is a workspace of chats and notes. A folder's Notes and Apps
-  switch lists the notes and apps filed in it, and New there creates one in that folder
-  at once. Right-click a note or app for Move to folder. Notes and apps are in the
-  library, not on a device, so a folder holds them whichever devices it is linked to. Apps are
+- **Notes and apps:** a workspace's Notes and Apps
+  switch lists the notes and apps filed in it, and New there creates one in that workspace
+  at once. Right-click a note or app for Move to workspace. Notes and apps are in the
+  library, not on a device, so a workspace holds them whichever devices it has. Apps are
   interactive apps your agent builds, usually on live data; data connections are
   optional.
   Never call notes or apps assets or artifacts in the interface; the pane of tabs
@@ -486,11 +488,10 @@ when an intentional design change is accepted.
   filter menus in one style: Sender, Workspace, Agent type, Type (Links, Images,
   Files) and Time span; the order menu sits at the title's right. Each menu
   starts with its All choice ("All workspaces", "All types", "All time"), then
-  a separator, then the choices. Workspace lists This Mac, then the remote
-  workspaces by their sidebar names, each with its folders indented under it
-  (No folder last). Each menu's label is
+  a separator, then the choices. Workspace lists the workspaces with items by
+  name, then No workspace, then Bots. Each menu's label is
   plain 12-point medium text saying what it shows ("All types", "Images",
-  "Research", "2 workspaces"), in the primary color while it narrows the list,
+  "Research", "2 places"), in the primary color while it narrows the list,
   and each choice in effect has a native checkmark. Choose to add a choice; a
   menu with nothing chosen shows everything. The stream shows 25 items a page
   with Dictation History's pager under them (first, previous, the page number,

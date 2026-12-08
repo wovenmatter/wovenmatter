@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WovenProtocol
 
-/// What a folder's page lists.
+/// What a workspace's page lists.
 enum WorkspaceListMode: String, CaseIterable {
     case chats
     case notes
@@ -46,7 +46,7 @@ struct SidebarActions {
     let onUtility: (WindowDestination) -> Void
     let onNewBrowserTab: () -> Void
     let onOpenUpdates: () -> Void
-    let onSelectFolder: (String?) -> Void
+    let onSelectWorkspace: (String?) -> Void
     let onSelectConversation: (String) -> Void
     /// A chat's row is pressed: the chat is made ready to show when it is let
     /// go. Nil when the row is let go.
@@ -54,27 +54,27 @@ struct SidebarActions {
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
     let onCreateConversation: () -> Void
-    /// A new note or app, in a folder or in none.
+    /// A new note or app, in a workspace or in none.
     let onCreateNote: (String?) -> Void
     let onCreateApp: (String?) -> Void
     /// Name, the device the directory is on, and an existing directory to link.
-    let onCreateFolder: (String, String, URL?) -> Void
-    /// A folder, a device, and a new directory's name or an existing directory there.
-    /// A device already linked gets the new directory for its new chats.
-    let onLinkDevice: (LinkedFolder, String, String, URL?) -> Void
-    let onUnlinkDevice: (LinkedFolder, String) -> Void
-    let onSetDefaultDevice: (LinkedFolder, String) -> Void
-    let onRenameFolder: (String, String) -> Void
-    let onSetFolderPinned: (String, Bool) -> Void
-    let onMoveFolder: (String, WorkspaceFolderMoveDirection) -> Void
-    let onDeleteFolder: (String, Bool) -> Void
+    let onCreateWorkspace: (String, String, URL?) -> Void
+    /// A workspace, a device, and a new directory's name or an existing directory there.
+    /// A device already linked gets the new folder for its new chats.
+    let onLinkDevice: (WorkspaceRecord, String, String, URL?) -> Void
+    let onUnlinkDevice: (WorkspaceRecord, String) -> Void
+    let onSetDefaultDevice: (WorkspaceRecord, String) -> Void
+    let onRenameWorkspace: (String, String) -> Void
+    let onSetWorkspacePinned: (String, Bool) -> Void
+    let onMoveWorkspace: (String, WorkspaceMoveDirection) -> Void
+    let onDeleteWorkspace: (String, Bool) -> Void
     let onSetFolderReferencePaths: (String, [String]) -> Void
-    let onCreateChatInFolder: (String?) -> Void
+    let onCreateChatInWorkspace: (String?) -> Void
     let onShowTrash: () -> Void
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let onUnavailableMutation: (String) -> Void
-    /// Opens the Inbox or the bots where a folder's contents open.
+    /// Opens the Inbox or the bots where a workspace's contents open.
     let onShowPage: (SidebarWorkspaceContent) -> Void
     let onSelectBot: (BotTarget) -> Void
     let onOpenBotSettings: () -> Void
@@ -92,7 +92,7 @@ final class SidebarActionsForwarder {
         onUtility: { [weak self] in self?.current?.onUtility($0) },
         onNewBrowserTab: { [weak self] in self?.current?.onNewBrowserTab() },
         onOpenUpdates: { [weak self] in self?.current?.onOpenUpdates() },
-        onSelectFolder: { [weak self] in self?.current?.onSelectFolder($0) },
+        onSelectWorkspace: { [weak self] in self?.current?.onSelectWorkspace($0) },
         onSelectConversation: { [weak self] in self?.current?.onSelectConversation($0) },
         onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
         onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
@@ -100,16 +100,16 @@ final class SidebarActionsForwarder {
         onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
         onCreateNote: { [weak self] in self?.current?.onCreateNote($0) },
         onCreateApp: { [weak self] in self?.current?.onCreateApp($0) },
-        onCreateFolder: { [weak self] in self?.current?.onCreateFolder($0, $1, $2) },
+        onCreateWorkspace: { [weak self] in self?.current?.onCreateWorkspace($0, $1, $2) },
         onLinkDevice: { [weak self] in self?.current?.onLinkDevice($0, $1, $2, $3) },
         onUnlinkDevice: { [weak self] in self?.current?.onUnlinkDevice($0, $1) },
         onSetDefaultDevice: { [weak self] in self?.current?.onSetDefaultDevice($0, $1) },
-        onRenameFolder: { [weak self] in self?.current?.onRenameFolder($0, $1) },
-        onSetFolderPinned: { [weak self] in self?.current?.onSetFolderPinned($0, $1) },
-        onMoveFolder: { [weak self] in self?.current?.onMoveFolder($0, $1) },
-        onDeleteFolder: { [weak self] in self?.current?.onDeleteFolder($0, $1) },
+        onRenameWorkspace: { [weak self] in self?.current?.onRenameWorkspace($0, $1) },
+        onSetWorkspacePinned: { [weak self] in self?.current?.onSetWorkspacePinned($0, $1) },
+        onMoveWorkspace: { [weak self] in self?.current?.onMoveWorkspace($0, $1) },
+        onDeleteWorkspace: { [weak self] in self?.current?.onDeleteWorkspace($0, $1) },
         onSetFolderReferencePaths: { [weak self] in self?.current?.onSetFolderReferencePaths($0, $1) },
-        onCreateChatInFolder: { [weak self] in self?.current?.onCreateChatInFolder($0) },
+        onCreateChatInWorkspace: { [weak self] in self?.current?.onCreateChatInWorkspace($0) },
         onShowTrash: { [weak self] in self?.current?.onShowTrash() },
         onConversationAction: { [weak self] in self?.current?.onConversationAction($0, $1) },
         onNoteAction: { [weak self] in self?.current?.onNoteAction($0, $1) },
@@ -181,19 +181,18 @@ struct SidebarRail: View, Equatable {
     let agents: [WorkspaceAgent]
     /// This machine first, then the others.
     let machines: [Machine]
-    let folders: [WorkspaceFolderRecord]
-    /// The folders as the sidebar lists them, each linked to directories on its devices.
-    let linkedFolders: [LinkedFolder]
+    /// In sidebar order, each with its folders on its devices.
+    let workspaces: [WorkspaceRecord]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let apps: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
-    let selectedFolderID: String?
+    let selectedWorkspaceID: String?
     let selection: SidebarSelection
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
-    /// What the workspace page lists: a folder's contents, the Inbox or the bots.
+    /// What the workspace page lists: a workspace's contents, the Inbox or the bots.
     let workspaceContent: SidebarWorkspaceContent
     /// The workspace page on screen, whose row is selected.
     let shownPage: SidebarWorkspaceContent?
@@ -204,9 +203,9 @@ struct SidebarRail: View, Equatable {
     nonisolated static func == (lhs: SidebarRail, rhs: SidebarRail) -> Bool {
         lhs.model === rhs.model && lhs.side == rhs.side && lhs.page == rhs.page && lhs.style == rhs.style
             && lhs.adaptiveExpanded == rhs.adaptiveExpanded && lhs.agents == rhs.agents && lhs.machines == rhs.machines
-            && lhs.folders == rhs.folders && lhs.linkedFolders == rhs.linkedFolders
+            && lhs.workspaces == rhs.workspaces
             && lhs.conversations == rhs.conversations && lhs.notes == rhs.notes && lhs.apps == rhs.apps
-            && lhs.runningConversationIDs == rhs.runningConversationIDs && lhs.selectedFolderID == rhs.selectedFolderID
+            && lhs.runningConversationIDs == rhs.runningConversationIDs && lhs.selectedWorkspaceID == rhs.selectedWorkspaceID
             && lhs.selection === rhs.selection && lhs.selectedNoteID == rhs.selectedNoteID && lhs.bots === rhs.bots
             && lhs.selectedBotTarget == rhs.selectedBotTarget && lhs.workspaceContent == rhs.workspaceContent
             && lhs.shownPage == rhs.shownPage && lhs.destination == rhs.destination
@@ -219,7 +218,7 @@ struct SidebarRail: View, Equatable {
                 navigationPage
             case .workspace:
                 switch workspaceContent {
-                case .folder: folderPage
+                case .workspace: workspacePage
                 case .inbox: inboxPage
                 case .bots: botsPage
                 }
@@ -236,11 +235,11 @@ struct SidebarRail: View, Equatable {
             side: side,
             machines: machines,
             folders: folders,
-            linkedFolders: linkedFolders,
+            workspaces: workspaces,
             conversations: conversations,
             notes: notes,
             runningConversationIDs: runningConversationIDs,
-            selectedFolderID: selectedFolderID,
+            selectedWorkspaceID: selectedWorkspaceID,
             selection: selection,
             workspaceContent: workspaceContent,
             shownPage: shownPage,
@@ -253,36 +252,38 @@ struct SidebarRail: View, Equatable {
 
     private var onBack: (() -> Void)? { style == .split ? nil : actions.onShowNavigation }
 
-    /// The open folder, also after the one it was opened as joined another.
-    private var selectedFolder: LinkedFolder? {
-        guard let selectedFolderID else { return nil }
-        return linkedFolders.first { $0.id == selectedFolderID } ?? linkedFolders.first { $0.memberIDs.contains(selectedFolderID) }
+    /// Every workspace's folders.
+    private var folders: [WorkspaceFolderRecord] { workspaces.flatMap(\.folders) }
+
+    private var selectedWorkspace: WorkspaceRecord? {
+        guard let selectedWorkspaceID else { return nil }
+        return workspaces.first { $0.id == selectedWorkspaceID }
     }
 
-    private var folderPage: some View {
-        let folderID = selectedFolder?.id
+    private var workspacePage: some View {
+        let workspaceID = selectedWorkspace?.id
         return SidebarWorkspacePage(
             model: model,
-            folder: selectedFolder,
+            workspace: selectedWorkspace,
             side: side,
-            title: selectedFolder?.name ?? "All workspaces",
+            title: selectedWorkspace?.name ?? "All workspaces",
             onNew: { mode in
                 switch mode {
-                case .chats: actions.onCreateChatInFolder(folderID)
-                case .notes: actions.onCreateNote(folderID)
-                case .apps: actions.onCreateApp(folderID)
+                case .chats: actions.onCreateChatInWorkspace(workspaceID)
+                case .notes: actions.onCreateNote(workspaceID)
+                case .apps: actions.onCreateApp(workspaceID)
                 }
             },
             conversations: scopedConversations,
             notes: scoped(notes),
             apps: scoped(apps),
-            linkedFolders: linkedFolders,
+            workspaces: workspaces,
             selectedNoteID: selectedNoteID,
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
             folders: folders,
-            contentScopeID: selectedFolderID,
+            contentScopeID: selectedWorkspaceID,
             selection: selection,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
@@ -321,16 +322,17 @@ struct SidebarRail: View, Equatable {
         )
     }
 
-    /// A folder's chats; All workspaces, or a folder that is gone, lists every one.
+    /// A workspace's chats, in any of its folders; All workspaces, or a workspace that is
+    /// gone, lists every one.
     private var scopedConversations: [WorkspaceConversationRecord] {
-        guard let members = selectedFolder?.memberIDs else { return conversations }
-        return conversations.filter { $0.folderID.map(members.contains) ?? false }
+        guard let folderIDs = selectedWorkspace?.folderIDs else { return conversations }
+        return conversations.filter { $0.folderID.map(folderIDs.contains) ?? false }
     }
 
-    /// A folder's notes or apps; All workspaces, or a folder that is gone, lists every one.
+    /// A workspace's notes or apps; All workspaces, or a workspace that is gone, lists every one.
     private func scoped(_ documents: [WorkspaceNoteRecord]) -> [WorkspaceNoteRecord] {
-        guard let members = selectedFolder?.memberIDs else { return documents }
-        return documents.filter { $0.folderID.map(members.contains) ?? false }
+        guard let id = selectedWorkspace?.id else { return documents }
+        return documents.filter { $0.workspaceID == id }
     }
 
 }
@@ -342,11 +344,11 @@ struct SidebarNavigationPage: View {
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
-    let linkedFolders: [LinkedFolder]
+    let workspaces: [WorkspaceRecord]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
-    let selectedFolderID: String?
+    let selectedWorkspaceID: String?
     let selection: SidebarSelection
     let workspaceContent: SidebarWorkspaceContent
     let shownPage: SidebarWorkspaceContent?
@@ -355,14 +357,14 @@ struct SidebarNavigationPage: View {
     let onCollapse: (() -> Void)?
     let actions: SidebarActions
 
-    @State private var presentedFolderID: String?
+    @State private var presentedWorkspaceID: String?
     @State private var recentsOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
-    @State private var creatingFolder = false
-    @State private var renamingFolderID: String?
-    @State private var renamedFolderName = ""
-    @State private var deletingFolder: LinkedFolder?
-    @State private var editingDevicesFolderID: String?
+    @State private var creatingWorkspace = false
+    @State private var renamingWorkspaceID: String?
+    @State private var renamedWorkspaceName = ""
+    @State private var deletingWorkspace: WorkspaceRecord?
+    @State private var editingDevicesWorkspaceID: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -372,7 +374,7 @@ struct SidebarNavigationPage: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     topActions
-                    foldersSection
+                    workspacesSection
                     recentsSection
                 }
                 .padding(.horizontal, 8)
@@ -419,14 +421,14 @@ struct SidebarNavigationPage: View {
         .padding(.bottom, 1)
     }
 
-    /// A new chat in All workspaces, in no folder: the same button as a page's New.
+    /// A new chat in All workspaces, in no workspace: the same button as a page's New.
     private var newChatButton: some View {
         RailHeaderNewButton(help: "New chat") {
-            actions.onCreateChatInFolder(nil)
+            actions.onCreateChatInWorkspace(nil)
         }
     }
 
-    /// A new note in All workspaces, in no folder.
+    /// A new note in All workspaces, in no workspace.
     private var newNoteButton: some View {
         RailHeaderNewButton(glyph: WorkspaceListMode.notes.newGlyph, help: "New note") {
             actions.onCreateNote(nil)
@@ -532,22 +534,22 @@ struct SidebarNavigationPage: View {
         .accessibilityAddTraits(destination == target ? .isSelected : [])
     }
 
-    /// All workspaces, New workspace, the folders and Trash, under a Workspaces heading that collapses like Recents.
-    private var foldersSection: some View {
+    /// All workspaces, New workspace, the workspaces and Trash, under a Workspaces heading that collapses like Recents.
+    private var workspacesSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DisclosureHeading(title: "Workspaces", expanded: agentSectionExpanded(AgentDisclosureKey.folders)) {
-                AgentDisclosureStore.toggle(AgentDisclosureKey.folders, in: &agentDisclosureRaw)
+            DisclosureHeading(title: "Workspaces", expanded: agentSectionExpanded(AgentDisclosureKey.workspaces)) {
+                AgentDisclosureStore.toggle(AgentDisclosureKey.workspaces, in: &agentDisclosureRaw)
             }
-            if agentSectionExpanded(AgentDisclosureKey.folders) {
+            if agentSectionExpanded(AgentDisclosureKey.workspaces) {
                 allWorkspacesRow
-                newFolderRow
-                let ordered = LinkedFolder.ordered(linkedFolders)
-                let counts = folderContentCounts
-                ForEach(ordered.pinned) { folder in
-                    folderRow(folder, sectionFolders: ordered.pinned, counts: counts[folder.id, default: .init()])
+                newWorkspaceRow
+                let ordered = WorkspaceRecord.split(workspaces)
+                let counts = workspaceContentCounts
+                ForEach(ordered.pinned) { workspace in
+                    workspaceRow(workspace, sectionWorkspaces: ordered.pinned, counts: counts[workspace.id, default: .init()])
                 }
-                ForEach(ordered.unpinned) { folder in
-                    folderRow(folder, sectionFolders: ordered.unpinned, counts: counts[folder.id, default: .init()])
+                ForEach(ordered.unpinned) { workspace in
+                    workspaceRow(workspace, sectionWorkspaces: ordered.unpinned, counts: counts[workspace.id, default: .init()])
                 }
                 trashRow
             }
@@ -559,19 +561,19 @@ struct SidebarNavigationPage: View {
         AgentDisclosureStore.isExpanded(key, in: agentDisclosureRaw)
     }
 
-    private var newFolderRow: some View {
-        RailRow(icon: .plus, title: "New workspace", hoverID: "folder:create") {
-            creatingFolder = true
+    private var newWorkspaceRow: some View {
+        RailRow(icon: .plus, title: "New workspace", hoverID: "workspace:create") {
+            creatingWorkspace = true
         }
-        .popover(isPresented: $creatingFolder, arrowEdge: .trailing) {
-            NewLinkedFolderPopover(
+        .popover(isPresented: $creatingWorkspace, arrowEdge: .trailing) {
+            NewWorkspacePopover(
                 workspace: model.workspace,
                 settings: model.settings,
                 machines: machines,
-                onCancel: { creatingFolder = false },
+                onCancel: { creatingWorkspace = false },
                 onCreate: { name, machineID, externalRoot in
-                    creatingFolder = false
-                    actions.onCreateFolder(name, machineID, externalRoot)
+                    creatingWorkspace = false
+                    actions.onCreateWorkspace(name, machineID, externalRoot)
                 }
             )
         }
@@ -579,127 +581,127 @@ struct SidebarNavigationPage: View {
 
     private var allWorkspacesRow: some View {
         RailRow(
-            icon: .folderOpen, title: "All workspaces", hoverID: "folder:all",
-            selected: workspaceContent == .folder && selectedFolderID == nil
-        ) { actions.onSelectFolder(nil) }
+            icon: .folderOpen, title: "All workspaces", hoverID: "workspace:all",
+            selected: workspaceContent == .workspace && selectedWorkspaceID == nil
+        ) { actions.onSelectWorkspace(nil) }
     }
 
     private var trashRow: some View {
-        RailRow(icon: .trash, title: "Trash", hoverID: "folder:trash") {
+        RailRow(icon: .trash, title: "Trash", hoverID: "workspace:trash") {
             actions.onShowTrash()
         }
     }
 
-    private func folderRow(
-        _ folder: LinkedFolder,
-        sectionFolders: [LinkedFolder],
-        counts: FolderContentCounts
+    private func workspaceRow(
+        _ workspace: WorkspaceRecord,
+        sectionWorkspaces: [WorkspaceRecord],
+        counts: WorkspaceContentCounts
     ) -> some View {
-        let index = sectionFolders.firstIndex(where: { $0.id == folder.id })
+        let index = sectionWorkspaces.firstIndex(where: { $0.id == workspace.id })
         let canMoveUp = index.map { $0 > 0 } ?? false
-        let canMoveDown = index.map { $0 < sectionFolders.count - 1 } ?? false
-        let selected = workspaceContent == .folder && selectedFolderID.map(folder.memberIDs.contains) == true
+        let canMoveDown = index.map { $0 < sectionWorkspaces.count - 1 } ?? false
+        let selected = workspaceContent == .workspace && selectedWorkspaceID == workspace.id
         return HStack(spacing: 0) {
             RailRow(
                 icon: selected ? .folderOpen : .folder,
-                title: folder.name,
-                hoverID: "folder:\(folder.id)",
+                title: workspace.name,
+                hoverID: "workspace:\(workspace.id)",
                 trailing: "\(counts.total)",
-                showsPin: folder.isPinned,
+                showsPin: workspace.isPinned,
                 selected: selected,
-                pinMenuTitle: folder.isPinned ? "Unpin" : "Pin",
-                onTogglePin: { actions.onSetFolderPinned(folder.id, !folder.isPinned) },
+                pinMenuTitle: workspace.isPinned ? "Unpin" : "Pin",
+                onTogglePin: { actions.onSetWorkspacePinned(workspace.id, !workspace.isPinned) },
                 moveUpTitle: "Move up",
                 moveUpEnabled: canMoveUp,
-                onMoveUp: { actions.onMoveFolder(folder.id, .up) },
+                onMoveUp: { actions.onMoveWorkspace(workspace.id, .up) },
                 moveDownTitle: "Move down",
                 moveDownEnabled: canMoveDown,
-                onMoveDown: { actions.onMoveFolder(folder.id, .down) },
+                onMoveDown: { actions.onMoveWorkspace(workspace.id, .down) },
                 renameMenuTitle: "Rename",
                 onRename: {
-                    renamedFolderName = folder.name
-                    renamingFolderID = folder.id
+                    renamedWorkspaceName = workspace.name
+                    renamingWorkspaceID = workspace.id
                 },
                 exportMenuTitle: "Export content",
-                onExport: { actions.onUnavailableMutation("Folder export") },
+                onExport: { actions.onUnavailableMutation("Workspace export") },
                 referenceMenuTitle: "Devices…",
-                onManageReferences: { editingDevicesFolderID = folder.id },
-                destructiveMenuTitle: "Remove folder…",
-                onDelete: { deletingFolder = folder },
-                folderDetails: FolderHoverDetails(folder: folder, machines: machines, settings: model.settings, counts: counts),
-                presentedFolderID: $presentedFolderID
+                onManageReferences: { editingDevicesWorkspaceID = workspace.id },
+                destructiveMenuTitle: "Remove workspace…",
+                onDelete: { deletingWorkspace = workspace },
+                workspaceDetails: WorkspaceHoverDetails(workspace: workspace, machines: machines, settings: model.settings, counts: counts),
+                presentedWorkspaceID: $presentedWorkspaceID
             ) {
-                actions.onSelectFolder(folder.id)
+                actions.onSelectWorkspace(workspace.id)
             }
         }
         .popover(
             isPresented: Binding(
-                get: { renamingFolderID == folder.id },
+                get: { renamingWorkspaceID == workspace.id },
                 set: { presented in
-                    if !presented, renamingFolderID == folder.id {
-                        renamingFolderID = nil
+                    if !presented, renamingWorkspaceID == workspace.id {
+                        renamingWorkspaceID = nil
                     }
                 }
             ),
             arrowEdge: .trailing
         ) {
-            FolderNamePopover(
-                title: "Rename folder",
+            WorkspaceNamePopover(
+                title: "Rename workspace",
                 actionTitle: "Rename",
-                name: $renamedFolderName,
-                onCancel: { renamingFolderID = nil },
+                name: $renamedWorkspaceName,
+                onCancel: { renamingWorkspaceID = nil },
                 onCommit: {
-                    let name = renamedFolderName.trimmingCharacters(
+                    let name = renamedWorkspaceName.trimmingCharacters(
                         in: .whitespacesAndNewlines
                     )
                     guard !name.isEmpty else { return }
-                    renamingFolderID = nil
-                    actions.onRenameFolder(folder.id, name)
+                    renamingWorkspaceID = nil
+                    actions.onRenameWorkspace(workspace.id, name)
                 }
             )
         }
         .popover(isPresented: Binding(
-            get: { editingDevicesFolderID == folder.id },
-            set: { if !$0, editingDevicesFolderID == folder.id { editingDevicesFolderID = nil } }
+            get: { editingDevicesWorkspaceID == workspace.id },
+            set: { if !$0, editingDevicesWorkspaceID == workspace.id { editingDevicesWorkspaceID = nil } }
         ), arrowEdge: .trailing) {
-            FolderDevicesPopover(
-                folder: folder,
-                workspace: model.workspace,
+            WorkspaceDevicesPopover(
+                workspace: workspace,
+                store: model.workspace,
                 settings: model.settings,
                 machines: machines,
-                onClose: { editingDevicesFolderID = nil },
-                onLink: { actions.onLinkDevice(folder, $0, $1, $2) },
-                onUnlink: { actions.onUnlinkDevice(folder, $0) },
-                onMakeDefault: { actions.onSetDefaultDevice(folder, $0) },
+                onClose: { editingDevicesWorkspaceID = nil },
+                onLink: { actions.onLinkDevice(workspace, $0, $1, $2) },
+                onUnlink: { actions.onUnlinkDevice(workspace, $0) },
+                onMakeDefault: { actions.onSetDefaultDevice(workspace, $0) },
                 onSetReferencePaths: actions.onSetFolderReferencePaths
             )
         }
         .confirmationDialog(
-            "Remove \(folder.name)?",
+            "Remove \(workspace.name)?",
             isPresented: Binding(
-                get: { deletingFolder?.id == folder.id },
-                set: { if !$0 { deletingFolder = nil } }
+                get: { deletingWorkspace?.id == workspace.id },
+                set: { if !$0 { deletingWorkspace = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Remove folder only", role: .destructive) {
-                deletingFolder = nil
-                actions.onDeleteFolder(folder.id, false)
+            Button("Remove workspace only", role: .destructive) {
+                deletingWorkspace = nil
+                actions.onDeleteWorkspace(workspace.id, false)
             }
-            if folder.members.contains(where: \.managedRoot) {
-                Button(folder.members.count > 1 ? "Delete folder and directories" : "Delete folder and directory",
+            if workspace.folders.contains(where: \.managedRoot) {
+                Button(workspace.folders.count > 1 ? "Delete workspace and directories" : "Delete workspace and directory",
                        role: .destructive) {
-                    deletingFolder = nil
-                    actions.onDeleteFolder(folder.id, true)
+                    deletingWorkspace = nil
+                    actions.onDeleteWorkspace(workspace.id, true)
                 }
             }
-            Button("Cancel", role: .cancel) { deletingFolder = nil }
+            Button("Cancel", role: .cancel) { deletingWorkspace = nil }
         } message: {
-            let made = folder.members.filter(\.managedRoot).compactMap(\.rootPath)
+            let made = workspace.folders.filter(\.managedRoot).compactMap(\.rootPath)
             if made.isEmpty {
-                Text("Remove the folder from Woven. Its directories, files, chats and notes are preserved.")
+                Text("Remove the workspace from Woven. Its directories, files, chats and notes are preserved.")
             } else {
-                Text("Remove the folder from Woven, or also delete the directories Woven made for it and every file in them: \(made.joined(separator: ", ")). Linked directories are preserved. Chats and notes remain in Woven.")
+                Text("Remove the workspace from Woven, or also delete the directories Woven made for it and every file in them: \(made.joined(separator: ", ")). Linked directories are preserved. Chats and notes remain in Woven.")
             }
         }
     }
@@ -748,10 +750,9 @@ struct SidebarNavigationPage: View {
                             }
                             .modifier(NoteContextMenu(
                                 note: note,
-                                folders: folders,
-                                pageFolders: LinkedFolder.ordered(linkedFolders).pinned + LinkedFolder.ordered(linkedFolders).unpinned,
-                                pageFolderID: note.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.id },
-                                onMoveToPageFolder: { actions.onNoteAction(note, .moveToFolder($0)) },
+                                workspaceChoices: workspaces,
+                                workspaceID: note.workspaceID,
+                                onMoveToWorkspace: { actions.onNoteAction(note, .moveToWorkspace($0)) },
                                 onAction: actions.onNoteAction
                             ))
                         }
@@ -761,14 +762,13 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    /// Chats in each folder, by the folder's id, whichever device's directory they are in.
-    private var folderContentCounts: [String: FolderContentCounts] {
-        let folderOf = Dictionary(linkedFolders.flatMap { folder in folder.members.map { ($0.id, folder.id) } },
-                                  uniquingKeysWith: { first, _ in first })
-        var counts: [String: FolderContentCounts] = [:]
+    /// Chats in each workspace, by the workspace's id, whichever device's folder they are in.
+    private var workspaceContentCounts: [String: WorkspaceContentCounts] {
+        let workspaceOf = Dictionary(folders.map { ($0.id, $0.workspaceID) }, uniquingKeysWith: { first, _ in first })
+        var counts: [String: WorkspaceContentCounts] = [:]
         for conversation in conversations {
-            if let folderID = conversation.folderID.flatMap({ folderOf[$0] }) {
-                counts[folderID, default: .init()].chats += 1
+            if let workspaceID = conversation.folderID.flatMap({ workspaceOf[$0] }) {
+                counts[workspaceID, default: .init()].chats += 1
             }
         }
         return counts
@@ -832,6 +832,7 @@ struct NewFolderPopover: View {
     /// The device's name.
     let workspaceTitle: String
     var title = "New workspace"
+    var namePrompt = "Workspace name"
     let onCancel: () -> Void
     let onCreate: (String, String, URL?) -> Void
     @State private var name: String
@@ -841,11 +842,13 @@ struct NewFolderPopover: View {
     @FocusState private var nameFocused: Bool
 
     init(workspace: WorkspaceStore, machine: Machine?, workspaceTitle: String, title: String = "New workspace",
-         name: String = "", onCancel: @escaping () -> Void, onCreate: @escaping (String, String, URL?) -> Void) {
+         name: String = "", namePrompt: String = "Workspace name", onCancel: @escaping () -> Void,
+         onCreate: @escaping (String, String, URL?) -> Void) {
         self.workspace = workspace
         self.machine = machine
         self.workspaceTitle = workspaceTitle
         self.title = title
+        self.namePrompt = namePrompt
         self.onCancel = onCancel
         self.onCreate = onCreate
         _name = State(initialValue: name)
@@ -905,7 +908,7 @@ struct NewFolderPopover: View {
                 }
                 .pickerStyle(.segmented)
             }
-            TextField("Folder name", text: $name)
+            TextField(namePrompt, text: $name)
                 .focused($nameFocused)
                 .quietTextInput()
                 .onSubmit { if canCreate { create() } }
@@ -925,7 +928,7 @@ struct NewFolderPopover: View {
                     .foregroundStyle(WovenPalette.mutedForeground)
             }
             if !ownerIsAvailable {
-                Text("Connect this device before creating a folder.")
+                Text("Connect this device first.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.danger)
             }
@@ -1051,13 +1054,13 @@ struct FolderReferencesPopover: View {
     }
 }
 
-/// A folder's chats, notes or apps, as its switch shows: a header with New and the
+/// A workspace's chats, notes or apps, as its switch shows: a header with New and the
 /// filter, the switch, the search field, then the list.
 struct SidebarWorkspacePage: View {
     @Environment(\.wovenTheme) private var theme
     let model: ApplicationModel
-    /// The folder shown, nil for All workspaces.
-    let folder: LinkedFolder?
+    /// The workspace shown, nil for All workspaces.
+    let workspace: WorkspaceRecord?
     let side: SidebarSide
     let title: String
     /// A new chat, note or app, as the switch shows.
@@ -1065,8 +1068,8 @@ struct SidebarWorkspacePage: View {
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let apps: [WorkspaceNoteRecord]
-    /// The folders Move to folder offers for a note or app.
-    let linkedFolders: [LinkedFolder]
+    /// The workspaces Move to workspace offers for a note or app.
+    let workspaces: [WorkspaceRecord]
     let selectedNoteID: String?
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
@@ -1090,23 +1093,23 @@ struct SidebarWorkspacePage: View {
     var body: some View {
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
-                if let folder {
-                    // The devices it is linked to; clicking them manages them.
+                if let workspace {
+                    // The devices it has folders on; clicking them manages them.
                     Button { editingDevices = true } label: {
-                        SidebarPageTitle(title: title, subtitle: subtitle, detail: deviceNames(folder))
+                        SidebarPageTitle(title: title, subtitle: subtitle, detail: deviceNames(workspace))
                     }
                     .buttonStyle(.plain)
                     .help("Devices")
                     .popover(isPresented: $editingDevices, arrowEdge: .bottom) {
-                        FolderDevicesPopover(
-                            folder: folder,
-                            workspace: model.workspace,
+                        WorkspaceDevicesPopover(
+                            workspace: workspace,
+                            store: model.workspace,
                             settings: model.settings,
                             machines: machines,
                             onClose: { editingDevices = false },
-                            onLink: { actions.onLinkDevice(folder, $0, $1, $2) },
-                            onUnlink: { actions.onUnlinkDevice(folder, $0) },
-                            onMakeDefault: { actions.onSetDefaultDevice(folder, $0) },
+                            onLink: { actions.onLinkDevice(workspace, $0, $1, $2) },
+                            onUnlink: { actions.onUnlinkDevice(workspace, $0) },
+                            onMakeDefault: { actions.onSetDefaultDevice(workspace, $0) },
                             onSetReferencePaths: actions.onSetFolderReferencePaths
                         )
                     }
@@ -1188,8 +1191,8 @@ struct SidebarWorkspacePage: View {
         return count == 1 ? "1 \(mode.noun)" : "\(count) \(mode.noun)s"
     }
 
-    private func deviceNames(_ folder: LinkedFolder) -> String {
-        folder.machineIDs.compactMap { id in machines.first { $0.id == id }.map(model.settings.deviceName(of:)) }
+    private func deviceNames(_ workspace: WorkspaceRecord) -> String {
+        workspace.machineIDs.compactMap { id in machines.first { $0.id == id }.map(model.settings.deviceName(of:)) }
             .joined(separator: ", ")
     }
 
@@ -1253,8 +1256,7 @@ struct SidebarWorkspacePage: View {
     }
 
     private func documentRow(_ document: WorkspaceNoteRecord) -> some View {
-        let ordered = LinkedFolder.ordered(linkedFolders)
-        return NoteRow(
+        NoteRow(
             presentation: document.kind == .html
                 ? NoteRowPresentation(
                     note: document, kind: document.kind, title: document.displayTitle,
@@ -1262,10 +1264,9 @@ struct SidebarWorkspacePage: View {
                 )
                 : ListPresentationCache.shared.presentation(for: document),
             selected: selectedNoteID == document.id,
-            folders: [],
-            pageFolders: ordered.pinned + ordered.unpinned,
-            pageFolderID: document.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.id },
-            onMoveToPageFolder: { actions.onNoteAction(document, .moveToFolder($0)) },
+            workspaceChoices: workspaces,
+            workspaceID: document.workspaceID,
+            onMoveToWorkspace: { actions.onNoteAction(document, .moveToWorkspace($0)) },
             onNoteAction: actions.onNoteAction
         ) {
             actions.onSelectNote(document.id)
@@ -1501,7 +1502,7 @@ enum ReadFilter: String, Hashable, Sendable {
 /// Secondary metadata for workspace chat list rows and their detail cards.
 struct ConversationListMeta: Equatable, Sendable {
     let agentLabel: String
-    let folderLabel: String
+    let workspaceLabel: String
     /// The name of the machine that owns the chat.
     let locationLabel: String
     let locationKind: ConversationLocationKind
@@ -1518,18 +1519,18 @@ struct ConversationListMeta: Equatable, Sendable {
         let runtime = agent?.runtimeKind ?? conversation.runtimeKind
         let agentLabel = agent.map(agentDisplayName) ?? conversation.runtimeName
 
-        let folderLabel: String
+        let workspaceLabel: String
         if let folderID = conversation.folderID,
            let folder = foldersByID[folderID] {
             let name = folder.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            folderLabel = name.isEmpty ? "Untitled folder" : name
+            workspaceLabel = name.isEmpty ? "Untitled workspace" : name
         } else {
-            folderLabel = "All workspaces"
+            workspaceLabel = "All workspaces"
         }
 
         return ConversationListMeta(
             agentLabel: agentLabel,
-            folderLabel: folderLabel,
+            workspaceLabel: workspaceLabel,
             locationLabel: machine?.name ?? "Unknown",
             locationKind: machine?.isThisMachine == false ? .remoteWorkspace : .workspaceAgent,
             runtimeLabel: runtime?.displayName ?? conversation.runtimeName,
@@ -1570,7 +1571,7 @@ struct ConversationRowAccessibility: Equatable, Sendable {
         if conversation.unread {
             details.append("Unread")
         }
-        details.append("Folder \(meta.folderLabel)")
+        details.append("Workspace \(meta.workspaceLabel)")
         details.append("Agent \(meta.agentLabel)")
         if let runtime = meta.runtimeLabel {
             details.append("Runtime \(runtime)")
@@ -1742,7 +1743,7 @@ struct RightRailContent: Equatable, Sendable {
                     || conversation.title.localizedCaseInsensitiveContains(query)
                     || (conversation.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
                     || meta.agentLabel.localizedCaseInsensitiveContains(query)
-                    || meta.folderLabel.localizedCaseInsensitiveContains(query)
+                    || meta.workspaceLabel.localizedCaseInsensitiveContains(query)
             else { continue }
 
             let presentation = presentationCache.presentation(

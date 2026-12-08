@@ -52,7 +52,7 @@ private enum InboxItem: Identifiable {
 /// workspace, newest first, with pinned threads first. Below them, under Working,
 /// every thread with a turn running, those waiting on the person first. Settling
 /// one moves it to the Settled shelf at the bottom until something new comes. It
-/// opens in the workspace rail as a folder does.
+/// opens in the workspace rail as a workspace does.
 struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
@@ -71,7 +71,7 @@ struct SidebarInboxPage: View {
     @State private var kind = InboxKind.all
     @State private var query = ""
     @State private var machineID: String?
-    @State private var folderID: String?
+    @State private var workspaceID: String?
     @State private var botID: String?
     @State private var groupID: String?
     @State private var teamID: String?
@@ -188,17 +188,15 @@ struct SidebarInboxPage: View {
     /// Threads that pass the search and filter, newest first: unsettled, pinned and settled.
     private var items: [InboxItem] {
         var items: [InboxItem] = []
-        let linkedFolders = model.linkedFolders
-        let chosenMembers = folderID.flatMap { id in linkedFolders.first { $0.id == id } }?.memberIDs ?? []
-        // Each library folder's sidebar name.
-        let folderNames = Dictionary(linkedFolders.flatMap { folder in folder.members.map { ($0.id, folder.name) } },
-                                     uniquingKeysWith: { first, _ in first })
+        let chosenFolders = model.workspace.workspace(id: workspaceID)?.folderIDs ?? []
+        // Each folder's workspace name.
+        let workspaceNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
-                    && (folderID == nil || chat.folderID.map(chosenMembers.contains) == true)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { folderNames[$0] })
+                    && (workspaceID == nil || chat.folderID.map(chosenFolders.contains) == true)
+                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { workspaceNames[$0] })
             }.map(InboxItem.chat)
         }
         if showsBots {
@@ -210,11 +208,11 @@ struct SidebarInboxPage: View {
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    /// A workspace or folder choice narrows the list to chats, and a bot, group or
+    /// A device or workspace choice narrows the list to chats, and a bot, group or
     /// team choice to bots.
     private var showsChats: Bool { kind != .bots && !botFiltered }
     private var showsBots: Bool { kind != .chats && !chatFiltered }
-    private var chatFiltered: Bool { machineID != nil || folderID != nil }
+    private var chatFiltered: Bool { machineID != nil || workspaceID != nil }
     private var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
 
     private func matches(_ fields: String?...) -> Bool {
@@ -316,12 +314,12 @@ struct SidebarInboxPage: View {
         return true
     }
 
-    /// What each filter can still choose, so none points at a device, folder, bot, group
-    /// or team that is gone, or a folder that joined another.
+    /// What each filter can still choose, so none points at a device, workspace, bot, group
+    /// or team that is gone, or a workspace that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
-        for folder in model.linkedFolders { choices.insert("folder:\(folder.id)") }
+        for workspace in model.workspaces { choices.insert("workspace:\(workspace.id)") }
         choices.insert("bot:\(BotTarget.forumBotID)")
         for bot in bots.bots { choices.insert("bot:\(bot.id)") }
         for group in bots.groups { choices.insert("group:\(group.id)") }
@@ -331,7 +329,7 @@ struct SidebarInboxPage: View {
 
     private func dropRemovedFilters(_ choices: Set<String>) {
         if let machineID, !choices.contains("machine:\(machineID)") { self.machineID = nil }
-        if let folderID, !choices.contains("folder:\(folderID)") { self.folderID = nil }
+        if let workspaceID, !choices.contains("workspace:\(workspaceID)") { self.workspaceID = nil }
         if let botID, !choices.contains("bot:\(botID)") { self.botID = nil }
         if let groupID, !choices.contains("group:\(groupID)") { self.groupID = nil }
         if let teamID, !choices.contains("team:\(teamID)") { self.teamID = nil }
@@ -346,25 +344,24 @@ struct SidebarInboxPage: View {
     private func clearFilters() {
         kind = .all
         machineID = nil
-        folderID = nil
+        workspaceID = nil
         botID = nil
         groupID = nil
         teamID = nil
     }
 
-    /// One filter button in the header's corner, as a folder has, opening the
-    /// choices: what to show, then device and folder for chats, bot, group and
+    /// One filter button in the header's corner, as a workspace has, opening the
+    /// choices: what to show, then device and workspace for chats, bot, group and
     /// team for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, device, folder, bot, group or team") {
+                         help: "Filter by chats or bots, device, workspace, bot, group or team") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
-            // A folder not on that device would hide everything.
-            if let machine, let folderID,
-               model.linkedFolders.first(where: { $0.id == folderID })?.machineIDs.contains(machine) != true {
-                self.folderID = nil
+            // A workspace not on that device would hide everything.
+            if let machine, let workspaceID, model.workspace.workspace(id: workspaceID)?.machineIDs.contains(machine) != true {
+                self.workspaceID = nil
             }
         }
     }
@@ -383,13 +380,14 @@ struct SidebarInboxPage: View {
                     chooseChats { machineID = machine.id }
                 }
             }
-            let ordered = LinkedFolder.ordered(model.linkedFolders)
-            let shownFolders = (ordered.pinned + ordered.unpinned).filter { folder in machineID.map(folder.machineIDs.contains) ?? true }
-            if !shownFolders.isEmpty {
-                RailFilterSection(title: "Folder")
-                RailFilterChoice(title: "All folders", chosen: folderID == nil) { folderID = nil }
-                ForEach(shownFolders) { folder in
-                    RailFilterChoice(title: folder.name, chosen: folderID == folder.id) { chooseChats { folderID = folder.id } }
+            let shownWorkspaces = model.workspaces.filter { workspace in machineID.map(workspace.machineIDs.contains) ?? true }
+            if !shownWorkspaces.isEmpty {
+                RailFilterSection(title: "Workspace")
+                RailFilterChoice(title: "All workspaces", chosen: workspaceID == nil) { workspaceID = nil }
+                ForEach(shownWorkspaces) { workspace in
+                    RailFilterChoice(title: workspace.name, chosen: workspaceID == workspace.id) {
+                        chooseChats { workspaceID = workspace.id }
+                    }
                 }
             }
         }
@@ -422,7 +420,7 @@ struct SidebarInboxPage: View {
     }
 
 
-    /// A device or folder choice clears the bot choices, which would hide every chat.
+    /// A device or workspace choice clears the bot choices, which would hide every chat.
     private func chooseChats(_ choose: () -> Void) {
         choose()
         botID = nil
@@ -434,6 +432,6 @@ struct SidebarInboxPage: View {
     private func chooseBots(_ choose: () -> Void) {
         choose()
         machineID = nil
-        folderID = nil
+        workspaceID = nil
     }
 }

@@ -8,7 +8,6 @@ struct LibrarySurface: View {
     @Environment(\.wovenTheme) private var theme
     @Environment(\.openDocumentPreview) private var openPreview
     @Bindable var library: LibraryItemsStore
-    let thisMachineID: String?
     let onShowInConversation: (WorkspaceLibraryItem) -> Void
 
     private var query: LibraryQuery { library.query }
@@ -88,16 +87,13 @@ struct LibrarySurface: View {
         }
     }
 
-    /// The workspaces, this Mac first, each with its folders indented under it.
+    /// The workspaces with items, then No workspace and Bots.
     private var workspaceFilter: some View {
         filter(workspaceLabel, active: !query.places.isEmpty, help: "Workspace") {
             choice("All workspaces", on: query.places.isEmpty) { library.query.places = [] }
             Divider()
-            ForEach(machineIDs, id: \.self) { machineID in
-                Toggle(workspaceName(machineID), isOn: workspaceToggle(machineID))
-                ForEach(folders(of: machineID), id: \.self) { place in
-                    Toggle("\u{2003}" + library.folderName(place), isOn: folderToggle(place))
-                }
+            ForEach(places, id: \.self) { place in
+                Toggle(library.placeName(place), isOn: toggle(\.places, place))
             }
         }
     }
@@ -167,75 +163,24 @@ struct LibrarySurface: View {
         }
     }
 
-    /// A workspace, one folder, several folders of one workspace, or a count.
+    /// One place, or a count.
     private var workspaceLabel: String {
-        let chosen = query.places
-        let machines = Set(chosen.compactMap(\.machineID))
-        guard machines.count == 1, let machineID = machines.first else {
-            return chosen.isEmpty ? "All workspaces" : "\(machines.count) workspaces"
-        }
-        let folders = chosen.filter { $0.folderID != nil }
-        switch folders.count {
-        case 0: return workspaceName(machineID)
-        case 1: return library.folderName(folders.first!)
-        default: return "\(folders.count) folders"
-        }
+        label(query.places, all: "All workspaces", plural: "places", name: library.placeName)
     }
 
-    /// This Mac's own workspace, or another machine's as the sidebar names it.
-    private func workspaceName(_ machineID: String) -> String {
-        machineID == thisMachineID ? "This Mac" : library.workspaceName(machineID)
-    }
-
-    private func isChosen(_ machineID: String) -> Bool { query.places.contains { $0.machineID == machineID } }
-
-    /// Places with items, and any chosen that no longer have them, so a filter can always be turned off.
+    /// Places with items, and any chosen that no longer have them, so a filter can always be
+    /// turned off: workspaces by name, then No workspace, then Bots.
     private var places: [LibraryPlace] {
-        library.places + query.places.filter { !library.places.contains($0) && $0.folderID != nil }
-    }
-
-    /// This Mac first, then the other machines by name.
-    private var machineIDs: [String] {
-        var seen = Set<String>()
-        let chosen = query.places.compactMap(\.machineID)
-        return (places.compactMap(\.machineID) + chosen).filter { seen.insert($0).inserted }.sorted { first, second in
-            if (first == thisMachineID) != (second == thisMachineID) { return first == thisMachineID }
-            return library.workspaceName(first).localizedStandardCompare(library.workspaceName(second)) == .orderedAscending
-        }
-    }
-
-    /// A machine's folders with items, by name, with No folder last.
-    private func folders(of machineID: String) -> [LibraryPlace] {
-        places.filter { $0.machineID == machineID && $0.folderID != nil }.sorted { first, second in
-            if (first.folderID == "") != (second.folderID == "") { return second.folderID == "" }
-            return library.folderName(first).localizedStandardCompare(library.folderName(second)) == .orderedAscending
+        (library.places + query.places.filter { !library.places.contains($0) }).sorted { first, second in
+            func rank(_ place: LibraryPlace) -> Int { place.workspaceID == nil ? 2 : place.workspaceID == "" ? 1 : 0 }
+            if rank(first) != rank(second) { return rank(first) < rank(second) }
+            return library.placeName(first).localizedStandardCompare(library.placeName(second)) == .orderedAscending
         }
     }
 
     private func toggle<Value: Hashable>(_ path: WritableKeyPath<LibraryQuery, Set<Value>>, _ value: Value) -> Binding<Bool> {
         Binding(get: { library.query[keyPath: path].contains(value) }, set: { on in
             if on { library.query[keyPath: path].insert(value) } else { library.query[keyPath: path].remove(value) }
-        })
-    }
-
-    /// A workspace: choosing it takes all its folders; leaving it drops them.
-    private func workspaceToggle(_ machineID: String) -> Binding<Bool> {
-        Binding(get: { isChosen(machineID) }, set: { on in
-            library.query.places = library.query.places.filter { $0.machineID != machineID }
-            if on { library.query.places.insert(LibraryPlace(machineID: machineID)) }
-        })
-    }
-
-    /// One folder: choosing it narrows its workspace to the folders chosen.
-    /// A workspace with none of its folders chosen shows all of them.
-    private func folderToggle(_ place: LibraryPlace) -> Binding<Bool> {
-        let whole = LibraryPlace(machineID: place.machineID)
-        return Binding(get: { library.query.places.contains(place) }, set: { on in
-            var chosen = library.query.places
-            chosen.remove(whole)
-            if on { chosen.insert(place) } else { chosen.remove(place) }
-            if !chosen.contains(where: { $0.machineID == place.machineID }) { chosen.insert(whole) }
-            library.query.places = chosen
         })
     }
 

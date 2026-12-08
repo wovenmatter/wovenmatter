@@ -44,8 +44,8 @@ struct ScheduledTaskFields: View {
                     changeAgent($0)
                 }), options: AgentRuntimeKind.presentationOrder, label: { $0.displayName })
             }
-            FormField("Session folder") {
-                FormMenuPicker(title: "Session folder", selection: choice(\.folderID), options: folderOptions, label: folderName)
+            FormField("Workspace") {
+                FormMenuPicker(title: "Workspace", selection: workspace, options: workspaceOptions, label: workspaceName)
             }
             FormField("Working directory") {
                 TextField("Working directory", text: choice(\.directory))
@@ -79,9 +79,16 @@ struct ScheduledTaskFields: View {
         .task(id: catalogKey + "|" + String(refreshID)) { await loadMetadata() }
     }
 
-    private func folderName(_ id: String) -> String {
+    private func workspaceName(_ id: String) -> String {
         guard !id.isEmpty else { return "All workspaces" }
-        return model.folderName(id) ?? "Unavailable folder"
+        return model.workspace.workspace(id: id)?.name ?? "Unavailable workspace"
+    }
+
+    /// The task's workspace; choosing one runs it in that workspace's folder on the running device.
+    private var workspace: Binding<String> {
+        Binding(get: { model.workspace.folder(id: draft.folderID)?.workspaceID ?? "" }, set: { id in
+            draft.folderID = model.workspace.workspace(id: id)?.current(on: machine.wrappedValue)?.id
+        })
     }
 
     private var machineOptions: [String] {
@@ -90,13 +97,11 @@ struct ScheduledTaskFields: View {
         return options
     }
 
-    /// The folders linked to the running device, each by its current directory there.
-    private var folderOptions: [String] {
+    /// The workspaces with a folder on the running device.
+    private var workspaceOptions: [String] {
         let runningMachine = machine.wrappedValue
-        let ordered = LinkedFolder.ordered(model.linkedFolders)
-        let folders = (ordered.pinned + ordered.unpinned).compactMap { $0.current(on: runningMachine) }
-        var options = [""] + folders.map(\.id)
-        if let id = draft.folderID, !options.contains(id) { options.append(id) }
+        var options = [""] + model.workspaces.filter { $0.machineIDs.contains(runningMachine) }.map(\.id)
+        if !options.contains(workspace.wrappedValue) { options.append(workspace.wrappedValue) }
         return options
     }
 

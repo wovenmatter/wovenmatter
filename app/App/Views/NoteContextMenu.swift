@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 enum NoteMenuAction {
     case setPinned(Bool)
     case rename
-    case moveToFolder(String?)
+    case moveToWorkspace(String?)
     case export(WorkspaceNoteExportFormat)
     case moveToTrash
 }
@@ -12,10 +12,9 @@ enum NoteMenuAction {
 struct NoteContextMenu: ViewModifier {
     @Environment(\.workspaceApplicationModel) private var model
     let note: WorkspaceNoteRecord
-    let folders: [WorkspaceFolderRecord]
-    var pageFolders: [LinkedFolder] = []
-    var pageFolderID: String? = nil
-    var onMoveToPageFolder: ((String?) -> Void)? = nil
+    var workspaceChoices: [WorkspaceRecord] = []
+    var workspaceID: String? = nil
+    var onMoveToWorkspace: ((String?) -> Void)? = nil
     let onAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
 
     private var isBusy: Bool { model?.workspace.noteActionIDs.contains(note.id) == true }
@@ -26,11 +25,11 @@ struct NoteContextMenu: ViewModifier {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }
                     Button("Rename") { onAction(note, .rename) }
-                    if let onMoveToPageFolder, !pageFolders.isEmpty {
-                        Menu("Move to folder") {
-                            pageFolderTarget("None", id: nil, move: onMoveToPageFolder)
-                            ForEach(pageFolders) { folder in
-                                pageFolderTarget(folder.name, id: folder.id, move: onMoveToPageFolder)
+                    if let onMoveToWorkspace, !workspaceChoices.isEmpty {
+                        Menu("Move to workspace") {
+                            workspaceTarget("None", id: nil, move: onMoveToWorkspace)
+                            ForEach(workspaceChoices) { workspace in
+                                workspaceTarget(workspace.name, id: workspace.id, move: onMoveToWorkspace)
                             }
                         }
                     }
@@ -45,20 +44,20 @@ struct NoteContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: note.id, title: note.title, isPinned: note.isPinned,
-                folderID: note.folderID, actionsRestricted: isBusy, folders: folders
+                folderID: note.workspaceID, actionsRestricted: isBusy, folders: []
             ))
-            .id(pageFolders.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (pageFolderID ?? ""))
+            .id(workspaceChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (workspaceID ?? ""))
     }
 
-    private func pageFolderTarget(_ title: String, id: String?, move: @escaping (String?) -> Void) -> some View {
+    private func workspaceTarget(_ title: String, id: String?, move: @escaping (String?) -> Void) -> some View {
         Button { move(id) } label: {
-            if pageFolderID == id {
+            if workspaceID == id {
                 Label(title, systemImage: "checkmark")
             } else {
                 Text(title)
             }
         }
-        .disabled(pageFolderID == id)
+        .disabled(workspaceID == id)
     }
 }
 

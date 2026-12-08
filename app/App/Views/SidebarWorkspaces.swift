@@ -51,8 +51,8 @@ struct DeviceChooser: View {
     }
 }
 
-/// New folder: choose a device, then make a directory there or link one.
-struct NewLinkedFolderPopover: View {
+/// New workspace: choose a device, then make a directory there or link one.
+struct NewWorkspacePopover: View {
     let workspace: WorkspaceStore
     let settings: SettingsStore
     let machines: [Machine]
@@ -81,15 +81,15 @@ struct NewLinkedFolderPopover: View {
     }
 }
 
-/// A folder's devices: each one's directory, which is the default, and linking,
+/// A workspace's devices: each one's folder, which is the default, and linking,
 /// changing and unlinking them.
-struct FolderDevicesPopover: View {
-    let folder: LinkedFolder
-    let workspace: WorkspaceStore
+struct WorkspaceDevicesPopover: View {
+    let workspace: WorkspaceRecord
+    let store: WorkspaceStore
     let settings: SettingsStore
     let machines: [Machine]
     let onClose: () -> Void
-    /// A device, and a new directory's name or an existing directory there, to link to the folder.
+    /// A device, and a new directory's name or an existing directory there, to link to the workspace.
     let onLink: (String, String, URL?) -> Void
     let onUnlink: (String) -> Void
     let onMakeDefault: (String) -> Void
@@ -112,7 +112,7 @@ struct FolderDevicesPopover: View {
         case .chooseDevice:
             DeviceChooser(
                 title: "Add device",
-                machines: machines.filter { !folder.machineIDs.contains($0.id) },
+                machines: machines.filter { !workspace.machineIDs.contains($0.id) },
                 name: settings.deviceName(of:),
                 onCancel: { step = .list },
                 onChoose: { step = .link($0.id) }
@@ -120,11 +120,12 @@ struct FolderDevicesPopover: View {
         case .link(let machineID), .change(let machineID):
             let machine = machines.first { $0.id == machineID }
             NewFolderPopover(
-                workspace: workspace,
+                workspace: store,
                 machine: machine,
                 workspaceTitle: machine.map(settings.deviceName(of:)) ?? "",
                 title: step == .link(machineID) ? "Add device" : "Change folder",
-                name: folder.name,
+                name: workspace.name,
+                namePrompt: "Folder name",
                 onCancel: { step = .list },
                 onCreate: { name, machineID, root in
                     step = .list
@@ -132,7 +133,7 @@ struct FolderDevicesPopover: View {
                 }
             )
         case .references(let machineID):
-            if let member = folder.current(on: machineID) {
+            if let member = workspace.current(on: machineID) {
                 FolderReferencesPopover(
                     folder: member,
                     isOnThisMac: machines.first { $0.id == machineID }?.isThisMachine == true,
@@ -145,15 +146,15 @@ struct FolderDevicesPopover: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(folder.name).font(.system(size: 14, weight: .semibold))
+            Text(workspace.name).font(.system(size: 14, weight: .semibold))
             VStack(spacing: 6) {
-                ForEach(folder.machineIDs, id: \.self) { machineID in
+                ForEach(workspace.machineIDs, id: \.self) { machineID in
                     deviceRow(machineID)
                 }
             }
             HStack {
                 Button("Add device…") { step = .chooseDevice }
-                    .disabled(machines.allSatisfy { folder.machineIDs.contains($0.id) })
+                    .disabled(machines.allSatisfy { workspace.machineIDs.contains($0.id) })
                 Spacer()
                 Button("Done", action: onClose).keyboardShortcut(.defaultAction)
             }
@@ -166,8 +167,8 @@ struct FolderDevicesPopover: View {
 
     private func deviceRow(_ machineID: String) -> some View {
         let machine = machines.first { $0.id == machineID }
-        let isDefault = folder.defaultMachine == machineID
-        let multiple = folder.machineIDs.count > 1
+        let isDefault = workspace.defaultMachine == machineID
+        let multiple = workspace.machineIDs.count > 1
         return HStack(alignment: .top, spacing: 8) {
             MachineConnectionIcon(platform: machine?.platform ?? .mac, size: 14)
             VStack(alignment: .leading, spacing: 2) {
@@ -184,7 +185,7 @@ struct FolderDevicesPopover: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                     }
                 }
-                Text(folder.current(on: machineID)?.rootPath ?? "Not linked")
+                Text(workspace.current(on: machineID)?.rootPath ?? "Not linked")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(2)

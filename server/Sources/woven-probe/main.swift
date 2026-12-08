@@ -13,7 +13,7 @@ let usage = """
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
     set-key PROVIDER [KEY]           set (or, without KEY, remove) an API key everywhere
-    machines | sessions | folders | settings | folder-create NAME
+    machines | sessions | workspaces | settings | workspace-create NAME
     machines-to-add                  tailnet machines without a Woven server
     machine-install HOST [USER]      install the Linux server there over SSH
     machine-update MACHINE | remove MACHINE | rename NAME [MACHINE]
@@ -292,11 +292,13 @@ do {
     for session in try await client.call(ListSessions(includeArchived: true)) {
       out("\(session.id)\t\(session.runtime.rawValue)\t\(session.title)\t\(session.directory)\t\(session.model ?? "-")")
     }
-  case "folders":
-    for folder in try await client.call(ListFolders()) { out("\(folder.id)\t\(folder.name)\t\(folder.machineID)\t\(folder.path)") }
-  case "folder-create":
+  case "workspaces":
+    for workspace in try await client.call(ListWorkspaces()) {
+      for folder in workspace.folders { out("\(workspace.id)\t\(workspace.name)\t\(folder.id)\t\(folder.machineID)\t\(folder.path)") }
+    }
+  case "workspace-create":
     let folder = try await client.call(CreateFolder(name: argument(0, "NAME")))
-    out("\(folder.id)\t\(folder.path)")
+    out("\(folder.workspaceID)\t\(folder.id)\t\(folder.path)")
   case "settings":
     for setting in try await client.call(ListSettings()) { out("\(setting.key)\t\(json(setting.value))") }
   case "create":

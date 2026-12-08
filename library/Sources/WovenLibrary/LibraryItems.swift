@@ -105,17 +105,12 @@ extension Library {
       if let places = request.places {
         var any: [String] = []
         for place in places {
-          guard let machineID = place.machineID else {
+          guard let workspaceID = place.workspaceID else {
             any.append("s.runtime = 'bots'")
             continue
           }
-          var condition = "(s.runtime <> 'bots' AND s.machine_id = ?"
-          values.append(.text(machineID))
-          if let folderID = place.folderID {
-            condition += " AND COALESCE(f.id, '') = ?"
-            values.append(.text(folderID))
-          }
-          any.append(condition + ")")
+          any.append("(s.runtime <> 'bots' AND COALESCE(w.id, '') = ?)")
+          values.append(.text(workspaceID))
         }
         conditions.append(any.isEmpty ? "0" : "(" + any.joined(separator: " OR ") + ")")
       }
@@ -136,11 +131,12 @@ extension Library {
       let order = request.oldestFirst ? "ASC" : "DESC"
       let limit = min(max(1, request.limit), 500), offset = max(0, request.offset)
       let rows = try db.query("""
-        SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, f.id AS folder_id,
+        SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, w.id AS workspace_id,
           b.bot_id, b.conversation_id, b.kind AS chat_kind
         FROM library_items li
         JOIN sessions s ON s.id = li.session_id AND s.deleted = 0
         LEFT JOIN folders f ON f.id = s.folder_id AND f.deleted = 0
+        LEFT JOIN workspaces w ON w.id = f.workspace_id AND w.deleted = 0
         LEFT JOIN bot_chats b ON b.id = s.id AND b.deleted = 0
         WHERE \(conditions.joined(separator: " AND "))
         ORDER BY li.sent_at \(order), li.session_id \(order), li.sequence \(order), li.rowid \(order)
@@ -149,23 +145,24 @@ extension Library {
       let items = rows.prefix(limit).map(Self.libraryItem)
 
       // The choices, from every session with items, whatever the filters.
-      var places: [LibraryPlace] = [], folders: [LibraryFolder] = [], runtimes: [RuntimeKind] = []
+      var places: [LibraryPlace] = [], workspaces: [LibraryWorkspace] = [], runtimes: [RuntimeKind] = []
       for row in try db.query("""
-        SELECT s.machine_id, s.runtime, COALESCE(f.id, '') AS folder_id, f.name AS folder_name
+        SELECT s.runtime, COALESCE(w.id, '') AS workspace_id, w.name AS workspace_name
         FROM sessions s LEFT JOIN folders f ON f.id = s.folder_id AND f.deleted = 0
+        LEFT JOIN workspaces w ON w.id = f.workspace_id AND w.deleted = 0
         WHERE s.deleted = 0 AND s.id IN (SELECT DISTINCT session_id FROM library_items)
-        GROUP BY s.machine_id, s.runtime, COALESCE(f.id, '')
+        GROUP BY s.runtime, COALESCE(w.id, '')
         """) {
         let runtime = RuntimeKind(rawValue: row.text("runtime") ?? "")
         if !runtimes.contains(runtime) { runtimes.append(runtime) }
-        let place = runtime == .bots ? LibraryPlace.bots
-          : LibraryPlace(machineID: row.text("machine_id") ?? "", folderID: row.text("folder_id") ?? "")
-        if !places.contains(place) { places.append(place) }
-        if let id = place.folderID, !id.isEmpty, let machineID = place.machineID {
-          folders.append(LibraryFolder(id: id, machineID: machineID, name: row.text("folder_name") ?? ""))
+        let place = runtime == .bots ? LibraryPlace.bots : LibraryPlace(workspaceID: row.text("workspace_id") ?? "")
+        guard !places.contains(place) else { continue }
+        places.append(place)
+        if let id = place.workspaceID, !id.isEmpty {
+          workspaces.append(LibraryWorkspace(id: id, name: row.text("workspace_name") ?? ""))
         }
       }
-      return LibraryItemsPage(items: items, more: rows.count > limit, places: places, folders: folders,
+      return LibraryItemsPage(items: items, more: rows.count > limit, places: places, workspaces: workspaces,
                               runtimes: runtimes)
     }
   }
@@ -187,7 +184,7 @@ extension Library {
       id: row.text("id") ?? "", sessionID: row.text("session_id") ?? "", sessionItemID: sessionItemID,
       sequence: Int(row.integer("sequence") ?? 0), sessionTitle: row.text("session_title") ?? "",
       machineID: row.text("machine_id") ?? "", runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""),
-      folderID: row.text("folder_id"), bot: bot, fromPerson: row.bool("from_person"),
+      workspaceID: row.text("workspace_id"), bot: bot, fromPerson: row.bool("from_person"),
       kind: LibraryItemKind(rawValue: row.text("kind") ?? "") ?? .file, title: row.text("title") ?? "",
       url: row.text("url"),
       attachment: row.text("attachment").flatMap { try? Wire.decoder.decode(Attachment.self, from: Data($0.utf8)) },

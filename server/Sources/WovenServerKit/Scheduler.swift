@@ -156,7 +156,13 @@ actor Scheduler {
         }
       }
       guard let runtime = draft.runtime else { throw ProtocolError(.badRequest, "This task has no runtime.") }
-      let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: draft.folderID,
+      // The folder chosen last in the task's workspace on this machine.
+      var folderID = draft.folderID
+      if let id = folderID, let folder = try await library.folder(id),
+         let current = try await library.currentFolder(of: folder.workspaceID, on: folder.machineID) {
+        folderID = current.id
+      }
+      let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: folderID,
                                               directory: draft.directory)
       let host = try await sessions.host(for: session.id)
       let choices = SessionChoices(model: draft.model, thinking: draft.thinking, permission: draft.permission)

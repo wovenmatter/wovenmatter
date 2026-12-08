@@ -144,6 +144,11 @@ actor PeerSync {
     statuses[machineID]?.online == true
   }
 
+  /// The machines whose servers this one is linked to now.
+  func onlineMachineIDs() -> Set<String> {
+    Set(statuses.filter(\.value.online).keys)
+  }
+
   /// Looks at the tailnet until that machine's server answers, for up to
   /// `timeout`; true when it did.
   func waitForServer(of machineID: String, timeout: Duration) async -> Bool {

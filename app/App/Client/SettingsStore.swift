@@ -27,8 +27,6 @@ final class SettingsStore {
         return loadedOn == server.generation
     }
     @ObservationIgnored weak var server: ServerConnection?
-    /// The folder link change being saved, which the next one waits for.
-    @ObservationIgnored private var folderLinksSave: Task<Void, Never>?
 
     init() {}
 
@@ -79,51 +77,27 @@ final class SettingsStore {
         try await set(Style.settingKey, to: .string(style.rawValue))
     }
 
-    // MARK: Workspace names
+    // MARK: Device names
 
-    static let maximumWorkspaceNameLength = 100
+    static let maximumDeviceNameLength = 100
 
-    /// What a machine's workspace is called under Remote workspaces in the sidebar, on every
-    /// Mac; nil while it goes by the machine's name.
-    func workspaceName(of machineID: String) -> String? {
-        string(workspaceNameSetting(machineID)).flatMap { $0.isEmpty ? nil : $0 }
+    /// The name another device appears as in every Mac's sidebar and composer; nil while
+    /// it goes by the machine's name.
+    func customDeviceName(of machineID: String) -> String? {
+        string(deviceNameSetting(machineID)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The name a remote workspace shows in the sidebar.
-    func sidebarName(of machine: Machine) -> String {
-        workspaceName(of: machine.id) ?? machine.name
-    }
-
-    /// Names a workspace for every Mac's sidebar. An empty name, or the machine's own, goes
-    /// back to the machine's name. The machine's name never changes.
-    func setWorkspaceName(_ name: String, for machine: Machine) async throws {
-        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumWorkspaceNameLength))
-        try await set(workspaceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
+    /// Names a device for every Mac. An empty name, or the machine's own, goes back to the
+    /// machine's name. The machine's name never changes.
+    func setDeviceName(_ name: String, for machine: Machine) async throws {
+        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumDeviceNameLength))
+        try await set(deviceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
     }
 
     /// A device's name in the sidebar and the composer: this Mac's own name, or the
     /// name the person gave another device.
     func deviceName(of machine: Machine) -> String {
-        machine.isThisMachine ? machine.name : sidebarName(of: machine)
-    }
-
-    // MARK: Folder links
-
-    /// Which library folders are one folder in the sidebar, on every Mac.
-    var folderLinks: FolderLinks { FolderLinks(values[FolderLinks.setting]) }
-
-    /// Applies `change` to the folder links once every earlier change made here is saved, and
-    /// saves the result, so two changes made at once never undo each other.
-    func updateFolderLinks(_ change: @escaping @MainActor (inout FolderLinks) -> Void) async throws {
-        let previous = folderLinksSave
-        let save = Task { @MainActor in
-            await previous?.value
-            var links = folderLinks
-            change(&links)
-            try await set(FolderLinks.setting, to: links.value)
-        }
-        folderLinksSave = Task { _ = try? await save.value }
-        try await save.value
+        machine.isThisMachine ? machine.name : customDeviceName(of: machine.id) ?? machine.name
     }
 
     // MARK: Conversation titles

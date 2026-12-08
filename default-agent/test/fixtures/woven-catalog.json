@@ -186,12 +186,8 @@
           "description" : "The effort level: the same setting as `thinking`.",
           "type" : "string"
         },
-        "folderID" : {
-          "description" : "Work in this folder (it decides the machine).",
-          "type" : "string"
-        },
         "machineID" : {
-          "description" : "Run on this machine when no folder is given; default this one.",
+          "description" : "Run on this machine; default where a new chat in the workspace starts now, else this one.",
           "type" : "string"
         },
         "message" : {
@@ -220,6 +216,10 @@
         },
         "title" : {
           "description" : "A short title.",
+          "type" : "string"
+        },
+        "workspaceID" : {
+          "description" : "Work in this workspace, in its folder on the machine.",
           "type" : "string"
         }
       },
@@ -387,15 +387,11 @@
     "readOnly" : false
   },
   {
-    "description" : "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a folder on it, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    "description" : "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a workspace, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
-        "folderID" : {
-          "description" : "The runtimes of this folder's machine.",
-          "type" : "string"
-        },
         "machineID" : {
           "description" : "This machine's runtimes; default this one.",
           "type" : "string"
@@ -406,6 +402,10 @@
         },
         "sessionID" : {
           "description" : "This session's runtime, on its machine, and what the session runs with now.",
+          "type" : "string"
+        },
+        "workspaceID" : {
+          "description" : "The runtimes of the machine a new chat in this workspace starts on now.",
           "type" : "string"
         }
       },
@@ -814,10 +814,6 @@
           "description" : "An app's linked database.",
           "type" : "string"
         },
-        "folderID" : {
-          "description" : "File it in this folder.",
-          "type" : "string"
-        },
         "html" : {
           "description" : "An app's whole HTML document.",
           "type" : "string"
@@ -840,6 +836,10 @@
         },
         "title" : {
           "description" : "Its title.",
+          "type" : "string"
+        },
+        "workspaceID" : {
+          "description" : "File it in this workspace.",
           "type" : "string"
         }
       },
@@ -1157,7 +1157,7 @@
     "readOnly" : false
   },
   {
-    "description" : "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
+    "description" : "The person's machines (id, name, online, the runtimes `start_session` can use there) and workspaces (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1175,32 +1175,6 @@
         "machines" : {
           "items" : {
             "properties" : {
-              "folders" : {
-                "items" : {
-                  "properties" : {
-                    "id" : {
-                      "type" : "string"
-                    },
-                    "name" : {
-                      "type" : "string"
-                    },
-                    "otherDirectories" : {
-                      "items" : {
-                        "type" : "string"
-                      },
-                      "type" : "array"
-                    },
-                    "path" : {
-                      "type" : "string"
-                    }
-                  },
-                  "required" : [
-                    "id"
-                  ],
-                  "type" : "object"
-                },
-                "type" : "array"
-              },
               "here" : {
                 "type" : "boolean"
               },
@@ -1233,6 +1207,49 @@
         "runtimes" : {
           "items" : {
             "type" : "string"
+          },
+          "type" : "array"
+        },
+        "workspaces" : {
+          "items" : {
+            "properties" : {
+              "folders" : {
+                "items" : {
+                  "properties" : {
+                    "machineID" : {
+                      "type" : "string"
+                    },
+                    "otherDirectories" : {
+                      "items" : {
+                        "type" : "string"
+                      },
+                      "type" : "array"
+                    },
+                    "path" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [
+                    "machineID"
+                  ],
+                  "type" : "object"
+                },
+                "type" : "array"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              },
+              "startsOn" : {
+                "type" : "string"
+              }
+            },
+            "required" : [
+              "id"
+            ],
+            "type" : "object"
           },
           "type" : "array"
         }
@@ -1910,7 +1927,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on the folder's machine, or `machineID`, even while no one has the app open.",
+    "description" : "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on that machine, even while no one has the app open.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -1919,12 +1936,8 @@
           "description" : "Whether it runs (default true).",
           "type" : "boolean"
         },
-        "folderID" : {
-          "description" : "Run in this folder; it decides the machine.",
-          "type" : "string"
-        },
         "machineID" : {
-          "description" : "Run on this machine when no folder is given; default this one.",
+          "description" : "Run on this machine; default where a new chat in the workspace starts now, else this one.",
           "type" : "string"
         },
         "model" : {
@@ -1968,6 +1981,10 @@
         },
         "title" : {
           "description" : "A short title.",
+          "type" : "string"
+        },
+        "workspaceID" : {
+          "description" : "Run in this workspace, in its folder on the machine.",
           "type" : "string"
         }
       },

@@ -170,19 +170,32 @@ public enum Schema {
       .text("tools"),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
+    // A workspace: one name in the sidebar, linked to a folder on each of its devices.
+    Table("workspaces", .newestWins, [
+      .text("name", ""),
+      .integer("pinned", 0),
+      // Order in the sidebar, lowest first.
+      .integer("position", 0),
+      // The device new chats start on while it is online; null for its first.
+      .text("default_machine_id"),
+      .integer("created_at", 0),
+    ]),
+    // A folder: a directory on one machine, in one workspace.
     Table("folders", .newestWins, [
       .text("machine_id", ""),
-      .text("name", ""),
+      .text("workspace_id", ""),
       .text("path", ""),
-      .integer("pinned", 0),
-      // Order in the sidebar among the machine's folders.
-      .integer("position", 0),
       // The server made the directory, so deleting the folder may delete it.
       .integer("managed", 0),
       // Other directories on the machine its agents may use, as a JSON array.
       .text("other_directories", "[]"),
+      // When it joined its workspace; the workspace's devices go in that order.
+      .integer("linked_at", 0),
+      // When it was chosen for new chats on its machine; the newest of a
+      // workspace's folders there is its current one. 0 when never chosen.
+      .integer("chosen_at", 0),
       .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")]),
+    ], parents: [Parent(column: "machine_id", table: "machines"), Parent(column: "workspace_id", table: "workspaces")]),
     // `id` is the setting's key, so two machines setting one key write one row.
     Table("settings", .newestWins, [
       .text("value", "null"),
@@ -199,6 +212,7 @@ public enum Schema {
       .text("prompt", ""),
       .text("session_id"),
       .integer("new_session", 0),
+      // A folder on this machine; a new session runs in its workspace's current folder here.
       .text("folder_id"),
       .text("runtime"),
       .text("directory"),
@@ -264,7 +278,7 @@ public enum Schema {
     Table("artifacts", .newestWinsKeepLoser(history: "artifact_versions"), [
       .text("kind", ""),
       .text("title", ""),
-      .text("folder_id"),
+      .text("workspace_id"),
       // The document, including an app's saved state.
       .text("body", ""),
       // One line under the title, taken from the document when it is written.

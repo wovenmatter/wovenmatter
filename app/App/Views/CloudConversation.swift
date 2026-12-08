@@ -109,8 +109,8 @@ struct CloudConversation: View {
     @State private var endRepairs = 0
     @State private var libraryHighlightID: String?
     @State private var attachmentOpenError: String?
-    @State private var choosingFolder = false
-    @State private var folderSelectionError: String?
+    @State private var choosingWorkspace = false
+    @State private var workspaceSelectionError: String?
     /// What the rows and the transcript's views ask this chat to do; one
     /// object for the view's life, its actions set again on every pass.
     @State private var rowActions = ConversationRowActions()
@@ -626,17 +626,17 @@ struct CloudConversation: View {
             onDropFiles: onDropFiles,
             onCommandNavigation: onCommandNavigation,
             onSend: { sendFromComposer() },
-            folderLabel: newChat.folderName ?? "All workspaces",
-            folderGroups: newChat.folderGroups,
-            selectedFolderID: newChat.draft.folderID,
-            folderSelectionDisabled: sendInProgress,
+            workspaceLabel: newChat.workspaceName ?? "All workspaces",
+            workspaceChoices: newChat.workspaceChoices,
+            selectedWorkspaceID: newChat.workspaceID,
+            workspaceSelectionDisabled: sendInProgress,
             deviceLabel: newChat.deviceName,
             devices: newChat.devices,
             selectedDeviceID: newChat.draft.machineID,
             deviceSelectionDisabled: sendInProgress || newChat.devices.count < 2,
             deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
-            onSelectFolder: newChat.onSelectFolder,
+            onSelectWorkspace: newChat.onSelectWorkspace,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
@@ -707,36 +707,32 @@ struct CloudConversation: View {
                 guard !isReadOnly, session.isRunning else { return nil }
                 return { Task { await session.stop() } }
             },
-            folderLabel: conversation.map { current in
-                model.folderName(current.folderID) ?? "All workspaces"
-            } ?? starting.map { _ in model.folderName(startingFolderID) ?? "All workspaces" },
-            // The folders linked on the chat's device, each by its directory there.
-            folderGroups: conversation.map { current in
-                let ordered = LinkedFolder.ordered(model.linkedFolders)
-                return [ComposerFolderGroup(
-                    id: current.machineID,
-                    title: model.machines.machine(id: current.machineID).map { model.settings.sidebarName(of: $0) } ?? "",
-                    folders: (ordered.pinned + ordered.unpinned).compactMap { folder in
-                        folder.current(on: current.machineID).map(folder.named)
-                    }
-                )]
+            workspaceLabel: conversation.map { current in
+                model.workspaceName(ofFolder: current.folderID) ?? "All workspaces"
+            } ?? starting.map { _ in model.workspaceName(ofFolder: startingFolderID) ?? "All workspaces" },
+            // The workspaces with a folder on the chat's device.
+            workspaceChoices: conversation.map { current in
+                model.workspaces.filter { $0.machineIDs.contains(current.machineID) }
+                    .map { ComposerWorkspace(id: $0.id, name: $0.name) }
             } ?? [],
-            selectedFolderID: conversation?.folderID,
-            folderSelectionHelp: "Choose a folder on this device",
+            selectedWorkspaceID: model.workspace.folder(id: conversation?.folderID)?.workspaceID,
+            workspaceSelectionHelp: "Choose a workspace on this device",
             // This Mac's server moves it, once its library holds the chat.
-            folderSelectionDisabled: isReadOnly || choosingFolder || sendInProgress || session?.hasUserMessage != false
+            workspaceSelectionDisabled: isReadOnly || choosingWorkspace || sendInProgress || session?.hasUserMessage != false
                 || arriving,
             // Its device is fixed once it is started.
             deviceLabel: deviceLabel,
             selectedDeviceID: conversation?.machineID ?? startingAgent?.machineID,
-            onSelectFolder: { folderID in
-                guard let session, !isReadOnly, !choosingFolder else { return }
-                choosingFolder = true
-                folderSelectionError = nil
+            onSelectWorkspace: { workspaceID in
+                guard let session, let conversation, !isReadOnly, !choosingWorkspace else { return }
+                // Its folder on the chat's device.
+                let folderID = model.workspace.workspace(id: workspaceID)?.current(on: conversation.machineID)?.id
+                choosingWorkspace = true
+                workspaceSelectionError = nil
                 Task {
                     do { try await session.chooseFolder(folderID) }
-                    catch { folderSelectionError = error.localizedDescription }
-                    choosingFolder = false
+                    catch { workspaceSelectionError = error.localizedDescription }
+                    choosingWorkspace = false
                 }
             },
             // Its harness is fixed: the others on its machine show dimmed.
@@ -745,11 +741,11 @@ struct CloudConversation: View {
             } ?? []
         )
         .disabled(conversation?.isArchived == true)
-        .alert("Folder could not be changed", isPresented: Binding(
-            get: { folderSelectionError != nil },
-            set: { if !$0 { folderSelectionError = nil } }
-        )) { Button("OK") { folderSelectionError = nil } } message: {
-            Text(folderSelectionError ?? "")
+        .alert("Workspace could not be changed", isPresented: Binding(
+            get: { workspaceSelectionError != nil },
+            set: { if !$0 { workspaceSelectionError = nil } }
+        )) { Button("OK") { workspaceSelectionError = nil } } message: {
+            Text(workspaceSelectionError ?? "")
         }
     }
 
@@ -1002,7 +998,7 @@ struct CloudConversation: View {
         rowBand.reset(for: conversationID)
         // What the last chat's choices came to belongs to it, not to this one.
         if attachmentOpenError != nil { attachmentOpenError = nil }
-        if folderSelectionError != nil { folderSelectionError = nil }
+        if workspaceSelectionError != nil { workspaceSelectionError = nil }
     }
 
     /// The folder the session works in, when it has one.

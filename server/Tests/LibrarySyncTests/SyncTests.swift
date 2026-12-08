@@ -23,11 +23,31 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   Set(try await library.pull(after: 0, limit: 100_000).rows)
 }
 
-@Test func aDirectoryThatIsAlreadyAFolderIsFoundNotAddedAgain() async throws {
-  let mac = try await makeLibrary("mac")
+@Test func aWorkspaceLinksFoldersOnSeveralDevicesAndSplitsApart() async throws {
+  let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")
+  // A directory that is already a folder is that folder.
   #expect(try await mac.createFolder(name: "Site", path: "/work").id == work.id)
-  #expect(try await mac.folders().map(\.id) == [work.id])
+  let site = try await laptop.createFolder(name: "Site", path: "/site")
+  try await sync(laptop, from: mac)
+
+  // Linking the laptop's folder brings its workspace into Work.
+  #expect(try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID).id == site.id)
+  var workspaces = try await laptop.workspaces(online: [laptop.machineID])
+  #expect(workspaces.map(\.name) == ["Work"] && workspaces[0].machineIDs == [mac.machineID, laptop.machineID])
+  // New chats start on its first device while that is online, else on one that is.
+  #expect(workspaces[0].preferredMachineID == laptop.machineID)
+  #expect(try await laptop.workspaces(online: [mac.machineID])[0].preferredMachineID == mac.machineID)
+
+  // A folder chosen later on a device is the one new chats use there; the earlier one stays.
+  let other = try await laptop.createFolder(name: "Work", path: "/other", workspaceID: work.workspaceID)
+  workspaces = try await laptop.workspaces()
+  #expect(workspaces[0].current(on: laptop.machineID)?.id == other.id && workspaces[0].folders.count == 3)
+
+  try await laptop.unlinkDevice(laptop.machineID, from: work.workspaceID)
+  workspaces = try await laptop.workspaces()
+  #expect(workspaces.map(\.name) == ["Work", "Work"])
+  #expect(workspaces.map(\.machineIDs) == [[mac.machineID], [laptop.machineID]])
 }
 
 @Test func threeLibrariesConvergeWhenTwoEditApartAndOneRelays() async throws {
@@ -49,7 +69,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await contents(b) == expected)
   #expect(try await a.setting("theme")?.value == .string("light"))
   #expect(try await a.sessions().map(\.title) == ["From B"])
-  #expect(try await b.folders().map(\.name) == ["Work"])
+  #expect(try await b.workspaces().map(\.name) == ["Work"])
   #expect(Set(try await b.machines().map(\.id)) == [a.machineID, b.machineID, relay.machineID])
 }
 
@@ -117,14 +137,14 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
 @Test func aRemovedMachinesWorkspaceNameIsUnsetEverywhere() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b"), c = try await makeLibrary("c")
   try await sync(a, from: c)
-  try await b.setSetting(workspaceNameSetting(c.machineID), to: .string("Studio"))
+  try await b.setSetting(deviceNameSetting(c.machineID), to: .string("Studio"))
   try await sync(a, from: b)
-  #expect(try await a.setting(workspaceNameSetting(c.machineID))?.value == .string("Studio"))
+  #expect(try await a.setting(deviceNameSetting(c.machineID))?.value == .string("Studio"))
 
   try await a.removeMachine(c.machineID)
   try await sync(b, from: a)
-  #expect(try await a.setting(workspaceNameSetting(c.machineID)) == nil)
-  #expect(try await b.setting(workspaceNameSetting(c.machineID)) == nil)
+  #expect(try await a.setting(deviceNameSetting(c.machineID)) == nil)
+  #expect(try await b.setting(deviceNameSetting(c.machineID)) == nil)
 }
 
 @Test func aNameGivenBeforeTheRemovalArrivesAfterItAndStaysUnset() async throws {
@@ -132,14 +152,14 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   try await sync(a, from: c)
   try await sync(b, from: c)
   // B names C; A, not having heard, removes C; then they meet.
-  try await b.setSetting(workspaceNameSetting(c.machineID), to: .string("Studio"))
+  try await b.setSetting(deviceNameSetting(c.machineID), to: .string("Studio"))
   try await Task.sleep(for: .milliseconds(5))
   try await a.removeMachine(c.machineID)
   try await sync(a, from: b)
   try await sync(b, from: a)
 
-  #expect(try await a.setting(workspaceNameSetting(c.machineID)) == nil)
-  #expect(try await b.setting(workspaceNameSetting(c.machineID)) == nil)
+  #expect(try await a.setting(deviceNameSetting(c.machineID)) == nil)
+  #expect(try await b.setting(deviceNameSetting(c.machineID)) == nil)
 }
 
 @Test func machineRemovedWhileAwayLearnsItAndStartsAgainEmpty() async throws {

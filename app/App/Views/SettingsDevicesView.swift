@@ -4,7 +4,7 @@ import WovenProtocol
 
 /// Every machine in one list. Machine details open in place; agents' install,
 /// sign-in, and update controls live on each agent page.
-struct SettingsWorkspacesView: View {
+struct SettingsDevicesView: View {
     @Bindable var model: MachinesStore
     let application: ApplicationModel
     var reservesRailControlSpace = false
@@ -33,7 +33,7 @@ struct SettingsWorkspacesView: View {
         selectedMachine?.name ?? (addingMachine ? "Add Device" : "Devices")
     }
 
-    private var workspacePage: some View {
+    private var devicesPage: some View {
         SettingsPage(
             title: pageTitle,
             detail: selectedMachine.map(machineLocation),
@@ -76,8 +76,8 @@ struct SettingsWorkspacesView: View {
         }
     }
 
-    private var workspacePresentations: some View {
-        workspacePage
+    private var devicePresentations: some View {
+        devicesPage
         .sheet(item: $logsMachine) { machine in
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -106,7 +106,7 @@ struct SettingsWorkspacesView: View {
             }
             if let request = enginePassword, !machineIDs.contains(request.machineID) { enginePassword = nil }
         }
-        // Add Workspace stays open while the install runs, then opens the new machine.
+        // Add device stays open while the install runs, then opens the new machine.
         .onChange(of: model.finishedInstalls) { _, finished in
             guard addingMachine, let machineID = finished[trimmedHost] else { return }
             model.finishedInstalls[trimmedHost] = nil
@@ -117,7 +117,7 @@ struct SettingsWorkspacesView: View {
             selectedMachineID = selectedMachineID ?? initialMachineID
             presentPendingSetup()
         }
-        .debugRequest("add-workspace") { selectedMachineID = nil; addingMachine = true }
+        .debugRequest("add-device") { selectedMachineID = nil; addingMachine = true }
         .onChange(of: model.pendingHarnessSetupMachineIDs) { _, _ in presentPendingSetup() }
         .sheet(item: $setupMachine) { machine in
             RemoteHarnessSetupView(application: application, machine: machine) {
@@ -127,8 +127,8 @@ struct SettingsWorkspacesView: View {
         }
     }
 
-    private var workspaceConfirmations: some View {
-        workspacePresentations
+    private var deviceConfirmations: some View {
+        devicePresentations
         .confirmationDialog(
             "Remove \(pendingRemoval?.name ?? "machine")?",
             isPresented: Binding(
@@ -167,7 +167,7 @@ struct SettingsWorkspacesView: View {
     }
 
     var body: some View {
-        workspaceConfirmations
+        deviceConfirmations
     }
 
     private func presentPendingSetup() {
@@ -185,7 +185,7 @@ struct SettingsWorkspacesView: View {
     }
 
     @ViewBuilder private var machineList: some View {
-        SettingsSection(title: "This Mac", detail: "Link folders to it from the sidebar.") {
+        SettingsSection(title: "This Mac", detail: "Add it to workspaces from the sidebar.") {
             if let thisMachine = model.thisMachine {
                 SettingsDestinationRow(
                     title: thisMachine.name,
@@ -228,7 +228,7 @@ struct SettingsWorkspacesView: View {
             SettingsRow(title: "Status") {
                 SettingsStatus(localStatus.label, tone: localStatus.tone)
             }
-            WorkspaceNameRow(settings: application.settings, machine: machine,
+            DeviceNameRow(settings: application.settings, machine: machine,
                              detail: "How this device is named in the sidebar and chats on your other Macs.")
         }
     }
@@ -291,7 +291,7 @@ struct SettingsWorkspacesView: View {
                 .buttonStyle(SettingsQuietButtonStyle())
                 .disabled(busy)
             }
-            WorkspaceNameRow(settings: application.settings, machine: machine,
+            DeviceNameRow(settings: application.settings, machine: machine,
                              detail: "How this device is named in the sidebar and chats.")
             if maintaining {
                 SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this device waits until they finish.")
@@ -385,7 +385,7 @@ struct SettingsWorkspacesView: View {
                         SettingsValueRow(label: "Selected machine", value: trimmedHost)
                         SettingsValueRow(
                             label: "Machine status",
-                            value: preflight.ready ? "Ready to create a workspace" : "Needs attention"
+                            value: preflight.ready ? "Ready to add this device" : "Needs attention"
                         )
                         SettingsValueRow(
                             label: "Runtime",
@@ -454,7 +454,7 @@ struct SettingsWorkspacesView: View {
     }
 
     private func hostWarning(user: String?, host: String) -> String {
-        "This workspace runs agents as \(user ?? "the SSH user")@\(host) with that user's full permissions. There is no container isolation."
+        "This device runs agents as \(user ?? "the SSH user")@\(host) with that user's full permissions. There is no container isolation."
     }
 
     private func agentsSection(_ machine: Machine) -> some View {
@@ -466,7 +466,7 @@ struct SettingsWorkspacesView: View {
                     && !model.harnessInventoryUnavailable.contains(machine.id)) {
                     SettingsEmpty("Checking…")
                 } else {
-                    SettingsEmpty("Start the workspace or refresh to check for agents.")
+                    SettingsEmpty("Start this device or refresh to check for agents.")
                 }
             } else {
                 VStack(spacing: 2) {
@@ -503,7 +503,7 @@ struct SettingsWorkspacesView: View {
 
 /// What another device is called in every Mac's sidebar and chats. The machine
 /// keeps its own name; an empty field goes back to it.
-private struct WorkspaceNameRow: View {
+private struct DeviceNameRow: View {
     let settings: SettingsStore
     let machine: Machine
     let detail: String
@@ -512,13 +512,13 @@ private struct WorkspaceNameRow: View {
     @State private var saving = false
     @State private var error: String?
 
-    private var saved: String { settings.workspaceName(of: machine.id) ?? "" }
+    private var saved: String { settings.customDeviceName(of: machine.id) ?? "" }
     private var text: String { draft ?? saved }
     private var changed: Bool { stored(text) != saved }
 
     /// What saving `text` stores: nothing for an empty field or the machine's own name.
     private func stored(_ text: String) -> String {
-        let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SettingsStore.maximumWorkspaceNameLength))
+        let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SettingsStore.maximumDeviceNameLength))
         return name == machine.name ? "" : name
     }
 
@@ -549,7 +549,7 @@ private struct WorkspaceNameRow: View {
         saving = true
         Task {
             do {
-                try await settings.setWorkspaceName(name, for: machine)
+                try await settings.setDeviceName(name, for: machine)
                 draft = nil
                 error = nil
             } catch {

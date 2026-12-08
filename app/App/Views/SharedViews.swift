@@ -171,9 +171,9 @@ extension View {
     }
 }
 
-struct FolderNamePopover: View {
+struct WorkspaceNamePopover: View {
     let title: String
-    var placeholder = "Folder name"
+    var placeholder = "Workspace name"
     let actionTitle: String
     @Binding var name: String
     /// An empty name may be committed, to go back to a default.
@@ -216,7 +216,7 @@ struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
-    @State private var folderHoverTask: Task<Void, Never>?
+    @State private var workspaceHoverTask: Task<Void, Never>?
     @State private var readAheadTask: Task<Void, Never>?
     let icon: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
@@ -246,8 +246,8 @@ struct RailRow: View {
     var onManageReferences: (() -> Void)? = nil
     var destructiveMenuTitle: String? = nil
     var onDelete: (() -> Void)? = nil
-    var folderDetails: FolderHoverDetails? = nil
-    var presentedFolderID: Binding<String?> = .constant(nil)
+    var workspaceDetails: WorkspaceHoverDetails? = nil
+    var presentedWorkspaceID: Binding<String?> = .constant(nil)
     /// The row is pressed (true), before it is let go and acts, or let go (false).
     var onPress: ((Bool) -> Void)? = nil
     let action: () -> Void
@@ -263,7 +263,7 @@ struct RailRow: View {
             reduceMotion: reduceMotion
         )
         Button {
-            dismissFolderDetails()
+            dismissWorkspaceDetails()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -309,7 +309,7 @@ struct RailRow: View {
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityValue(folderDetails?.accessibilityValue ?? "")
+        .accessibilityValue(workspaceDetails?.accessibilityValue ?? "")
         .onChange(of: hovered) { _, isHovered in
             readAheadTask?.cancel()
             readAheadTask = nil
@@ -317,30 +317,30 @@ struct RailRow: View {
                 // So the chat shows the moment it is chosen.
                 readAheadTask = Task { @MainActor in await appModel?.sessions.readAheadAfterHover(conversationID) }
             }
-            folderHoverTask?.cancel()
-            if isHovered, let folderDetails {
-                folderHoverTask = Task { @MainActor in
+            workspaceHoverTask?.cancel()
+            if isHovered, let workspaceDetails {
+                workspaceHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedFolderID.wrappedValue = folderDetails.id
+                    presentedWorkspaceID.wrappedValue = workspaceDetails.id
                 }
             } else {
-                dismissFolderDetails()
+                dismissWorkspaceDetails()
             }
         }
         .background {
-            if let folderDetails {
+            if let workspaceDetails {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedFolderID.wrappedValue == folderDetails.id },
-                    set: { if !$0 { dismissFolderDetails() } }
+                    get: { presentedWorkspaceID.wrappedValue == workspaceDetails.id },
+                    set: { if !$0 { dismissWorkspaceDetails() } }
                 )) {
-                    FolderHoverCard(details: folderDetails)
+                    WorkspaceHoverCard(details: workspaceDetails)
                 }
             }
         }
         .onDisappear {
             readAheadTask?.cancel()
-            dismissFolderDetails()
+            dismissWorkspaceDetails()
         }
         .contextMenu {
             if hasContextMenu {
@@ -384,11 +384,11 @@ struct RailRow: View {
             }
         }
     }
-    private func dismissFolderDetails() {
-        folderHoverTask?.cancel()
-        folderHoverTask = nil
-        if let folderDetails, presentedFolderID.wrappedValue == folderDetails.id {
-            presentedFolderID.wrappedValue = nil
+    private func dismissWorkspaceDetails() {
+        workspaceHoverTask?.cancel()
+        workspaceHoverTask = nil
+        if let workspaceDetails, presentedWorkspaceID.wrappedValue == workspaceDetails.id {
+            presentedWorkspaceID.wrappedValue = nil
         }
     }
 }
@@ -738,7 +738,7 @@ struct ConversationHoverCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 7) {
-                hoverRow(icon: .folder, text: meta.folderLabel)
+                hoverRow(icon: .folder, text: meta.workspaceLabel)
                 if let agent = presentation.agent, agent.runtimeKind == .opencode {
                     hoverRow(icon: .bot, text: agentDisplayName(agent))
                 }
@@ -807,11 +807,10 @@ struct NoteRow: View {
     @State private var hovered = false
     let presentation: NoteRowPresentation
     let selected: Bool
-    let folders: [WorkspaceFolderRecord]
-    /// The folders Move to folder offers on a folder's page.
-    var pageFolders: [LinkedFolder] = []
-    var pageFolderID: String? = nil
-    var onMoveToPageFolder: ((String?) -> Void)? = nil
+    /// The workspaces Move to workspace offers.
+    var workspaceChoices: [WorkspaceRecord] = []
+    var workspaceID: String? = nil
+    var onMoveToWorkspace: ((String?) -> Void)? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -852,8 +851,8 @@ struct NoteRow: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
-        .modifier(NoteContextMenu(note: note, folders: folders, pageFolders: pageFolders, pageFolderID: pageFolderID,
-                                  onMoveToPageFolder: onMoveToPageFolder, onAction: onNoteAction))
+        .modifier(NoteContextMenu(note: note, workspaceChoices: workspaceChoices, workspaceID: workspaceID,
+                                  onMoveToWorkspace: onMoveToWorkspace, onAction: onNoteAction))
     }
 }
 
@@ -1032,8 +1031,8 @@ func shortTime(_ date: Date?) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day())
 }
 
-/// The chats in a folder, as its hover card counts them.
-struct FolderContentCounts: Equatable {
+/// The chats in a workspace, as its hover card counts them.
+struct WorkspaceContentCounts: Equatable {
     var chats = 0
     var total: Int { chats }
     var summary: String {
@@ -1041,8 +1040,8 @@ struct FolderContentCounts: Equatable {
     }
 }
 
-struct FolderHoverDetails {
-    /// One device the folder is linked to, and its directory there.
+struct WorkspaceHoverDetails {
+    /// One device the workspace has a folder on, and that folder's directory.
     struct Device: Hashable {
         let name: String
         let rootPath: String?
@@ -1053,21 +1052,21 @@ struct FolderHoverDetails {
     let id: String
     let name: String
     let devices: [Device]
-    let counts: FolderContentCounts
+    let counts: WorkspaceContentCounts
 
     @MainActor
-    init(folder: LinkedFolder, machines: [Machine], settings: SettingsStore, counts: FolderContentCounts) {
-        id = folder.id
-        name = folder.name
+    init(workspace: WorkspaceRecord, machines: [Machine], settings: SettingsStore, counts: WorkspaceContentCounts) {
+        id = workspace.id
+        name = workspace.name
         self.counts = counts
-        let multiple = folder.machineIDs.count > 1
-        devices = folder.machineIDs.map { machineID in
-            let directory = folder.current(on: machineID)
+        let multiple = workspace.machineIDs.count > 1
+        devices = workspace.machineIDs.map { machineID in
+            let directory = workspace.current(on: machineID)
             return Device(
                 name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
                 rootPath: directory?.rootPath,
                 referencePaths: directory?.referencePaths ?? [],
-                isDefault: multiple && folder.defaultMachine == machineID
+                isDefault: multiple && workspace.defaultMachine == machineID
             )
         }
     }
@@ -1080,8 +1079,8 @@ struct FolderHoverDetails {
     }
 }
 
-struct FolderHoverCard: View {
-    let details: FolderHoverDetails
+struct WorkspaceHoverCard: View {
+    let details: WorkspaceHoverDetails
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

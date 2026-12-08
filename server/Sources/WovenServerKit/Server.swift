@@ -147,7 +147,7 @@ public final class WovenServer: Sendable {
     }
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
                             libraryShape: options.libraryShape, fixedAddress: options.listen?.host, tailnetListener: tailnetListener)
-    registerFolders(&routes, library: library, root: options.foldersRoot)
+    registerWorkspaces(&routes, library: library, peers: peers, root: options.foldersRoot)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)

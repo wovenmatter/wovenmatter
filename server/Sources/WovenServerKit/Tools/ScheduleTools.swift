@@ -35,8 +35,8 @@ private let taskFields: [String: JSONValue] = [
                          "description": .string("Repeat every `repeatInterval` of these; omit to run once.")]),
   "repeatInterval": integer("How many units between runs (default 1)."),
   "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
-  "folderID": text("Run in this folder; it decides the machine."),
-  "machineID": text("Run on this machine when no folder is given; default this one."),
+  "workspaceID": text("Run in this workspace, in its folder on the machine."),
+  "machineID": text("Run on this machine; default where a new chat in the workspace starts now, else this one."),
   "model": text("A model of that runtime; default its default."),
   "newSessionEachRun": flag("Start a new session for every run instead of continuing one."),
   "enabled": flag("Whether it runs (default true)."),
@@ -117,7 +117,7 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_scheduled_task",
-    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on the folder's machine, or `machineID`, even while no one has the app open.",
+    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on that machine, even while no one has the app open.",
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
     forBots: false,
@@ -125,16 +125,12 @@ let scheduleTools: [WovenTool] = [
     run: { call in
       let tools = call.tools
       let arguments = call.arguments
-      var owner = arguments.optionalString("machineID") ?? tools.machineID
-      if let folderID = arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
-      }
+      let (owner, folderID) = try await tools.place(call)
       if let forwarded = try await call.forward(to: owner) { return forwarded }
       let draft = ScheduleDraft(
         machineID: owner, kind: .task, title: try arguments.string("title"), prompt: try arguments.string("prompt"),
         newSessionEachRun: arguments.bool("newSessionEachRun") ?? false,
-        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), folderID: arguments.optionalString("folderID"),
+        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), folderID: folderID,
         model: arguments.optionalString("model"), startsAt: try date(arguments.string("startsAt"), "startsAt")!,
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
         recurrence: try recurrence(arguments) ?? nil,
@@ -145,7 +141,7 @@ let scheduleTools: [WovenTool] = [
   WovenTool(
     name: "change_scheduled_task",
     description: "Change a scheduled task: give its id and only the fields to change.\nIts machine cannot change; delete it and create it again instead.",
-    input: schema(taskFields.filter { $0.key != "machineID" && $0.key != "folderID" }
+    input: schema(taskFields.filter { $0.key != "machineID" && $0.key != "workspaceID" }
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
     forBots: false,

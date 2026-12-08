@@ -45,8 +45,9 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
   public var sessionID: String?
   /// A task starts a new session for every run.
   public var newSessionEachRun: Bool
-  /// A task's runtime, folder, working directory and choices. Nil choices
-  /// are the runtime's defaults on that machine.
+  /// A task's runtime, folder, working directory and choices. The folder is one on
+  /// the task's machine; a new session runs in its workspace's current folder
+  /// there. Nil choices are the runtime's defaults on that machine.
   public var runtime: RuntimeKind?
   public var folderID: String?
   public var directory: String?

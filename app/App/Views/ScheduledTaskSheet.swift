@@ -148,7 +148,7 @@ struct ScheduledTaskSheet: View {
             LabeledContent("Thinking level", value: draft.thinking ?? "Agent default")
             LabeledContent("Access", value: draft.permission ?? "Agent default")
             LabeledContent("Work location", value: ScheduledTaskFields.machineName(draft.machineID, in: model))
-            LabeledContent("Session folder", value: draft.folderID.map { model.folderName($0) ?? "Unavailable folder" } ?? "All workspaces")
+            LabeledContent("Workspace", value: draft.folderID.map { model.workspaceName(ofFolder: $0) ?? "Unavailable workspace" } ?? "All workspaces")
             if let directory = draft.directory { LabeledContent("Directory", value: directory).textSelection(.enabled) }
             if draft.recurrence != nil {
                 LabeledContent("Session", value: ScheduleDraft.taskSessionModeLabel(draft.newSessionEachRun))

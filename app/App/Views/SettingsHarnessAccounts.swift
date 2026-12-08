@@ -27,7 +27,7 @@ struct SettingsHarnessAccounts: View {
                 .task { machines.refreshHarnessesIfStale(on: machine.id) }
             }
             if scope != "global", inScope.isEmpty {
-                SettingsEmpty("This workspace is no longer configured.")
+                SettingsEmpty("This device is no longer configured.")
             }
         }
         if !inScope.isEmpty {

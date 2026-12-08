@@ -50,14 +50,14 @@ extension Library {
   }
 
   /// Deletes a machine with its sessions (and their transcripts) and its
-  /// folders, schedules, databases and sealed secrets, and unsets its
-  /// workspace name, in every library.
+  /// folders, schedules, databases and sealed secrets, and unsets the name
+  /// it appears as, in every library.
   public func removeMachine(_ id: String) async throws {
     guard id != machineID else { throw LibraryError(.invalid, "A machine cannot remove itself.") }
     try await write { writer in
       try writer.delete("machines", id: id)
       // Written even when no name has arrived here, so a name given before the removal loses to it.
-      _ = try writer.put("settings", id: workspaceNameSetting(id), ["value": .text("null")])
+      _ = try writer.put("settings", id: deviceNameSetting(id), ["value": .text("null")])
     }
   }
 
@@ -527,72 +527,6 @@ extension Library {
     return rows
   }
 
-  // MARK: Folders
-
-  /// A new folder on this machine, after every machine's folders, which the sidebar
-  /// lists as one; or the folder this machine already has for `path`. `managed` says the
-  /// server made `path` for it.
-  public func createFolder(name: String, path: String, managed: Bool = false) async throws -> Folder {
-    let machineID = machineID
-    return try await write { writer in
-      if let existing = try writer.db.query("SELECT * FROM folders WHERE machine_id = ? AND path = ? AND deleted = 0",
-                                            [.text(machineID), .text(path)]).first {
-        return Self.folder(existing)
-      }
-      let last = try writer.db.query("SELECT MAX(position) AS last FROM folders WHERE deleted = 0").first?.integer("last")
-      let folder = Folder(id: UUID().uuidString.lowercased(), machineID: machineID, name: name, path: path,
-                          position: last.map { Int($0) + 1 } ?? 0, managed: managed, createdAt: Self.now())
-      try writer.put("folders", id: folder.id, [
-        "machine_id": .text(machineID), "name": .text(name), "path": .text(path),
-        "position": .integer(Int64(folder.position)), "managed": .integer(managed ? 1 : 0),
-        "created_at": .integer(Self.millis(folder.createdAt)),
-      ])
-      return folder
-    }
-  }
-
-  public func folder(_ id: String) async throws -> Folder? {
-    try await read { db in
-      try db.query("SELECT * FROM folders WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.folder)
-    }
-  }
-
-  /// Folders in sidebar order.
-  public func folders(machineID: String? = nil) async throws -> [Folder] {
-    try await read { db in
-      if let machineID {
-        return try db.query("SELECT * FROM folders WHERE deleted = 0 AND machine_id = ? ORDER BY position, name, id",
-                            [.text(machineID)]).map(Self.folder)
-      }
-      return try db.query("SELECT * FROM folders WHERE deleted = 0 ORDER BY position, name, id").map(Self.folder)
-    }
-  }
-
-  /// Changes a folder's name, pinned flag, position or other directories;
-  /// nil leaves a field.
-  public func updateFolder(_ id: String, name: String? = nil, pinned: Bool? = nil, position: Int? = nil,
-                           references: [String]? = nil) async throws -> Folder {
-    var values: [String: SQLValue] = [:]
-    if let references {
-      values["other_directories"] = .text(String(decoding: try Wire.encoder.encode(Array(Set(references)).sorted()), as: UTF8.self))
-    }
-    if let name { values["name"] = .text(name) }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
-    if let position { values["position"] = .integer(Int64(position)) }
-    let requested = values
-    try await write { writer in
-      guard let row = try writer.row("folders", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No folder \(id).") }
-      let changes = requested.filter { row[$0.key] != $0.value }
-      if !changes.isEmpty { try writer.put("folders", id: id, changes) }
-    }
-    guard let folder = try await folder(id) else { throw LibraryError(.notFound, "No folder \(id).") }
-    return folder
-  }
-
-  public func deleteFolder(_ id: String) async throws {
-    try await delete("folders", id: id)
-  }
-
   // MARK: Settings
 
   public func settings() async throws -> [Setting] {
@@ -780,14 +714,6 @@ extension Library {
                 sequence: Int(row.integer("sequence") ?? 0), createdAt: row.date("created_at"),
                 content: try Wire.decoder.decode(ItemContent.self, from: Data((row.text("body") ?? "").utf8)),
                 author: try row.text("author").map { try Wire.decoder.decode(ItemAuthor.self, from: Data($0.utf8)) })
-  }
-
-  private static func folder(_ row: Row) -> Folder {
-    Folder(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "", name: row.text("name") ?? "",
-           path: row.text("path") ?? "", pinned: row.bool("pinned"), position: Int(row.integer("position") ?? 0),
-           managed: row.bool("managed"),
-           references: (try? Wire.decoder.decode([String].self, from: Data((row.text("other_directories") ?? "[]").utf8))) ?? [],
-           createdAt: row.date("created_at"))
   }
 
   private static func setting(_ row: Row) throws -> Setting {

@@ -68,10 +68,10 @@ that starts as its tailnet name and can be renamed; the name syncs.
 
 The words for these things are fixed, in the code and in everything a person
 or an agent reads. A **machine** is the computer itself. A **device** is a
-machine as the person works with it: what a folder is linked to and what a chat
-runs on. A **folder** is one name in the sidebar, linked to a directory on each
-of its devices; the sidebar lists folders under Workspaces, and **All
-workspaces** is the choice of no folder. The **host** is only the machine the
+machine as the person works with it: what a workspace has a folder on and what a
+chat runs on. A **workspace** is one name in the sidebar, with a folder on each
+of its devices, and **All workspaces** is the choice of none. A **folder** is a
+directory on one device, in one workspace. The **host** is only the machine the
 bots run on. The **library** is the synced database, never a workspace. iPhones
 and iPads are **Apple devices**. What a bot keeps in its container is its
 **files**.
@@ -209,8 +209,8 @@ fetched by digest when needed.
 
 - **Append-only**: session items, dictation history. Written
   once by the owning machine, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), folders,
-  settings, schedules, sealed secrets, database descriptions, usage hours.
+- **Newest write wins**: machines, sessions (title, folder, archived), workspaces,
+  folders, settings, schedules, sealed secrets, database descriptions, usage hours.
   Only the owning machine writes its `schedules` and `usage_hours` rows; a
   request about another machine's schedule entry is refused with the owner's
   name, so the caller can send it there.
@@ -338,7 +338,7 @@ behind one adapter interface in the server and are treated alike:
   live view resumes. A chat whose row is pressed is read and made ready
   while the press lasts, so letting go shows it the same way.
 - A new chat is only the UI's own until its first message: nothing is
-  saved or started on any machine while its harness, folder, choices and
+  saved or started on any machine while its harness, workspace, choices and
   tools are picked. Its first Send is one request to the owner
   (`sessions.start`), which saves the session with its choices and tools in
   one write, checks the choices once its runtime opens and sends the
@@ -533,25 +533,35 @@ apps and visual replies are not in it.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
 
-## Folders and the sidebar
+## Workspaces and the sidebar
 
-In the library, a folder is a name plus a directory on one machine. It belongs
-to that machine, and a new one is created by the machine that will own it. A
-chat's folder is chosen before its first message and stays after that.
+The library's `workspaces` table holds the sidebar's workspaces: a name, a pin,
+a place in the order and a default device. Its `folders` table holds each
+workspace's folders: a directory on one machine, which belongs to that machine
+and is created by the server of the machine that will own it. A chat belongs to
+a folder, and through it to the folder's workspace. A chat's workspace is
+chosen before its first message and stays after that.
 
-The sidebar lists one set of folders across every device. A sidebar folder links
-library folders on one or more devices, at most one current directory per
-device, and names one device its default. Which library folders are linked
-together, and each folder's default device, is the synced setting
-`mac.folderLinks`; a library folder linked to no other is a sidebar folder on its
-own. A device's earlier directory stays linked when its directory is changed, so
-its chats stay in the folder. A chat started in a folder runs on the default
-device while that is online, else the first online one, in that device's
-directory. Devices go by what Settings → Devices sets as "Appears as", a setting
-that syncs, or else the machine's name.
+On each device the folder chosen last is the workspace's current folder there,
+which its new chats use. A device's earlier folders stay in the workspace when
+its folder is changed, so their chats stay in it. Linking a directory that is
+already a folder in another workspace brings that workspace in, with all its
+devices, chats, notes and apps; unlinking a device takes its folders out into a
+workspace of their own with the same name. Removing a workspace removes its
+folders; its chats, notes and apps stay, in no workspace.
 
-Notes and apps are filed under any of a sidebar folder's library folders: they
-are in the library, not on a device.
+The servers own all of this. `workspaces.list` gives each workspace its folders
+in order (devices as they joined, each device's current folder first) and the
+device a new chat in it starts on now: the default while it is online, else the
+first online device, else the default. A UI draws that and reads it again when a
+machine comes online or goes away. A scheduled task names a folder on its own
+machine and runs in its workspace's current folder there.
+
+Devices go by what Settings → Devices sets as "Appears as", a setting that
+syncs, or else the machine's name.
+
+Notes and apps are filed under a workspace: they are in the library, not on a
+device.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
 settled, from every workspace. It is drawn from what the UI already reads
@@ -572,7 +582,7 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. A folder in the
+of the app's document, and it can read from databases. A workspace in the
 sidebar lists the notes and apps filed in it, beside its chats.
 
 ## Databases
@@ -799,7 +809,7 @@ transfer.
   gives the transfer back, and an old host that lost the reply waits for the
   target's answer.
 - Each new host saves the chats under sessions of its own and carries over
-  what the person set on the old ones: title, Trash, folder, pin and read
+  what the person set on the old ones: title, Trash, workspace, pin and read
   state. Deleting a bot chat deletes it in the bots runtime, so it never comes
   back.
 

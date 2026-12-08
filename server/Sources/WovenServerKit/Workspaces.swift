@@ -2,34 +2,66 @@ import Foundation
 import WovenLibrary
 import WovenProtocol
 
-/// Folders: a name plus a directory on the machine that owns it. A folder is
-/// created by the server of the machine that will own it, so a new blank
-/// directory is made on that machine's own disk.
-func registerFolders(_ router: inout Router, library: Library, root: URL) {
-  router.on(ListFolders.self) { request, _ in
-    try await library.folders(machineID: request.machineID)
+/// Workspaces and their folders. A workspace is one name in the sidebar; a folder is a
+/// directory on one machine, in one workspace. A folder is created by the server of the
+/// machine that will own it, so a new blank directory is made on that machine's own disk.
+/// Where a new chat in a workspace starts depends on which machines are online now.
+func registerWorkspaces(_ router: inout Router, library: Library, peers: PeerSync, root: URL) {
+  @Sendable func online() async -> Set<String> {
+    await peers.onlineMachineIDs().union([library.machineID])
+  }
+  @Sendable func workspace(_ id: String) async throws -> Workspace {
+    guard let workspace = try await library.workspace(id, online: await online()) else {
+      throw ProtocolError(.notFound, "No workspace \(id).")
+    }
+    return workspace
+  }
+  router.on(ListWorkspaces.self) { _, _ in
+    try await library.workspaces(online: await online())
+  }
+  router.on(UpdateWorkspace.self) { request, _ in
+    let name = request.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if name?.isEmpty == true { throw ProtocolError(.badRequest, "A workspace needs a name.") }
+    let defaultMachine: String?? = request.defaultMachineID.map { $0.isEmpty ? nil : $0 }
+    if let machine = defaultMachine ?? nil, try await workspace(request.workspaceID).machineIDs.contains(machine) == false {
+      throw ProtocolError(.badRequest, "That device is not in this workspace.")
+    }
+    try await library.updateWorkspace(request.workspaceID, name: name, pinned: request.pinned,
+                                      defaultMachineID: defaultMachine)
+    return try await workspace(request.workspaceID)
+  }
+  router.on(OrderWorkspaces.self) { request, _ in
+    try await library.orderWorkspaces(request.workspaceIDs)
+    return Done()
+  }
+  router.on(UnlinkWorkspaceDevice.self) { request, _ in
+    try await library.unlinkDevice(request.machineID, from: request.workspaceID)
+    return try await workspace(request.workspaceID)
+  }
+  router.on(DeleteWorkspace.self) { request, _ in
+    try await library.deleteWorkspace(request.workspaceID)
+    return Done()
   }
   router.on(CreateFolder.self) { request, _ in
     let name = request.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { throw ProtocolError(.badRequest, "A folder needs a name.") }
+    guard !name.isEmpty else { throw ProtocolError(.badRequest, "A workspace needs a name.") }
     if let given = request.path {
       var isDirectory: ObjCBool = false
       guard FileManager.default.fileExists(atPath: given, isDirectory: &isDirectory), isDirectory.boolValue else {
         throw ProtocolError(.notFound, "There is no directory \(given).")
       }
-      return try await library.createFolder(name: name, path: given)
+      return try await library.createFolder(name: name, path: given, workspaceID: request.workspaceID)
     }
-    return try await library.createFolder(name: name, path: try makeDirectory(named: name, in: root).path, managed: true)
+    if let id = request.workspaceID { _ = try await workspace(id) }
+    return try await library.createFolder(name: name, path: try makeDirectory(named: name, in: root).path, managed: true,
+                                          workspaceID: request.workspaceID)
   }
   router.on(UpdateFolder.self) { request, _ in
-    let name = request.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if name?.isEmpty == true { throw ProtocolError(.badRequest, "A folder needs a name.") }
-    let references = request.references?.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    if let references, references.contains(where: { !$0.hasPrefix("/") }) {
+    let references = request.references.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    if references.contains(where: { !$0.hasPrefix("/") }) {
       throw ProtocolError(.badRequest, "Give each other directory as a full path.")
     }
-    return try await library.updateFolder(request.folderID, name: name, pinned: request.pinned, position: request.position,
-                                          references: references)
+    return try await library.setFolderReferences(request.folderID, references)
   }
   router.on(DeleteFolder.self) { request, _ in
     if request.deleteDirectory {
@@ -50,11 +82,11 @@ func registerFolders(_ router: inout Router, library: Library, root: URL) {
 /// directory the person linked is never deleted.
 private func removeManagedDirectory(of folder: Folder, machineID: String, root: URL) throws {
   guard folder.machineID == machineID else {
-    throw ProtocolError(.notOwner, "Only the machine that owns \(folder.name) can delete its directory.",
+    throw ProtocolError(.notOwner, "Only the machine that owns \(folder.path) can delete it.",
                         machineID: folder.machineID)
   }
   guard folder.managed else {
-    throw ProtocolError(.refused, "\(folder.name) links a directory of yours; Woven does not delete it.")
+    throw ProtocolError(.refused, "\(folder.path) is a directory of yours; Woven does not delete it.")
   }
   let directory = URL(fileURLWithPath: folder.path, isDirectory: true).standardizedFileURL
   guard directory.deletingLastPathComponent().path == root.standardizedFileURL.path else {
@@ -64,7 +96,7 @@ private func removeManagedDirectory(of folder: Folder, machineID: String, root: 
   try FileManager.default.removeItem(at: directory)
 }
 
-/// A new empty directory in `root`, named after the folder; a number is
+/// A new empty directory in `root`, named after the workspace; a number is
 /// added when that name is taken.
 private func makeDirectory(named name: String, in root: URL) throws -> URL {
   let base = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
