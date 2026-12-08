@@ -93,7 +93,7 @@ struct SettingsBotWovenMCPView: View {
     private var content: some View {
         SettingsSection {
             if bots.toolsPaused {
-                SettingsNote("Give bots Woven MCP is off in Settings → Woven MCP. What is set here applies when it is on again.")
+                SettingsNote("Give bots Woven MCP is off in Settings → MCP → Woven MCP. What is set here applies when it is on again.")
             }
             SettingsRow(title: "Woven MCP access", detail: allowed ? nil : "Its calls are refused.") {
                 if allowed {

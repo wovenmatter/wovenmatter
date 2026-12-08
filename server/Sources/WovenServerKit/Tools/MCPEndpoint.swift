@@ -10,20 +10,36 @@ import Glibc
 
 /// How a runtime reaches the Woven MCP: a stdio MCP server it starts, which is
 /// a bridge to this server's tool socket, and Woven's instructions for its
-/// own instruction mechanism.
+/// own instruction mechanism. `servers` are the MCP gateway's servers, each
+/// the same bridge with a key of its own, which this server relays.
 public struct ToolAccess: Sendable, Hashable {
   public var command: String
   public var arguments: [String]
   public var environment: [String: String]
   public var instructions: String
+  public var servers: [GatewayLaunch] = []
 
-  /// As ACP's `mcpServers` lists a stdio server.
-  var acpServer: JSONValue {
-    .object(["name": .string("woven"), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
+  /// As ACP's `mcpServers` lists the Woven MCP, then the gateway's servers.
+  var acpServers: [JSONValue] {
+    [Self.acpServer(name: "woven", command: command, arguments: arguments, environment: environment)]
+      + servers.map { Self.acpServer(name: $0.name, command: $0.command, arguments: $0.arguments, environment: $0.environment) }
+  }
+
+  private static func acpServer(name: String, command: String, arguments: [String], environment: [String: String]) -> JSONValue {
+    .object(["name": .string(name), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
              "env": .array(environment.sorted { $0.key < $1.key }.map {
                .object(["name": .string($0.key), "value": .string($0.value)])
              })])
   }
+}
+
+/// One MCP gateway server as a runtime starts it: the bridge, under the
+/// server's own name.
+public struct GatewayLaunch: Sendable, Hashable {
+  public var name: String
+  public var command: String
+  public var arguments: [String]
+  public var environment: [String: String]
 }
 
 /// Who a connection to the tool socket speaks for. A bridge says its key
@@ -37,6 +53,8 @@ enum ToolGrant: Sendable, Hashable {
   /// An agent outside Woven Matter on this machine; its bridge says no key.
   /// It is answered only while outside agents are turned on.
   case outside
+  /// An MCP gateway server, relayed for the runtime `owner` speaks for.
+  indirect case upstream(owner: ToolGrant, server: String)
 }
 
 /// The keys of this server's tool socket.
@@ -46,20 +64,28 @@ final class ToolKeys: Sendable {
 
   init(socketPath: String) { self.socketPath = socketPath }
 
-  /// The access a runtime is given for `grant`. The bridge runs with Node,
-  /// which every machine that runs agents has.
-  func access(_ grant: ToolGrant) -> ToolAccess? {
-    let key = grants.withLock { grants -> String in
+  /// The access a runtime is given for `grant`, with the MCP gateway's
+  /// `servers`. The bridge runs with Node, which every machine that runs
+  /// agents has.
+  func access(_ grant: ToolGrant, servers: [String] = []) -> ToolAccess? {
+    let bridge = bridge
+    // OpenCode offers MCP tools only in its Code Mode, to scripts.
+    let instructions = grant == .runtime(.openCode) ? WovenInstructions.forCodeMode : WovenInstructions.text
+    let launches = servers.map {
+      GatewayLaunch(name: $0, command: bridge[0], arguments: Array(bridge.dropFirst()),
+                    environment: ["WOVEN_MCP_KEY": key(.upstream(owner: grant, server: $0))])
+    }
+    return ToolAccess(command: bridge[0], arguments: Array(bridge.dropFirst()),
+                      environment: ["WOVEN_MCP_KEY": key(grant)], instructions: instructions, servers: launches)
+  }
+
+  private func key(_ grant: ToolGrant) -> String {
+    grants.withLock { grants -> String in
       if let existing = grants.first(where: { $0.value == grant })?.key { return existing }
       let key = UUID().uuidString.lowercased() + UUID().uuidString.lowercased()
       grants[key] = grant
       return key
     }
-    let bridge = bridge
-    // OpenCode offers MCP tools only in its Code Mode, to scripts.
-    let instructions = grant == .runtime(.openCode) ? WovenInstructions.forCodeMode : WovenInstructions.text
-    return ToolAccess(command: bridge[0], arguments: Array(bridge.dropFirst()),
-                      environment: ["WOVEN_MCP_KEY": key], instructions: instructions)
   }
 
   /// Node, the bridge and this socket.
@@ -81,11 +107,13 @@ final class ToolKeys: Sendable {
 final class MCPEndpoint: Sendable {
   let keys: ToolKeys
   private let tools: WovenTools
+  private let gateway: GatewayService?
   private let listener = Mutex<Int32>(-1)
 
-  init(keys: ToolKeys, tools: WovenTools) {
+  init(keys: ToolKeys, tools: WovenTools, gateway: GatewayService? = nil) {
     self.keys = keys
     self.tools = tools
+    self.gateway = gateway
   }
 
   func start() throws {
@@ -119,7 +147,7 @@ final class MCPEndpoint: Sendable {
           if errno == EINTR { continue }
           return
         }
-        Thread.detachNewThread { MCPConnection(fd: client, keys: self.keys, tools: self.tools).run() }
+        Thread.detachNewThread { MCPConnection(fd: client, keys: self.keys, tools: self.tools, gateway: self.gateway).run() }
       }
     }
   }
@@ -133,19 +161,23 @@ final class MCPEndpoint: Sendable {
   }
 }
 
-/// One bridge's connection: its key, then MCP requests until it closes.
+/// One bridge's connection: its key, then MCP requests until it closes. A
+/// gateway server's key turns it into a relay to that server.
 private final class MCPConnection: @unchecked Sendable {
   private let fd: Int32
   private let keys: ToolKeys
   private let tools: WovenTools
+  private let gateway: GatewayService?
   /// Whether the socket is closed; writes hold it, so none goes to a reused descriptor.
   private let closed = Mutex(false)
   private var grant: ToolGrant?
+  private var relay: GatewayRelay?
 
-  init(fd: Int32, keys: ToolKeys, tools: WovenTools) {
+  init(fd: Int32, keys: ToolKeys, tools: WovenTools, gateway: GatewayService?) {
     self.fd = fd
     self.keys = keys
     self.tools = tools
+    self.gateway = gateway
   }
 
   func run() {
@@ -159,11 +191,21 @@ private final class MCPConnection: @unchecked Sendable {
       while let end = buffer.firstIndex(of: 10) {
         let line = Data(buffer[buffer.startIndex..<end])
         buffer.removeSubrange(buffer.startIndex...end)
+        if let relay {
+          relay.receive(line)
+          continue
+        }
         guard let message = try? Wire.decoder.decode(JSONValue.self, from: line) else { continue }
         if grant == nil {
           if let key = message["key"]?.string, !key.isEmpty {
             guard let found = keys.grant(for: key) else { break reading }
             grant = found
+            if case .upstream(let owner, let server) = found {
+              guard let gateway else { break reading }
+              let fd = fd
+              relay = gateway.relay(owner: owner, server: server, deliver: { [weak self] in self?.send(raw: $0) },
+                                    end: { shutdown(fd, Int32(SHUT_RDWR)) })
+            }
           } else {
             grant = .outside
           }
@@ -174,6 +216,7 @@ private final class MCPConnection: @unchecked Sendable {
       }
       if buffer.count > 64 << 20 { break }
     }
+    relay?.close()
     closed.withLock { closed in
       closed = true
       close(fd)
@@ -202,7 +245,7 @@ private final class MCPConnection: @unchecked Sendable {
       case .outside:
         let outside = await outsideAgents(tools.library)
         enabled = outside.isEnabled ? outside.groups : nil
-      case .runtime: enabled = nil
+      case .runtime, .upstream: enabled = nil
       }
       let answered = grant != .outside || enabled != nil
       result = .object(["tools": .array(answered ? tools.listing(enabled: enabled) : [])])
@@ -248,11 +291,19 @@ private final class MCPConnection: @unchecked Sendable {
       return ToolCaller(machineID: tools.machineID, sessionID: id, fromMachine: await tools.sendingMachine(of: id))
     case .outside:
       return ToolCaller(machineID: tools.machineID)
+    case .upstream:
+      return nil
     }
   }
 
   private func send(_ value: JSONValue) {
-    guard var data = try? Wire.encoder.encode(value) else { return }
+    guard let data = try? Wire.encoder.encode(value) else { return }
+    send(raw: data)
+  }
+
+  /// Writes one line of JSON-RPC to the bridge.
+  private func send(raw line: Data) {
+    var data = line
     data.append(10)
     closed.withLock { closed in
       guard !closed else { return }

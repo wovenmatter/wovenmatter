@@ -256,6 +256,7 @@ actor SessionManager {
   private let runtimes: [RuntimeKind: any Runtime]
   private let scratch: URL
   private let toolKeys: ToolKeys?
+  private let gateway: GatewayService?
   private var hosts: [String: SessionHost] = [:]
   private var watcher: Task<Void, Never>?
   /// Sessions the person has just started here, until their host exists:
@@ -268,8 +269,9 @@ actor SessionManager {
   /// Told when a turn of a runtime that keeps its own history ends.
   nonisolated let historyTurns = HistoryTurnHook()
 
-  init(library: Library, runtimes: [any Runtime], scratch: URL, toolKeys: ToolKeys? = nil) {
+  init(library: Library, runtimes: [any Runtime], scratch: URL, toolKeys: ToolKeys? = nil, gateway: GatewayService? = nil) {
     self.toolKeys = toolKeys
+    self.gateway = gateway
     self.library = library
     self.runtimes = Dictionary(runtimes.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
     self.scratch = scratch
@@ -554,10 +556,13 @@ actor SessionManager {
     }
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
     let botReplyConversations = try await library.botReplyConversations(in: sessionID)
+    // The MCP gateway's servers as they are now; a session gets a change when its runtime next opens.
+    let gatewayServers = await gateway?.store.launchNames() ?? []
     if let host = hosts[sessionID] { return host }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
                            configurations: configurations,
-                           tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)),
+                           tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID),
+                                                   servers: gatewayServers),
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
                            botReplyConversations: botReplyConversations)

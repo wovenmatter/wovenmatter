@@ -683,6 +683,37 @@ window holds, and returns a screenshot; it saves nothing.
   The bot's chat saves the message as from that session. Only bots post to
   the Forum, with their own tools.
 
+## The MCP gateway
+
+The person sets up other MCP servers once, in Woven Matter, and every agent it
+runs gets them, whatever its harness. Agents never connect to them directly.
+
+- The servers are in the synced setting `mcpGateway`, with one switch for all
+  of them: by URL (Streamable HTTP) or by a command, each with its headers or
+  environment, which may name `${NAME}` variables of the server's
+  environment. A value marked secret and a server's OAuth client secret are
+  sealed for every machine (`mcp-gateway.values.<name>`) and never come back
+  to a UI.
+- Each session is given each server under its own name as a stdio server: the
+  same bridge as the Woven MCP, with a key of its own for that server. The
+  server of the machine the session runs on relays the bridge: it starts a
+  command server itself, in the session's folder, or reaches a URL server
+  with its headers and Woven Matter's sign-in, added on that last hop. A
+  session gets the servers as they are when its runtime opens.
+- Woven Matter signs in to a URL server itself (MCP authorization: resource
+  and server metadata, client registration or the client given, PKCE). The
+  browser returns to a listener on the Mac it was started from, so only the
+  UI on that Mac starts it. The tokens are sealed for every machine
+  (`mcp-gateway.token.<name>`), so one sign-in serves every machine; any
+  server refreshes them, and a sign-in serves only the address and client it
+  was given for. The relay never follows a redirect and sends credentials
+  only over HTTPS, or HTTP on the same machine.
+- **Found in your agents** lists the servers Claude Code, Codex, Grok Build
+  (Cursor's file) and OpenCode load from their own config on that machine.
+  Adding one copies it; `${NAME}` references come along, and values the file
+  writes out are entered again as secrets. Woven Matter never changes those
+  files.
+
 ## Scheduling
 
 Each server has one scheduler. Scheduled tasks, timers and wake-ups are

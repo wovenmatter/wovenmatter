@@ -20,6 +20,8 @@ import WovenProtocol
 /// that takes mid-turn input at the end of a tool round would.
 /// `code woven NAME {arguments}` makes that call from a script, as a
 /// harness's code mode does: one `.code` call that holds it.
+/// `mcp SERVER NAME {arguments}` calls a tool of that MCP gateway server
+/// through its bridge, as a runtime would.
 /// With an opening gate, each open waits until it is opened, as a runtime
 /// whose process is slow to start does.
 /// `bench KEY=VALUE…` plays a turn shaped like a real working one, for
@@ -156,9 +158,17 @@ private final class StandInSession: RuntimeSession {
     let emit = emit
     let gate = gate
     let script = text.hasPrefix("code woven ")
-    if script || text.hasPrefix("woven ") {
-      let tools = tools
-      let parts = text.dropFirst(script ? 11 : 6).split(separator: " ", maxSplits: 1)
+    // "mcp SERVER TOOL ARGS" calls a tool of an MCP gateway server through its bridge.
+    let gateway = text.hasPrefix("mcp ")
+    if script || gateway || text.hasPrefix("woven ") {
+      var tools = tools
+      var rest = text.dropFirst(script ? 11 : gateway ? 4 : 6)
+      if gateway {
+        let server = rest.prefix { $0 != " " }
+        rest = rest.dropFirst(server.count + 1)
+        if let launch = tools?.servers.first(where: { $0.name == server }) { tools?.environment = launch.environment } else { tools = nil }
+      }
+      let parts = rest.split(separator: " ", maxSplits: 1)
       let name = String(parts.first ?? "")
       let arguments = parts.count > 1 ? String(parts[1]) : "{}"
       let call = Task {
