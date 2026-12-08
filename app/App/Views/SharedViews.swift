@@ -440,6 +440,7 @@ struct ConversationRow: View {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
     var inboxAction: InboxRowAction? = nil
+    var pinnedNeighbors: PinnedNeighbors? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
     let action: () -> Void
@@ -516,6 +517,7 @@ struct ConversationRow: View {
             conversation: conversation,
             isRunning: isRunning,
             inboxAction: inboxAction,
+            pinnedNeighbors: pinnedNeighbors,
             onAction: onConversationAction
         ))
         .onDisappear {
@@ -809,6 +811,7 @@ struct NoteRow: View {
     var workspaceChoices: [WorkspaceRecord] = []
     var workspaceID: String? = nil
     var onMoveToWorkspace: ((String?) -> Void)? = nil
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -850,7 +853,8 @@ struct NoteRow: View {
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
         .modifier(NoteContextMenu(note: note, workspaceChoices: workspaceChoices, workspaceID: workspaceID,
-                                  onMoveToWorkspace: onMoveToWorkspace, onAction: onNoteAction))
+                                  onMoveToWorkspace: onMoveToWorkspace, pinnedNeighbors: pinnedNeighbors,
+                                  onAction: onNoteAction))
     }
 }
 

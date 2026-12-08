@@ -3,6 +3,8 @@ import UniformTypeIdentifiers
 
 enum NoteMenuAction {
     case setPinned(Bool)
+    /// Into the place of the pinned note or app with this id.
+    case movePin(String)
     case rename
     case moveToWorkspace(String?)
     case export(WorkspaceNoteExportFormat)
@@ -15,6 +17,8 @@ struct NoteContextMenu: ViewModifier {
     var workspaceChoices: [WorkspaceRecord] = []
     var workspaceID: String? = nil
     var onMoveToWorkspace: ((String?) -> Void)? = nil
+    /// Set where the row shows among the pinned notes or apps, which it can move among.
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
 
     private var isBusy: Bool { model?.workspace.noteActionIDs.contains(note.id) == true }
@@ -24,6 +28,9 @@ struct NoteContextMenu: ViewModifier {
             .contextMenu {
                 Group {
                     Button(note.isPinned ? "Unpin" : "Pin") { onAction(note, .setPinned(!note.isPinned)) }
+                    if note.isPinned, let pinnedNeighbors {
+                        PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(note, .movePin($0)) }
+                    }
                     Button("Rename") { onAction(note, .rename) }
                     if let onMoveToWorkspace, !workspaceChoices.isEmpty {
                         Menu("Move to workspace") {
@@ -42,7 +49,8 @@ struct NoteContextMenu: ViewModifier {
                 }
                 .disabled(isBusy)
             }
-            .id(RowMenuIdentity(id: note.id, title: note.title, isPinned: note.isPinned, actionsRestricted: isBusy))
+            .id(RowMenuIdentity(id: note.id, title: note.title, isPinned: note.isPinned, actionsRestricted: isBusy,
+                                pinnedNeighbors: pinnedNeighbors))
             .id(workspaceChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (workspaceID ?? ""))
     }
 

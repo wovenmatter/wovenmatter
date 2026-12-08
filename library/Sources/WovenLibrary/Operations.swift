@@ -162,8 +162,9 @@ extension Library {
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
   /// `settled` true settles it until a newer item, false brings it back.
+  /// Pinning puts it after the pinned ones; `pinOrder` moves it among them.
   public func updateSession(_ id: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil,
-                            read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
+                            pinOrder: Int64? = nil, read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
                             tools: Set<ToolGroup>? = nil) async throws -> Session {
     var values: [String: SQLValue] = [:]
     if let tools {
@@ -171,7 +172,8 @@ extension Library {
     }
     if let title { values["title"] = .text(title) }
     if let archived { values["archived"] = .integer(archived ? 1 : 0) }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
+    if pinned == false { values["pinned"] = .integer(0) }
+    if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
     if let folderID { values["folder_id"] = folderID.map(SQLValue.text) ?? .null }
     if let goal { values["goal"] = goal.map(SQLValue.text) ?? .null }
     let fixed = values
@@ -180,6 +182,7 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
+      if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
       if read != nil || settled != nil {
         // Up to the newest item, by the owner's clock that stamped it.
         let newest = try writer.db.query(
@@ -671,6 +674,10 @@ extension Library {
   // MARK: Mapping
 
   static func now() -> Date { Date(timeIntervalSince1970: Double(Writer.now()) / 1000) }
+
+  /// The `pinned` value of a session or artifact pinned now: higher than
+  /// every earlier pin, so it goes after them.
+  static func newPinOrder() -> Int64 { Writer.now() }
   /// Milliseconds since 1970, held to the years a library can mean, so a
   /// time read from anywhere never overflows.
   static func millis(_ date: Date) -> Int64 {
@@ -692,7 +699,7 @@ extension Library {
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
-                   pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
+                   pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
                    tools: row.text("tools").flatMap(Self.toolGroups),

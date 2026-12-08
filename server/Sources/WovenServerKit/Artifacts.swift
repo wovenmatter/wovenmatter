@@ -27,7 +27,7 @@ func registerArtifacts(_ router: inout Router, library: Library) {
   router.on(UpdateArtifact.self) { request, _ in
     let workspace: String?? = request.removeFromWorkspace == true ? .some(nil) : request.workspaceID.map { .some($0) }
     return try await library.updateArtifact(request.artifactID, title: request.title, workspaceID: workspace,
-                                            pinned: request.pinned, trashed: request.trashed)
+                                            pinned: request.pinned, pinOrder: request.pinOrder, trashed: request.trashed)
   }
   router.on(DeleteArtifact.self) { request, _ in
     try await library.deleteArtifact(request.artifactID)

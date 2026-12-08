@@ -108,3 +108,26 @@ import WovenProtocol
   _ = try await library.updateSession(session.id, settled: true)
   #expect(try await library.updateSession(session.id, settled: false).settled == false)
 }
+
+@Test func aPinGoesAfterThePinnedAndMovesOnlyWhenMoved() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")
+  let first = try await library.createSession(runtime: .codex, title: "First")
+  let second = try await library.createSession(runtime: .codex, title: "Second")
+  let pinnedFirst = try await library.updateSession(first.id, pinned: true).pinOrder
+  let pinnedSecond = try await library.updateSession(second.id, pinned: true).pinOrder
+  #expect(pinnedFirst > 0 && pinnedSecond > pinnedFirst)
+
+  // New activity and pinning again leave it in place; a move or unpinning changes it.
+  _ = try await library.appendItem(sessionID: first.id, content: .userMessage(text: "Hi"), createdAt: Date())
+  #expect(try await library.updateSession(first.id, pinned: true).pinOrder == pinnedFirst)
+  #expect(try await library.updateSession(first.id, pinOrder: 2).pinOrder == 2)
+  #expect(try await library.updateSession(first.id, pinned: false).pinned == false)
+
+  let note = try await library.createArtifact(kind: .note, title: "Note", workspaceID: nil, body: nil).artifact
+  let pinnedNote = try await library.updateArtifact(note.id, pinned: true).pinOrder
+  #expect(pinnedNote > 0)
+  #expect(try await library.updateArtifact(note.id, pinned: true).pinOrder == pinnedNote)
+  #expect(try await library.updateArtifact(note.id, pinOrder: 1).pinOrder == 1)
+  #expect(try await library.updateArtifact(note.id, pinned: false).pinned == false)
+}

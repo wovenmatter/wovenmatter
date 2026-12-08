@@ -130,7 +130,8 @@ public struct StartSession: Request {
 }
 
 /// Changes a session's title, folder, archived or pinned flag, or whether the
-/// person has read it. Fields left nil stay.
+/// person has read it. Fields left nil stay. Pinning puts it after the other
+/// pinned ones; `pinOrder` moves it among them.
 public struct UpdateSession: Request {
   public static let method = "sessions.update"
   public typealias Reply = Session
@@ -138,6 +139,7 @@ public struct UpdateSession: Request {
   public var title: String?
   public var archived: Bool?
   public var pinned: Bool?
+  public var pinOrder: Int64?
   /// True marks everything in it read; false marks it unread again.
   public var read: Bool?
   /// True settles it until something newer comes; false brings it back.
@@ -147,12 +149,14 @@ public struct UpdateSession: Request {
   public var removeFromFolder: Bool?
   /// The groups of Woven tools it may use from now on.
   public var tools: Set<ToolGroup>?
-  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, read: Bool? = nil,
-              settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
+  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, pinOrder: Int64? = nil,
+              read: Bool? = nil, settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil,
+              tools: Set<ToolGroup>? = nil) {
     self.sessionID = sessionID
     self.title = title
     self.archived = archived
     self.pinned = pinned
+    self.pinOrder = pinOrder
     self.read = read
     self.settled = settled
     self.folderID = folderID
