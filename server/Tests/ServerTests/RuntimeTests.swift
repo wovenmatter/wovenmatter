@@ -687,11 +687,14 @@ func anAntigravitySessionIsToldItsSignInTakesItsLaunchPermissionAndSteersWithAPr
   }
   _ = try await client.call(SendTurn(sessionID: session.id, text: "two"))
   var runStates: [RunState] = []
+  var streamed = ""
   while let event = try await events.next() {
     if case .runState(let state) = event { runStates.append(state) }
+    if case .text(_, let delta) = event { streamed += delta }
     if event == .runState(.idle) { break }
   }
-  #expect(runStates == [.idle])
+  // The steer's reply came before the turn ended, within it.
+  #expect(runStates == [.idle] && streamed == "steered: two")
   let items = try await client.call(SessionItems(sessionID: session.id))
   #expect(assistantTexts(items).joined() == "holding steered: two")
 

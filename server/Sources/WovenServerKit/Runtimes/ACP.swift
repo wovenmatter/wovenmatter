@@ -359,7 +359,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           waiting.cancel()
         } catch {
           waiting.cancel()
-          throw error
+          throw RuntimeError.failed("\(signIn.name) did not take its sign-in on this machine. Sign in again in Settings.")
         }
         handle = try await establish()
       }
@@ -841,7 +841,9 @@ actor ACPState {
     case "usage_update":
       // Claude Code reports the cost of a model cycle at its end, also of
       // one it started by itself. The cost itself is counted from its history.
-      if update["cost"] != nil || profile.repliesEndWithUsage { endOwnTurn() }
+      // Antigravity ends each reply with one; a turn it started by itself
+      // ends once it is quiet with nothing open, as one may take several.
+      if update["cost"] != nil { endOwnTurn() } else if profile.repliesEndWithUsage, ownTurn { endOwnTurnWhenQuiet() }
       return
     case "session_info_update":
       // Codex says when its thread goes idle.

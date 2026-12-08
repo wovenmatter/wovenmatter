@@ -149,6 +149,8 @@ while let line = readLine() {
     } else if let first = held {
       held = nil
       send(["id": first, "result": ["stopReason": "end_turn"]])
+      // The steer is answered a moment after the first reply, as a reply of its own.
+      Thread.sleep(forTimeInterval: 0.3)
       update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "steered: \(text)"]])
       send(["id": id!, "result": ["stopReason": "end_turn"]])
       update(session, ["sessionUpdate": "usage_update", "used": 10, "size": 100])
