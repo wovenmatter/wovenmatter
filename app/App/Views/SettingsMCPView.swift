@@ -42,7 +42,9 @@ struct SettingsMCPView: View {
 @Observable
 final class MCPGatewayModel {
     private(set) var settings: MCPGatewaySettings?
-    private(set) var busy = false
+    /// Changes still being made; several can run at once.
+    private var working = 0
+    var busy: Bool { working > 0 }
     /// The server whose sign-in is waiting for the browser.
     private(set) var signingIn: String?
     var error: String?
@@ -122,8 +124,8 @@ final class MCPGatewayModel {
             error = ClientError.notConnected.localizedDescription
             return false
         }
-        if blocking { busy = true }
-        defer { if blocking { busy = false } }
+        if blocking { working += 1 }
+        defer { if blocking { working -= 1 } }
         requests += 1
         let number = requests
         do {
@@ -147,8 +149,11 @@ struct SettingsMCPGatewayView: View {
     @Bindable var gateway: MCPGatewayModel
     var reservesRailControlSpace = false
     var onBack: () -> Void
-    /// The form open now: a new server, an edit, or one found in an agent's config.
+    /// The form open now: a new server or an edit.
     @State private var draft: GatewayDraft?
+    /// The found servers open in a form of their own to enter their values,
+    /// by found server, so adding one leaves the form above as it is.
+    @State private var foundDrafts: [String: GatewayDraft] = [:]
     @State private var removing: String?
     @Environment(\.openURL) private var openURL
 
@@ -283,10 +288,18 @@ struct SettingsMCPGatewayView: View {
     private func foundSection(_ settings: MCPGatewaySettings) -> some View {
         SettingsSection(title: "Found in your agents", detail: "Servers your agents on this Mac load from their own settings.") {
             ForEach(settings.found) { found in
-                SettingsRow(title: found.server.name, detail: foundDetail(found)) {
-                    Button("Add") { add(found) }
-                        .buttonStyle(SettingsQuietButtonStyle())
-                        .disabled(gateway.busy || draft != nil)
+                if let foundDraft = foundDrafts[found.id] {
+                    GatewayServerForm(
+                        draft: Binding(get: { foundDrafts[found.id] ?? foundDraft }, set: { foundDrafts[found.id] = $0 }),
+                        busy: gateway.busy,
+                        onSave: { saveFound(found.id, $0) },
+                        onCancel: { foundDrafts[found.id] = nil }
+                    )
+                } else {
+                    SettingsRow(title: found.server.name, detail: foundDetail(found)) {
+                        Button("Add") { add(found) }
+                            .buttonStyle(SettingsQuietButtonStyle())
+                    }
                 }
             }
         }
@@ -299,15 +312,21 @@ struct SettingsMCPGatewayView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Adds a found server at once, or opens it in the form when it has
-    /// values to enter or a name the gateway already uses.
+    /// Adds a found server at once, or opens it in its own form when it has
+    /// values to enter.
     private func add(_ found: FoundGatewayServer) {
         var server = found.server
         server.isEnabled = true
         if found.valuesToEnter.isEmpty {
             Task { _ = await gateway.save(SaveGatewayServer(server: server)) }
         } else {
-            draft = GatewayDraft(server: server, isNew: true)
+            foundDrafts[found.id] = GatewayDraft(server: server, isNew: true)
+        }
+    }
+
+    private func saveFound(_ id: String, _ draft: GatewayDraft) {
+        Task {
+            if await gateway.save(draft.request) { foundDrafts[id] = nil }
         }
     }
 
