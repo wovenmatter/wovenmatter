@@ -921,6 +921,25 @@ export type HostMethods = {
     };
   };
   /**
+   * The MCP gateway's servers every bot gets, each with its tools as the server lists them (MCP's
+   * `tools/list` shape); a server that doesn't answer is left out. Asked on every connection and on
+   * `tools.refresh`.
+   */
+  "gateway.list": { params: Empty; data: { servers: { server: string; tools: GatewayTool[] }[] } };
+  /** One tool call to a gateway server, relayed by the server; MCP's `tools/call` result. */
+  "gateway.call": {
+    params: { server: string; name: string; arguments: Record<string, unknown> };
+    data: {
+      content: (
+        | { type: "text"; text: string }
+        | { type: "image"; data: string; mimeType: string }
+        | { type: string; [key: string]: unknown }
+      )[];
+      isError?: boolean;
+      structuredContent?: Record<string, unknown>;
+    };
+  };
+  /**
    * The file the server keeps content in, by its digest (an image attached to a message or post),
    * fetched from another machine first when this one lacks it.
    */
@@ -931,6 +950,14 @@ export type HostMethods = {
   "mirror.purge": { params: { botId: string }; data: Empty };
 };
 export type HostMethod = keyof HostMethods;
+
+/** One tool of a gateway server, as MCP's `tools/list` describes it. */
+export type GatewayTool = {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean };
+};
 
 export type HostRequest = {
   [M in HostMethod]: { type: "host"; id: string; method: M; params: HostMethods[M]["params"] };

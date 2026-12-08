@@ -16,6 +16,7 @@ import { BotEnvironment } from "./environment/container.ts";
 import { DockerEngineAPI } from "./environment/engine-api.ts";
 import { hostImages } from "./attachments.ts";
 import { type Forum, openForum, USER_NAME } from "./forum.ts";
+import { gatewayTools } from "./gateway-tools.ts";
 import { HostChannel } from "./host/channel.ts";
 import { ServerCredentials } from "./host/credentials.ts";
 import { HostGitSource } from "./host/git.ts";
@@ -297,6 +298,7 @@ export async function startRuntime(
               publishFile: async (conversationId, attachment, caption) =>
                 void (await room.postFile(bot.id, conversationId, attachment, caption)),
             }),
+          gatewayTools: (install) => gatewayTools(host, install),
           models,
           profile: () => profiles.resolve(self.assignedProfile(bot.id)),
           onSubagent: (event) =>

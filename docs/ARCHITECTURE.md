@@ -706,6 +706,11 @@ runs gets them, whatever its harness. Agents never connect to them directly.
   server is turned off, removed or changed. OpenCode, one process for every
   session, gets the list as it is when that process starts, and starts its
   command servers in the home folder.
+- Every bot gets the gateway's servers too. The bots runtime asks for their
+  tools over its own connection to the server, as it asks for the Woven
+  tools, and again whenever the gateway or a server's tools change; the
+  host's server is their MCP client, through the same relay, with command
+  servers started in its home folder.
 - Woven Matter signs in to a URL server itself (MCP authorization: resource
   and server metadata, client registration or the client given, PKCE). The
   browser returns to a listener on the Mac it was started from, so only the

@@ -452,7 +452,7 @@ private struct GatewayServerForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsField("Name") {
-                TextField("github", text: $draft.name)
+                TextField("name", text: $draft.name)
                     .wovenInput()
             }
             SettingsRow(title: "Connects with") {
@@ -462,12 +462,13 @@ private struct GatewayServerForm: View {
             }
             if draft.kind == .url {
                 SettingsField("URL") {
-                    TextField("https://example.com/mcp", text: $draft.url)
+                    // A plain String, so the address shows as text, not a link.
+                    TextField(String("https://example.com/mcp"), text: $draft.url)
                         .wovenInput()
                 }
             } else {
                 SettingsField("Command") {
-                    TextField("npx -y @modelcontextprotocol/server-memory", text: $draft.command)
+                    TextField(String("npx -y @modelcontextprotocol/server-memory"), text: $draft.command)
                         .font(.system(size: 12, design: .monospaced))
                         .wovenInput()
                 }

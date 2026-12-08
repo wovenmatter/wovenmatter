@@ -171,6 +171,7 @@ public final class WovenServer: Sendable {
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
+    await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
     #if os(macOS)

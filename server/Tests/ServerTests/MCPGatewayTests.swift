@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
 
@@ -79,4 +80,36 @@ func aGatewayServerIsRelayedToASessionWithItsSecret() async throws {
   #expect(claude[1].valuesToEnter == ["key in the URL"])
   #expect(claude[2].server.transport == .command(command: "search-mcp", arguments: ["--api-key", "${API_KEY}", "--root", "/work"],
                                                  environment: [GatewayValue(name: "API_KEY", isSecret: true)]))
+}
+
+/// The bots reach the gateway over the runtime's own connection, so the
+/// server is their MCP client: it lists a server's tools and calls one.
+@Test(.timeLimit(.minutes(1)))
+func botsListAndCallAGatewayServersTools() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-gateway-\(UUID().uuidString)")
+  let library = try await Library.open(folder: folder, machineName: "Host")
+  let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
+  let gateway = GatewayService(library: library, secrets: secrets)
+  // Answers each request by its id, with a tool list and a result holding its ANSWER variable.
+  let script = #"""
+  while read line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    [ -n "$id" ] && printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"find\",\"inputSchema\":{\"type\":\"object\"}}],\"content\":[{\"type\":\"text\",\"text\":\"$ANSWER\"}]}}"
+  done
+  """#
+  try await gateway.store.save(SaveGatewayServer(
+    server: GatewayServer(name: "lookup", transport: .command(command: "/bin/sh", arguments: ["-c", script],
+                                                              environment: [GatewayValue(name: "ANSWER", isSecret: true)])),
+    secrets: ["ANSWER": "from the gateway"]))
+  try await gateway.store.setEnabled(true)
+  let bots = GatewayBots(gateway: gateway) {}
+
+  let listed = await bots.list()
+  #expect(listed.array?.first?["server"]?.string == "lookup")
+  #expect(listed.array?.first?["tools"]?.array?.first?["name"]?.string == "find")
+  let result = await bots.call(server: "lookup", name: "find", arguments: .object([:]))
+  #expect(result["content"]?.array?.first?["text"]?.string == "from the gateway")
+
+  try await gateway.store.setEnabled(false)
+  #expect(await bots.list() == .array([]))
 }

@@ -75,6 +75,8 @@ actor BotsHost {
   private(set) var resources = BotsResources.defaults
   /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
   private var wovenTools: BotsWovenTools?
+  /// The MCP gateway's setting as last read.
+  private var gatewaySetting: JSONValue?
   private(set) var status = BotsStatus(hostMachineID: nil, state: .off)
   private var watcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
@@ -134,6 +136,20 @@ actor BotsHost {
   }
   var toolsForTests: WovenTools? { interface.tools.current }
 
+  /// The MCP gateway's servers, offered to every bot when this machine is
+  /// their host. A server whose tools change has the bots ask again.
+  func offerGateway(_ gateway: GatewayService) {
+    interface.gateway.attach(GatewayBots(gateway: gateway) { [weak self] in
+      Task { await self?.refreshTools() }
+    })
+  }
+
+  /// Has the runtime ask for each bot's tools again.
+  private func refreshTools() {
+    guard connection != nil else { return }
+    _ = try? send(.object(["type": .string("tools.refresh")]), .ignored)
+  }
+
   // MARK: Lifetime
 
   func start() {
@@ -165,8 +181,15 @@ actor BotsHost {
       .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
     // One that cannot be read now is compared at the next change.
     let newTools = try? await library.botsWovenTools()
+    let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
     guard !Task.isCancelled else { return }
     setting = newSetting
+    // The gateway's servers changed: the bots ask for their tools again.
+    if newGateway != gatewaySetting {
+      let changed = gatewaySetting != nil
+      gatewaySetting = newGateway
+      if changed { refreshTools() }
+    }
     if let newTools, newTools != wovenTools {
       let changed = wovenTools != nil
       wovenTools = newTools
