@@ -189,14 +189,16 @@ struct SidebarInboxPage: View {
     private var items: [InboxItem] {
         var items: [InboxItem] = []
         let linkedFolders = model.linkedFolders
-        let chosenFolder = folderID.flatMap { id in linkedFolders.first { $0.id == id } }
+        let chosenMembers = folderID.flatMap { id in linkedFolders.first { $0.id == id } }?.memberIDs ?? []
+        // Each library folder's sidebar name.
+        let folderNames = Dictionary(linkedFolders.flatMap { folder in folder.members.map { ($0.id, folder.name) } },
+                                     uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
-                    && (folderID == nil || chat.folderID.map { chosenFolder?.memberIDs.contains($0) == true } == true)
-                    && matches(chat.title, chat.lastMessagePreview,
-                               chat.folderID.flatMap { id in linkedFolders.first { $0.memberIDs.contains(id) }?.name })
+                    && (folderID == nil || chat.folderID.map(chosenMembers.contains) == true)
+                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { folderNames[$0] })
             }.map(InboxItem.chat)
         }
         if showsBots {
