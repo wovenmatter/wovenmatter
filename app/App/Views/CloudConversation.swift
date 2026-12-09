@@ -604,7 +604,7 @@ struct CloudConversation: View {
             sessionID: nil,
             supportsGoals: newChat.runtimeKind.map { WorkspaceGoal.supports($0) } ?? false,
             showsSessionControls: true,
-            showsPermissionControl: true,
+            showsPermissionControl: newChat.runtimeKind != .defaultAgent,
             // Its harness is asked on its machine for what it offers when that is not known yet.
             sessionMetadataLoading: newChatOptionsLoading == Self.optionsKey(newChat),
             sessionMetadata: newChat.settings,
@@ -678,7 +678,7 @@ struct CloudConversation: View {
             sessionID: conversation?.id,
             supportsGoals: WorkspaceGoal.supports(runtimeKind),
             showsSessionControls: hasRuntime,
-            showsPermissionControl: hasRuntime,
+            showsPermissionControl: hasRuntime && runtimeKind != .defaultAgent,
             sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
             sessionMetadata: hasRuntime ? settings : nil,
             harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),

@@ -33,16 +33,17 @@ when an intentional design change is accepted.
   auto mode under the harness's own name (Codex Approve for me, Claude Code and
   Grok Build Auto). List Full access first; it is the default everywhere. Never
   offer an ask-for-approval mode.
-  From left to right the selectors are model, thinking level, Tools, then
-  permissions. The permission button is a shield icon and chevron with no text;
-  its popout has the full labels and descriptions. Thinking levels show their
-  whole name.
-  On iPhone, keep the composer controls on one compact row:
+  From left to right the selectors are model, thinking level, permissions, then
+  Tools. Pi Durable has no permission selector. Permission buttons have a shield
+  icon and use the fullest label that fits, then explicit shorter labels, then
+  the icon alone. Never ellipsize these labels or collapse distinct modes
+  such as Auto and Auto Accept into the same text. Popouts retain full labels
+  and descriptions. On iPhone, keep the composer controls on one compact row:
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
   area above this row. A chat's composer draws its model, thinking level,
-  Tools, permission and project controls in its first frame, with the values
+  permission, Tools and project controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
   A new chat picks its harness in the model popout: below the models, a
