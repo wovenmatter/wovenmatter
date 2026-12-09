@@ -483,7 +483,7 @@ struct SidebarNavigationPage: View {
 
     /// The pages that fill the window, as icons along the bottom of the rail.
     private var utilityBar: some View {
-        // No gaps, so all seven buttons fit between the insets when Update shows.
+        // No gaps, so Update still fits between the insets beside the other six.
         HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
@@ -498,7 +498,8 @@ struct SidebarNavigationPage: View {
             .buttonStyle(WovenIconButtonStyle())
             .help("New browser tab")
             .accessibilityLabel("New browser tab")
-            // Only while the Updates page offers an update.
+            Spacer(minLength: 0)
+            // Only while the Updates page offers an update, at the bar's other end.
             if model.updates.updateOffered {
                 Button(action: actions.onOpenUpdates) {
                     LucideIcon(glyph: .circleArrowUp, size: 14)
@@ -509,7 +510,6 @@ struct SidebarNavigationPage: View {
                 .help("Update")
                 .accessibilityLabel("Update")
             }
-            Spacer(minLength: 0)
         }
         .task { model.updates.loadIfNeeded() }
         // The header buttons' inset from the card's side, and the same from its bottom.
