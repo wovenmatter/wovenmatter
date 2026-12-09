@@ -200,9 +200,8 @@ private struct ConversationTasksRowButtonStyle: ButtonStyle {
         configuration.label
             .background {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(configuration.isPressed || hovered
-                        ? theme.palette.themeSoft.opacity(configuration.isPressed ? 1 : 0.65)
-                        : .clear)
+                    .fill(configuration.isPressed ? theme.palette.themeSoft
+                        : hovered ? theme.palette.themeWhisper : .clear)
             }
             .onHover { hovered = $0 }
     }

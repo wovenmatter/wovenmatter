@@ -2457,7 +2457,7 @@ private struct NoteFormattingButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed || hovered ? theme.palette.themeSoft : .clear)
+            .background(configuration.isPressed ? theme.palette.themeSoft : hovered ? theme.palette.themeWhisper : .clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .onHover { hovered = $0 }
     }
