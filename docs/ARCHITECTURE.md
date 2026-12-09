@@ -425,13 +425,16 @@ moved, where it works, where the conversation so far is saved in the library
 what of its code came along, with the conversation so far; the chat says
 where it moved, with its branch in a git repository, and that the prompt
 cache starts over. A chat whose turn was running goes on in its new place at
-once when it moved within its project, from one of its devices to another,
-and when it moved to another project only if the person said to keep it
+once when it moved within its project, from one of its devices to another
+(or from one device to another in no project), and when it moved to another project only if the person said to keep it
 going: a move to another project is a filing, made for other reasons. Going
 on starts a turn there, so the agent picks up where it left off; no message is
 saved for it, the notice stands for it. An idle chat waits for the person's
 next message. Should the move fail after the turn stopped, the agent goes on
-where it was, if it would have gone on. The native sessions it had stay recorded where they ran, so
+where it was, if it would have gone on, unless the new machine stopped
+answering and may have taken the chat. The new machine takes it only from
+its owner, one take at a time, and refuses when more was said in the chat
+while its code was set up. The native sessions it had stay recorded where they ran, so
 their usage stays filed under it. A bot's chat stays with the bots. Should
 the new owner's answer be lost, the old one learns of the handover from the
 row sync brings: it ends its host for the chat and hands over its timers and
@@ -464,17 +467,21 @@ or fast-forwarded when it is behind and not checked out; on no branch, at
 the chat's commit, when the branch is checked out elsewhere, which the agent
 and the notice say; refused when it has commits the chat's lacks), with the
 changes uncommitted, deleted files deleted and the staged ones staged. No git hook runs, and an existing checkout and its index are never
-changed. A chat with nothing said in it yet just moves.
+changed. A move that packs a repository's work refuses it in the middle of a
+merge, rebase, cherry-pick or revert, or with conflicts, before anything
+stops. Git LFS files land as their pointers. A chat with nothing said in it yet just moves.
 
 An agent can ask to move its own chat (`move_session`, with a device, a
-project or both, and what is left to do). The person is asked in the chat,
+project or both, and what is left to do). Once the same checks pass, the person is asked in the chat,
 as a runtime's approvals are, and told that the repository is cloned there
 when it has none; for another project they choose whether it keeps going
 there. Once they agree, the chat moves when the turn ends, cloning the
 repository if need be, and, within its project or when they said to keep
-going, the turn there starts with what is left to do. A message from the person, or Stop, before then keeps it where it is,
-and no goal turn starts while it moves. A move that fails then says why in
-the chat, as does a turn there that cannot start.
+going, the turn there starts with what is left to do. A message from the
+person, Stop, another turn, or a turn that loses its native session, before
+the move runs, keeps it where it is, and no goal turn starts while it moves. A move that fails then says why in the chat, as does a turn there
+that cannot start, and a goal goes on where the chat is, unless the new
+machine stopped answering and may have taken it.
 
 Questions, approvals and run state are live state on the owning server. They
 are not stored in the library.

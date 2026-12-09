@@ -585,7 +585,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       }
       bundle = file
     }
-    return try await sessions.take(request, bundle: bundle)
+    return try await sessions.take(request, bundle: bundle, from: caller.hello.machine.id)
   }
 
   router.on(ListSettings.self) { _, _ in

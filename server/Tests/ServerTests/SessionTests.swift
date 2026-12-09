@@ -1115,15 +1115,23 @@ func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() 
     await machine.server.sessions.board.current.contains { $0.sessionID == session.id && $0.run == .running }
   }
   try await waitUntil { assistantTexts((try? await client.call(SessionItems(sessionID: session.id))) ?? []).count == 2 }
-  let keepGoing = await #expect(throws: ProtocolError.self) {
+  // Not in the middle of a merge.
+  let merge = try git(mine, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+  try git(mine, "rev-parse", "HEAD").write(toFile: merge, atomically: true, encoding: .utf8)
+  let merging = await #expect(throws: ProtocolError.self) {
     _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id))
   }
-  #expect(keepGoing?.code == .keepGoingNeeded && keepGoing?.message == "The agent is working on this chat. Keep it going in Notes?")
+  #expect(merging?.message.hasPrefix("The repository is in the middle of a merge") == true)
+  try FileManager.default.removeItem(atPath: merge)
   let asked = await #expect(throws: ProtocolError.self) {
-    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id,
-                                          keepGoing: true))
+    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id))
   }
   #expect(asked?.code == .cloneNeeded && asked?.message == "Notes doesn't have this repository. Clone it there and move the chat?")
+  let keepGoing = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(MoveSession(sessionID: session.id, machineID: machine.server.machineID, folderID: there.id,
+                                          clone: true))
+  }
+  #expect(keepGoing?.code == .keepGoingNeeded && keepGoing?.message == "The agent is working on this chat. Keep it going in Notes?")
   #expect(try await machine.server.library.session(session.id)?.folderID == here.id)
   #expect(await running())
 

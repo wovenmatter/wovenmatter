@@ -42,10 +42,11 @@ enum CodeMove {
 
   /// The git work in `directory`, its bundle stored in the content store;
   /// nil when `directory` is not in a git repository with a commit.
-  static func pack(_ directory: String, machineID: String, library: Library) async throws -> CarriedCode? {
+  static func pack(_ directory: String, library: Library) async throws -> CarriedCode? {
     guard let git = Git(directory), let top = await git.line("rev-parse", "--show-toplevel"),
           let tip = await git.line("rev-parse", "--verify", "-q", "HEAD^{commit}"),
           let repository = await identity(git) else { return nil }
+    try await settled(git)
     let remote = await remoteURL(git)
     let branch = await git.line("symbolic-ref", "--quiet", "--short", "HEAD")
     let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("woven-move-\(UUID().uuidString)")
@@ -93,7 +94,25 @@ enum CodeMove {
     let name = remote.flatMap(repositoryName) ?? URL(fileURLWithPath: top).lastPathComponent
     return CarriedCode(repository: repository, remote: remote, name: name,
                        path: relative(directory, to: top), branch: branch, tip: tip,
-                       snapshot: snapshot, staged: staged, bundle: bundle, machineID: machineID)
+                       snapshot: snapshot, staged: staged, bundle: bundle)
+  }
+
+  /// Refuses a repository in the middle of a merge, rebase, cherry-pick or
+  /// revert, or with conflicts: state a snapshot of its work cannot hold.
+  static func settled(_ directory: String) async throws {
+    if let git = Git(directory) { try await settled(git) }
+  }
+
+  private static func settled(_ git: Git) async throws {
+    for marker in ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+      if let path = await git.line("rev-parse", "--path-format=absolute", "--git-path", marker),
+         FileManager.default.fileExists(atPath: path) {
+        throw Failure("The repository is in the middle of a merge, rebase, cherry-pick or revert. Finish or abort it, then move the chat.")
+      }
+    }
+    if await git.line("ls-files", "--unmerged") != nil {
+      throw Failure("The repository has conflicts. Resolve them, then move the chat.")
+    }
   }
 
   /// The bundle of what no remote has of `refs`, stored; nil when there is nothing.

@@ -428,11 +428,9 @@ public struct CarriedCode: Codable, Sendable, Hashable {
   public var staged: String?
   /// The bundle's digest; nil when every commit is on the repository's remotes.
   public var bundle: String?
-  /// The machine it leaves.
-  public var machineID: String
 
   public init(repository: String, remote: String?, name: String, path: String, branch: String?, tip: String,
-              snapshot: String, staged: String?, bundle: String?, machineID: String) {
+              snapshot: String, staged: String?, bundle: String?) {
     self.repository = repository
     self.remote = remote
     self.name = name
@@ -442,11 +440,7 @@ public struct CarriedCode: Codable, Sendable, Hashable {
     self.snapshot = snapshot
     self.staged = staged
     self.bundle = bundle
-    self.machineID = machineID
   }
-
-  /// Whether it holds work no remote has: changes, or commits not pushed.
-  public var hasWork: Bool { snapshot != tip || staged != nil || bundle != nil }
 }
 
 // MARK: Projects and folders

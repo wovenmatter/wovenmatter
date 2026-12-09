@@ -419,6 +419,10 @@ private let sessionTools: [WovenTool] = [
       let destination = if let project, !sameProject {
         machineID == session.machineID ? project.name : "\(project.name) on \(device)"
       } else { device }
+      // Whether it can go there, before the person is asked.
+      do { try await tools.sessions.checkMove(own, to: machineID, folderID: folderID) } catch let error as ProtocolError {
+        throw ToolFailure(error.message)
+      }
       let host = try await tools.sessions.host(for: own)
       // A chat in a git repository takes its code, cloning the repository there when the folder has none.
       let inRepository = await CodeMove.repository(of: session.directory) != nil

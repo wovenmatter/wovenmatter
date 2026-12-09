@@ -329,7 +329,6 @@ struct WorkspaceView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 }
-
             }
         }
         .environment(\.wovenTheme, theme)
