@@ -34,8 +34,9 @@ when an intentional design change is accepted.
   Grok Build Auto). List Full access first; it is the default everywhere. Never
   offer an ask-for-approval mode.
   From left to right the selectors are model, thinking level, Tools, then
-  permissions. The permission button is a shield icon with no text; its popout
-  has the full labels and descriptions. Thinking levels show their whole name.
+  permissions. The permission button is a shield icon and chevron with no text;
+  its popout has the full labels and descriptions. Thinking levels show their
+  whole name.
   On iPhone, keep the composer controls on one compact row:
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking

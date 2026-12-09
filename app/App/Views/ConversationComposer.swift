@@ -602,7 +602,7 @@ struct ConversationComposer: View {
                 }
             }
             toolsControl
-            permissionControl
+            permissionControl(compact: false)
 
             Spacer(minLength: 8)
             collapseControl
@@ -648,7 +648,7 @@ struct ConversationComposer: View {
                     }
                 }
                 toolsControl
-                permissionControl
+                permissionControl(compact: true)
             }
 
             Spacer(minLength: 8)
@@ -766,20 +766,36 @@ struct ConversationComposer: View {
     }
 
     @ViewBuilder
-    private var permissionControl: some View {
+    private func permissionControl(compact: Bool) -> some View {
         if showsSessionControls && showsPermissionControl {
-            compactSessionMenu(
-                kind: .permission,
-                icon: .shieldCheck,
-                title: permissionTitle,
-                menuTitle: "Permissions",
-                accessibilityLabel: "Choose session permissions",
-                options: sessionMetadata?.permissionOptions ?? [],
-                selection: sessionMetadata?.permission,
-                optionMetadata: sessionMetadata?.permissionOptionMetadata ?? [:],
-                capitalizeOptions: true,
-                action: onSelectPermission
-            )
+            if compact {
+                compactSessionMenu(
+                    kind: .permission,
+                    icon: .shieldCheck,
+                    title: permissionTitle,
+                    menuTitle: "Permissions",
+                    accessibilityLabel: "Choose session permissions",
+                    options: sessionMetadata?.permissionOptions ?? [],
+                    selection: sessionMetadata?.permission,
+                    optionMetadata: sessionMetadata?.permissionOptionMetadata ?? [:],
+                    capitalizeOptions: true,
+                    action: onSelectPermission
+                )
+            } else {
+                sessionMenu(
+                    kind: .permission,
+                    icon: .shieldCheck,
+                    title: permissionTitle,
+                    showsTitle: false,
+                    menuTitle: "Permissions",
+                    accessibilityLabel: "Choose session permissions",
+                    options: sessionMetadata?.permissionOptions ?? [],
+                    selection: sessionMetadata?.permission,
+                    optionMetadata: sessionMetadata?.permissionOptionMetadata ?? [:],
+                    capitalizeOptions: true,
+                    action: onSelectPermission
+                )
+            }
         }
     }
 
@@ -846,6 +862,7 @@ struct ConversationComposer: View {
         kind: ComposerMenuKind,
         icon: LucideGlyph,
         title: String,
+        showsTitle: Bool = true,
         menuTitle: String,
         accessibilityLabel: String,
         options: [String],
@@ -857,7 +874,7 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    title: title,
+                    title: showsTitle ? title : nil,
                     maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
                     sessionMenuIcon(kind: kind, glyph: icon, size: 14)
@@ -1098,18 +1115,20 @@ struct DraftAttachmentChip: View {
 }
 
 private struct ComposerSessionLabel<Icon: View>: View {
-    let title: String
+    let title: String?
     var maximumTitleWidth: CGFloat? = nil
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 8) {
             icon()
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
-                .frame(maxWidth: maximumTitleWidth)
+            if let title {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
+                    .frame(maxWidth: maximumTitleWidth)
+            }
             LucideIcon(glyph: .chevronDown, size: 14)
         }
         .font(.system(size: 12, weight: .medium))
