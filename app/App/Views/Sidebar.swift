@@ -483,7 +483,8 @@ struct SidebarNavigationPage: View {
 
     /// The pages that fill the window, as icons along the bottom of the rail.
     private var utilityBar: some View {
-        HStack(spacing: 4) {
+        // No gaps, so all seven buttons fit between the insets when Update shows.
+        HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
@@ -511,8 +512,10 @@ struct SidebarNavigationPage: View {
             Spacer(minLength: 0)
         }
         .task { model.updates.loadIfNeeded() }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
+        // The header buttons' inset from the card's side, and the same from its bottom.
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, 8)
+        .padding(.bottom, SidebarHeaderMetrics.side)
     }
 
     private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
