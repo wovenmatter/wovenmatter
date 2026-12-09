@@ -29,8 +29,10 @@ struct ChatTranscript: View {
 
     var body: some View {
         let actions = refreshedRowActions()
-        let runs = runsByAssistantMessageID
-        let activities = Dictionary(grouping: session.runActivities, by: \.runID)
+        let runs = session.runsByAssistantMessageID
+        let activities = session.activitiesByRunID
+        let continueNoticeID = session.isNativeSessionGone && session.isOwnerReachable
+            && app.workspace.conversation(id: session.sessionID)?.isArchived == false ? session.goneNoticeID : nil
         let rows = visibleMessages.flatMap { message in
             ConversationMessageLayout.rows(messageID: message.id, role: message.role)
                 .map { TranscriptRow(message: message, layout: $0) }
@@ -56,7 +58,7 @@ struct ChatTranscript: View {
                             run: run.flatMap { $0.status == .queued ? nil : $0 },
                             activities: run.map { activities[$0.id] ?? [] } ?? [],
                             layout: row.layout,
-                            offersNewSession: false,
+                            offersContinue: continueNoticeID != nil && row.message.id == continueNoticeID,
                             actions: actions)
                         .equatable()
                         .id(row.id)
@@ -73,10 +75,12 @@ struct ChatTranscript: View {
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .sizeChanges)
-            // The same two closures on every pass, so the views reading
+            // The same two values on every pass, so the views reading
             // them are not drawn again for it; each calls this pass's action.
-            .environment(\.conversationTranscriptInteraction, actions.forwardedInteraction)
-            .environment(\.conversationActivityDetails, actions.forwardedActivityDetails)
+            .environment(\.conversationTranscriptInteraction,
+                         ConversationTranscriptInteraction(owner: actions, perform: actions.forwardedInteraction))
+            .environment(\.conversationActivityDetails,
+                         ConversationActivityLoader(owner: actions, load: actions.forwardedActivityDetails))
             .onScrollPhaseChange { _, phase in
                 isUserScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
                 if isUserScrolling {
@@ -130,6 +134,7 @@ struct ChatTranscript: View {
         let actions = rowActions
         guard !actions.isRetired else { return actions }
         actions.openAttachment = { attachment in openAttachment(attachment) }
+        actions.continueSession = { [session] in Task { await session.continueSession() } }
         actions.transcriptInteraction = { takeScroll() }
         actions.activityDetails = { [session] runID, activityID in
             try await session.activityDetails(runID: runID, activityID: activityID)
@@ -137,13 +142,9 @@ struct ChatTranscript: View {
         return actions
     }
 
-    private var runsByAssistantMessageID: [String: WorkspaceRunRecord] {
-        session.runs.reduce(into: [:]) { if let id = $1.assistantMessageID { $0[id] = $1 } }
-    }
-
     /// An empty reply to a run that has not started yet is not shown.
     private var visibleMessages: [WorkspaceMessageRecord] {
-        let runs = runsByAssistantMessageID
+        let runs = session.runsByAssistantMessageID
         return session.messages.filter { $0.role != .assistant || !$0.content.isEmpty || runs[$0.id]?.status != .queued }
     }
 

@@ -22,7 +22,7 @@ struct SettingsDefaultAgentView: View {
     private var scopeMachineID: String? { agent.scope == "global" ? model.thisMachineID : agent.scope }
     private var connections: MachineProviderConnections { agent.connections(on: scopeMachineID) }
     /// With one machine there is nothing to choose, unless it keeps its own settings.
-    private var showsWorkspacePicker: Bool {
+    private var showsDevicePicker: Bool {
         machines.count > 1 || settingsScope != "global"
             || model.thisMachineID.map { agent.settings.machines[$0] != nil } == true
     }
@@ -43,12 +43,13 @@ struct SettingsDefaultAgentView: View {
     private var settingsPage: some View {
         SettingsPage(
             title: AgentRuntimeKind.defaultAgent.displayName,
-            detail: "An agent for every workspace, powered by the Pi Durable SDK.",
+            detail: "An agent for every device, powered by the Pi Durable SDK.",
             reservesRailControlSpace: reservesRailControlSpace,
             backTitle: backTitle,
             onBack: onBack
         ) {
-            if showsWorkspacePicker { scopeSection }
+            SettingsAgentLogoSection(style: PiDurableLogoStyle.self, settings: model.settings)
+            if showsDevicePicker { scopeSection }
             SettingsSection {
                 SettingsSummaryLink(title: "Subscriptions & API Keys",
                     detail: "Sign in to the providers whose models Pi Durable uses.", value: accountsSummary,
@@ -119,15 +120,15 @@ struct SettingsDefaultAgentView: View {
 
     private var scopeSection: some View {
         SettingsSection {
-            SettingsWorkspacePicker(title: "Applies to",
+            SettingsDevicePicker(title: "Applies to",
                 scope: Binding(get: { settingsScope }, set: { settingsScope = $0; selectScope($0) }),
                 machines: machines)
             if settingsScope != "global" {
                 SettingsToggleRow(
                     title: "Use shared chat settings",
                     detail: agent.inherits
-                        ? "Model, thinking, permissions, and tool preferences follow All workspaces. Accounts stay independent."
-                        : "Chat settings apply only to this workspace. Accounts stay independent.",
+                        ? "Model, thinking, permissions, and tool preferences follow All devices. Accounts stay independent."
+                        : "Chat settings apply only to this device. Accounts stay independent.",
                     isOn: Binding(get: { agent.inherits }, set: { setSharing($0) })
                 )
             }

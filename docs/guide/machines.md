@@ -1,7 +1,7 @@
 # Your machines
 
 Woven Matter runs on your Macs and Linux machines. Each one runs its own Woven
-server and keeps a full copy of your library: chats, notes, pages, sheets, apps,
+server and keeps a full copy of your library: chats, notes, apps,
 schedules and settings. Every Mac and Linux machine on your Tailscale network
 that runs the server is one of your machines. Tailscale decides who may
 connect, and a machine shared in from someone else's tailnet is refused.
@@ -12,11 +12,15 @@ A machine joins by itself. Each server looks for the others on your tailnet
 and starts syncing with every one that answers. Changes made while a machine
 is offline sync when it is back.
 
-The sidebar shows this Mac under **Local workspace**, then one section for each
-other machine, online or offline, under its name. Each section lists that
-machine's folders. A chat started in a folder runs on that folder's machine.
+The sidebar lists your projects once, across every machine. **New project**
+asks which device to put it on, then makes a new directory there or links one you
+have. A project can have a folder on more than one device; its page lists
+them, and one is the default. A new chat in a project runs on the default
+device when it is online, otherwise on another of the project's devices.
+Before the first message, the device next to the project in the composer can
+be changed.
 
-**Settings → Workspaces** lists your other machines under **Remote workspaces**
+**Settings → Devices** lists your other machines under **Other devices**
 with their status. A machine that is switched off, or whose Tailscale is
 disconnected, shows **Offline** within about half a minute and stays listed.
 It shows online again within about 15 seconds of being back on your tailnet.
@@ -36,13 +40,13 @@ Woven Matter installs the server on a Linux machine over SSH. You need:
 
 Then:
 
-1. Open **Settings → Workspaces** and choose **Add workspace**.
+1. Open **Settings → Devices** and choose **Add device**.
 2. Under **Tailnet machines**, choose the machine, or type its Tailscale name
    in **Tailscale machine**. Enter a **Remote username** if it differs from
    your SSH configuration.
 3. Choose **Inspect machine**.
-4. Read the access note, select **I understand this workspace's access to the
-   machine**, and choose **Create workspace**.
+4. Read the access note, select **I understand Woven Matter's access to the
+   machine**, and choose **Add device**.
 
 The Mac copies the server it carries to that machine and starts it as a
 systemd user service, `woven-server`, under the SSH account, and turns on
@@ -58,7 +62,7 @@ tasks and databases carry on there.
 
 ## Manage a machine
 
-Open a machine in **Settings → Workspaces** to see its status and agents.
+Open a machine in **Settings → Devices** to see its status and agents.
 **Set up harnesses** installs or signs in to harnesses on it. Its **Manage**
 menu has:
 

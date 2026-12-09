@@ -51,6 +51,9 @@ public final class WovenServer: Sendable {
     public var instance: String?
     /// It offers the stand-in runtime, and so do servers it installs.
     public var offersStandIn = false
+    /// As it starts, it asks each ready runtime that has not reported here
+    /// what it offers, so a new chat lists its models before any has run.
+    public var learnsRuntimeOptions = false
     /// How a Mac reaches this machine over SSH, for a Linux server a Mac
     /// installed: written onto this machine's row before anything can read it.
     public var sshRoute: (host: String, user: String?)?
@@ -132,21 +135,50 @@ public final class WovenServer: Sendable {
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
     let toolKeys = ToolKeys(socketPath: try SocketFolder.path("tools.sock", for: options.dataFolder))
+    let gateway = GatewayService(library: library, secrets: secrets)
     let scratch = options.dataFolder.appendingPathComponent("scratch", isDirectory: true)
     let sessions = SessionManager(library: library, runtimes: options.runtimes, scratch: scratch,
-                                  toolAccess: toolKeys.access)
+                                  worktrees: options.dataFolder.appendingPathComponent("worktrees", isDirectory: true),
+                                  foldersRoot: options.foldersRoot,
+                                  toolAccess: { toolKeys.access($0, servers: await gateway.store.launchNames()) },
+                                  code: GitCodeMover())
     await sessions.start()
-    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock)
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
+                              online: { await peers.syncingMachineIDs().union([library.machineID]) },
+                              settled: { await peers.firstRoundDone },
+                              claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
+                              woke: { await peers.newRound() })
+    await sessions.settle(on: { await peers.firstRoundDone })
+    // A chat moving to another machine is handed to that machine's server.
+    @Sendable func callPeer<R: Request>(_ request: R, on machineID: String, timeout: Duration) async throws -> R.Reply {
+      let name = await library.deviceName(machineID)
+      let unreachable = ProtocolError(.ownerUnreachable, "\(name) is not reachable, so the chat cannot move there now.",
+                                      machineID: machineID)
+      guard let client = await peers.client(for: machineID) else { throw unreachable }
+      do {
+        return try await client.call(request, timeout: timeout)
+      } catch let error as ProtocolError {
+        throw error
+      } catch {
+        throw unreachable
+      }
+    }
+    await sessions.handOff(SessionManager.HandOff(
+      check: { check, machineID in _ = try await callPeer(check, on: machineID, timeout: .seconds(30)) },
+      // Setting up its code there can take a while: cloning its repository, say.
+      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) }))
+    if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }
+    // This machine's own routes, beside the core's.
     var routes = Router()
-    registerDirectories(&routes)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
+    registerDirectories(&routes)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
-    registerSchedules(&routes, library: library, sessions: sessions)
+    registerScheduledRuns(&routes, library: library)
     let databases = Databases(library: library, peers: peers,
                               folder: options.dataFolder.appendingPathComponent("databases", isDirectory: true))
     registerDatabases(&routes, databases: databases)
@@ -162,8 +194,10 @@ public final class WovenServer: Sendable {
                            host: MachineToolsHost(peers: peers, databaseList: databases, bots: bots, ui: ui))
     registerTools(&routes, tools: tools, ui: ui)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
+    registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
-    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools)
+    await bots.offerGateway(gateway)
+    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
     #if os(macOS)
     let install: LinuxInstall? = LinuxInstall(bundle: LinuxInstall.standardBundle, instance: options.instance,
@@ -340,8 +374,8 @@ public final class WovenServer: Sendable {
   private func watchLibrary() {
     let changes = library.changes()
     let task = Task { [weak self] in
-      await self?.secrets.sealForEveryMachine()
-      for await _ in changes { await self?.secrets.sealForEveryMachine() }
+      await self?.libraryChanged()
+      for await _ in changes { await self?.libraryChanged() }
       guard let self, self.library.isRemoved else { return }
       for listener in self.listeners { await listener.stop() }
       await self.tailnetListener?.stop()
@@ -357,6 +391,11 @@ public final class WovenServer: Sendable {
       for waiter in waiters { waiter.resume() }
     }
     watcher.withLock { $0 = task }
+  }
+
+  /// What every server does after the library changes, wherever the change was made.
+  private func libraryChanged() async {
+    await secrets.sealForEveryMachine()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin) async {

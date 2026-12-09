@@ -127,7 +127,7 @@ final class Analytics: Sendable {
   }
 
   /// Deliberate actions: starting or steering a chat, answering it, editing
-  /// the Library, adding a folder or a schedule, saving dictation, talking to
+  /// the Library, adding a project or a schedule, saving dictation, talking to
   /// the bots. Reading, opening, browsing and settings do not count.
   static func qualifies(_ method: String, _ params: JSONValue) -> Bool {
     if method == BotsCall.method {
@@ -137,10 +137,10 @@ final class Analytics: Sendable {
   }
 
   static let qualifyingMethods: Set<String> = [
-    CreateSession.method, SendTurn.method, AnswerPrompt.method, SetGoal.method,
-    // `artifacts.write` is typing in a note, page or sheet; a note whose
+    CreateSession.method, StartSession.method, SendTurn.method, AnswerPrompt.method, SetGoal.method,
+    // `artifacts.write` is typing in a note; a note whose
     // linked data changed is also written when opened, which rarely counts.
-    CreateArtifact.method, UpdateArtifact.method, WriteArtifact.method, RestoreArtifactVersion.method, DispatchPageTask.method,
+    CreateArtifact.method, UpdateArtifact.method, WriteArtifact.method, RestoreArtifactVersion.method,
     CreateFolder.method, SaveSchedule.method, SaveDictation.method,
   ]
 

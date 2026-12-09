@@ -21,7 +21,7 @@ struct InboxList: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.wovenTheme) private var theme
-    @State private var actions = FolderItemActions()
+    @State private var actions = HomeItemActions()
     @State private var query = ""
     /// The filter, and which sections are folded, kept for the session.
     @SceneStorage("wovenmatter.mobile.inbox.filter") private var filter = InboxFilter()
@@ -36,8 +36,8 @@ struct InboxList: View {
     @ScaledMetric(relativeTo: .body) private var logo: CGFloat = 22
 
     private var app: ApplicationModel { model.app }
-    private var places: FolderPlaces { FolderPlaces(model: model) }
-    private var menus: FolderMenus { FolderMenus(model: model, actions: actions) }
+    private var places: HomePlaces { HomePlaces(model: model) }
+    private var menus: HomeMenus { HomeMenus(model: model, actions: actions) }
     /// Rows leave and arrive gently, and simply appear under Reduce Motion.
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
@@ -47,7 +47,7 @@ struct InboxList: View {
             HStack(spacing: 8) {
                 WovenSearchField(text: $query, prompt: "Search inbox")
                     .accessibilityIdentifier("inbox-search")
-                InboxFilterMenu(filter: $filter, workspaces: workspaces,
+                InboxFilterMenu(filter: $filter, devices: devices, projects: places.projects,
                                 bots: app.bots.hostMachineID == nil ? nil : app.bots.bots,
                                 groups: app.bots.groups)
             }
@@ -59,7 +59,7 @@ struct InboxList: View {
             List {
                 if app.workspace.workspaceOverview != nil { sections(content) }
             }
-            .folderList()
+            .homeList()
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await app.workspace.refresh() }
             .animation(motion, value: content.rowIDs)
@@ -72,7 +72,7 @@ struct InboxList: View {
             if kept != filter { filter = kept }
         }
         .onChange(of: pinnedSessionIDs) { _, pinned in unpinning.formIntersection(pinned) }
-        .folderItemPrompts(actions, model: model)
+        .homeItemPrompts(actions, model: model)
     }
 
     // MARK: Sections
@@ -186,7 +186,7 @@ struct InboxList: View {
             InboxRow(title: label.title, place: label.place, date: item.date, unread: chat.unread,
                      isPinned: chat.isPinned, activity: app.bots.isRunning(chat.target) ? .running : .idle,
                      settled: settled, identifier: "inbox-bot-\(chat.sessionID)") {
-                FolderGlyph(glyph: label.glyph)
+                HomeGlyph(glyph: label.glyph)
             } action: {
                 // Opening a bot chat reads it, as on the Mac.
                 app.bots.markRead(chat.target)
@@ -248,19 +248,19 @@ struct InboxList: View {
 
     // MARK: Filter
 
-    /// This device, then each machine, with their folders.
-    private var workspaces: [InboxWorkspace] {
+    /// This device, then each machine.
+    private var devices: [InboxDevice] {
         let owners = (places.deviceID.map { [$0] } ?? []) + app.machines.connectedMachines.map(\.id)
-        return owners.map { InboxWorkspace(id: $0, name: places.title(of: $0), folders: places.folders(on: $0)) }
+        return owners.map { InboxDevice(id: $0, name: places.title(of: $0)) }
     }
 
-    /// What the filter can still choose, so none points at a workspace, folder,
+    /// What the filter can still choose, so none points at a device, project,
     /// bot, group or team that is gone. Unknown until each has loaded.
     private var choices: InboxFilter.Choices {
         var choices = InboxFilter.Choices()
         if let overview = app.workspace.workspaceOverview {
             choices.machines = Set(app.machines.machines.map(\.id) + (places.deviceID.map { [$0] } ?? []))
-            choices.folders = Set(overview.folders.map(\.id))
+            choices.projects = Set(overview.projects.map(\.id))
         }
         let bots = app.bots
         if bots.hasLoadedBots {

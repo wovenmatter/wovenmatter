@@ -21,6 +21,10 @@ public enum ServerEndpoint: Hashable, Sendable, CustomStringConvertible {
 /// frames. Network.framework's own WebSocket does not run over a Unix socket,
 /// so this speaks the small client side of RFC 6455 over a plain stream.
 public final class SocketTransport: MessageTransport, Sendable {
+    #if DEBUG
+    /// Every byte the app's connections have received (`DebugBenchmark`).
+    public static let receivedBytes = Atomic<Int>(0)
+    #endif
     public let incoming: AsyncThrowingStream<String, any Error>
 
     private struct State {
@@ -114,6 +118,9 @@ public final class SocketTransport: MessageTransport, Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
+                #if DEBUG
+                Self.receivedBytes.add(data.count, ordering: .relaxed)
+                #endif
                 state.withLock {
                     $0.buffer.append(data)
                     $0.lastReceived = .now

@@ -1,0 +1,56 @@
+{
+  "source": "https://github.com/google/fonts",
+  "commit": "4662aa00aa3cbe69de11428b65ead922c2ab9683",
+  "license": "SIL Open Font License 1.1",
+  "transform": "Retain the published files unchanged; rename only.",
+  "assets": {
+    "app/App/Fonts/Inter.ttf": {
+      "family": "Inter",
+      "project": "https://github.com/rsms/inter",
+      "upstream": "inter/Inter[opsz,wght].ttf",
+      "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+    },
+    "app/App/Fonts/Inter-Italic.ttf": {
+      "family": "Inter",
+      "project": "https://github.com/rsms/inter",
+      "upstream": "inter/Inter-Italic[opsz,wght].ttf",
+      "sha256": "acd98e64795781b2058f07b18475e0ecee2a0fe2b42a49e2f9e37d0d6bf66ce6"
+    },
+    "app/App/Fonts/Geist.ttf": {
+      "family": "Geist",
+      "project": "https://github.com/vercel/geist-font",
+      "upstream": "geist/Geist[wght].ttf",
+      "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659"
+    },
+    "app/App/Fonts/Geist-Italic.ttf": {
+      "family": "Geist",
+      "project": "https://github.com/vercel/geist-font",
+      "upstream": "geist/Geist-Italic[wght].ttf",
+      "sha256": "a464348abe41a6392f18d04c0ac2ad3c26619357ff5fdd76aff3059116f45e62"
+    },
+    "app/App/Fonts/InstrumentSerif.ttf": {
+      "family": "Instrument Serif",
+      "project": "https://github.com/Instrument/instrument-serif",
+      "upstream": "instrumentserif/InstrumentSerif-Regular.ttf",
+      "sha256": "498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88"
+    },
+    "app/App/Fonts/InstrumentSerif-Italic.ttf": {
+      "family": "Instrument Serif",
+      "project": "https://github.com/Instrument/instrument-serif",
+      "upstream": "instrumentserif/InstrumentSerif-Italic.ttf",
+      "sha256": "08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385"
+    },
+    "app/App/Fonts/CalSans.ttf": {
+      "family": "Cal Sans",
+      "project": "https://github.com/calcom/sans",
+      "upstream": "calsans/CalSans[GEOM,SHRP,opsz,wght].ttf",
+      "sha256": "d6d89f5501e22d9bb7ad7b72870e3eac7458b95852625e8de29820c0a6aa5ae5"
+    },
+    "app/App/Fonts/CalSans-Italic.ttf": {
+      "family": "Cal Sans",
+      "project": "https://github.com/calcom/sans",
+      "upstream": "calsans/CalSans-Italic[GEOM,SHRP,opsz,wght].ttf",
+      "sha256": "1305e0aa4150118967969d33ed44fc951d7e70a5c131fdf706065c6a1165d744"
+    }
+  }
+}

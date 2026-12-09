@@ -22,6 +22,12 @@ struct PanelControlButton: View {
     }
 }
 
+/// A project in a composer's project picker.
+struct ComposerProject: Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
 /// One row of the list that typing "/" or "@" opens above the composer's controls.
 private struct ComposerCompletion: Identifiable {
     enum Kind {
@@ -72,12 +78,25 @@ struct ConversationComposer: View {
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     let onSend: () -> Void
     var onStop: (() -> Void)? = nil
-    var folderLabel: String? = nil
-    var availableFolders: [WorkspaceFolderRecord] = []
-    var selectedFolderID: String? = nil
-    var folderMachineID: String? = nil
-    var folderSelectionDisabled = true
-    var onSelectFolder: ((String?) -> Void)? = nil
+    var projectLabel: String? = nil
+    /// The projects it can move to, in the sidebar's order.
+    var projectChoices: [ComposerProject] = []
+    var selectedProjectID: String? = nil
+    var projectSelectionHelp = "Choose a project"
+    var projectSelectionDisabled = true
+    var deviceLabel: String? = nil
+    var devices: [ComposerDevice] = []
+    var selectedDeviceID: String? = nil
+    var deviceSelectionDisabled = true
+    /// Why the device can't be changed, when that isn't the first message.
+    var deviceFixedHelp = "The device is fixed after the first message."
+    var onSelectDevice: ((String) -> Void)? = nil
+    var onSelectProject: ((String?) -> Void)? = nil
+    /// The harnesses of the chat's machine, under its models.
+    var harnesses: [ComposerHarness] = []
+    var onSelectHarness: ((ComposerHarness) -> Void)? = nil
+    /// The Tools popover of a new chat, before it has a session.
+    var newChatTools: NewChatTools? = nil
     /// When set, the add button goes straight to the upload action under this label.
     var directAttachmentLabel: String? = nil
     /// Offered Escape first, after slash commands. Returns whether it handled the key.
@@ -107,27 +126,54 @@ struct ConversationComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if let folderLabel {
+            if let projectLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All workspaces") { onSelectFolder?(nil) }
-                            .disabled(selectedFolderID == nil)
-                        ForEach(availableFolders) { folder in
-                            Button(folder.name) { onSelectFolder?(folder.id) }
-                                .disabled(selectedFolderID == folder.id
-                                    || folder.machineID != folderMachineID)
+                        Button("All projects") { onSelectProject?(nil) }
+                            .disabled(selectedProjectID == nil)
+                        if !projectChoices.isEmpty {
+                            Section("Projects") {
+                                ForEach(projectChoices) { project in
+                                    Button(project.name) { onSelectProject?(project.id) }
+                                        .disabled(selectedProjectID == project.id)
+                                }
+                            }
                         }
                     } label: {
-                        Label(folderLabel, systemImage: "folder")
+                        Label(projectLabel, systemImage: "folder")
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
                     }
                     .menuStyle(.borderlessButton)
-                    .menuIndicator(folderSelectionDisabled || onSelectFolder == nil ? .hidden : .visible)
+                    .menuIndicator(projectSelectionDisabled || onSelectProject == nil ? .hidden : .visible)
                     .fixedSize(horizontal: false, vertical: true)
-                    .disabled(folderSelectionDisabled || onSelectFolder == nil)
-                    .help(folderSelectionDisabled ? "The folder is fixed after the first message." : "Choose a folder in this agent's workspace")
-                    .accessibilityLabel("Chat folder: \(folderLabel)")
+                    .disabled(projectSelectionDisabled || onSelectProject == nil)
+                    .help(projectSelectionDisabled ? "The project is fixed after the first message." : projectSelectionHelp)
+                    .accessibilityLabel("Chat project: \(projectLabel)")
+                    if let deviceLabel {
+                        Menu {
+                            ForEach(devices) { device in
+                                Button { onSelectDevice?(device.id) } label: {
+                                    if device.id == selectedDeviceID {
+                                        Label(device.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(device.name)
+                                    }
+                                }
+                                .disabled(device.id == selectedDeviceID || !device.available)
+                            }
+                        } label: {
+                            Label(deviceLabel, systemImage: "desktopcomputer")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(deviceSelectionDisabled ? .hidden : .visible)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .disabled(deviceSelectionDisabled)
+                        .help(deviceSelectionDisabled ? deviceFixedHelp : "Choose the device this chat runs on")
+                        .accessibilityLabel("Chat device: \(deviceLabel)")
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -465,7 +511,7 @@ struct ConversationComposer: View {
     @ViewBuilder
     private var toolsControl: some View {
         if let agentTools {
-            let unavailable = toolsDisabled || sessionControlsPending || sessionID == nil
+            let unavailable = newChatTools == nil && (toolsDisabled || sessionControlsPending || sessionID == nil)
             Button {
                 guard !unavailable else { return }
                 onActivate()
@@ -481,9 +527,10 @@ struct ConversationComposer: View {
             .disabled(unavailable)
             .accessibilityLabel("Session tools")
             .accessibilityValue(openMenu == .tools ? "Expanded" : "Collapsed")
-            .popover(isPresented: Binding(get: { openMenu == .tools && sessionID != nil },
+            .popover(isPresented: Binding(get: { openMenu == .tools && (sessionID != nil || newChatTools != nil) },
                                           set: { if !$0, openMenu == .tools { openMenu = nil } })) {
-                if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
+                if let newChatTools { NewChatToolsMenu(tools: newChatTools) }
+                else if let sessionID { WorkspaceSessionToolsMenu(tools: agentTools, sessionID: sessionID) }
             }
             .debugRequest("tools-menu") { if !unavailable { openMenu = .tools } }
         }
@@ -568,7 +615,7 @@ struct ConversationComposer: View {
                         )
                     }
                     if showsPermissionControl {
-                        permissionMenu(label: .icon)
+                        permissionMenu(label: .compact)
                     }
                 }
                 toolsControl
@@ -697,10 +744,10 @@ struct ConversationComposer: View {
         let selection = sessionMetadata?.permission
         let metadata = sessionMetadata?.permissionOptionMetadata ?? [:]
         let title = permissionTitle
-        if label == .icon {
+        if label == .compact {
             compactSessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
@@ -713,9 +760,10 @@ struct ConversationComposer: View {
         } else {
             sessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 inlineTitle: label == .short ? permissionLabels.short : permissionLabels.full,
+                showsTitle: label != .icon,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
                 options: sessionMetadata?.permissionOptions ?? [],
@@ -736,6 +784,8 @@ struct ConversationComposer: View {
         if sessionControlsDisabled { return true }
         // Keep unsupported permission controls discoverable without inventing choices.
         if kind == .permission { return sessionMetadataLoading }
+        // Its harnesses can be chosen while the harness has reported no models.
+        if kind == .model, onSelectHarness != nil, harnesses.count > 1 { return false }
         return options.isEmpty || action == nil
     }
 
@@ -750,7 +800,8 @@ struct ConversationComposer: View {
         if kind == .model, let harnessLogo {
             HarnessLogoIcon(logo: harnessLogo, size: size)
         } else {
-            LucideIcon(glyph: glyph, size: size)
+            // The shield's drawing is narrower than the brain's, so it takes more room to look the same size.
+            LucideIcon(glyph: glyph, size: kind == .permission ? size + 2 : size)
         }
     }
 
@@ -789,6 +840,7 @@ struct ConversationComposer: View {
         icon: LucideGlyph,
         title: String,
         inlineTitle: String? = nil,
+        showsTitle: Bool = true,
         menuTitle: String,
         accessibilityLabel: String,
         options: [String],
@@ -800,8 +852,8 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    title: inlineTitle ?? title,
-                    maximumTitleWidth: kind == .thinking ? 40 : nil
+                    title: showsTitle ? inlineTitle ?? title : nil,
+                    maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
                     sessionMenuIcon(kind: kind, glyph: icon, size: 14)
                 }
@@ -874,13 +926,20 @@ struct ConversationComposer: View {
                     showsDescriptions: kind == .permission,
                     emptyMessage: kind == .permission
                         ? "This harness has not reported native permission choices."
-                        : nil
+                        : kind == .model ? (sessionMetadataLoading ? "Loading models…" : "This harness has not reported any models.") : nil,
+                    harnesses: kind == .model ? harnesses : [],
+                    onSelectHarness: { harness in
+                        if case .available = harness.state {} else { openMenu = nil }
+                        onSelectHarness?(harness)
+                    }
                 ) { option in
                     openMenu = nil
                     action?(option)
                 }
             }
             .zIndex(openMenu == kind ? 3 : 0)
+            // `model-menu` opens the model menu, with its harnesses.
+            .debugRequest(kind == .model ? "model-menu" : "") { openMenu = kind }
     }
 }
 
@@ -919,9 +978,11 @@ struct ComposerClickAwayMonitor: NSViewRepresentable {
             if isActive, eventMonitor == nil {
                 eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
                     [weak self] event in
+                    // A composer kept hidden with its chat is not clicked away from.
                     guard let self,
                           let view = self.view,
-                          event.window === view.window
+                          event.window === view.window,
+                          !view.isHiddenOrHasHiddenAncestor
                     else { return event }
 
                     let point = view.convert(event.locationInWindow, from: nil)
@@ -1032,7 +1093,7 @@ struct DraftAttachmentChip: View {
 }
 
 private enum ComposerPermissionLabel {
-    case full, short, icon
+    case full, short, icon, compact
 }
 
 private struct ComposerPermissionTitles {
@@ -1056,18 +1117,20 @@ private struct ComposerPermissionTitles {
 }
 
 private struct ComposerSessionLabel<Icon: View>: View {
-    let title: String
+    let title: String?
     var maximumTitleWidth: CGFloat? = nil
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 8) {
             icon()
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
-                .frame(maxWidth: maximumTitleWidth)
+            if let title {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
+                    .frame(maxWidth: maximumTitleWidth)
+            }
             LucideIcon(glyph: .chevronDown, size: 14)
         }
         .font(.system(size: 12, weight: .medium))
@@ -1142,7 +1205,7 @@ struct AttachmentPicker: View {
                         Button { onSelectNote(note) } label: {
                             pickerRow(
                                 icon: "note.text",
-                                title: note.title,
+                                title: note.displayTitle,
                                 detail: note.kind.displayName
                             )
                         }
@@ -1182,7 +1245,7 @@ struct AttachmentPicker: View {
     private var filteredNotes: [WorkspaceNoteRecord] {
         guard !query.isEmpty else { return notes }
         return notes.filter {
-            $0.title.localizedCaseInsensitiveContains(query)
+            $0.displayTitle.localizedCaseInsensitiveContains(query)
 
         }
     }
@@ -1223,6 +1286,9 @@ struct ComposerOptionMenu: View {
     var optionMetadata: [String: SessionOptionMetadata] = [:]
     var showsDescriptions = false
     var emptyMessage: String? = nil
+    /// The chat machine's harnesses, under the models.
+    var harnesses: [ComposerHarness] = []
+    var onSelectHarness: (ComposerHarness) -> Void = { _ in }
     let onSelect: (String) -> Void
 
     var body: some View {
@@ -1288,6 +1354,10 @@ struct ComposerOptionMenu: View {
                 .scrollIndicators(.never)
                 .frame(height: min(options.reduce(CGFloat(0)) { $0 + rowHeight($1) + 2 }, 248))
             }
+            if !harnesses.isEmpty {
+                Divider().padding(.horizontal, 4).padding(.vertical, 4)
+                ComposerHarnessRow(harnesses: harnesses, onSelect: onSelectHarness)
+            }
         }
         .padding(6)
         .frame(width: showsDescriptions ? 320 : (isModelMenu ? 360 : 288))
@@ -1338,6 +1408,63 @@ struct ComposerOptionMenu: View {
     }
 }
 
+/// A model menu's harnesses: each one's logo and name, its state under a
+/// harness that is not ready, dimmed when it cannot be chosen.
+struct ComposerHarnessRow: View {
+    let harnesses: [ComposerHarness]
+    let onSelect: (ComposerHarness) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(harnesses) { harness in
+                ComposerPopoverRow(action: { onSelect(harness) }) {
+                    VStack(spacing: 3) {
+                        HarnessLogoIcon(logo: HarnessLogo(runtimeKind: harness.runtimeKind), size: 18)
+                            .frame(height: 20)
+                        Text(harness.runtimeKind.displayName)
+                            .font(.system(size: 10.5, weight: harness.state == .selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if case .unavailable(let reason) = harness.state {
+                            Text(reason)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(WovenPalette.foreground)
+                    .opacity(opacity(harness.state))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.horizontal, 2)
+                    .background(
+                        harness.state == .selected ? WovenPalette.muted.opacity(0.55) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                }
+                .disabled(harness.state == .locked)
+                .help(harness.state.isUnavailable ? help(harness) : "")
+                .accessibilityLabel(help(harness))
+                .accessibilityValue(harness.state == .selected ? "Selected" : "")
+            }
+        }
+    }
+
+    private func opacity(_ state: ComposerHarness.State) -> Double {
+        switch state {
+        case .selected, .available: 1
+        case .unavailable: 0.5
+        case .locked: 0.35
+        }
+    }
+
+    private func help(_ harness: ComposerHarness) -> String {
+        switch harness.state {
+        case .unavailable(let reason): "\(harness.runtimeKind.displayName): \(reason). Open its settings."
+        default: harness.runtimeKind.displayName
+        }
+    }
+}
+
 struct ComposerPopoverRow<Content: View>: View {
     @Environment(\.wovenTheme) private var theme
     let action: () -> Void
@@ -1356,7 +1483,7 @@ struct ComposerPopoverRow<Content: View>: View {
         }
         .buttonStyle(.plain)
         .background(
-            hovered ? theme.palette.themeSoft : .clear,
+            hovered ? theme.palette.themeWhisper : .clear,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .onHover { hovered = $0 }
@@ -1385,4 +1512,12 @@ extension View {
     func composerPopover() -> some View {
         modifier(ComposerPopoverModifier())
     }
+}
+
+/// A device the composer offers a new chat: one its project has a folder on.
+struct ComposerDevice: Identifiable, Hashable {
+    let id: String
+    let name: String
+    /// Online.
+    let available: Bool
 }

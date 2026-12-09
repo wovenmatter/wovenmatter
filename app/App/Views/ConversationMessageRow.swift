@@ -17,7 +17,9 @@ final class ConversationRowActions {
     var openAttachment: (SessionMessageAttachment) -> Void = { _ in }
     /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
-    var newSession: () -> Void = {}
+    var continueSession: () -> Void = {}
+    /// The row held in place while older rows are laid out above it moved to this top.
+    var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
     var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
     /// The view is not shown: its actions are let go, and none are set until it shows again.
@@ -26,7 +28,8 @@ final class ConversationRowActions {
     func retire() {
         isRetired = true
         openAttachment = { _ in }
-        newSession = {}
+        continueSession = {}
+        heldRowMoved = { _ in }
         transcriptInteraction = {}
         activityDetails = { _, _ in nil }
     }
@@ -55,8 +58,8 @@ struct MessageRow: View, Equatable {
     let run: WorkspaceRunRecord?
     let activities: [WorkspaceRunActivityRecord]
     let layout: ConversationMessageLayout.Row
-    /// The notice that the chat's native session is gone offers a new chat.
-    let offersNewSession: Bool
+    /// The notice that the chat's native session is gone offers to continue it.
+    let offersContinue: Bool
     let actions: ConversationRowActions
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
@@ -65,7 +68,7 @@ struct MessageRow: View, Equatable {
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.message == rhs.message && lhs.run == rhs.run && lhs.activities == rhs.activities && lhs.layout == rhs.layout
-            && lhs.offersNewSession == rhs.offersNewSession && lhs.actions === rhs.actions
+            && lhs.offersContinue == rhs.offersContinue && lhs.actions === rhs.actions
     }
 
     private var isStreaming: Bool {
@@ -87,8 +90,8 @@ struct MessageRow: View, Equatable {
                 Image(systemName: "info.circle")
                 Text(message.content)
                     .lineLimit(1)
-                if offersNewSession {
-                    ConversationTextButton("New Chat") { actions.newSession() }
+                if offersContinue {
+                    ConversationTextButton("Continue") { actions.continueSession() }
                 }
             }
             .font(.system(size: 12))

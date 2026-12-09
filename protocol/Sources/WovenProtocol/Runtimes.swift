@@ -94,8 +94,9 @@ public struct ListRuntimes: Request {
 }
 
 /// The options a runtime last reported on the machine asked (its models,
-/// thinking levels and permission modes); where it has not run, what it last
-/// reported on any machine (`RuntimeOptions`); nil when it has run nowhere.
+/// thinking levels, permission modes and slash commands); where it has not
+/// run, what it last reported on any machine (`RuntimeOptions`); nil when it
+/// has run nowhere.
 public struct GetRuntimeConfiguration: Request {
   public static let method = "runtimes.configuration"
   public typealias Reply = SessionConfiguration?
@@ -115,13 +116,17 @@ public struct RuntimeOptions: Codable, Sendable, Hashable {
   /// Each model's own thinking levels, as last reported with it.
   public var modelThinkingLevels: [String: [SessionOption]]
   public var permissionModes: [SessionOption]
+  /// The slash commands it last reported, for a new chat's composer before it starts.
+  public var commands: [SessionCommand]
 
   public init(models: [SessionOption] = [], thinkingLevels: [SessionOption] = [],
-              modelThinkingLevels: [String: [SessionOption]] = [:], permissionModes: [SessionOption] = []) {
+              modelThinkingLevels: [String: [SessionOption]] = [:], permissionModes: [SessionOption] = [],
+              commands: [SessionCommand] = []) {
     self.models = models
     self.thinkingLevels = thinkingLevels
     self.modelThinkingLevels = modelThinkingLevels
     self.permissionModes = permissionModes
+    self.commands = commands
   }
 
   /// A field that cannot be read is empty, so one bad field never loses the rest.
@@ -131,6 +136,7 @@ public struct RuntimeOptions: Codable, Sendable, Hashable {
     thinkingLevels = (try? container.decode([SessionOption].self, forKey: .thinkingLevels)) ?? []
     modelThinkingLevels = (try? container.decode([String: [SessionOption]].self, forKey: .modelThinkingLevels)) ?? [:]
     permissionModes = (try? container.decode([SessionOption].self, forKey: .permissionModes)) ?? []
+    commands = (try? container.decode([SessionCommand].self, forKey: .commands)) ?? []
   }
 
   public static let settingPrefix = "runtimeOptions."

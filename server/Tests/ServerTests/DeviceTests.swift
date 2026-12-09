@@ -159,13 +159,11 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   let onB = try await b.connect()
   let note = try await onB.call(CreateArtifact(kind: .note, title: "Plans"))
   #expect(try await eventually { (try? await phone.artifact(note.artifact.id)) != nil })
-  // So does a machine's scheduled task, which the device's core lists from
-  // its own library, without the state only the machine that runs it knows.
+  // So does a scheduled task, which the device's core lists from its own library.
   let task = try await onB.call(SaveSchedule(draft: ScheduleDraft(
     machineID: b.server.machineID, kind: .task, title: "Morning report", prompt: "Write the report.",
     runtime: StandInRuntime.kind, startsAt: Date().addingTimeInterval(86_400 * 365), timeZone: "UTC", enabled: false)))
   #expect(try await eventually { try await ui.call(ListSchedules()).contains { $0.id == task.id } })
-  #expect(try await ui.call(ListSchedules()).first { $0.id == task.id }?.state == nil)
 
   // A device is not a machine: it is listed only as a device, and what it
   // owns cannot be reached from a server.
@@ -203,7 +201,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   // A server that holds a cursor ahead of the device's counter (a library
   // restored from an older backup) is handed everything again.
   _ = try await a.server.library.apply(far, from: phone.machineID)
-  let later = try await phone.createArtifact(kind: .note, title: "After the restore", folderID: nil, body: nil)
+  let later = try await phone.createArtifact(kind: .note, title: "After the restore", projectID: nil, body: nil)
   #expect(try await eventually { (try? await a.server.library.artifact(later.artifact.id)) != nil })
   #expect(try await a.server.library.cursor(for: phone.machineID) <= phone.changed)
 

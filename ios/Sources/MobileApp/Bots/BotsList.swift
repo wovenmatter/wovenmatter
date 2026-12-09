@@ -138,7 +138,7 @@ enum BotsStatusCaption {
         case .starting: "Starting bots…"
         case .off: "Bots are off"
         case .unreachable: bots.hostMachine.map { "\($0.name) is offline. Your bots answer when it’s back." }
-            ?? "Your bots answer when the machine they run on is back."
+            ?? "Your bots answer when the device they run on is back."
         case .failed: "Bots could not start"
         case .transferring: "Moving bots…"
         }

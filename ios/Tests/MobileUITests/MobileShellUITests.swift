@@ -14,7 +14,7 @@ final class MobileShellUITests: XCTestCase {
 
         XCTAssertTrue(any["home-new-chat"].waitForExistence(timeout: 10), "Opens on Home")
         XCTAssertTrue(app.buttons["tab-home"].isSelected)
-        XCTAssertTrue(any["folders-connect-mac"].exists)
+        XCTAssertTrue(any["home-connect-mac"].exists)
 
         let pages = ["bots": "bots-empty-state", "inbox": "inbox-new-chat", "home": "home-new-chat"]
         for tab in ["bots", "inbox", "home"] {

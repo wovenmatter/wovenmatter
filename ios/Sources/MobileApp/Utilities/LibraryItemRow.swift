@@ -28,7 +28,7 @@ struct LibraryItemRow: View {
                     if !detail.isEmpty {
                         Text(detail).font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
                     }
-                    Text("\(item.conversationTitle) · \(folderRowTime(item.sentAt))")
+                    Text("\(item.conversationTitle) · \(homeRowTime(item.sentAt))")
                         .font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +39,7 @@ struct LibraryItemRow: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .disabled(preparing)
         .contextMenu {
             Button(item.kind == .link ? "Open in browser" : "Preview", action: open)

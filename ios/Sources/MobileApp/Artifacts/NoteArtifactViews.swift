@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WovenProtocol
 
-/// One paragraph in the Notes text editor, for a note or a Page flow.
+/// One paragraph in the Notes text editor.
 /// `generation` is the session's, read with `block` in the same update, so a
 /// paragraph never pairs a stale block with a newer generation.
 struct ArtifactTextBlock: View {
@@ -84,7 +84,7 @@ struct ArtifactSourceView: View {
   }
 }
 
-/// Format note (or page): paragraph styles, character formatting, links and fonts.
+/// Format note: paragraph styles, character formatting, links and fonts.
 struct NoteFormatMenuItems: View {
   let session: ArtifactTextSession
   let editLink: () -> Void
@@ -133,7 +133,7 @@ private struct NoteHighlightMenu: View {
   }
 }
 
-/// The format bar above the keyboard while a note or page is being written.
+/// The format bar above the keyboard while a note is being written.
 struct NoteKeyboardBar: View {
   let session: ArtifactTextSession
   let editLink: () -> Void

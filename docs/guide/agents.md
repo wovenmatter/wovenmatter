@@ -11,7 +11,7 @@ model and account access. Pi Durable is included with Woven Matter; see
 ## Set up a harness
 
 1. Open **Settings → Agents** and choose the harness. For another machine, open
-   it in **Settings → Workspaces** and choose the harness under **Agents**, or
+   it in **Settings → Devices** and choose the harness under **Agents**, or
    choose **Set up harnesses** there.
 2. If the harness is missing, choose **Install** and review the installer before
    confirming.
@@ -28,12 +28,13 @@ Each harness's page in **Settings → Agents** shows its account, its software,
 and **Defaults for new chats**. OpenCode also has its own model choices;
 configure its provider accounts through OpenCode.
 
+The first row in **Settings → Agents → Codex** and **Settings → Agents →
+Pi Durable** chooses that agent's logo throughout Woven Matter. Each choice
+syncs across your machines, and the most recent change wins.
+
 Use **Check for updates** or **Update** in the harness's **Software** row.
 Finish the chats that use a harness before updating it.
 **Settings → Updates** lists every harness on every machine and updates them
 together; see [Updates](updates.md).
-
-**Settings → General → Sidebar sections** shows or hides the local and remote
-workspace sections of the sidebar.
 
 Next: [Conversations](conversations.md).

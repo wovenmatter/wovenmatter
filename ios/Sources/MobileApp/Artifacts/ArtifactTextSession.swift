@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// The text of one open Note or Page: every edit made on this device, applied
+/// The text of one open note: every edit made on this device, applied
 /// to the document the shared `DocumentsStore` holds, which shows it at once
 /// and saves it. The document owns undo; a change from elsewhere (another
 /// machine, or an agent's tool) is shown as it lands and fences that history.
@@ -17,8 +17,6 @@ import WovenProtocol
   var error: String?
   /// Identity of the empty paragraph offered after a final table until the user writes in it.
   let trailingParagraphID = UUID().uuidString.lowercased()
-  /// Paragraph IDs offered at a Page's empty writing places.
-  let placeholders = MobilePagePlaceholders()
   @ObservationIgnored private unowned let documents: DocumentsStore
   /// The document as this session last wrote or saw it.
   @ObservationIgnored private var known: String?
@@ -31,7 +29,6 @@ import WovenProtocol
   /// The document JSON, with this device's edits applied.
   var content: String { documents.notes[id]?.content ?? "" }
   var document: NoteDocument? { decoded.document }
-  var isPage: Bool { document?.kind == .canvas }
   var editable: Bool { decoded.editable }
   /// The document as last decoded, reused until it changes: views read it many times per keystroke.
   @ObservationIgnored private var cache: (source: String, document: NoteDocument?, editable: Bool)?
@@ -39,7 +36,7 @@ import WovenProtocol
     let source = content
     if let cache, cache.source == source { return (cache.document, cache.editable) }
     let value = (RichDocumentEditing.document(source),
-                 RichDocumentEditing.canEdit(source) || MobilePageEditing.canEdit(source))
+                 RichDocumentEditing.canEdit(source))
     cache = (source, value.0, value.1)
     return value
   }
@@ -67,64 +64,20 @@ import WovenProtocol
   func edit(_ blockID: String, range: NSRange, replacement: String) -> (NoteRichTextBlock, Int)? {
     do {
       let before = content
-      let (next, _) = try textEdit(blockID) { base in
-        (try RichDocumentEditing.replacingText(in: base, blockID: blockID, range: range, replacement: replacement,
-                                               attributes: controller.typingRun), ())
-      }
+      let next = try RichDocumentEditing.replacingText(in: editableContent(blockID), blockID: blockID, range: range,
+                                                       replacement: replacement, attributes: controller.typingRun)
       let after = RichDocumentEditing.Caret(blockID: blockID, location: range.location + replacement.utf16.count)
       controller.expectCaret(NSRange(location: after.location, length: 0))
       controller.recordTextChange(from: before, to: next, blockID: blockID,
                                   before: .init(blockID: blockID, location: NSMaxRange(range)), after: after,
                                   apply: { [weak self] in self?.adopt($0) })
       adopt(next)
-      let blocks = isPage ? document?.materializedPage().blocks : document?.blocks
-      guard let new = blocks?.first(where: { $0.id == blockID }), case .richText(let result) = new else { return nil }
+      guard let new = document?.blocks.first(where: { $0.id == blockID }), case .richText(let result) = new else { return nil }
       return (result, generation)
     } catch {
       self.error = error.localizedDescription
       return nil
     }
-  }
-
-  /// Runs a Notes text operation on the note, or on the Page flow holding `blockID`.
-  /// A Page's paragraphs split from a task continue the task list.
-  private func textEdit<T>(_ blockID: String, continuesTask: Bool = false,
-                           _ operation: (String) throws -> (String, T)) throws -> (String, T) {
-    guard isPage else { return try operation(try editableContent(blockID)) }
-    var value: T?
-    let next = try MobilePageEditing.commit(content) { page in
-      guard let flow = MobilePageLayout(page: page, placeholders: placeholders).flow(containing: blockID) else {
-        throw RichDocumentEditing.Failure.missingBlock
-      }
-      let isTask = page.boardItems?[blockID]?.task != nil
-      let result = try MobilePageEditing.editFlow(&page, flow: flow, operation)
-      value = result.value
-      if continuesTask, isTask {
-        for id in result.created { page.boardItems?[id] = BoardItem(task: BoardTask()) }
-      }
-    }
-    guard let value else { throw RichDocumentEditing.Failure.missingBlock }
-    return (next, value)
-  }
-
-  /// Applies one Page component change through the document's undo and save.
-  /// Returns the refusal, if any.
-  func pageChange(_ action: String, _ change: (inout NoteDocument) throws -> Void) -> String? {
-    do {
-      let before = content
-      let next = try MobilePageEditing.commit(before, change: change)
-      guard next != before else { return nil }
-      controller.recordChange(from: before, to: next, action: action, apply: { [weak self] in self?.adopt($0) })
-      adopt(next)
-      return nil
-    } catch {
-      self.error = error.localizedDescription
-      return error.localizedDescription
-    }
-  }
-
-  private func isPageTask(_ blockID: String) -> Bool {
-    isPage && document?.materializedPage().boardItems?[blockID]?.task != nil
   }
 
   /// A note that ends in a table, or has no blocks, offers an empty paragraph
@@ -146,19 +99,18 @@ import WovenProtocol
 
   /// The paragraph formatting applies to: the one being edited, else the first.
   private var targetBlockID: String? {
-    controller.activeBlockID ?? selectedBlockID ?? (isPage ? document?.materializedPage() : document)?.blocks.first?.id
+    controller.activeBlockID ?? selectedBlockID ?? document?.blocks.first?.id
   }
 
   func setStyle(_ style: NoteParagraphStyle) {
     guard let id = targetBlockID else { return }
-    change { try textEdit(id) { (try RichDocumentEditing.settingStyle(in: $0, blockID: id, style: style), ()) }.0 }
+    change { try RichDocumentEditing.settingStyle(in: editableContent(id), blockID: id, style: style) }
   }
 
   func format(_ format: RichDocumentEditing.TextFormat) {
     guard let id = targetBlockID else { return }
-    let blocks = isPage ? document?.materializedPage().blocks : document?.blocks
     if let selection = controller.selection, selection.length == 0,
-       let block = blocks?.first(where: { $0.id == id }), case .richText(let text) = block {
+       let block = document?.blocks.first(where: { $0.id == id }), case .richText(let text) = block {
       // With a caret, the format applies to what is typed next.
       var offset = 0
       let inherited = text.runs.first { run in
@@ -184,7 +136,7 @@ import WovenProtocol
     } else {
       controller.clearTypingRun()
       let selection = controller.selection
-      change { try textEdit(id) { (try RichDocumentEditing.formattingText(in: $0, blockID: id, range: selection, format: format), ()) }.0 }
+      change { try RichDocumentEditing.formattingText(in: editableContent(id), blockID: id, range: selection, format: format) }
     }
   }
 
@@ -192,22 +144,12 @@ import WovenProtocol
   /// Returns whether the whole edit was saved, so dictation reports it exactly once.
   func editParagraphs(_ blockID: String, range: NSRange, replacement: String) -> Bool {
     do {
-      // Return on an empty task returns to ordinary text, as on a Mac.
-      if isPageTask(blockID), range.length == 0, RichDocumentEditing.containsParagraphBreak(replacement),
-         replacement.trimmingCharacters(in: .newlines).isEmpty,
-         document?.materializedPage().blocks.first(where: { $0.id == blockID })?.plainText.isEmpty == true {
-        let next = try MobilePageEditing.commit(content) { $0.boardItems?[blockID]?.task = nil }
-        return applyStructure(next, before: .init(blockID: blockID, location: 0), caret: .init(blockID: blockID, location: 0),
-                              typingRun: nil, action: "End task list")
-      }
       let typingRun = controller.typingRun
-      let (next, (caret, typing)) = try textEdit(blockID, continuesTask: true) { base in
-        let typing = typingRun ?? RichDocumentEditing.typingFormat(in: base, blockID: blockID, at: range.location)
-        let result = try RichDocumentEditing.editing(base, blockID: blockID, range: range, replacement: replacement, attributes: typingRun)
-        return (result.content, (result.caret, typing))
-      }
-      return applyStructure(next, before: .init(blockID: blockID, location: NSMaxRange(range)), caret: caret,
-                            typingRun: caret.blockID == blockID ? nil : typing, action: "New paragraph")
+      let base = try editableContent(blockID)
+      let typing = typingRun ?? RichDocumentEditing.typingFormat(in: base, blockID: blockID, at: range.location)
+      let result = try RichDocumentEditing.editing(base, blockID: blockID, range: range, replacement: replacement, attributes: typingRun)
+      return applyStructure(result.content, before: .init(blockID: blockID, location: NSMaxRange(range)), caret: result.caret,
+                            typingRun: result.caret.blockID == blockID ? nil : typing, action: "New paragraph")
     } catch {
       self.error = error.localizedDescription
       return false
@@ -217,21 +159,8 @@ import WovenProtocol
   func mergeBackward(_ blockID: String) {
     guard !isOfferedParagraph(blockID) else { return }
     do {
-      // Delete at the start of a task first returns it to ordinary text, like a list item.
-      if isPageTask(blockID) {
-        let next = try MobilePageEditing.commit(content) { $0.boardItems?[blockID]?.task = nil }
-        applyStructure(next, before: .init(blockID: blockID, location: 0), caret: .init(blockID: blockID, location: 0),
-                       typingRun: nil, action: "End task list")
-        return
-      }
-      let (next, caret) = try textEdit(blockID) { base in
-        guard let result = try RichDocumentEditing.mergingBackward(base, blockID: blockID) else {
-          return (base, Optional<RichDocumentEditing.Caret>.none)
-        }
-        return (result.content, result.caret)
-      }
-      guard let caret else { return }
-      applyStructure(next, before: .init(blockID: blockID, location: 0), caret: caret, typingRun: nil, action: "Delete")
+      guard let result = try RichDocumentEditing.mergingBackward(editableContent(blockID), blockID: blockID) else { return }
+      applyStructure(result.content, before: .init(blockID: blockID, location: 0), caret: result.caret, typingRun: nil, action: "Delete")
     } catch {
       self.error = error.localizedDescription
     }
@@ -266,7 +195,7 @@ import WovenProtocol
   /// or formatting started before any text has the cursor.
   func focusEnd() {
     guard let document else { return }
-    let blocks = isPage ? document.materializedPage().blocks : renderedBlocks(document)
+    let blocks = renderedBlocks(document)
     guard let last = blocks.last(where: { if case .richText = $0 { true } else { false } }),
           case .richText(let text) = last else { return }
     controller.focus(.init(blockID: text.id, location: text.plainText.utf16.count), typingRun: nil)

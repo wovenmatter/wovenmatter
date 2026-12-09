@@ -84,6 +84,8 @@ package protocol ToolsHost: Sendable {
   func runStates(of machineIDs: Set<String>) async -> [String: [String: SessionRunState]]
   /// The databases a note or app may link to.
   func databases() async throws -> [Database]
+  /// The other machines reached now.
+  func onlineMachineIDs() async -> Set<String>
 }
 
 /// The Woven MCP on this host: the one catalog, carried out here, with the
@@ -169,6 +171,10 @@ package final class WovenTools: Sendable {
   /// `ToolGroup.notOnDevices` only when it or its own device's defaults
   /// choose them.
   package func enabledGroups(sessionID: String) async -> Set<ToolGroup> {
+    await Self.enabledGroups(sessionID: sessionID, in: library)
+  }
+
+  package static func enabledGroups(sessionID: String, in library: Library) async -> Set<ToolGroup> {
     guard let session = try? await library.session(sessionID) else { return [] }
     if let tools = session.tools { return tools }
     let runtime = session.runtime.rawValue
@@ -176,10 +182,10 @@ package final class WovenTools: Sendable {
     let shared = try? await library.setting("agentDefaults.\(runtime)")
     let defaults: Set<ToolGroup>
     if let names = (own ?? shared)?.value["tools"]?.array {
-      if own?.value["tools"] != nil { return Self.groups(names) }
-      defaults = Self.groups(names)
+      if own?.value["tools"] != nil { return groups(names) }
+      defaults = groups(names)
     } else if let names = (try? await library.setting(ToolGroup.defaultsSetting))?.value.array {
-      defaults = Self.groups(names)
+      defaults = groups(names)
     } else {
       defaults = ToolGroup.standard
     }
@@ -231,6 +237,24 @@ package final class WovenTools: Sendable {
     }
     guard let host else { throw ToolFailure("That is on \(name), which cannot be reached from here.") }
     return try await host.forward(call, to: owner, named: name)
+  }
+
+  /// Where work in a project runs: `machineID` when given, which must have a folder
+  /// in it, else where a new chat in it starts now; and the project's current folder
+  /// there. A forwarded call stays on the machine it reached. No `projectID`: the
+  /// machine given, default this one, and no folder.
+  package func place(_ call: ToolRequest) async throws -> (machineID: String, folderID: String?) {
+    let given = call.arguments.optionalString("machineID")
+    guard let id = call.arguments.optionalString("projectID") else { return (given ?? machineID, nil) }
+    let online = await host?.onlineMachineIDs() ?? []
+    guard let project = try await library.project(id, online: online.union([machineID])) else {
+      throw ToolFailure("No project \(id).")
+    }
+    let machine = given ?? (call.forwarded ? machineID : project.preferredMachineID ?? machineID)
+    guard let folder = project.current(on: machine) else {
+      throw ToolFailure("\(project.name) has no folder on that machine; `list_places` shows its machines.")
+    }
+    return (machine, folder.id)
   }
 
   /// How the server's own handlers see a tool's request: a local caller.

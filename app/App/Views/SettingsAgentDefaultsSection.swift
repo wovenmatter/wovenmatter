@@ -48,8 +48,8 @@ struct SettingsAgentDefaultsSection: View {
                 SettingsToggleRow(
                     title: "Use shared chat settings",
                     detail: usesShared
-                        ? "Models, thinking, permissions, and tool defaults follow All workspaces."
-                        : "Defaults apply only to this workspace.",
+                        ? "Models, thinking, permissions, and tool defaults follow All devices."
+                        : "Defaults apply only to this device.",
                     isOn: Binding(get: { usesShared }, set: { setSharing($0) })
                 )
                 .disabled(saving || !defaultsReady)
@@ -110,7 +110,7 @@ struct SettingsAgentDefaultsSection: View {
             Button("Use shared defaults") { save(.tools, selections: SessionSelections(tools: nil)) }
                 .buttonStyle(SettingsQuietButtonStyle())
         }
-        SettingsNote("Scheduled task access, session limits, and connected apps are set in Settings → Woven MCP.")
+        SettingsNote("Scheduled task access, session limits, and connected apps are set in Settings → MCP → Woven MCP.")
     }
 
     private func selectionRow(_ title: String, field: SessionSelectionField, value: String?, effective: String?,

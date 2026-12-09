@@ -92,7 +92,7 @@ private let databaseTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_database",
-    description: "Create an empty database that notes, pages, sheets and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
+    description: "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
     input: schema(["name": text("Its name."), "description": text("What it holds."),
                    "machineID": text("The machine that owns it.")], required: ["name"]),
     output: createdDatabaseShape.schema,
@@ -107,19 +107,25 @@ private let databaseTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Machines, folders and the library
-
-private let folderShape = Shape(["id": Field.string, "name": Field.string, "path": Field.string, "otherDirectories": Field.strings],
-                                required: ["id"])
+// MARK: Machines, projects and the library
 
 /// A machine: `runtimes` is missing while it does not say them.
 private let machineShape = Shape([
   "id": Field.string, "name": Field.string, "here": Field.boolean, "platform": Field.string, "online": Field.boolean,
-  "runtimes": Field.strings, "folders": Field.list(folderShape),
+  "runtimes": Field.strings,
+], required: ["id"])
+
+/// The directory a project's new sessions use on one machine.
+private let folderShape = Shape(["machineID": Field.string, "path": Field.string, "otherDirectories": Field.strings],
+                                required: ["machineID"])
+
+private let projectShape = Shape([
+  "id": Field.string, "name": Field.string, "startsOn": Field.string, "folders": Field.list(folderShape),
 ], required: ["id"])
 
 /// `list_places`, and as one server asks another, that machine's `runtimes` alone.
-private let placesShape = Shape(["machines": Field.list(machineShape), "runtimes": Field.strings])
+private let placesShape = Shape(["machines": Field.list(machineShape), "projects": Field.list(projectShape),
+                                 "runtimes": Field.strings])
 
 private let libraryListing = Listing(name: "items", item: Shape([
   "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string,
@@ -129,7 +135,7 @@ private let libraryListing = Listing(name: "items", item: Shape([
 private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) and projects (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     input: schema([:]),
     output: placesShape.schema,
     readOnly: true,
@@ -140,7 +146,6 @@ private let placeTools: [WovenTool] = [
       if call.forwarded { return placesShape.result(["runtimes": .array(here.map(JSONValue.string))]) }
       let statuses = try await call.machine.peers.statuses
       let linked = try await call.machine.peers.linked()
-      let folders = try await tools.library.folders()
       var result: [JSONValue] = []
       for machine in try await tools.library.machines() {
         let isHere = machine.id == tools.machineID
@@ -155,13 +160,20 @@ private let placeTools: [WovenTool] = [
         result.append(machineShape([
           "id": .string(machine.id), "name": .string(machine.name), "here": .bool(isHere),
           "platform": .string(machine.platform.rawValue), "online": .bool(online), "runtimes": runtimes,
-          "folders": .array(folders.filter { $0.machineID == machine.id }.map { folder in
-            folderShape(["id": .string(folder.id), "name": .string(folder.name), "path": .string(folder.path),
-                         "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
-          }),
         ]))
       }
-      return placesShape.result(["machines": .array(result)])
+      let online = Set(statuses.filter(\.value.online).keys).union([tools.machineID])
+      let projects = try await tools.library.projects(online: online).map { project in
+        projectShape([
+          "id": .string(project.id), "name": .string(project.name),
+          "startsOn": project.preferredMachineID.map(JSONValue.string),
+          "folders": .array(project.folders.filter(\.current).map { folder in
+            folderShape(["machineID": .string(folder.machineID), "path": .string(folder.path),
+                         "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
+          }),
+        ])
+      }
+      return placesShape.result(["machines": .array(result), "projects": .array(projects)])
     }),
   WovenTool(
     name: "search_library",

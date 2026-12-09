@@ -35,8 +35,8 @@ private let taskFields: [String: JSONValue] = [
                          "description": .string("Repeat every `repeatInterval` of these; omit to run once.")]),
   "repeatInterval": integer("How many units between runs (default 1)."),
   "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
-  "folderID": text("Run in this folder; it decides the machine."),
-  "machineID": text("Run on this machine when no folder is given; default this one."),
+  "projectID": text("Run in this project, in its current folder on the device running it."),
+  "machineID": text("The preferred device: it runs there while that is online, else on the project's first online device. Default: the project's default device, else this one."),
   "model": text("A model of that runtime; default its default."),
   "newSessionEachRun": flag("Start a new session for every run instead of continuing one."),
   "enabled": flag("Whether it runs (default true)."),
@@ -58,13 +58,14 @@ private func recurrence(_ arguments: Arguments) throws -> Recurrence?? {
   return .some(Recurrence(unit: value, interval: arguments.int("repeatInterval") ?? 1))
 }
 
-/// A scheduler entry as a result shows it. `machineID` is given for another
-/// machine's, and `nextFireAt` and `lastError` only for this machine's.
+/// A scheduler entry as a result shows it. `machineID` (a task's preferred device) is
+/// given when it is another machine, and `nextFireAt` and `lastError` when known here.
 private let entryShape = Shape([
   "id": Field.string, "kind": Field.choice(scheduleKinds), "title": Field.string,
   "startsAt": Field.string, "timeZone": Field.string, "repeatUnit": Field.string, "repeatInterval": Field.integer,
   "runtime": Field.string, "sessionID": Field.string, "newSessionEachRun": Field.boolean, "disabled": Field.boolean,
-  "machineID": Field.string, "nextFireAt": Field.string, "lastError": Field.string, "prompt": Field.string,
+  "machineID": Field.string, "projectID": Field.string, "nextFireAt": Field.string, "lastError": Field.string,
+  "prompt": Field.string,
 ], required: ["id"])
 
 private let scheduleListing = Shape(["schedules": Field.list(entryShape)], required: ["schedules"])
@@ -81,6 +82,7 @@ private func fields(_ entry: ScheduleEntry, here: String) -> JSONValue {
     "repeatInterval": draft.recurrence.map { .count($0.interval) }, "runtime": draft.runtime.map { .string($0.rawValue) },
     "sessionID": draft.sessionID.map(JSONValue.string), "newSessionEachRun": .bool(draft.newSessionEachRun),
     "disabled": .bool(!draft.enabled), "machineID": entry.machineID == here ? nil : .string(entry.machineID),
+    "projectID": draft.projectID.map(JSONValue.string),
     "nextFireAt": entry.state?.nextFireAt.map(JSONValue.time), "lastError": .text(entry.state?.lastError),
     "prompt": .text(String(draft.prompt.prefix(200))),
   ])
@@ -107,7 +109,7 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_scheduled_task",
-    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session (or starts a new one with `newSessionEachRun`). It runs on the folder's machine, or `machineID`, even while no one has the app open.",
+    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its project's devices while that one is offline, even while no one has the app open.",
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
     forBots: false,
@@ -115,16 +117,10 @@ let scheduleTools: [WovenTool] = [
     run: { call in
       let tools = call.tools
       let arguments = call.arguments
-      var owner = arguments.optionalString("machineID") ?? tools.machineID
-      if let folderID = arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
-      }
-      if let forwarded = try await call.forward(to: owner) { return forwarded }
       let draft = ScheduleDraft(
-        machineID: owner, kind: .task, title: try arguments.string("title"), prompt: try arguments.string("prompt"),
-        newSessionEachRun: arguments.bool("newSessionEachRun") ?? false,
-        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), folderID: arguments.optionalString("folderID"),
+        machineID: arguments.optionalString("machineID") ?? "", kind: .task, title: try arguments.string("title"),
+        prompt: try arguments.string("prompt"), newSessionEachRun: arguments.bool("newSessionEachRun") ?? false,
+        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), projectID: arguments.optionalString("projectID"),
         model: arguments.optionalString("model"), startsAt: try date(arguments.string("startsAt"), "startsAt")!,
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
         recurrence: try recurrence(arguments) ?? nil,
@@ -134,8 +130,8 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "change_scheduled_task",
-    description: "Change a scheduled task: give its id and only the fields to change.\nIts machine cannot change; delete it and create it again instead.",
-    input: schema(taskFields.filter { $0.key != "machineID" && $0.key != "folderID" }
+    description: "Change a scheduled task: give its id and only the fields to change.",
+    input: schema(taskFields
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
     forBots: false,
@@ -145,8 +141,9 @@ let scheduleTools: [WovenTool] = [
       let arguments = call.arguments
       let id = try arguments.string("scheduleID")
       guard let entry = try await tools.library.schedule(id), entry.kind == .task else { throw ToolFailure("No scheduled task \(id).") }
-      if let forwarded = try await call.forward(to: entry.machineID) { return forwarded }
       var draft = entry.draft
+      if let projectID = arguments.optionalString("projectID") { draft.projectID = projectID.isEmpty ? nil : projectID }
+      if let machineID = arguments.optionalString("machineID") { draft.machineID = machineID }
       if let title = arguments.optionalString("title") { draft.title = title }
       if let prompt = arguments.optionalString("prompt") { draft.prompt = prompt }
       if let startsAt = try date(arguments.optionalString("startsAt"), "startsAt") { draft.startsAt = startsAt }
@@ -170,7 +167,7 @@ let scheduleTools: [WovenTool] = [
       let tools = call.tools
       let id = try call.arguments.string("scheduleID")
       guard let entry = try await tools.library.schedule(id) else { throw ToolFailure("No entry \(id).") }
-      if let forwarded = try await call.forward(to: entry.machineID) { return forwarded }
+      if entry.kind != .task, let forwarded = try await call.forward(to: entry.machineID) { return forwarded }
       try await ScheduleBook.delete(id, occurrence: nil, library: tools.library)
       return deletedShape.result(["scheduleID": .string(id)])
     }),

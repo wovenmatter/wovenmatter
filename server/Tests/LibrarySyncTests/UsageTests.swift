@@ -77,6 +77,26 @@ private func response(_ id: String, session: String = "s", model: String = "m", 
   #expect(report.totals.input == 5 && report.groups.count == 1 && report.groups[0].sessionID == "woven-1" && report.groups[0].inWoven)
 }
 
+/// A chat continued after its harness session was lost keeps the usage of
+/// the lost one, read before or after, filed under it beside the new one's.
+@Test func aContinuedChatKeepsItsLostHarnessSessionsUsage() async throws {
+  let library = try await usageLibrary("a")
+  try await library.setNativeSession("woven-1", runtime: .claudeCode, handle: "old")
+  try await library.saveUsage([response("claude:1", session: "old", at: "2026-01-05T11:10:00Z", input: 5)], source: UsageSource(id: "x"))
+  try await library.continueNativeSession("woven-1")
+  let waiting = try await library.nativeSession(for: "woven-1")
+  #expect(waiting?.handle == "" && waiting?.gone == false && waiting?.continued == true)
+  try await library.setNativeSession("woven-1", runtime: .claudeCode, handle: "new")
+  try await library.saveUsage([
+    response("claude:2", session: "old", at: "2026-01-05T11:20:00Z", input: 7),
+    response("claude:3", session: "new", at: "2026-01-05T12:10:00Z", input: 11),
+  ], source: UsageSource(id: "x"))
+  let report = try await library.usage(from: .distantPast, to: .distantFuture, periodSeconds: 86_400)
+  #expect(report.totals.input == 23)
+  #expect(report.groups.allSatisfy { $0.sessionID == "woven-1" && $0.inWoven })
+  #expect(Set(report.groups.map(\.nativeSessionID)) == ["old", "new"])
+}
+
 /// With a time zone, daily usage falls on that zone's days: evening usage
 /// west of UTC is the same day, and the days around a change of clocks are
 /// 23 and 25 hours long.

@@ -41,6 +41,7 @@ import { type SubagentLog, subagentExtension } from "./subagent.ts";
 import { type BotPlatform, botTools } from "./tools.ts";
 import { type WebToolsOptions, webTools } from "./web.ts";
 import type { ModelCallUsage } from "./usage.ts";
+import { gatewayToolsSlot } from "./gateway-tools.ts";
 import { wovenToolsSlot } from "./woven-tools.ts";
 
 
@@ -96,6 +97,8 @@ export type BotAgentOptions = {
   readonly env?: BotEnvironmentAdapter;
   /** The bot's Woven tools, when the server allows them (`woven-tools.ts`); returns what stops them. */
   readonly wovenTools?: (install: (extension: Extension) => void) => () => void;
+  /** The MCP gateway's tools, which every bot gets (`gateway-tools.ts`); returns what stops them. */
+  readonly gatewayTools?: (install: (extension: Extension) => void) => () => void;
   readonly onReport?: (error: unknown, info: unknown) => void;
   readonly compaction?: CompactionConfig;
   /** Saves a model call made outside the conversation's entries (compaction), for that conversation. */
@@ -313,6 +316,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     : undefined;
   const container = options.env ? containerTools(options.bot.id, options.env) : undefined;
   const woven = options.wovenTools ? wovenToolsSlot : undefined;
+  const gateway = options.gatewayTools ? gatewayToolsSlot : undefined;
   const web = options.web ? webTools(options.web) : undefined;
   // What a subagent keeps: coding tools (with a container) and web tools; nothing bot-specific.
   const childTools = [...(options.env ? [CodingTools] : []), ...(web ? [web] : [])].flatMap(
@@ -331,6 +335,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       ...(forum ? [forum] : []),
       ...(container ? [container] : []),
       ...(woven ? [woven] : []),
+      ...(gateway ? [gateway] : []),
     ],
     ...(options.onSubagent ? { log: options.onSubagent } : {}),
   });
@@ -342,6 +347,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     ...(tools ? [tools] : []),
     ...(forum ? [forum] : []),
     ...(woven ? [woven] : []),
+    ...(gateway ? [gateway] : []),
     // Subagents keep the web tools: research is typical delegated work.
     ...(web ? [web] : []),
     subagent,
@@ -362,9 +368,11 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     },
     attach: (harness) => {
       native.harness.attach(harness);
-      const stop = options.wovenTools?.((woven) => registry.install(woven));
+      const stops = [options.wovenTools, options.gatewayTools].map((tools) =>
+        tools?.((installed) => registry.install(installed)),
+      );
       // A closed harness asks for nothing more: a reopened bot's new one asks for itself.
-      if (stop) void harness.closed.then(stop, stop);
+      for (const stop of stops) if (stop) void harness.closed.then(stop, stop);
     },
     conversationCreated: (tx, conversation) => {
       // Without a main model the conversation starts unconfigured; choosing one applies it.

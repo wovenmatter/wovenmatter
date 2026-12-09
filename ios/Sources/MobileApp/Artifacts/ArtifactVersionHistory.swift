@@ -73,7 +73,7 @@ private struct ArtifactVersionPreview: View {
 
   var body: some View {
     let document = NoteDocument.decode(version.content)
-    let text = document.kind == .spreadsheet ? document.spreadsheetTable.plainText : document.plainText
+    let text = document.plainText
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
         Text(version.title.isEmpty ? "Untitled" : version.title).font(.title3.weight(.semibold))

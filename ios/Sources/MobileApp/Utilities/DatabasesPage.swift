@@ -59,46 +59,46 @@ struct DatabasesPage: View {
     private var list: some View {
         List {
             if let listError {
-                DatabasesNotice(text: listError, retry: { Task { await store.refresh() } }).folderRow()
+                DatabasesNotice(text: listError, retry: { Task { await store.refresh() } }).homeRow()
             } else if store.snapshot.sources.isEmpty {
-                FolderCaption(store.isRefreshing ? "Reading databases…" : "No databases").folderRow()
+                HomeCaption(store.isRefreshing ? "Reading databases…" : "No databases").homeRow()
             } else if store.snapshot.databases.isEmpty {
-                FolderCaption("No databases yet. Agents make them on your machines with Woven Matter’s database tools.")
-                    .folderRow()
+                HomeCaption("No databases yet. Agents make them on your machines with Woven Matter’s database tools.")
+                    .homeRow()
                     .accessibilityIdentifier("databases-none")
             }
             if listError == nil {
                 ForEach(sources) { section($0) }
             }
         }
-        .folderList()
+        .homeList()
         .refreshable { await store.refresh() }
         .accessibilityIdentifier("databases-list")
     }
 
     @ViewBuilder private func section(_ source: DatabaseSource) -> some View {
         let online = machines.machine(id: source.id)?.isOnline == true
-        FolderHeading(title: source.name, detail: detail(source, online: online), expanded: isExpanded(source.id)) {
+        HomeHeading(title: source.name, detail: detail(source, online: online), expanded: isExpanded(source.id)) {
             toggle(source.id)
         }
-        .folderRow()
+        .homeRow()
         .padding(.top, 4)
         .accessibilityIdentifier("databases-machine-\(source.id)")
         if isExpanded(source.id) {
             if source.databases.isEmpty {
-                FolderCaption(online ? "No databases" : "Offline. Its databases show when it is back.").folderRow(indent: 8)
+                HomeCaption(online ? "No databases" : "Offline. Its databases show when it is back.").padding(.leading, 8).homeRow()
             }
             ForEach(source.databases) { database in
                 Button {
                     model.push(.database(machineID: database.machineID, databaseID: database.databaseID))
                 } label: {
-                    FolderRowLabel(title: database.name, subtitle: DatabaseFreshness.description(database)) {
-                        FolderGlyph(glyph: .database).foregroundStyle(WovenPalette.primary)
+                    HomeRowLabel(title: database.name, subtitle: DatabaseFreshness.description(database)) {
+                        HomeGlyph(glyph: .database).foregroundStyle(WovenPalette.primary)
                     }
                 }
-                .buttonStyle(FolderRowButtonStyle())
+                .buttonStyle(HomeRowButtonStyle())
                 .accessibilityIdentifier("databases-database-\(database.databaseID)")
-                .folderRow(indent: 8)
+                .padding(.leading, 8).homeRow()
             }
         }
     }

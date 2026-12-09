@@ -1,9 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// Artifacts as an agent reads and writes them: a note as plain lines, an
-/// app as its HTML, a page as an outline of components with their ids and
-/// revisions.
+/// Notes as an agent reads and writes them: plain lines.
 package enum DocumentText {
   // MARK: Notes
 
@@ -27,20 +25,27 @@ package enum DocumentText {
         style = .numberedList
         line = String(line[line.index(dot, offsetBy: 2)...])
       }
-      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: listFormatting(style))))
+      // Consecutive items of one kind are one list, numbered through.
+      var list = listFormatting(style)
+      if let current = list, case .richText(let previous)? = blocks.last, previous.style == style,
+         let shared = previous.list?.levels.first {
+        list = NoteListFormatting(levels: [shared], headIndent: current.headIndent,
+                                  firstLineHeadIndent: current.firstLineHeadIndent)
+      }
+      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: list)))
     }
     return NoteDocument(kind: .note, blocks: blocks)
   }
 
+  /// A top-level list as the note editor saves one.
   private static func listFormatting(_ style: NoteParagraphStyle) -> NoteListFormatting? {
-    let marker: String
     switch style {
-    case .bulletedList: marker = "{disc}"
-    case .numberedList: marker = "{decimal}."
-    default: return nil
+    case .bulletedList:
+      NoteListFormatting(levels: [NoteTextList(markerFormat: "{disc}")], headIndent: 22, firstLineHeadIndent: 6)
+    case .numberedList:
+      NoteListFormatting(levels: [NoteTextList(markerFormat: "{decimal}.")], headIndent: 28, firstLineHeadIndent: 6)
+    default: nil
     }
-    return NoteListFormatting(levels: [NoteTextList(markerFormat: marker)], headIndent: 36, firstLineHeadIndent: 0,
-                              tabStops: [NoteListTabStop(alignment: 0, location: 36)], defaultTabInterval: 36)
   }
 
   /// A note's text in the same form `note(_:)` reads; tables as rows of cells.
@@ -70,48 +75,5 @@ package enum DocumentText {
           .joined(separator: "\n")
       }
     }.joined(separator: "\n")
-  }
-
-  // MARK: Pages
-
-  /// A page as an outline: each component on its own line with its kind,
-  /// id and revision (and a section's subtree revision), indented by depth,
-  /// then its text.
-  package static func outline(of document: NoteDocument) -> String {
-    let page = document.materializedPage()
-    var lines: [String] = []
-    if let purpose = page.boardPurpose, !purpose.isEmpty { lines.append("Purpose: \(purpose)") }
-    let blocks = Dictionary(page.blocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    func line(_ depth: Int, _ kind: String, _ id: String, _ text: String, subtree: Bool = false) {
-      let indent = String(repeating: "  ", count: depth)
-      let revisions = "revision=\(page.boardItemRevision(for: id))"
-        + (subtree ? " subtreeRevision=\(page.pageSubtreeRevision(for: id))" : "")
-      lines.append("\(indent)[\(kind) id=\(id) \(revisions)] \(text)")
-    }
-    for segment in page.pageSegments {
-      switch segment {
-      case .section(let id, _, let depth):
-        line(depth, "section", id, blocks[id]?.plainText ?? "", subtree: true)
-      case .task(let id, _, let depth):
-        let task = page.boardItems?[id]?.task
-        var text = blocks[id]?.plainText ?? ""
-        if let task {
-          text += " (status: \(task.status.rawValue))"
-          if !task.details.isEmpty { text += "\n" + String(repeating: "  ", count: depth + 1) + "details: " + task.details }
-          if !task.outcome.isEmpty { text += "\n" + String(repeating: "  ", count: depth + 1) + "outcome: " + task.outcome }
-        }
-        line(depth, "task", id, text)
-      case .asset(let id, let assetID, _, let depth):
-        line(depth, "artifact", id, "embeds artifact \(assetID)")
-      case .image(let id, _, let depth):
-        line(depth, "image", id, "")
-      case .flow(_, _, _, let depth, let ids):
-        for id in ids {
-          guard let block = blocks[id] else { continue }
-          if case .table = block { line(depth, "table", id, block.plainText) } else { line(depth, "text", id, block.plainText) }
-        }
-      }
-    }
-    return lines.isEmpty ? "(The page is empty.)" : lines.joined(separator: "\n")
   }
 }

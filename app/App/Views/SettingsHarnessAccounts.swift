@@ -27,7 +27,7 @@ struct SettingsHarnessAccounts: View {
                 .task { machines.refreshHarnessesIfStale(on: machine.id) }
             }
             if scope != "global", inScope.isEmpty {
-                SettingsEmpty("This workspace is no longer configured.")
+                SettingsEmpty("This device is no longer configured.")
             }
         }
         if !inScope.isEmpty {
@@ -49,7 +49,7 @@ struct SettingsHarnessAccounts: View {
     /// With other machines listed too, this Mac's part gets a label.
     @ViewBuilder private var localLabel: some View {
         if scope == "global" && !others.isEmpty {
-            Text("Local workspace")
+            Text("This Mac")
                 .font(.settingsBody)
                 .foregroundStyle(WovenPalette.mutedForeground)
         }
@@ -119,7 +119,7 @@ struct SettingsRemoteHarnessSoftware: View {
                     }
                 }
                 if let error = model.harnessError(runtimeKind, on: machine.id) { SettingsError(error) }
-            } else { SettingsEmpty("Connect this workspace to manage software.") }
+            } else { SettingsEmpty("Connect this device to manage software.") }
         }
     }
 }

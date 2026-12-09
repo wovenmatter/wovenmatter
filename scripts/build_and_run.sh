@@ -12,11 +12,13 @@ run_development_build() {
 mode=run
 instance="${WOVENMATTER_DEV_INSTANCE:-}"
 plan_only=false
+optimized=false
 tailnet_port=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    run|debug|logs|verify) mode="$1"; shift ;;
-    --debug|--logs|--verify) mode="${1#--}"; shift ;;
+    run|debug|logs|verify|build) mode="$1"; shift ;;
+    --debug|--logs|--verify|--build) mode="${1#--}"; shift ;;
+    --optimized) optimized=true; shift ;;
     --instance)
       [ "$#" -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 64; }
       instance="$2"; shift 2 ;;
@@ -25,7 +27,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 64; }
       tailnet_port="$2"; shift 2 ;;
     --help|-h)
-      printf '%s\n' 'usage: scripts/build_and_run.sh [run|debug|logs|verify] --instance name [--port PORT] [--plan]'
+      printf '%s\n' 'usage: scripts/build_and_run.sh [run|debug|logs|verify|build] --instance name [--port PORT] [--optimized] [--plan]'
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; exit 64 ;;
   esac
@@ -49,6 +51,11 @@ package_cache="${cache_root}/SourcePackages"
 host_arch="$(uname -m)"
 build_overrides=(CODE_SIGNING_ALLOWED=NO "WOVENMATTER_DEV_PRODUCT_NAME=$product_name"
   "WOVENMATTER_DEV_BUNDLE_ID=$bundle_id" "WOVENMATTER_DEV_INSTANCE=$instance")
+# --optimized compiles the Debug configuration (its debug requests stay) as a
+# release build is optimized, for measuring performance (scripts/benchmark-chats.py).
+if "$optimized"; then
+  build_overrides+=(SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=singlefile GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO)
+fi
 app="${derived_data}/Build/Products/Debug/${product_name}.app"
 executable="${app}/Contents/MacOS/${product_name}"
 printf 'Development instance: %s\nBundle identifier: %s\nData folder: %s\n' "$instance" "$bundle_id" "$support_directory"
@@ -129,6 +136,7 @@ launch_app() {
 }
 
 case "$mode" in
+  build) printf 'Built: %s\n' "$app" ;;
   run|verify) launch_app ;;
   debug) stop_dev_app; lldb -- "$executable" ;;
   logs)

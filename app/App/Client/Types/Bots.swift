@@ -123,6 +123,10 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let isSettled: Bool
 
     var id: String { sessionID }
+
+    /// A bot's threads and the Forum's threads have a pin; a bot's main channel and the
+    /// Forum do not.
+    var canPin: Bool { kind == .thread || kind == .forumThread }
 }
 
 struct PiBotGroup: Equatable, Identifiable, Sendable {

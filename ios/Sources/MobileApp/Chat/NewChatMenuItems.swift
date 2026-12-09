@@ -16,7 +16,8 @@ struct NewChatMenuItems: View {
         ForEach(app.machines.connectedMachines) { machine in
             let agents = app.workspace.agents(on: machine.id)
             if !agents.isEmpty {
-                Section(machine.isOnline ? machine.name : "\(machine.name) · Offline") {
+                let name = app.settings.deviceName(of: machine)
+                Section(machine.isOnline ? name : "\(name) · Offline") {
                     ForEach(agents) { agent in
                         Button {
                             model.newChat(ChatTarget(runtime: agent.runtimeKind.runtime, machineID: machine.id))

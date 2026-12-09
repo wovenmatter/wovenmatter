@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the full-only update reconstructs exactly the same signed app."""
+"""Verify the full update reconstructs exactly the signed app."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -69,23 +69,26 @@ def verify(folder, notarized=True):
     if len(items) != 1:
         raise ValueError('Expected one update item')
     item = items[0]
-    if item.find(SPARKLE + 'deltas') is not None or any(folder.glob('*.delta')):
-        raise ValueError('Full-only release must not contain delta updates')
-    name = urllib.parse.unquote(urllib.parse.urlsplit(item.find('enclosure').attrib['url']).path.rsplit('/', 1)[1])
-    if Path(name).name != name or name in ('', '.', '..'):
-        raise ValueError('Invalid update filename')
-    with mounted_app(folder / name) as full, tempfile.TemporaryDirectory(prefix='wovenmatter-reconstruction-') as temp:
+
+    def asset(enclosure):
+        name = urllib.parse.unquote(urllib.parse.urlsplit(enclosure.attrib['url']).path.rsplit('/', 1)[1])
+        if Path(name).name != name or name in ('', '.', '..'):
+            raise ValueError('Invalid update filename')
+        return folder / name
+
+    with mounted_app(asset(item.find('enclosure'))) as full, tempfile.TemporaryDirectory(prefix='wovenmatter-reconstruction-') as temp:
         trust(full, notarized)
+        expected = tree(full)
         info = plistlib.loads((full / 'Contents/Info.plist').read_bytes())
         if info['CFBundleVersion'] != item.findtext(SPARKLE + 'version') or info['CFBundleShortVersionString'] != item.findtext(SPARKLE + 'shortVersionString'):
             raise ValueError('Full update version differs from feed')
         # Reconstruct the app as an installer would, preserving modes, links and tickets.
-        rebuilt = Path(temp) / full.name
+        rebuilt = Path(temp) / 'full' / full.name
         run('ditto', full, rebuilt)
         trust(rebuilt, notarized)
-        if tree(rebuilt) != tree(full):
+        if tree(rebuilt) != expected:
             raise ValueError('Full update does not reconstruct the complete signed app')
-    print('Full update reconstruction verified, with no deltas' + (', with Apple trust checks.' if notarized else ', with fixture signatures.'))
+    print('Full update reconstruction verified' + (', with Apple trust checks.' if notarized else ', with fixture signatures.'))
 
 
 if __name__ == '__main__':

@@ -2,10 +2,9 @@ import SwiftUI
 import WovenProtocol
 
 /// One scheduled task, as the Mac's task sheet shows it before Edit: when it
-/// runs, the agent and machine and choices it runs with, its prompt, how its
+/// runs, the agent, project, device and choices it runs with, its prompt, how its
 /// last run went, and who made it. Its switch turns it on or off, Edit opens
-/// the form, and Delete asks first. While its machine is offline it says so
-/// and offers no changes.
+/// the form, and Delete asks first.
 struct ScheduledTaskPage: View {
     @Bindable var model: MobileModel
     let taskID: String
@@ -41,7 +40,7 @@ struct ScheduledTaskPage: View {
                         store.clearMutationError()
                         editing = ScheduledTaskEditing(draft: entry.draft, entry: entry)
                     }
-                    .disabled(!ScheduledTaskTerms.isChangeable(entry, model: model) || store.isSaving)
+                    .disabled(store.isSaving)
                     .accessibilityIdentifier("scheduled-task-edit")
                 }
             }
@@ -67,19 +66,14 @@ struct ScheduledTaskPage: View {
     private func details(_ entry: ScheduleEntry) -> some View {
         let draft = entry.draft
         let zone = TimeZone(identifier: draft.timeZone) ?? .current
-        let changeable = ScheduledTaskTerms.isChangeable(entry, model: model)
         return List {
             Section {
                 SettingsControlRow(title: "On") {
                     Toggle("On", isOn: Binding(get: { switching ?? draft.enabled }, set: { turn(entry, on: $0) }))
                         .labelsHidden()
                         .tint(WovenPalette.primary)
-                        .disabled(!changeable || store.isSaving)
+                        .disabled(store.isSaving)
                         .accessibilityIdentifier("scheduled-task-switch")
-                }
-                if !changeable {
-                    SettingsCaption(ScheduledTaskTerms.offlineReason(entry, model: model))
-                        .accessibilityIdentifier("scheduled-task-offline")
                 }
                 if let error = store.mutationError { SettingsCaption(error, isError: true) }
             }
@@ -94,8 +88,8 @@ struct ScheduledTaskPage: View {
                 value("Model", draft.model ?? "Agent default")
                 value("Thinking level", draft.thinking ?? "Agent default")
                 value("Access", draft.permission ?? "Agent default")
-                value("Work location", ScheduledTaskTerms.machineName(draft.machineID, model: model))
-                value("Session folder", ScheduledTaskTerms.folderName(draft.folderID, model: model))
+                value("Project", ScheduledTaskTerms.projectName(draft.projectID, model: model))
+                value("Preferred device", ScheduledTaskTerms.machineName(draft.machineID, model: model))
                 if let directory = draft.directory { value("Directory", directory) }
                 if draft.recurrence != nil { value("Session", ScheduleDraft.taskSessionModeLabel(draft.newSessionEachRun)) }
             }
@@ -117,7 +111,7 @@ struct ScheduledTaskPage: View {
             }
             Section {
                 SettingsActionRow(title: "Delete", destructive: true) { asksDelete = true }
-                    .disabled(!changeable || store.isSaving)
+                    .disabled(store.isSaving)
                     .accessibilityIdentifier("scheduled-task-delete")
                 SettingsCaption(attribution(entry))
             }

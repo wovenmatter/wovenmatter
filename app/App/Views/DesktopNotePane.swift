@@ -8,24 +8,21 @@ struct DesktopNotePane: View {
     let note: WorkspaceNoteRecord
     let focusesTitleOnAppear: Bool
     let onInitialFocusHandled: () -> Void
-    let onOpenNote: (String) -> Void
-    var onOpenSession: ((String) -> Void)?
-    var embedded = false
-    var onEditorFocus: ((NoteEditorController) -> Void)?
-    @FocusState private var titleFocused: Bool
+    @State private var titleFocused = false
+    @State private var titleFocusRequest = 0
     @State private var editorController = NoteEditorController()
-    @State private var activePageEditor: NoteEditorController?
     @State private var dictationEditor = DictationEditor()
     @State private var documentCache = NoteDocumentCache()
-    @State private var canvasViewState = CanvasViewState()
     @State private var showsFormatting = false
-    @State private var sheetHistory = SheetUndoHistory()
+    @State private var find = NoteFindSession()
+    @State private var findFocusRequest = 0
     @State private var artifactHistory = ArtifactCodeHistory()
-    @State private var sheetDictation = DictationEditor()
     @State private var showsVersionHistory = false
     @State private var showsCharacterCount = false
     @State private var linkedDataJSON: String?
     @State private var linkedDataError: String?
+    /// Why the note's latest edit could not be saved; the edit stays on screen.
+    @State private var unsavedReason: String?
     @State private var isRefreshingLinkedData = false
     @State private var activeLinkedDataRefreshID: UUID?
 
@@ -45,19 +42,19 @@ struct DesktopNotePane: View {
         Binding(
             get: { documentCache.value(noteID: note.id, source: content) },
             set: { updated in
-                guard documentIsEditable, let content = try? documentCache.encode(updated, noteID: note.id) else { return }
-                model.documents.updateNote(id: note.id, content: content)
+                guard documentIsEditable else { return }
+                do {
+                    let content = try documentCache.encode(updated, noteID: note.id)
+                    unsavedReason = nil
+                    model.documents.updateNote(id: note.id, content: content)
+                } catch {
+                    // Keep showing the edit rather than redrawing the saved
+                    // note over it, and say plainly that it is not saved.
+                    documentCache.keepUnsaved(updated, noteID: note.id)
+                    unsavedReason = error.localizedDescription
+                }
             }
         )
-    }
-
-    /// The Sheet's document, recording each local edit for undo.
-    private var sheetDocument: Binding<NoteDocument> {
-        Binding(get: { document.wrappedValue }, set: { updated in
-            let before = document.wrappedValue
-            document.wrappedValue = updated
-            sheetHistory.recordLocal(from: before, to: document.wrappedValue)
-        })
     }
 
     private var artifactCode: String? { currentDocument.kind == .html ? currentDocument.html : nil }
@@ -65,8 +62,6 @@ struct DesktopNotePane: View {
     private func canUndo(_ kind: NoteArtifactKind) -> Bool {
         switch kind {
         case .note: editorController.canUndo
-        case .canvas: activePageEditor?.canUndo == true || !canvasViewState.undoStack.isEmpty
-        case .spreadsheet: sheetHistory.canUndo
         case .html: artifactHistory.canUndo
         }
     }
@@ -74,8 +69,6 @@ struct DesktopNotePane: View {
     private func canRedo(_ kind: NoteArtifactKind) -> Bool {
         switch kind {
         case .note: editorController.canRedo
-        case .canvas: activePageEditor?.canRedo == true || !canvasViewState.redoStack.isEmpty
-        case .spreadsheet: sheetHistory.canRedo
         case .html: artifactHistory.canRedo
         }
     }
@@ -83,10 +76,6 @@ struct DesktopNotePane: View {
     private func undo(_ kind: NoteArtifactKind) {
         switch kind {
         case .note: editorController.undo()
-        case .canvas:
-            if activePageEditor?.canUndo == true { activePageEditor?.undo() }
-            else { var value = document.wrappedValue; canvasViewState.undo(&value); document.wrappedValue = value }
-        case .spreadsheet: if let value = sheetHistory.undo(current: document.wrappedValue) { document.wrappedValue = value }
         case .html: restoreArtifactCode(artifactHistory.undo(current: currentDocument.html))
         }
     }
@@ -94,10 +83,6 @@ struct DesktopNotePane: View {
     private func redo(_ kind: NoteArtifactKind) {
         switch kind {
         case .note: editorController.redo()
-        case .canvas:
-            if activePageEditor?.canRedo == true { activePageEditor?.redo() }
-            else { var value = document.wrappedValue; canvasViewState.redo(&value); document.wrappedValue = value }
-        case .spreadsheet: if let value = sheetHistory.redo(current: document.wrappedValue) { document.wrappedValue = value }
         case .html: restoreArtifactCode(artifactHistory.redo(current: currentDocument.html))
         }
     }
@@ -111,26 +96,19 @@ struct DesktopNotePane: View {
         document.wrappedValue = value
     }
 
-    private func bindSheetDictation() {
-        if let window = NSApp.keyWindow, let field = window.firstResponder as? NSTextView, field.isFieldEditor {
-            sheetDictation.bind(field, identity: "sheet:\(note.id)")
-        } else {
-            sheetDictation.unbind()
+    /// Return in the title goes on to the note's first line. An App has
+    /// nothing to type in, so its title just stops being edited.
+    private func submitTitle(kind: NoteArtifactKind) {
+        guard documentIsEditable else { NSApp.keyWindow?.makeFirstResponder(nil); return }
+        switch kind {
+        case .note: editorController.focusStart()
+        case .html: NSApp.keyWindow?.makeFirstResponder(nil)
         }
     }
 
-    /// Starts Page dictation at the end of the text when no text has the cursor yet.
-    private func startPageDictation() {
-        canvasViewState.focusEndRequest += 1
-        Task { @MainActor in
-            for _ in 0..<20 {
-                if let dictation = activePageEditor?.boundDictationEditor {
-                    DictationModel.shared.toggle(editor: dictation)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(25))
-            }
-        }
+    /// Find searches a note's text; an App has none.
+    private var findsText: Bool {
+        documentIsEditable && currentDocument.kind == .note
     }
 
     private var documentIsEditable: Bool {
@@ -172,21 +150,17 @@ struct DesktopNotePane: View {
     var body: some View {
         let currentDocument = self.currentDocument
         VStack(spacing: 0) {
-            if !embedded {
             HStack(spacing: 8) {
-                TextField(
-                    currentDocument.kind == .note
+                ArtifactTitleField(
+                    placeholder: currentDocument.kind == .note
                         ? "Untitled Note"
                         : "Untitled \(currentDocument.kind.displayName)",
-                    text: title
+                    text: title,
+                    isFocused: $titleFocused,
+                    focusRequest: titleFocusRequest,
+                    accessibilityLabel: "\(currentDocument.kind.displayName) title",
+                    onSubmit: { submitTitle(kind: currentDocument.kind) }
                 )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 20, weight: .semibold))
-                    .tracking(-0.3)
-                    .lineLimit(1)
-                    .focused($titleFocused)
-                    .accessibilityLabel("\(currentDocument.kind.displayName) title")
-                    .frame(minWidth: currentDocument.kind == .canvas ? 100 : nil)
                     .layoutPriority(1)
                 Spacer()
                 if documentIsEditable {
@@ -227,56 +201,31 @@ struct DesktopNotePane: View {
                     .help("Refresh linked data")
                     .disabled(isRefreshingLinkedData)
                 }
-                if currentDocument.kind == .canvas && documentIsEditable {
-                    PageAddComponentButton(inserter: PageComponentInserter(model: model, document: document,
-                        viewState: $canvasViewState, folderID: note.folderID))
-                }
-                if currentDocument.kind != .html && documentIsEditable {
+                if currentDocument.kind == .note && documentIsEditable {
                     Button {
                         showsFormatting.toggle()
-                        // Formatting applies to Page text; start in it when none is active.
-                        if currentDocument.kind == .canvas, showsFormatting, activePageEditor == nil { canvasViewState.focusEndRequest += 1 }
                     } label: {
                         Image(systemName: "textformat")
                             .font(.system(size: 14, weight: .medium))
                             .frame(width: 32, height: 32)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help("Format \(currentDocument.kind.displayName.lowercased())")
-                    .accessibilityLabel("Format \(currentDocument.kind.displayName.lowercased())")
-                    switch currentDocument.kind {
-                    case .note:
-                        DictationMicrophone(editor: dictationEditor, usesNoteToolbarStyle: true)
-                    case .canvas:
-                        if let dictation = activePageEditor?.boundDictationEditor {
-                            DictationMicrophone(editor: dictation, usesNoteToolbarStyle: true)
-                        } else {
-                            Button { startPageDictation() } label: {
-                                Image(systemName: "mic").font(.system(size: 14)).frame(width: 32, height: 32)
-                            }
-                            .buttonStyle(WovenIconButtonStyle()).help("Dictate on this Mac").accessibilityLabel("Start dictation")
-                        }
-                    case .spreadsheet:
-                        // Dictation goes into the cell being edited when recording stops.
-                        DictationMicrophone(editor: sheetDictation, onActivate: bindSheetDictation, usesNoteToolbarStyle: true)
-                    case .html:
-                        EmptyView()
-                    }
+                    .help("Format note")
+                    .accessibilityLabel("Format note")
+                    DictationMicrophone(editor: dictationEditor, usesNoteToolbarStyle: true)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 56)
 
-            }
-
-            if showsFormatting && (currentDocument.kind == .note || currentDocument.kind == .canvas) && documentIsEditable {
-                NoteFormattingBar(controller: currentDocument.kind == .canvas ? (activePageEditor ?? editorController) : editorController)
-                    .disabled(currentDocument.kind == .canvas && (activePageEditor == nil || titleFocused))
+            if find.isShown && findsText {
+                NoteFindBar(session: find, prompt: "Find in note", focusRequest: findFocusRequest)
                     .padding(.horizontal, 32).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if showsFormatting && currentDocument.kind == .spreadsheet && documentIsEditable {
-                SpreadsheetFormattingBar(document: sheetDocument)
+
+            if showsFormatting && currentDocument.kind == .note && documentIsEditable {
+                NoteFormattingBar(controller: editorController)
                     .padding(.horizontal, 32).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -299,17 +248,9 @@ struct DesktopNotePane: View {
                     } else {
                         switch currentDocument.kind {
                         case .note:
-                            NoteEditor(document: document, controller: editorController,
-                                dictationEditor: dictationEditor, dictationIdentity: note.id,
-                                sizesToContent: embedded, onFocus: onEditorFocus)
+                            NoteEditor(document: document, controller: editorController, findSession: find,
+                                dictationEditor: dictationEditor, dictationIdentity: note.id)
                                 .accessibilityLabel("Note body")
-                        case .canvas:
-                            PageEditor(model: model, document: document, viewState: $canvasViewState,
-                                noteID: note.id, folderID: note.folderID, onOpenAsset: onOpenNote,
-                                onOpenSession: onOpenSession, onFocus: { activePageEditor = $0 }, onSectionFocus: { activePageEditor = nil })
-                        case .spreadsheet:
-                            SpreadsheetEditor(document: sheetDocument)
-                                .accessibilityLabel("Sheet")
                         case .html where currentDocument.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                             AppBuildPrompt()
                         case .html:
@@ -335,6 +276,15 @@ struct DesktopNotePane: View {
                         .help(linkedDataStatus)
                 }
 
+                if let unsavedReason {
+                    HStack(spacing: 6) {
+                        LucideIcon(glyph: .alertTriangle, size: 12)
+                        Text("Your latest changes aren't saved. \(unsavedReason)").lineLimit(2)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.warning)
+                }
+
                 if let linkedDataError {
                     HStack(spacing: 6) {
                         LucideIcon(glyph: .alertTriangle, size: 12)
@@ -351,10 +301,10 @@ struct DesktopNotePane: View {
                 alignment: .leading
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.horizontal, embedded || currentDocument.kind == .canvas ? 0 : 32)
-            .padding(.bottom, currentDocument.kind == .canvas || currentDocument.kind == .note ? 0 : 24)
+            .padding(.horizontal, 32)
+            .padding(.bottom, currentDocument.kind == .note ? 0 : 24)
 
-            if !embedded && (currentDocument.kind == .note || currentDocument.kind == .canvas) {
+            if currentDocument.kind == .note {
                 let statistics = NoteTextStatistics(document: currentDocument)
                 Button { showsCharacterCount.toggle() } label: {
                     Text(showsCharacterCount
@@ -378,18 +328,31 @@ struct DesktopNotePane: View {
         }
         .disabled(model.workspace.noteActionIDs.contains(note.id))
         .background(theme.palette.workspace)
+        .background {
+            if findsText {
+                Group {
+                    Button("") { find.show(); findFocusRequest += 1 }.keyboardShortcut("f", modifiers: .command)
+                    if find.isShown {
+                        Button("") { find.next() }.keyboardShortcut("g", modifiers: .command)
+                        Button("") { find.previous() }.keyboardShortcut("g", modifiers: [.command, .shift])
+                    }
+                }.hidden().accessibilityHidden(true)
+            }
+        }
         .sheet(isPresented: $showsVersionHistory) { NoteVersionHistory(model: model, noteID: note.id) }
         .debugRequest("history") { showsVersionHistory = true }
         .onAppear {
             model.documents.open(note)
             if focusesTitleOnAppear {
-                titleFocused = true
+                titleFocusRequest += 1
                 onInitialFocusHandled()
             }
         }
         .onChange(of: note) { _, updated in model.documents.open(updated) }
         .onChange(of: note.id) { _, _ in
-            sheetHistory = SheetUndoHistory(); artifactHistory = ArtifactCodeHistory(); sheetDictation.unbind()
+            unsavedReason = nil
+            find.isShown = false
+            artifactHistory = ArtifactCodeHistory()
         }
         // Each change to an Artifact's code, usually by an agent, is one undo step.
         .onChange(of: artifactCode) { old, new in
@@ -409,7 +372,6 @@ struct DesktopNotePane: View {
             }
             await refreshLinkedData()
         }
-        .onDisappear { sheetDictation.unbind() }
     }
 
     private func refreshLinkedData() async {
@@ -436,29 +398,7 @@ struct DesktopNotePane: View {
                           currentDocument.databaseLink == link else { return }
                     linkedDataJSON = data.json
                 }
-            case .spreadsheet:
-                if let link = snapshot.databaseLink {
-                    let original = snapshot.blocks.compactMap { block -> NoteTableBlock? in
-                        guard case .table(let table) = block else { return nil }
-                        return table
-                    }.first
-                    let data = try await model.documents.linkedData(for: link)
-                    guard !Task.isCancelled,
-                          activeLinkedDataRefreshID == refreshID else { return }
-                    var latest = currentDocument
-                    guard latest.kind == .spreadsheet,
-                          latest.databaseLink == link,
-                          let original,
-                          let index = latest.blocks.firstIndex(where: { $0.id == original.id }),
-                          case .table(let existing) = latest.blocks[index],
-                          existing == original else {
-                        linkedDataError = linkedDataChangedMessage
-                        return
-                    }
-                    latest.blocks[index] = .table(data.applying(to: existing))
-                    if latest != currentDocument { document.wrappedValue = latest }
-                }
-            case .note, .canvas:
+            case .note:
                 var loaded: [(table: NoteTableBlock, data: DatabaseTabularData)] = []
                 for block in snapshot.blocks {
                     guard case .table(let table) = block,
@@ -541,6 +481,155 @@ struct DesktopNotePane: View {
 
 }
 
+/// The artifact's title, drawn by AppKit at the height its text needs, so the
+/// text stays where it is when a click starts editing it. Return calls
+/// `onSubmit` rather than selecting the title.
+private struct ArtifactTitleField: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    /// Whether the title is being edited, as AppKit reports it.
+    @Binding var isFocused: Bool
+    /// Each change puts the cursor in the title.
+    let focusRequest: Int
+    let accessibilityLabel: String
+    let onSubmit: () -> Void
+
+    func makeNSView(context: Context) -> TitleTextField {
+        let field = TitleTextField(string: text)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 20, weight: .semibold)
+        field.textColor = WovenColors.foreground
+        field.delegate = context.coordinator
+        context.coordinator.field = field
+        return field
+    }
+
+    func updateNSView(_ field: TitleTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        // Only a title changed elsewhere replaces what the field shows; a value
+        // this field published, or one it has since undone, is left alone.
+        if text != coordinator.syncedText {
+            let editor = field.currentEditor() as? NSTextView
+            if editor?.hasMarkedText() != true {
+                let selection = editor?.selectedRange()
+                field.stringValue = text
+                if let editor, let selection {
+                    let length = (text as NSString).length
+                    let location = min(selection.location, length)
+                    editor.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
+                }
+                coordinator.syncedText = text
+            }
+        }
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(accessibilityLabel)
+        field.onFocusChange = { focused in
+            if isFocused != focused { isFocused = focused }
+        }
+        field.onEndEditing = { [weak coordinator] value in coordinator?.publish(value) }
+        field.isEnabled = context.environment.isEnabled
+        // Disabling ends editing without the usual notice.
+        if !field.isEnabled, isFocused { DispatchQueue.main.async { isFocused = false } }
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            field.requestFocus()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: TitleTextField, context: Context) -> CGSize? {
+        let fitting = field.cell?.cellSize ?? field.intrinsicContentSize
+        return CGSize(width: proposal.width ?? fitting.width, height: ceil(fitting.height))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: ArtifactTitleField
+        var focusRequest = 0
+        /// The title as both the field and the binding last agreed on it.
+        var syncedText: String
+        weak var field: TitleTextField?
+        private var undoObservers: [NSObjectProtocol] = []
+
+        init(parent: ArtifactTitleField) {
+            self.parent = parent
+            syncedText = parent.text
+            super.init()
+            // Undo and redo in the field change its text without a change notice.
+            for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let editor = self.field?.currentEditor() else { return }
+                        self.publish(editor.string)
+                    }
+                })
+            }
+        }
+
+        isolated deinit {
+            for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        func publish(_ value: String) {
+            syncedText = value
+            if parent.text != value { parent.text = value }
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            publish(field.stringValue)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            parent.onSubmit()
+            return true
+        }
+    }
+
+    final class TitleTextField: NSTextField {
+        var onFocusChange: ((Bool) -> Void)?
+        /// The final text, which an undo in the field may have changed unannounced.
+        var onEndEditing: ((String) -> Void)?
+        private var wantsFocus = false
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became { onFocusChange?(true) }
+            return became
+        }
+
+        override func textDidEndEditing(_ notification: Notification) {
+            super.textDidEndEditing(notification)
+            onEndEditing?(stringValue)
+            onFocusChange?(false)
+        }
+
+        /// Focuses after the current SwiftUI update, which then hears of it.
+        func requestFocus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard let window = self.window else { self.wantsFocus = true; return }
+                window.makeFirstResponder(self)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard wantsFocus, let window else { return }
+            wantsFocus = false
+            window.makeFirstResponder(self)
+        }
+    }
+}
+
 private enum InlineDatabaseValueError: LocalizedError {
     case scalarRequired
     case multilineValue
@@ -601,7 +690,7 @@ struct SplitSeparator: View {
             .focusable()
             .focusEffectDisabled()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Resize chat and artifact panes")
+            .accessibilityLabel("Resize chat and tab panes")
             .accessibilityValue("Chat \(chatWidthPercent, specifier: "%.1f") percent")
             .accessibilityAdjustableAction { direction in
                 switch direction {

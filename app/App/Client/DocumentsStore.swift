@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// Open notes, pages, sheets and apps: their documents, edits, version history, app state
+/// Open notes and apps: their documents, edits, version history, app state
 /// and linked database rows. Every machine edits a document through its own
 /// server; when two writers edit apart, the newer write wins and the other is
 /// kept in the document's version history.
@@ -227,19 +227,5 @@ final class DocumentsStore {
     func linkedData(for link: DatabaseArtifactLink) async throws -> DatabaseTabularData {
         guard let databases else { throw ClientError.notConnected }
         return try await databases.rows(for: link)
-    }
-
-    // MARK: Page tasks
-
-    /// Asks the server to carry out what a Page task's assignees now say: start
-    /// the session of each one being sent, and stop each one being stopped.
-    /// The Page records the task and the session that runs it.
-    func dispatchPageTask(noteID: String, taskID: String) {
-        Task {
-            await flush(noteID)
-            guard let server = try? connected() else { return }
-            _ = try? await server.call(DispatchPageTask(artifactID: noteID, taskID: taskID))
-            await load(noteID)
-        }
     }
 }

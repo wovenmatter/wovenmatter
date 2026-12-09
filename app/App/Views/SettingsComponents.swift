@@ -823,21 +823,27 @@ struct SettingsQuietButtonStyle: ButtonStyle {
             .foregroundStyle(WovenPalette.foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(minHeight: minimumHeight ?? (filledControls ? 32 : 36))
-            .background(
-                theme.palette.themeSoft.opacity(
-                    configuration.isPressed || isActive ? 1
-                        : (isEnabled && isHovering ? 0.72 : (idleFill && filledControls ? 0.45 : 0))
-                )
-            )
+            .background(background(pressed: configuration.isPressed))
             .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { isHovering = $0 }
     }
+
+    /// A control with a resting fill darkens on hover; a clear one takes the
+    /// app's hover shade.
+    private func background(pressed: Bool) -> Color {
+        let filled = idleFill && filledControls
+        if pressed || isActive { return theme.palette.themeSoft }
+        if isEnabled && isHovering {
+            return filled ? theme.palette.themeSoft.opacity(0.72) : theme.palette.themeWhisper
+        }
+        return filled ? theme.palette.themeSoft.opacity(0.45) : .clear
+    }
 }
 
-/// Shared native-harness account controls for setup and settings: the signed-in
-/// account with Remove account, or Sign in. Codex, Claude Code, and Grok Build sign in
+/// Shared native-harness account controls for setup and settings. Setup only says
+/// Signed in; settings lists the accounts with Remove account. Codex, Claude Code, and Grok Build sign in
 /// inside the app; OpenCode adds keys with its own picker in Terminal. The machine's
 /// server runs the harness's own commands; `machineID` nil is this Mac.
 struct SettingsHarnessSignInControl: View {
@@ -874,7 +880,7 @@ struct SettingsHarnessSignInControl: View {
             if compact {
                 HStack(spacing: 8) {
                     if hasCredentials {
-                        Text(status?.accounts.first?.name ?? status?.label ?? "Signed in")
+                        Text("Signed in")
                             .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                     } else {
                         signInButton
@@ -1117,19 +1123,19 @@ struct SettingsHarnessSignInPanel: View {
 
 /// One machine selector per page: every machine, or one. Hidden when a page has only
 /// one thing to apply to.
-struct SettingsWorkspacePicker: View {
+struct SettingsDevicePicker: View {
     let title: String
     /// "global" or a machine ID.
     @Binding var scope: String
     let machines: [Machine]
-    var sharedLabel = "All workspaces"
+    var sharedLabel = "All devices"
 
     private var options: [String] { ["global"] + machines.map(\.id) }
 
     var body: some View {
         SettingsRow(title: title) {
             SettingsPicker(title, selection: $scope, options: options) { option in
-                option == "global" ? sharedLabel : machines.first { $0.id == option }?.name ?? "Workspace"
+                option == "global" ? sharedLabel : machines.first { $0.id == option }?.name ?? "Device"
             }
         }
     }

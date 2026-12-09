@@ -118,7 +118,7 @@ struct SettingsRoot: View {
         guard machines.isConnected else { return ("Not connected", nil) }
         if machines.cannotSync { return ("Can't sync right now", .warning) }
         let connected = machines.connectedMachines
-        return (connected.count == 1 ? "1 machine" : "\(connected.count) machines", connected.contains(where: \.isOnline) ? .good : nil)
+        return (connected.count == 1 ? "1 device" : "\(connected.count) devices", connected.contains(where: \.isOnline) ? .good : nil)
     }
 
     private var quickChatSummary: (text: String, tone: SettingsTone) {

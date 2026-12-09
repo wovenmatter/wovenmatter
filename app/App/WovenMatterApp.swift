@@ -69,7 +69,7 @@ struct WorkspaceMenuCommands: Commands {
             Button("New Chat") { actions?.newChat() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(actions == nil)
-            Button("New Artifact") { actions?.newNote() }
+            Button("New Note") { actions?.newNote() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(actions == nil)
             Button("New Browser Tab") { actions?.newBrowserTab() }
@@ -81,7 +81,7 @@ struct WorkspaceMenuCommands: Commands {
                 .disabled(DictationModel.shared.shortcutEditor?.ticket() == nil
                     || DictationModel.shared.phase == .finishing)
             Divider()
-            Button("Refresh Workspace") { actions?.refresh() }
+            Button("Refresh") { actions?.refresh() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(actions == nil)
         }
@@ -112,6 +112,7 @@ struct WovenMatterApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: applicationModel)
+                .environment(applicationModel.settings)
                 .onAppear {
                     applicationModel.settings.configureDictationHistory()
                     DesktopUpdater.shared.start()
@@ -138,8 +139,9 @@ struct WovenMatterApp: App {
         Window("Set up Woven Matter", id: HarnessSetupPresentation.windowID) {
             if applicationModel.state == .ready {
                 HarnessSetupView(model: applicationModel)
+                    .environment(applicationModel.settings)
             } else {
-                ProgressView("Opening workspace…").frame(width: 740, height: 640)
+                ProgressView("Opening Woven Matter…").frame(width: 740, height: 640)
             }
         }
         .defaultPosition(.center)
@@ -149,6 +151,7 @@ struct WovenMatterApp: App {
         Settings {
             Group {
                 SettingsView(model: applicationModel)
+                    .environment(applicationModel.settings)
             }.scrollIndicators(.never)
         }
     }

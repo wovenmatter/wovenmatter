@@ -17,6 +17,8 @@ struct LucideGlyph: Hashable, Sendable {
     static let house = Self("house")
     static let squarePen = Self("square-pen")
     static let fileText = Self("file-text")
+    static let filePenLine = Self("file-pen-line")
+    static let textPen = Self("text-pen")
     static let calendarClock = Self("calendar-clock")
     static let libraryBig = Self("library-big")
     static let database = Self("database")
@@ -44,6 +46,8 @@ struct LucideGlyph: Hashable, Sendable {
     static let compass = Self("compass")
     static let panelTop = Self("panel-top")
     static let panelsTopLeft = Self("panels-top-left")
+    static let globe = Self("globe")
+    static let circleArrowUp = Self("circle-arrow-up")
     static let container = Self("container")
     static let flame = Self("flame")
     static let rocket = Self("rocket")
@@ -136,10 +140,6 @@ enum HarnessLogo: String, CaseIterable, Sendable {
         case .openCode: "harness-opencode"
         }
     }
-
-    var usesTemplateRendering: Bool {
-        false
-    }
 }
 
 extension HarnessLogo {
@@ -154,11 +154,17 @@ extension HarnessLogo {
     }
 }
 
-enum CodexLogoStyle: String, CaseIterable, Sendable {
+protocol AgentLogoStyle: RawRepresentable, CaseIterable, Hashable, Sendable where RawValue == String {
+    static var settingKey: String { get }
+    static var defaultStyle: Self { get }
+    var displayName: String { get }
+}
+
+enum CodexLogoStyle: String, AgentLogoStyle {
     case cloud
     case openAIMark
 
-    static let storageKey = "wovenmatter.codexHarnessLogoStyle"
+    static let settingKey = "mac.agentLogo.codex"
     static let defaultStyle = CodexLogoStyle.cloud
 
     var assetName: String {
@@ -171,27 +177,20 @@ enum CodexLogoStyle: String, CaseIterable, Sendable {
     var displayName: String {
         switch self {
         case .cloud: "Codex Cloud"
-        case .openAIMark: "OpenAI"
+        case .openAIMark: "ChatGPT"
         }
     }
 
     var usesTemplateRendering: Bool {
         self == .openAIMark
     }
-
-    var next: CodexLogoStyle {
-        switch self {
-        case .cloud: .openAIMark
-        case .openAIMark: .cloud
-        }
-    }
 }
 
-enum PiDurableLogoStyle: String, CaseIterable, Sendable {
+enum PiDurableLogoStyle: String, AgentLogoStyle {
     case color
     case monochrome
 
-    static let storageKey = "wovenmatter.piDurableLogoStyle"
+    static let settingKey = "mac.agentLogo.piDurable"
     static let defaultStyle = PiDurableLogoStyle.color
 
     var assetName: String {
@@ -207,37 +206,22 @@ enum PiDurableLogoStyle: String, CaseIterable, Sendable {
         case .monochrome: "Black and White"
         }
     }
-
-    var next: PiDurableLogoStyle {
-        switch self {
-        case .color: .monochrome
-        case .monochrome: .color
-        }
-    }
 }
 
 struct HarnessLogoIcon: View {
     let logo: HarnessLogo
     var size: CGFloat
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage(CodexLogoStyle.storageKey) private var storedCodexLogoStyle =
-        CodexLogoStyle.defaultStyle.rawValue
+    @Environment(SettingsStore.self) private var settings: SettingsStore?
 
     private var codexLogoStyle: CodexLogoStyle {
-        CodexLogoStyle(rawValue: storedCodexLogoStyle) ?? .defaultStyle
-    }
-
-    @AppStorage(PiDurableLogoStyle.storageKey) private var storedPiDurableLogoStyle =
-        PiDurableLogoStyle.defaultStyle.rawValue
-
-    private var piDurableLogoStyle: PiDurableLogoStyle {
-        PiDurableLogoStyle(rawValue: storedPiDurableLogoStyle) ?? .defaultStyle
+        settings?.logoStyle(CodexLogoStyle.self) ?? .defaultStyle
     }
 
     private var assetName: String {
         switch logo {
         case .codex: codexLogoStyle.assetName
-        case .defaultAgent: piDurableLogoStyle.assetName
+        case .defaultAgent: (settings?.logoStyle(PiDurableLogoStyle.self) ?? .defaultStyle).assetName
         default: logo.assetName
         }
     }
@@ -245,15 +229,17 @@ struct HarnessLogoIcon: View {
     private var usesTemplateRendering: Bool {
         // The original monochrome marks need a contrasting tint on dark surfaces.
         if colorScheme == .dark && logo == .grok { return true }
-        return logo == .codex ? codexLogoStyle.usesTemplateRendering : logo.usesTemplateRendering
+        return logo == .codex && codexLogoStyle.usesTemplateRendering
     }
 
     var body: some View {
         Image(assetName)
-            .resizable()
             .renderingMode(usesTemplateRendering ? .template : .original)
+            .interpolation(.high)
+            .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
+            .foregroundStyle(WovenPalette.foreground)
             .accessibilityHidden(true)
     }
 }
@@ -462,15 +448,17 @@ struct WovenSearchField: View {
     let prompt: String
     /// A smaller field for dense filter columns.
     var compact = false
+    var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         HStack(spacing: compact ? 6 : 8) {
             LucideIcon(glyph: .searchControl, size: compact ? 12 : 14)
                 .foregroundStyle(sidebarForeground ?? WovenPalette.mutedForeground)
-            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
+            let field = TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
                 .textFieldStyle(.plain)
                 .font(compact ? .system(size: 12) : WovenControlMetrics.inputFont)
                 .foregroundStyle(WovenPalette.foreground)
+            if let focus { field.focused(focus) } else { field }
             if !text.isEmpty {
                 Button("Clear") { text = "" }
                     .buttonStyle(.plain)
@@ -552,6 +540,8 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
     var accentSelection = false
+    /// For the rails: each choice as tall as a sidebar row, the whole as tall as the search field.
+    var compact = false
     /// A spoken name when the visible label is abbreviated.
     var accessibilityLabel: ((Option) -> String)?
     let label: (Option) -> String
@@ -571,7 +561,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                                 : WovenPalette.mutedForeground)
                         )
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: WovenControlMetrics.segmentHeight)
+                        .frame(minHeight: compact ? WovenMetrics.rowHeight : WovenControlMetrics.segmentHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(WovenSegmentButtonStyle(isSelected: isSelected, accentSelection: accentSelection))
@@ -579,7 +569,7 @@ struct WovenSegmentedSelector<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(compact ? 3 : 4)
         .background(theme.palette.themeWhisper)
         .clipShape(
             RoundedRectangle(

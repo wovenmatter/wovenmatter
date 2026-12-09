@@ -102,11 +102,11 @@ final class ChatModel {
     /// The name of the machine a target runs on, for captions.
     func machineName(_ target: ChatTarget) -> String {
         guard let machineID = target.machineID else { return "this device" }
-        return app.machines.machine(id: machineID)?.name ?? "its machine"
+        return app.machines.machine(id: machineID).map { app.settings.deviceName(of: $0) } ?? "its device"
     }
 
     /// Sends the draft. A new chat starts its session first, on the target's
-    /// machine; the message shows as soon as the owner takes it.
+    /// machine, with the message in it; it shows as soon as the owner takes it.
     func send() async {
         let key = draftKey
         let text = drafts[key, default: ""]
@@ -116,33 +116,31 @@ final class ChatModel {
         error = nil
         defer { isSending = false; progress = nil }
         do {
-            let id: String
-            if let sessionID {
-                id = sessionID
-            } else {
+            let input = AgentMessageInput(text: text, attachments: staged)
+            guard let sessionID else {
                 let target = self.target
                 if !target.isQuickChat { progress = "Starting on \(machineName(target))…" }
                 guard let machineID = target.machineID ?? deviceID else { throw ClientError.notConnected }
-                id = try await app.workspace.startSession(runtime: target.runtime, on: machineID, folderID: target.folderID)
-                drafts[key] = nil
+                var draft = NewChatDraft(folder: app.workspace.folder(id: target.folderID), thisMachineID: machineID,
+                                         harness: { _ in target.runtime })
+                draft.chosen = newChatChoice
+                let id = try await app.workspace.startChat(draft, input: input)
+                if drafts[key] == text { drafts[key] = nil }
                 attachments[key] = nil
-                drafts[id] = text
-                attachments[id] = staged
-                sessionID = id
+                // The person may have gone to another chat while it started.
+                if self.sessionID == nil, self.target == target {
+                    newChatChoice = SessionSettingsChange()
+                    self.sessionID = id
+                }
+                return
             }
-            let session = app.sessions.session(for: id)
+            let session = app.sessions.session(for: sessionID)
             if !target.isQuickChat { progress = "Sending to \(machineName(target))…" }
             // The chat view follows the session; its owner answers within moments.
             for _ in 0..<100 where !session.isOwnerReachable { try await Task.sleep(for: .milliseconds(100)) }
-            // What was picked before the chat started goes to its session first.
-            let choice = newChatChoice
-            if choice != SessionSettingsChange() {
-                newChatChoice = SessionSettingsChange()
-                await session.updateSettings(choice)
-            }
-            try await session.send(AgentMessageInput(text: text, attachments: staged))
-            if drafts[id] == text { drafts[id] = nil }
-            attachments[id] = nil
+            try await session.send(input)
+            if drafts[key] == text { drafts[key] = nil }
+            attachments[key] = nil
         } catch {
             self.error = error.localizedDescription
         }

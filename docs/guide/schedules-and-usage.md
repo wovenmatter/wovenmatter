@@ -9,18 +9,20 @@ chat at a set time with a message the agent left for itself. Ask an agent to
 set any of these up with the Woven tools; agents can also list, change and
 delete them.
 
-Each entry belongs to the machine that will run it, and only that machine's
-Woven server fires it. A Linux machine keeps running its entries while your
-Macs are off. On a Mac, entries fire while its Woven server is running.
+A scheduled task belongs to a project and has a preferred device. It runs
+there while that device is online, and otherwise on another of the project's
+devices, in the project's folder on that device. A timer or wake-up runs on
+its chat's device. A Linux machine keeps running entries while your Macs are
+off. On a Mac, entries run while its Woven server is running.
 
-If a machine was off when an entry came due, the entry runs once when the
-machine is back, then carries on from its next time; missed runs are not each
-repeated. An entry whose chat is busy is tried again a little later. A
+If every device that could run an entry was off when it came due, it runs once
+when one of them is back, then carries on from its next time; missed runs are
+not each repeated. An entry whose chat is busy is tried again a little later. A
 one-time timer or wake-up is removed after it fires.
 
-**Scheduled tasks** in the sidebar lists tasks from every machine. You can
-create, edit and delete tasks there. Timers and wake-ups stay with the chats
-that set them.
+**Scheduled tasks** in the sidebar lists every task. You can create, edit and
+delete tasks there, whichever device they prefer. Timers and wake-ups stay
+with the chats that set them.
 
 ## Usage
 

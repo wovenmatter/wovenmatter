@@ -11,7 +11,7 @@ struct ScheduledTaskFields: View {
 
     static func machineName(_ id: String, in model: ApplicationModel) -> String {
         guard !id.isEmpty else { return "This Mac" }
-        return model.machines.machine(id: id)?.name ?? "Unavailable machine"
+        return model.machines.machine(id: id)?.name ?? "Unavailable device"
     }
 
     private var catalogKey: String {
@@ -27,15 +27,17 @@ struct ScheduledTaskFields: View {
         Binding(get: { draft.machineID.isEmpty ? model.thisMachineID ?? "" : draft.machineID }, set: { id in
             draft.machineID = id
             changeAgent(draft.taskRuntime)
-            draft.folderID = nil
         })
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Session").font(.system(size: 14, weight: .semibold))
-            FormField("Work location") {
-                FormMenuPicker(title: "Work location", selection: machine, options: machineOptions) { id in
+            FormField("Project") {
+                FormMenuPicker(title: "Project", selection: project, options: projectOptions, label: projectName)
+            }
+            FormField("Preferred device") {
+                FormMenuPicker(title: "Preferred device", selection: machine, options: machineOptions) { id in
                     Self.machineName(id, in: model)
                 }
             }
@@ -43,9 +45,6 @@ struct ScheduledTaskFields: View {
                 FormMenuPicker(title: "Agent", selection: Binding(get: { draft.taskRuntime }, set: {
                     changeAgent($0)
                 }), options: AgentRuntimeKind.presentationOrder, label: { $0.displayName })
-            }
-            FormField("Session folder") {
-                FormMenuPicker(title: "Session folder", selection: choice(\.folderID), options: folderOptions, label: folderName)
             }
             FormField("Working directory") {
                 TextField("Working directory", text: choice(\.directory))
@@ -79,24 +78,32 @@ struct ScheduledTaskFields: View {
         .task(id: catalogKey + "|" + String(refreshID)) { await loadMetadata() }
     }
 
-    private func folderName(_ id: String) -> String {
-        guard !id.isEmpty else { return "All workspaces" }
-        let folder = model.workspace.workspaceOverview?.folders.first { $0.id == id }
-        return folder?.name ?? "Unavailable folder"
+    private func projectName(_ id: String) -> String {
+        guard !id.isEmpty else { return "All projects" }
+        return model.workspace.project(id: id)?.name ?? "Unavailable project"
     }
 
+    /// The task's project; it runs in the project's current folder on whichever of its
+    /// devices runs it. Choosing one keeps the preferred device when it is one of them.
+    private var project: Binding<String> {
+        Binding(get: { draft.projectID ?? "" }, set: { id in
+            draft.projectID = id.isEmpty ? nil : id
+            guard let chosen = model.workspace.project(id: id), !chosen.machineIDs.contains(machine.wrappedValue),
+                  let device = chosen.preferredMachineID ?? chosen.machineIDs.first else { return }
+            machine.wrappedValue = device
+        })
+    }
+
+    /// The project's devices, or every device for a task in no project.
     private var machineOptions: [String] {
-        var options = model.machines.machines.map(\.id)
+        var options = model.workspace.project(id: draft.projectID ?? "")?.machineIDs ?? model.machines.machines.map(\.id)
         if !options.contains(machine.wrappedValue) { options.append(machine.wrappedValue) }
         return options
     }
 
-    /// Folders belong to one machine, so only the running machine's folders are offered.
-    private var folderOptions: [String] {
-        let runningMachine = machine.wrappedValue
-        let folders = model.workspace.workspaceOverview?.folders.filter { $0.machineID == runningMachine } ?? []
-        var options = [""] + folders.map(\.id)
-        if let id = draft.folderID, !options.contains(id) { options.append(id) }
+    private var projectOptions: [String] {
+        var options = [""] + model.projects.map(\.id)
+        if !options.contains(project.wrappedValue) { options.append(project.wrappedValue) }
         return options
     }
 

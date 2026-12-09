@@ -49,7 +49,7 @@ enum InboxItem: Identifiable, Equatable {
 }
 
 /// What the Inbox's one filter control shows: chats and bot chats together or
-/// one of them, narrowed by workspace and folder for chats, or by bot, group
+/// one of them, narrowed by device and project for chats, or by bot, group
 /// and team for bots. A chat choice and a bot choice never stand together,
 /// since either would hide everything the other shows.
 struct InboxFilter: Equatable, RawRepresentable {
@@ -61,7 +61,7 @@ struct InboxFilter: Equatable, RawRepresentable {
 
     var show = Show.all
     var machineID: String?
-    var folderID: String?
+    var projectID: String?
     var botID: String?
     var groupID: String?
     var teamID: String?
@@ -69,14 +69,14 @@ struct InboxFilter: Equatable, RawRepresentable {
     init() {}
 
     var isFiltering: Bool { show != .all || chatFiltered || botFiltered }
-    var chatFiltered: Bool { machineID != nil || folderID != nil }
+    var chatFiltered: Bool { machineID != nil || projectID != nil }
     var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
-    /// A workspace or folder choice narrows the list to chats, and a bot,
+    /// A device or project choice narrows the list to chats, and a bot,
     /// group or team choice to bots.
     var showsChats: Bool { show != .bots && !botFiltered }
     var showsBots: Bool { show != .chats && !chatFiltered }
 
-    /// A workspace or folder choice clears the bot choices.
+    /// A device or project choice clears the bot choices.
     mutating func chooseChats(_ choose: (inout InboxFilter) -> Void) {
         choose(&self)
         botID = nil
@@ -88,7 +88,7 @@ struct InboxFilter: Equatable, RawRepresentable {
     mutating func chooseBots(_ choose: (inout InboxFilter) -> Void) {
         choose(&self)
         machineID = nil
-        folderID = nil
+        projectID = nil
     }
 
     mutating func clear() { self = InboxFilter() }
@@ -105,13 +105,13 @@ struct InboxFilter: Equatable, RawRepresentable {
     /// What each choice can still be; nil until that part has loaded.
     struct Choices: Equatable {
         var machines: Set<String>?
-        var folders: Set<String>?
+        var projects: Set<String>?
         var bots: Set<String>?
         var groups: Set<String>?
         var teams: Set<String>?
     }
 
-    /// The filter without choices of workspaces, folders, bots, groups or
+    /// The filter without choices of devices, projects, bots, groups or
     /// teams that are gone.
     func keeping(_ choices: Choices) -> InboxFilter {
         func kept(_ id: String?, _ known: Set<String>?) -> String? {
@@ -120,7 +120,7 @@ struct InboxFilter: Equatable, RawRepresentable {
         }
         var filter = self
         filter.machineID = kept(machineID, choices.machines)
-        filter.folderID = kept(folderID, choices.folders)
+        filter.projectID = kept(projectID, choices.projects)
         filter.botID = kept(botID, choices.bots)
         filter.groupID = kept(groupID, choices.groups)
         filter.teamID = kept(teamID, choices.teams)
@@ -134,14 +134,14 @@ struct InboxFilter: Equatable, RawRepresentable {
         func id(_ index: Int) -> String? { parts[index].isEmpty ? nil : parts[index] }
         self.show = show
         machineID = id(1)
-        folderID = id(2)
+        projectID = id(2)
         botID = id(3)
         groupID = id(4)
         teamID = id(5)
     }
 
     var rawValue: String {
-        [show.rawValue, machineID, folderID, botID, groupID, teamID].map { $0 ?? "" }.joined(separator: "\n")
+        [show.rawValue, machineID, projectID, botID, groupID, teamID].map { $0 ?? "" }.joined(separator: "\n")
     }
 }
 
@@ -169,20 +169,21 @@ struct InboxContent {
         filter: InboxFilter,
         unpinning: Set<String> = []
     ) {
-        let conversations = conversations.filter { !$0.isArchived }
+        let conversations = conversations.filter { !$0.isArchived && $0.hasMessages }
         isEmpty = conversations.isEmpty && botChats.isEmpty
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ fields: String?...) -> Bool {
             query.isEmpty || fields.contains { $0?.localizedCaseInsensitiveContains(query) == true }
         }
-        let folderNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let folders = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         var items: [InboxItem] = []
         if filter.showsChats {
             items += conversations.filter { chat in
-                (filter.machineID == nil || chat.machineID == filter.machineID)
-                    && (filter.folderID == nil || chat.folderID == filter.folderID)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { folderNames[$0] })
+                let folder = chat.folderID.flatMap { folders[$0] }
+                return (filter.machineID == nil || chat.machineID == filter.machineID)
+                    && (filter.projectID == nil || folder?.projectID == filter.projectID)
+                    && matches(chat.title, chat.lastMessagePreview, folder?.projectName)
             }.map(InboxItem.chat)
         }
         if filter.showsBots {
@@ -228,7 +229,7 @@ struct InboxContent {
     @MainActor
     static func unreadCount(model: MobileModel) -> Int {
         let chats = (model.app.workspace.workspaceOverview?.conversations ?? [])
-            .filter { !$0.isArchived && !$0.isSettled && $0.unread }.count
+            .filter { !$0.isArchived && $0.hasMessages && !$0.isSettled && $0.unread }.count
         let botChats = model.app.bots.chatSummaries.filter { !$0.isSettled && $0.unread }.count
         return chats + botChats
     }

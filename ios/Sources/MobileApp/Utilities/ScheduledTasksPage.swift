@@ -10,10 +10,8 @@ struct ScheduledTaskEditing: Identifiable {
 
 /// The Mac's Scheduled tasks page on a device: every machine's tasks, read
 /// from the device's own library (the core lists them, as a Mac's server
-/// does), with last runs from each machine while it is connected. A task
-/// runs on its machine, so it is changed there: a task whose machine is
-/// offline is listed but cannot be changed. New tasks are made on a
-/// connected machine.
+/// does). Tasks are added and changed here at any time, and run on a Mac or
+/// Linux device, which reads them from its own library.
 struct ScheduledTasksPage: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -44,7 +42,6 @@ struct ScheduledTasksPage: View {
                     } label: {
                         Image(LucideGlyph.plus.rawValue).renderingMode(.template).frame(minWidth: 44, minHeight: 44)
                     }
-                    .disabled(ScheduledTaskTerms.onlineMachines(model).isEmpty)
                     .accessibilityLabel("New task")
                     .accessibilityIdentifier("scheduled-tasks-new")
                 }
@@ -79,7 +76,7 @@ struct ScheduledTasksPage: View {
                         .accessibilityIdentifier("scheduled-tasks-error")
                 }
                 if store.tasks.isEmpty {
-                    FolderCaption("No scheduled tasks.")
+                    HomeCaption("No scheduled tasks.")
                         .accessibilityIdentifier("scheduled-tasks-none")
                 }
                 ForEach(store.tasks) { task in
@@ -98,7 +95,7 @@ struct ScheduledTasksPage: View {
         .refreshable { await store.reload() }
     }
 
-    /// Turns a task on or off on its machine.
+    /// Turns a task on or off.
     private func turn(_ task: ScheduleEntry, on: Bool) {
         switching[task.id] = on
         var draft = task.draft
@@ -109,7 +106,7 @@ struct ScheduledTasksPage: View {
     }
 }
 
-/// One task: its agent's logo, its name, the agent and machine it runs on,
+/// One task: its agent's logo, its name, its agent and project,
 /// when it runs and how its last run went, and its switch.
 private struct ScheduledTaskRow: View {
     let model: MobileModel
@@ -121,7 +118,6 @@ private struct ScheduledTaskRow: View {
 
     var body: some View {
         let draft = task.draft
-        let changeable = ScheduledTaskTerms.isChangeable(task, model: model)
         HStack(spacing: 4) {
             NavigationLink(value: MobileRoute.scheduledTask(task.id)) {
                 HStack(alignment: .top, spacing: 12) {
@@ -143,17 +139,16 @@ private struct ScheduledTaskRow: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(FolderRowButtonStyle())
+            .buttonStyle(HomeRowButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityValue(enabled ? "On" : "Off")
             .accessibilityIdentifier("scheduled-task-\(task.id)")
             Toggle(draft.title, isOn: Binding(get: { enabled }, set: turn))
                 .labelsHidden()
                 .tint(WovenPalette.primary)
-                .disabled(!changeable || model.app.scheduledTasks.isSaving)
+                .disabled(model.app.scheduledTasks.isSaving)
                 .frame(minWidth: 60, minHeight: 44)
                 .accessibilityLabel("\(draft.title) on")
-                .accessibilityHint(changeable ? "" : ScheduledTaskTerms.offlineReason(task, model: model))
                 .accessibilityIdentifier("scheduled-task-switch-\(task.id)")
                 .padding(.trailing, 6)
         }
@@ -176,7 +171,7 @@ private struct ScheduledTasksEmptyState: View {
                 Text("Scheduled tasks")
                     .font(.title3.weight(.semibold))
                     .padding(.top, 18)
-                Text("A scheduled task sends a prompt to one of your agents at a time you choose, once or on repeat. Tasks run on your Mac or another of your machines; connect one to see its tasks and add new ones here.")
+                Text("A scheduled task sends a prompt to one of your agents at a time you choose, once or on repeat. Tasks run on your Mac or Linux device; connect one to see its tasks and add new ones here.")
                     .font(.callout)
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .multilineTextAlignment(.center)
@@ -197,33 +192,22 @@ private struct ScheduledTasksEmptyState: View {
     }
 }
 
-/// How the Scheduled Tasks pages name machines, agents and folders, and
-/// whether a task can be changed now.
+/// How the Scheduled Tasks pages name devices, agents and projects.
 @MainActor
 enum ScheduledTaskTerms {
-    /// The connected machines that are online, where a task can be made.
-    static func onlineMachines(_ model: MobileModel) -> [Machine] {
-        model.app.machines.connectedMachines.filter(\.isOnline)
+    /// The Macs and Linux devices a task in `project` can run on: those it has a folder on, or every one.
+    static func machines(of project: ProjectRecord?, model: MobileModel) -> [String] {
+        let ids = model.app.machines.connectedMachines.map(\.id)
+        return project.map { project in ids.filter(project.machineIDs.contains) } ?? ids
     }
 
     static func machineName(_ id: String, model: MobileModel) -> String {
-        model.app.machines.machine(id: id)?.name ?? "Unavailable machine"
+        model.app.machines.machine(id: id).map { model.app.settings.deviceName(of: $0) } ?? "Unavailable device"
     }
 
-    /// A task is changed by the machine that runs it, while it is online.
-    static func isChangeable(_ task: ScheduleEntry, model: MobileModel) -> Bool {
-        model.app.machines.machine(id: task.machineID)?.isOnline == true
-    }
-
-    static func offlineReason(_ task: ScheduleEntry, model: MobileModel) -> String {
-        "\(machineName(task.machineID, model: model)) is offline. A task is changed on the machine that runs it, so this one can be changed when it is back."
-    }
-
-    /// "Codex · Studio", with "Offline" while that machine is.
+    /// "Codex · Website": its agent and its project.
     static func place(_ task: ScheduleEntry, model: MobileModel) -> String {
-        var parts = [task.draft.taskRuntime.displayName, machineName(task.machineID, model: model)]
-        if !isChangeable(task, model: model) { parts.append("Offline") }
-        return parts.joined(separator: " · ")
+        [task.draft.taskRuntime.displayName, projectName(task.draft.projectID, model: model)].joined(separator: " · ")
     }
 
     /// When it runs, how it repeats, and how its last run went, as the Mac lists them.
@@ -237,9 +221,9 @@ enum ScheduledTaskTerms {
         return parts.joined(separator: " · ")
     }
 
-    static func folderName(_ id: String?, model: MobileModel) -> String {
-        guard let id, !id.isEmpty else { return "All workspaces" }
-        return model.app.workspace.folder(id: id)?.name ?? "Unavailable folder"
+    static func projectName(_ id: String?, model: MobileModel) -> String {
+        guard let id, !id.isEmpty else { return "All projects" }
+        return model.app.workspace.project(id: id)?.name ?? "Unavailable project"
     }
 
     /// The agents a machine has, as its Agents list them; every agent while it has not said.
@@ -248,9 +232,10 @@ enum ScheduledTaskTerms {
         return installed.isEmpty ? AgentRuntimeKind.presentationOrder : installed
     }
 
-    /// A new task on the first online machine, with its first agent, an hour from now.
+    /// A new task on the first online device, else the first, with its first agent, an hour from now.
     static func newDraft(model: MobileModel) -> ScheduleDraft {
-        let machineID = onlineMachines(model).first?.id ?? ""
+        let machines = model.app.machines.connectedMachines
+        let machineID = (machines.first(where: \.isOnline) ?? machines.first)?.id ?? ""
         let runtime = machineID.isEmpty ? AgentRuntimeKind.codex : agents(on: machineID, model: model).first ?? .codex
         return ScheduleDraft(machineID: machineID, kind: .task, title: "", runtime: runtime.runtime,
                              startsAt: Date().addingTimeInterval(3_600))

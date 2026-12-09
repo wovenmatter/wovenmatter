@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the Linux server the Mac app carries and installs over SSH:
-# OUTPUT/linux-<arch>/woven-server.tar.xz (statically linked, any distribution),
-# for x86_64 and aarch64, and OUTPUT/node.json, the Linux Node release and its
+# OUTPUT/linux-<arch>/woven-server (statically linked, any distribution), for
+# x86_64 and aarch64, and OUTPUT/node.json, the Linux Node release and its
 # SHA-256 for each, which the target downloads from nodejs.org at install.
+# The servers stay uncompressed: the disk image compresses them as well, and an
+# assembled update then patches only the bytes that changed.
 #
 # It cross-compiles on this Mac with the swift.org toolchain and its Static
 # Linux SDK (musl); Xcode's compiler cannot use that SDK. Every download is
@@ -26,7 +28,7 @@ copy_release() {
 }
 
 if "$prepared_only"; then
-  [ -f "$built/linux-x86_64/woven-server.tar.xz" ] && copy_release || true
+  [ -f "$built/linux-x86_64/woven-server" ] && copy_release || true
   exit 0
 fi
 
@@ -96,7 +98,7 @@ for arch in x86_64 aarch64; do
     -Xcc "-I$sqlite" -Xlinker "-L$sqlite/$arch" -Xlinker -s
   release="$staging/linux-$arch"
   mkdir -p "$release"
-  /usr/bin/tar -cJf "$release/woven-server.tar.xz" --no-mac-metadata --no-xattrs -C "$work/build-$arch/release" woven-server
+  install -m 0755 "$work/build-$arch/release/woven-server" "$release/woven-server"
   echo "Built $release ($(du -sh "$release" | cut -f1))"
 done
 python3 -I -c 'import json,sys; print(json.dumps({"version": sys.argv[1], "x86_64": sys.argv[2], "aarch64": sys.argv[3]}))' \

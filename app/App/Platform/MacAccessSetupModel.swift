@@ -113,7 +113,7 @@ final class MacAccessSetupModel {
         case .denied, .restricted: .needsAttention
         default: .unknown
         }
-        return MacAccessStatus(items: items, appName: appName)
+        return MacAccessStatus(items: items)
     }
 
     static func liveProbe(defaults: UserDefaults) -> Probe {
@@ -122,11 +122,6 @@ final class MacAccessSetupModel {
                      turnedOff: denied ? [.microphone] : [])
     }
 
-    static var appName: String {
-        MacAccessStatus.appName(
-            displayName: Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-            bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
-    }
 
     /// Full Disk Access has no query API. Reading a file only it unlocks is the
     /// supported signal; a missing file is inconclusive rather than a denial.
@@ -191,7 +186,9 @@ final class MacAccessSetupModel {
     /// The user came back to the app, typically from System Settings. A
     /// permission asked for this launch that still reads as off may only need
     /// the app to be reopened.
-    func appDidResignActive() { leftApp = true }
+    func appDidResignActive() {
+        leftApp = true
+    }
 
     func appDidBecomeActive() {
         // Only a return from System Settings counts, not a closing prompt from before it opened.
@@ -302,13 +299,13 @@ final class MacAccessSetupModel {
         if let requested, granted.contains(requested) { self.requested = nil }
         guard next != states else { return }
         states = next
-        let status = MacAccessStatus(items: next, appName: Self.appName)
+        let status = MacAccessStatus(items: next)
         if let data = try? JSONEncoder().encode(status) { defaults.set(data, forKey: Self.storageKey) }
     }
 
     private static func saved(defaults: UserDefaults) -> MacAccessStatus {
         defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode(MacAccessStatus.self, from: $0) }
-            ?? MacAccessStatus(appName: appName)
+            ?? MacAccessStatus()
     }
 
     /// Apple Events consent per target app. Asking requires the target running;
@@ -343,15 +340,5 @@ final class MacAccessSetupModel {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
             NSWorkspace.shared.open(url)
         }
-    }
-}
-
-extension ApplicationModel {
-    /// A clear message for a session on this Mac when this Mac is missing a
-    /// permission the session needs.
-    func macAccessNotice(for conversation: WorkspaceConversationRecord) -> String? {
-        guard !conversation.isArchived, conversation.machineID == thisMachineID else { return nil }
-        let computerUse = agentTools.sessionPolicies[conversation.id]?.enabled.contains(.computer) == true
-        return MacAccessSetupModel.current().sessionNotice(computerUse: computerUse)
     }
 }

@@ -215,7 +215,7 @@ struct UsagePage: View {
                     let isOn = !hiddenMachines.contains(machine.id)
                     // This device's own usage is in its library from the start, never waiting.
                     let isThisDevice = machine.id == model.deviceID
-                    UsageToggleRow(title: isThisDevice ? FolderPlaces.deviceTitle : machine.name,
+                    UsageToggleRow(title: isThisDevice ? HomePlaces.deviceTitle : machine.name,
                                    detail: isThisDevice ? nil : machine.state.phoneDetail, color: WovenPalette.foreground,
                                    value: group.isEmpty ? nil : UsageValue.text(group, table: table, metric: metric),
                                    isOn: isOn) {
@@ -225,11 +225,11 @@ struct UsagePage: View {
                 }
                 if !model.app.machines.isConnected {
                     Button { model.openSettings(.connectMachine) } label: {
-                        FolderRowLabel(title: "Connect your Mac", subtitle: "Its usage and its other machines’ show here.") {
-                            FolderGlyph(glyph: .monitor)
+                        HomeRowLabel(title: "Connect your Mac", subtitle: "Its usage and its other machines’ show here.") {
+                            HomeGlyph(glyph: .monitor)
                         }
                     }
-                    .buttonStyle(FolderRowButtonStyle())
+                    .buttonStyle(HomeRowButtonStyle())
                     .accessibilityIdentifier("usage-connect-mac")
                 }
             }

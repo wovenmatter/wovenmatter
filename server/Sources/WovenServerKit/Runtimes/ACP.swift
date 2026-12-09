@@ -24,8 +24,13 @@ struct ACPProfile: Sendable {
   var environment: [String: String]
   var protocolVersion: Int = 1
   /// The client capabilities sent with `initialize`. Forms (`elicitation/create`)
-  /// reach the chat as prompts.
-  var clientCapabilities: JSONValue = .object(["elicitation": .object(["form": .object([:])])])
+  /// reach the chat as prompts. Context compactions come as ACP's own
+  /// `compaction_update`s rather than a made-up tool call, so each has a
+  /// status that always ends, and shows as a compaction.
+  var clientCapabilities: JSONValue = .object([
+    "elicitation": .object(["form": .object([:])]),
+    "session": .object(["compaction": .object([:])]),
+  ])
   /// Whether an error from `session/load` means the native session is gone.
   var isMissingSession: @Sendable (ACPError) -> Bool = { $0.code == ACPError.notFound }
   /// Permission modes fixed when the process starts, for runtimes that take
@@ -67,9 +72,18 @@ struct ACPRuntime: Runtime {
   let profile: @Sendable (RuntimeStart) async throws -> ACPProfile
   let statusCheck: @Sendable () async -> RuntimeStatus
   let installer: @Sendable () async throws -> Void
+  /// Removes a session opened only to read what the runtime offers from the
+  /// runtime's own history, once it has ended; nil for one that keeps none
+  /// before a first turn.
+  var forget: (@Sendable (_ nativeHandle: String, _ directory: String) async -> Void)?
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     try await ACPSession.open(profile: try await profile(start), start: start)
+  }
+
+  func discard(_ session: any RuntimeSession) async {
+    await session.stop()
+    if let forget, let session = session as? ACPSession { await forget(session.nativeHandle, session.directory) }
   }
 
   func status() async -> RuntimeStatus { await statusCheck() }
@@ -174,6 +188,8 @@ actor ACPConnection {
 /// One ACP native session and its process, kept alive between turns.
 final class ACPSession: RuntimeSession, @unchecked Sendable {
   let nativeHandle: String
+  /// Where it works.
+  let directory: String
   let events: AsyncStream<RuntimeEvent>
   private let emit: AsyncStream<RuntimeEvent>.Continuation
   private let connection: ACPConnection
@@ -184,9 +200,10 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
     get async { await state.configuration }
   }
 
-  private init(nativeHandle: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
+  private init(nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
                events: AsyncStream<RuntimeEvent>, emit: AsyncStream<RuntimeEvent>.Continuation) {
     self.nativeHandle = nativeHandle
+    self.directory = directory
     self.connection = connection
     self.profile = profile
     self.state = state
@@ -202,6 +219,14 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
     let state = ACPState(connection: connection, profile: profile, emit: emit, directory: start.directory)
     // Everything the agent says goes through `state`, in order, from the start.
     await connection.start(receive: { await state.receive($0) }, ended: { await state.processEnded() })
+    // Stopping the process past the limit fails the request it is stuck on.
+    let limit = start.openLimit.map { limit in
+      Task {
+        try await Task.sleep(for: limit)
+        await connection.stop()
+      }
+    }
+    defer { limit?.cancel() }
     do {
       let initialized = try await connection.request("initialize", .object([
         "protocolVersion": .integer(Int64(profile.protocolVersion)),
@@ -211,7 +236,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
       // The Woven MCP as a stdio server, and Woven's instructions as ACP's
       // system prompt addition, or Grok's rules where that is not offered.
       var sessionParams: [String: JSONValue] = [
-        "cwd": .string(start.directory), "mcpServers": .array(profile.tools.map { [$0.acpServer] } ?? []),
+        "cwd": .string(start.directory), "mcpServers": .array(profile.tools?.acpServers ?? []),
       ]
       if let instructions = profile.tools?.instructions {
         if initialized["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] != nil {
@@ -253,7 +278,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         await state.capture(created)
       }
       await state.setSession(handle)
-      let session = ACPSession(nativeHandle: handle, connection: connection, profile: profile, state: state,
+      let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
                                events: events, emit: emit)
       if !start.choices.isEmpty { _ = try? await session.configure(start.choices) }
       return session
@@ -314,6 +339,11 @@ actor ACPState {
   private var lastOutput = ContinuousClock.now
   private var turnNumber = 0
   private var tools: [String: ToolCall] = [:]
+  /// The calls and compactions that have ended. A report about one after its
+  /// end adds facts to a call already saved: Claude Code's adapter sends a
+  /// compaction's token counts after its `completed`, with no status. It
+  /// neither opens a call again nor starts a turn.
+  private var finished: Set<String> = []
   private var thinkingID: String?
   private var thinkingCount = 0
   private var planID: String?
@@ -696,7 +726,9 @@ actor ACPState {
     }
     // A resumed session replays its history; the library already has it.
     guard !replaying else { return }
-    if ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"].contains(kind) { output() }
+    if let id = Self.callID(update), finished.contains(id) { return }
+    if ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan",
+        "compaction_update", "compaction_summary_chunk"].contains(kind) { output() }
     switch kind {
     case "agent_message_chunk":
       guard let text = update["content"]?["text"]?.string else { return }
@@ -724,10 +756,13 @@ actor ACPState {
       if finished {
         if call.output == nil { call.output = "" }
         tools[callID] = nil
+        self.finished.insert(callID)
         emit.yield(.tool(callID: callID, call: call, finished: true))
       } else {
         tools[callID] = call
       }
+    case "compaction_update", "compaction_summary_chunk":
+      compaction(update, chunk: kind == "compaction_summary_chunk")
     case "plan":
       let entries = (update["entries"]?.array ?? []).compactMap { entry -> PlanEntry? in
         guard let text = entry["content"]?.string else { return nil }
@@ -746,6 +781,69 @@ actor ACPState {
       emit.yield(.tool(callID: id, call: call, finished: false))
     default:
       return
+    }
+  }
+
+  /// The call or compaction an update is about, by the ID the server keeps
+  /// it under. A compaction's ID is the agent's own, kept apart from calls'.
+  private static func callID(_ update: JSONValue) -> String? {
+    switch update["sessionUpdate"]?.string {
+    case "tool_call", "tool_call_update": update["toolCallId"]?.string
+    case "compaction_update", "compaction_summary_chunk": update["compactionId"]?.string.map { "compaction-\($0)" }
+    default: nil
+    }
+  }
+
+  /// A context compaction, as ACP reports one: `compaction_update`s patch it
+  /// by ID (a status, the whole summary, an error) and
+  /// `compaction_summary_chunk`s add to its summary. It shows as a call of
+  /// its own, open while it runs, its summary as its output. Its status
+  /// always ends (`completed`, `failed`, or `cancelled` when its turn ended
+  /// first). A compaction that ends a turn the agent started by itself (Claude
+  /// Code compacts a session that has been idle for most of its prompt
+  /// cache's hour) ends that turn soon after, as the agent reports nothing
+  /// more of it.
+  private func compaction(_ update: JSONValue, chunk: Bool) {
+    guard let callID = Self.callID(update) else { return }
+    endActivity(planToo: false)
+    let before = tools[callID]
+    var call = before ?? ToolCall(name: "compact", input: "", title: "Compact conversation", kind: .compaction)
+    var streamed: String?
+    if chunk {
+      streamed = update["content"]?["text"]?.string
+    } else {
+      // Patches: absent leaves the value, null or `[]` clears it.
+      if let summary = update["summary"] {
+        let text = (summary.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n\n")
+        call.output = text.isEmpty ? nil : ToolOutput.capped(text)
+      }
+      if let error = update["error"]?.string, !error.isEmpty { call.output = ToolOutput.capped(error) }
+    }
+    let status = chunk ? nil : update["status"]?.string
+    let ended = ["completed", "failed", "cancelled"].contains(status ?? "")
+    if status == "failed" || status == "cancelled" { call.failed = true }
+    if status == "cancelled", call.output?.isEmpty ?? true { call.output = "The compaction stopped before it finished." }
+    if call != before && (!ended || before == nil) {
+      emit.yield(.tool(callID: callID, call: call, finished: false))
+    }
+    if let streamed { emit.yield(.toolOutput(callID: callID, delta: streamed)) }
+    guard ended else {
+      tools[callID] = call
+      return
+    }
+    if call.output == nil { call.output = "" }
+    tools[callID] = nil
+    finished.insert(callID)
+    emit.yield(.tool(callID: callID, call: call, finished: true))
+    if ownTurn { endOwnTurnWhenQuiet() }
+  }
+
+  /// Ends the agent's own turn once it has been quiet for `quietEnd` with
+  /// nothing open, rather than `missedEnd`.
+  private func endOwnTurnWhenQuiet() {
+    Task {
+      try? await Task.sleep(for: Self.quietEnd)
+      if self.ownTurn, self.quietFor(Self.quietEnd) { self.endOwnTurn() }
     }
   }
 

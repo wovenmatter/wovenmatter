@@ -6,7 +6,7 @@ struct ServerStopResult: Hashable, Sendable {
 }
 
 /// A Linux machine on the tailnet that does not run the Woven server yet. Adding a
-/// workspace lists these and installs the server over SSH.
+/// device lists these and installs the server over SSH.
 struct MachineToAdd: Identifiable, Hashable, Sendable {
     let id: String
     var name: String

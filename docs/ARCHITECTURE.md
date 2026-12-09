@@ -31,7 +31,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 3. No SQL triggers. Whatever a write must also do, the writer does in the same
    transaction, in code.
 4. One sync mechanism for every synced table. No per-feature channel.
-5. A session has one owning machine for its whole life. It never moves.
+5. A session has one owning machine at a time. Only a move the person makes
+   or agrees to changes it, through a handover between the two servers;
+   nothing else ever moves a session.
 6. A transcript is stored once in the library. Each runtime keeps its own
    native log; the library's copy is for reading when the owner is away.
 7. The database is not in the live path. A server streams to the UI directly
@@ -41,8 +43,10 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 9. No version numbers on anything inside the codebase: not on schemas,
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
-10. No code for old data, old releases or old behaviour. There is nothing to
-    migrate and nothing to stay compatible with.
+10. No code for old data, old releases or old behaviour, and nothing to stay
+    compatible with. The two exceptions are the conversions of folders from
+    before projects into projects, and of pages and sheets into notes, both
+    described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -72,18 +76,19 @@ the server. It has a permanent identifier, created on first start, and a name
 that starts as its tailnet name and can be renamed; the name syncs.
 
 The words for these things are fixed, in the code and in everything a person
-or an agent reads. A **machine** is the computer itself. Its **workspace** is
-where the person works on it: its agents, folders and sessions. Each machine
-has one; the **local workspace** is on the machine in use, and every other
-machine's is a **remote workspace**. The **host** is only the machine the bots
-run on. The **library** is the synced database, never a workspace. A
-**device** is only an iPhone or iPad, and is never called a machine; in the
-code it is a row of `machines` whose platform is a device's. What a bot keeps
+or an agent reads. A **machine** is the computer itself. A **device** is a
+machine as the person works with it: what a project has a folder on and what a
+chat runs on. A **project** is one name in the sidebar, with a folder on each
+of its devices, and **All projects** is the choice of none. A **folder** is a
+directory on one device, in one project. The **host** is only the machine the
+bots run on. The **library** is the synced database. iPhones and iPads are
+**Apple devices**, never called machines; in the code each is a row of
+`machines` whose platform is a device's (`platform.isDevice`). What a bot keeps
 in its container is its **files**.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
-- **Add workspace** lists Linux machines on the tailnet without a server and
+- **Add device** lists Linux machines on the tailnet without a server and
   installs and starts one over SSH. The SSH host and user given at install
   are passed to the new server, which keeps them on its own machine row from
   its first start, so any Mac reaches it later exactly as the person's SSH
@@ -138,7 +143,7 @@ port, and installs servers that use it.
 ## Devices
 
 A device is a row of `machines`, so what it owns hangs off that row like a
-machine's. It has no server, no public key and no workspace, and it listens on
+machine's. It has no server and no public key, and it listens on
 nothing. To everything that needs a server behind a machine (the machine list,
 sealed secrets, the bots host, updates, installs) a device is not there;
 `devices.list` lists the devices and Remove removes one as it removes a
@@ -270,13 +275,15 @@ fetched by digest when needed.
 ### What syncs how
 
 - **Append-only**: session items, dictation history. Written
-  once by the owning machine or device, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), folders,
-  settings, schedules, sealed secrets, database descriptions, usage hours.
-  Only the owning machine writes its `schedules` and `usage_hours` rows; a
-  request about another machine's schedule entry is refused with the owner's
-  name, so the caller can send it there.
-- **Newest write wins, loser kept**: notes, pages, sheets and apps. Each write records
+  once by the owning machine or Apple device, never edited.
+- **Newest write wins**: machines, sessions (title, folder, archived), projects,
+  project joins, folders, folder references, settings, schedules, scheduled
+  task runs, sealed secrets, database descriptions, usage hours.
+  Only the owning machine writes its timers, wake-ups and `usage_hours` rows; a
+  request about another machine's timer or wake-up is refused with the owner's
+  name, so the caller can send it there. A scheduled task belongs to its
+  project, and any machine writes it.
+- **Newest write wins, loser kept**: notes and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
   becomes current and the other is saved in that artifact's version history.
@@ -286,9 +293,9 @@ fetched by digest when needed.
   histories have been read, the responses read from them, and the Library's
   index (below), which each library works out from the transcript it holds.
 
-Rows that belong to a machine or a device (sessions, folders, databases,
-schedules) carry its identifier in a column. Ownership is never held in a side
-table.
+Rows that belong to a machine or an Apple device (sessions, folders, databases,
+timers, wake-ups) carry its identifier in a column. Ownership is never held in a
+side table.
 
 ## Sessions
 
@@ -317,7 +324,12 @@ behind one adapter interface in the server and are treated alike:
   runtime that gives none, after a few seconds without output. Should an
   end report never come, it ends after two minutes without output with no
   tool call open and no question waiting. A goal does not count such a turn
-  or continue after it.
+  or continue after it. Claude Code's adapter starts one to compact a
+  session left idle for most of its prompt cache's hour: ACP runtimes are
+  asked for ACP's own compaction updates, a compaction shows as a step of
+  its own, and a turn that a compaction ends finishes a few seconds after it.
+  A report about a tool call or compaction that already ended neither opens
+  it again nor starts a turn.
 - When an item finishes (a user message, an assistant message, a tool call with
   its result) the server writes it once to `session_items`, in the same step as
   it announces it. Partial text is never written while it streams. When a
@@ -348,7 +360,7 @@ behind one adapter interface in the server and are treated alike:
   512,000 characters, given as its text or as an HTML file the agent wrote on
   the machine the session runs on (never from a bot), with its absolute local
   image paths embedded (each a real image of at most 10 MiB, the whole at most
-  25 MiB) on that machine. A visual reply is not a Page: it belongs to its chat only, is not in
+  25 MiB) on that machine. A visual reply is not an app: it belongs to its chat only, is not in
   the Library and is never edited. Its HTML is stored once, in the content
   store; the session gets one small item, `visualReply` (title, starting
   height, the width it asked for if any, digest, and whether the page starts
@@ -374,20 +386,34 @@ behind one adapter interface in the server and are treated alike:
   the reader's own server from a machine that holds the file. The Library
   lists the attachments of both sides' messages, and never takes a path in a
   message's text for a file, since it opens only on the machine that has it.
-- A client that subscribes gets the newest finished items, back to the start
-  of the turn of the 40th newest message, notice or visual reply (a turn's
-  end not counted), the item in progress if there is one, then live events.
-  A turn starts at the person's message, or after the turn before it ended.
-  Older items are fetched
-  a page of the same size at a time as the person scrolls back, from the
-  owning machine's server while it can be reached and from this machine's
-  library while it cannot. In those pages a tool call comes abridged: its
-  name, title, kind, plan, questions, how it ended and where it started,
-  without its input, output or a script's calls; a thought comes whole (a
-  task handed to a subagent is a call, even where its runtime reports it as
-  thinking), and live events carry every call whole. A turn's work shows
-  folded, and opening it fetches all its calls whole by id, from the same
-  place as the pages.
+- A client that subscribes gets the newest page of finished items, the item
+  in progress if there is one, then live events. A page reaches back to the
+  start of the turn of the 40th newest message, notice or visual reply (a
+  turn's end not counted); a turn starts at the person's message, or after
+  the turn before it ended. A page carries a chat's messages, notices and
+  visual replies, and in place of each finished turn's tool calls and
+  thoughts one block that says where they show, when they ran and the range
+  of items they lie in. Only the calls that decide what shows come: plans,
+  calls after a turn's last words, and a running turn's. They come abridged
+  (name, title, kind, plan, questions, how it ended and where it started,
+  without input, output or a script's calls), except a thought, which comes
+  whole (a task handed to a subagent is a call, even where its runtime
+  reports it as thinking). Live events carry every call whole.
+  Older pages are fetched as the person scrolls back, from the owning
+  machine's server while it can be reached and from this machine's library
+  while it cannot. A turn's work shows folded, and opening it fetches its
+  blocks' ranges whole, and its abridged calls by id, from the same place.
+  The UI draws only the rows near what shows, and keeps the chats it opened
+  or read ahead lately, so opening one again shows it at once while its
+  live view resumes. A chat whose row is pressed is read and made ready
+  while the press lasts, so letting go shows it the same way.
+- A new chat is only the UI's own until its first message: nothing is
+  saved or started on any machine while its harness, project, choices and
+  tools are picked. Its first Send is one request to the owner
+  (`sessions.start`), which saves the session with its choices and tools in
+  one write, checks the choices once its runtime opens and sends the
+  message; a choice refused or a message that cannot go removes the
+  session while it is still empty, and the UI keeps the text.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
@@ -412,14 +438,115 @@ behind one adapter interface in the server and are treated alike:
   is in; a message sent meanwhile goes once it has opened. Only servers
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
-  new chat's before its owner has replied.
+  new chat's from what its machine says its runtime offers there.
+- A server reads what each ready runtime offers, before any chat runs it
+  and again each time it starts: once its first sync with the other
+  machines is done, and when asked about a runtime not read since it
+  started (one that has not reported there yet is read before the answer). It opens the
+  runtime with no chat in a scratch folder, reads its models, chooses each
+  model once for that model's thinking levels, reads its permission modes
+  and slash commands, and closes it, deleting the native session from the
+  runtime's own history where the runtime keeps one from its start. What
+  the runtime opened with becomes what it was last used with only while it
+  has none. The synced slash commands come only from these reads, never
+  from a chat in a folder with project commands of its own.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.
 
 When a runtime no longer has the native session behind a chat, the server says
-so in the chat and offers a new session. It never starts a fresh native session
-under the old chat.
+so in the chat and asks whether to continue; until the person does, the chat
+can only be read. Continuing gives the same chat a new native session on its
+machine, with its saved choices, and the chat says it was picked back up. The
+session keeps its id and its transcript. The new native session's first input
+says why it is new, names the saved transcript in the library by session id,
+and gives the conversation so far within 64,000 characters: the person's last
+message, the agent's last words, the person's first message and the last tool
+call first, then the other messages newest first, then everything else newest
+first, in order, with each tool call's output cut to its last 2,000 characters
+and what was left out named by sequence numbers for `read_session`.
+
+The person can move a chat to another device of its project, or to another
+project on any device (or to no project there): into the project's
+current folder on that device. It stays the same session, with its id, its
+transcript and its choices. Before anything stops, the owner asks the new
+place whether it can take the chat (`session.checkTake`: its runtime runs
+there, and the folder has the chat's repository, see below), and, when a turn
+is running and the chat moves to another project, the person whether its
+agent keeps going there (refused with `keepGoingNeeded` until the move says,
+with `keepGoing`). A running turn then stops, as Stop stops it, with a notice
+that it stopped for the move, and the owner's server stops the runtime. Within
+its machine it then writes the new folder and
+directory. To another machine it sends `session.take` to that machine's
+server, which waits until its library holds every item the owner has saved,
+then writes itself as owner with the new folder and directory; the old owner
+writes the same in its own library before it answers, with the chat's timers
+and wake-ups handed to the new owner in that write, ends every live view
+there and refuses the session from then on, naming the new owner, so views
+follow it. When anything was said in the chat, the runtime in its new place
+starts a new native session, as a continued chat's does, told that the chat
+moved, where it works, where the conversation so far is saved in the library
+(the same session, which it goes on writing to) and, in a git repository,
+what of its code came along, with the conversation so far; the chat says
+where it moved, with its branch in a git repository, and that the prompt
+cache starts over. A chat whose turn was running goes on in its new place at
+once when it moved within its project, from one of its devices to another
+(or from one device to another in no project), and when it moved to another project only if the person said to keep it
+going: a move to another project is a filing, made for other reasons. Going
+on starts a turn there, so the agent picks up where it left off; no message is
+saved for it, the notice stands for it. An idle chat waits for the person's
+next message. Should the move fail after the turn stopped, the agent goes on
+where it was, if it would have gone on, unless the new machine stopped
+answering and may have taken the chat. The new machine takes it only from
+its owner, one take at a time, and refuses when more was said in the chat
+while its code was set up. The native sessions it had stay recorded where they ran, so
+their usage stays filed under it. A bot's chat stays with the bots. Should
+the new owner's answer be lost, the old one learns of the handover from the
+row sync brings: it ends its host for the chat and hands over its timers and
+wake-ups then.
+
+A chat whose directory is not in a git repository just moves: nothing of
+its directory comes along, and nothing is said of code. In a git repository,
+its code comes along into the copy of that repository in the folder it moves
+to: the folder itself, or a directory right inside it, known by its remote's
+address (`origin`, else its first), else by its first commit; moved into no
+project, into such a copy in the folder where that machine makes
+folders. Where there is none, the move is refused with `cloneNeeded`, whose
+message asks the person whether to clone the repository there; agreeing
+sends the move again with `clone`, and the new place clones it from its
+remote (or from the bundle alone, which then holds its whole history, when
+it has none) into a new directory there named after it, which is then the
+copy later moves find. Within its machine, a chat moving to a folder of the
+same repository, or out of every folder, keeps working where its code is.
+The owner packs the commit checked out, its branch, and its uncommitted
+changes as commits: the working tree with untracked files (ignored ones
+stay), through an index of its own, and what was staged, from a copy of the
+person's index, when that differs. What no remote has goes into a git bundle
+of at most 50 MiB in the owner's content store, which the new place fetches
+like any content. There, fetching from the repository's remotes first when
+the bundle needs commits it lacks, the work lands in the copy itself when
+that is a fresh clone, or when it is clean and on the same commit and branch
+and the chat brings no uncommitted changes, and otherwise in a new worktree
+of it under the server's `worktrees` folder, on the chat's branch (created,
+or fast-forwarded when it is behind and not checked out; on no branch, at
+the chat's commit, when the branch is checked out elsewhere, which the agent
+and the notice say; refused when it has commits the chat's lacks), with the
+changes uncommitted, deleted files deleted and the staged ones staged. No git hook runs, and an existing checkout and its index are never
+changed. A move that packs a repository's work refuses it in the middle of a
+merge, rebase, cherry-pick or revert, or with conflicts, before anything
+stops. Git LFS files land as their pointers. A chat with nothing said in it yet just moves.
+
+An agent can ask to move its own chat (`move_session`, with a device, a
+project or both, and what is left to do). Once the same checks pass, the person is asked in the chat,
+as a runtime's approvals are, and told that the repository is cloned there
+when it has none; for another project they choose whether it keeps going
+there. Once they agree, the chat moves when the turn ends, cloning the
+repository if need be, and, within its project or when they said to keep
+going, the turn there starts with what is left to do. A message from the
+person, Stop, another turn, or a turn that loses its native session, before
+the move runs, keeps it where it is, and no goal turn starts while it moves. A move that fails then says why in the chat, as does a turn there
+that cannot start, and a goal goes on where the chat is, unless the new
+machine stopped answering and may have taken it.
 
 Questions, approvals and run state are live state on the owning server. They
 are not stored in the library.
@@ -451,7 +578,8 @@ page on any machine reads its own library and so shows every machine.
   `XDG_DATA_HOME` in the server's environment adds the home it names. A turn
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
-  of which native session each of its sessions is (`native_sessions`) names
+  of which native session each of its sessions is (`native_sessions`, and
+  `earlier_native_sessions` for those a continued or moved chat had before) names
   the session and marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
@@ -541,7 +669,7 @@ release run stay in a local table. Only a release server sends. See
 
 The Library page is one stream of the links, images and files the person and
 their agents sent each other, in every chat, bot chat and the Forum. Notes,
-pages, sheets, apps and visual replies are not in it.
+apps and visual replies are not in it.
 
 - Each library keeps an index of them, `library_items`, one row per item. The
   writer keeps it in step with `session_items` in the same transaction as every
@@ -561,17 +689,72 @@ pages, sheets, apps and visual replies are not in it.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
 
-## Folders and the sidebar
+## Projects and the sidebar
 
-A folder is a name plus a directory on one machine. It belongs to that machine.
-A chat's folder is chosen before its first message and stays after that.
+The library's `projects` table holds the sidebar's projects: a name, a pin,
+a place in the order and a default device. Its `folders` table holds each
+project's folders: a directory on one machine, which belongs to that machine
+and is created by the server of the machine that will own it. A chat belongs to
+a folder, and through it to the folder's project. A chat's project is
+chosen before its first message; after that it changes only when the chat moves
+(see Sessions).
 
-The sidebar shows this machine first, then one section for each other machine,
-online or offline, titled by its workspace name: what Settings → Workspaces
-sets as "Appears as", a setting that syncs, or else the machine's name. The
-machine keeps its own name everywhere else. Each section lists that
-machine's folders. A chat started in a folder runs on that folder's machine.
-A new folder is created by the machine that will own it.
+On each device the folder chosen last is the project's current folder there,
+which its new chats use. A device's earlier folders stay in the project when
+its folder is changed, so their chats stay in it. Linking a directory that is
+already a folder in another project brings that project in, with all its
+devices, chats, notes, apps and scheduled tasks. The project that joined is
+kept, and a `project_joins` row points it at the one it joined. Nothing filed
+in it is rewritten: its folders, notes, apps and tasks are read through the
+join, so a folder or note filed in it by a machine that has not yet synced the
+join lands in the target, and no edit of a folder can undo the join. On the
+devices the target already had, its current folders stay current until another
+is chosen. A join into a project removed meanwhile does not hold, and the
+project stays as it was, with everything in it. Unlinking a device takes its
+folders out into a project of their own with the same name, which records the
+folders it left behind. When two devices unlink each other at once, the
+project is left with no folders. A server that sees that, and sees every
+folder one unlink left behind in another split, joins the first project split
+from it back in, so its notes and apps keep a device; every server that does it
+writes the same. A server looks only after a whole pull, so one still receiving
+the folders never does it. Removing a project removes its folders; its chats,
+notes and apps stay, in no project.
+A folder's other directories are a row of their own, so editing them never
+undoes a move. A server makes its folders, and removes their directories, one at
+a time, so a directory is never linked again while it is being removed.
+
+A library from before projects had folders of its own in the sidebar. When it
+opens, each of them becomes a project with the folder's name, pin and place,
+whose only device is the folder's machine, and its notes, apps and scheduled
+tasks go with it. Each project takes its folder's id and stamp, so every
+library makes the same rows, whatever it had synced.
+
+Pages and sheets from earlier releases become notes the same way, keeping their
+ids, stamps and version history. A page's blocks keep their reading order, a task
+becomes a ☐ or ☑ line, and an embedded artifact becomes a line naming it. Notes
+hold no images, so a page's images go to an app beside it. A sheet becomes a
+note with its table.
+
+The servers own all of this. `projects.list` gives each project its folders
+in order (devices as they joined, each device's current folder first) and the
+device a new chat in it starts on now: the default while it is online, else the
+first online device, else the default. A UI draws that and reads it again when a
+machine comes online or goes away. A scheduled task names a project and a
+preferred device, and runs in the project's current folder on the device
+that runs it.
+
+Devices go by what Settings → Devices sets as "Appears as", a setting that
+syncs, or else the machine's name.
+
+Notes and apps are filed under a project: they are in the library, not on a
+device.
+
+The Inbox lists every chat, bot chat and Forum room the person has not
+settled, from every project. It is drawn from what the UI already reads
+and has no request of its own. Settling is
+a session's `settled_at`, synced like `read_at`: the newest item when it was
+settled. The session reads as settled until a newer item is shown, so new
+activity brings it back to the Inbox.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
 settled, from every workspace. It is drawn from what the UI already reads
@@ -586,18 +769,18 @@ was stopped, or was cut short because its server stopped. Nothing in between
 moves a chat: its notes, tool calls and approvals do not. Several chats can run
 at once and keep their places until one is sent a message or finishes.
 
-## Notes, pages, sheets and apps
+## Notes and apps
 
 These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases.
+of the app's document, and it can read from databases. A project in the
+sidebar lists the notes and apps filed in it, beside its chats.
 
 ## Databases
 
-A database is a named SQLite file that notes, pages, sheets and apps link to
-for live data. It is separate from the library.
+A database is a named SQLite file that notes and apps link to for live data. It is separate from the library.
 
 - It lives on one owning machine. That machine's server is its only writer.
 - Any machine can write to it: the write goes to the owner's server through the
@@ -691,7 +874,8 @@ window holds, and returns a screenshot; it saves nothing.
   or stop only a session it manages: one where it is the author of an item,
   because it started it or sent it a message, and never its own.
   `start_session` returns once the caller's machine holds the new session, so
-  the next call can name it.
+  the next call can name it. A session moves only itself (`move_session`),
+  once the person agrees.
 - Every session's model, thinking level and permission mode show with it
   (`list_sessions`, `read_session`), from its synced row. `list_models` asks
   the owning machine what each runtime offers there, as its picker does, and
@@ -723,15 +907,74 @@ window holds, and returns a screenshot; it saves nothing.
   The bot's chat saves the message as from that session. Only bots post to
   the Forum, with their own tools.
 
+## The MCP gateway
+
+The person sets up other MCP servers once, in Woven Matter, and every agent it
+runs gets them, whatever its harness. Agents never connect to them directly.
+
+- The servers are in the synced setting `mcpGateway`, with one switch for all
+  of them: by URL (Streamable HTTP) or by a command, each with its headers or
+  environment, which may name `${NAME}` variables of the server's
+  environment (a command's arguments may also name its own values). A value
+  marked secret and a server's OAuth client secret are sealed for every
+  machine (`mcp-gateway.values.<name>`), never come back to a UI, and serve
+  only the address, or the command with its arguments, they were entered
+  for, as each machine resolves it. Only the gateway's own
+  requests write that setting and those secrets.
+- Each session is given each server under its own name as a stdio server: the
+  same bridge as the Woven MCP, with a key of its own for that server. The
+  server of the machine the session runs on relays the bridge: it starts a
+  command server itself, in the session's folder, or reaches a URL server
+  with its headers and Woven Matter's sign-in, added on that last hop. A
+  session gets the list of servers as it is when its runtime opens; the relay
+  checks each message against the gateway as it is then, and ends once its
+  server is turned off, removed or changed. OpenCode, one process for every
+  session, gets the list as it is when that process starts, and starts its
+  command servers in the home folder.
+- Every bot gets the gateway's servers too. The bots runtime asks for their
+  tools over its own connection to the server, as it asks for the Woven
+  tools, and again whenever the gateway or a server's tools change; the
+  host's server is their MCP client, through the same relay, with command
+  servers started in its home folder.
+- Woven Matter signs in to a URL server itself (MCP authorization: resource
+  and server metadata, client registration or the client given, PKCE). The
+  browser returns to a listener on the Mac it was started from, so only the
+  UI on that Mac starts it. The tokens are sealed for every machine
+  (`mcp-gateway.token.<name>`), so one sign-in serves every machine; any
+  server refreshes them, and a sign-in serves only the address and client it
+  was given for. The setting names each server's current sign-in, which a
+  refresh never writes, so a sign-out or a new sign-in outlasts a refresh
+  another machine saves later. A configured client secret goes only to the sign-in server
+  the person names, or else one on the MCP server's own origin. The relay
+  never follows a redirect and sends credentials only over HTTPS, or HTTP on
+  the same machine.
+- **Found in your agents** lists the servers Claude Code, Codex, Grok Build
+  (Cursor's file) and OpenCode load from their own config on that machine.
+  Adding one copies it; `${NAME}` references come along, and values the file
+  writes out, credential-looking URL parameters and arguments among them,
+  are entered again as secrets. Woven Matter never changes those
+  files.
+
 ## Scheduling
 
 Each server has one scheduler. Scheduled tasks, timers and wake-ups are
-entries in `schedules`. Each entry belongs to the machine that will run it.
-Only that machine's server writes and fires it. An entry that came due while
-its server was off fires once, late, when the server is back. No occurrence
-fires twice.
-The Scheduled tasks page lists tasks from every machine and lets the person
-create, edit and delete them.
+entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
+only that machine's server writes and fires it. A scheduled task belongs to its
+project and runs only on the project's devices: its preferred device while
+that is online and one of them, else the first of them online, in the order
+they joined it. A new or edited entry counts its occurrences from when it was
+written, so every machine works out the same ones. Before running a task's
+occurrence, a server claims it from each other online device of the task, so of
+two that took it at once the one with the lower machine identifier runs it. It
+then records the run in `schedule_runs` before it starts, and every machine
+moves past an occurrence another has run. A server that has just started, or
+woken from sleep, runs no task until it has pulled afresh from every machine it
+can reach. On each device a task continues its own session there, unless it
+starts a new one each run. An entry that came due while the machines that run
+it were off fires once, late, when one is back. No occurrence fires twice,
+unless the devices that could run it cannot reach each other at that moment.
+The Scheduled tasks page lists every task and lets the person create, edit and
+delete them.
 
 ## Bots
 
@@ -823,7 +1066,7 @@ transfer.
   gives the transfer back, and an old host that lost the reply waits for the
   target's answer.
 - Each new host saves the chats under sessions of its own and carries over
-  what the person set on the old ones: title, Trash, folder, pin and read
+  what the person set on the old ones: title, Trash, project, pin and read
   state. Deleting a bot chat deletes it in the bots runtime, so it never comes
   back.
 

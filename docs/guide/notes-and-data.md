@@ -1,27 +1,34 @@
 # Notes and data
 
-Notes, pages, sheets and apps live in your library beside your chats. Any
-machine can edit them at any time, online or not, and the changes sync. You can
-write them without an agent, or open one beside a chat and work on it together.
+Notes and apps live in your library beside your chats. Any machine can edit
+them at any time, online or not, and the changes sync. You can write them
+without an agent, or open one beside a chat and work on it together.
 
-## Notes, pages, sheets and apps
+## Notes
 
-Choose **New artifact** in the sidebar and pick **Note**, **Page**, **Sheet**
-or **App**.
+Choose **New note** at the top of the sidebar, or open a project, choose
+**Notes**, then **New**. A note is rich writing: headings, lists, tables and links. A project's
+**Notes** list, beside its **Chats** and **Apps**, shows the notes filed in it.
 
-- A **Note** is plain writing.
-- A **Page** is a flowing document of components: text, tasks, tables, nested
-  sections, and embedded notes, sheets or apps.
-- A **Sheet** is a table.
-- An **App** is a live HTML document, such as a dashboard or calculator. It keeps
-  what you type into its controls, and it can show data from a database.
+## Apps
 
-Artifacts, browser pages and document previews share one tab strip beside the
+An app is a live HTML document, such as a dashboard or calculator. It keeps what
+you type into its controls, and it can show data from a database. Every app is
+on the **Apps** page in the sidebar; choose **New app** there, then describe it
+in the chat and the agent builds it.
+
+Notes, apps, browser pages and document previews share one tab strip beside the
 chat. Closing a tab keeps the saved item.
 
-Agents work with these through the Woven tools: they can find and read all four,
-create and edit notes, pages and apps, and rename sheets. You see their changes
-in the editor.
+Agents work with notes and apps through the Woven tools: they can find, read,
+create and edit both. You see their changes in the editor.
+
+## Find
+
+Press **⌘F** in a note to find text in it. Every match is highlighted and the
+count shows which one you are on. Press **Return** or **⌘G** for the next match
+and **Shift-Return** or **Shift-⌘G** for the previous one. **Esc** closes Find
+and leaves the match selected.
 
 ## Version history
 
@@ -33,8 +40,8 @@ newer edit becomes current and the other is kept in its version history.
 
 **Library** is one stream of everything you and your agents sent each other: the
 links in messages, the images and the files, from every machine's chats, your
-bots' chats and the Forum. Notes, pages, sheets and apps are not in it; they are
-under **Artifacts** in the sidebar.
+bots' chats and the Forum. Notes and apps are not in it; notes are in the
+sidebar and apps are on the **Apps** page.
 
 - A link is a web address written in a message, including the sources an agent
   cites. Addresses in code, paths and addresses on the machine itself
@@ -42,8 +49,7 @@ under **Artifacts** in the sidebar.
 - An image or file is one attached to a message.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
-Sent to me), **Workspace** (This Mac or a remote workspace, or one or more of
-the folders listed under each), **Agent type** (Bots for your bots'
+Sent to me), **Project** (one or more projects, No project, or Bots), **Agent type** (Bots for your bots'
 chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 The stream shows 25 items at a time; move between pages with the arrows under
@@ -82,7 +88,7 @@ write data through the Woven database tools.
 - After each write the owner shares a copy, and every machine reads from its
   latest copy. While the owner is offline, linked content shows the last copy
   and says so.
-- **Copy to workspace…** makes an independent database on another machine. It
+- **Copy to device…** makes an independent database on another device. It
   does not follow later changes to the original.
 
 ## Show live data

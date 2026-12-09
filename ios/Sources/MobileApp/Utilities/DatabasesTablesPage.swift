@@ -20,20 +20,20 @@ struct DatabasesTablesPage: View {
     var body: some View {
         List {
             if let database {
-                details(database).folderRow()
+                details(database).homeRow()
                 if let error {
-                    DatabasesNotice(text: error) { Task { await load() } }.folderRow()
+                    DatabasesNotice(text: error) { Task { await load() } }.homeRow()
                 } else if let described {
                     tables(described, database: database)
                 } else {
-                    FolderCaption("Reading tables…").folderRow()
+                    HomeCaption("Reading tables…").homeRow()
                 }
             } else {
-                FolderCaption(store.isRefreshing ? "Reading databases…" : "This database is no longer in your library.")
-                    .folderRow()
+                HomeCaption(store.isRefreshing ? "Reading databases…" : "This database is no longer in your library.")
+                    .homeRow()
             }
         }
-        .folderList()
+        .homeList()
         .refreshable {
             await store.refresh()
             await load()
@@ -85,19 +85,19 @@ struct DatabasesTablesPage: View {
             .padding(.top, 8)
             .padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
-            .folderRow()
+            .homeRow()
         if description.tables.isEmpty {
-            FolderCaption("No tables yet").folderRow()
+            HomeCaption("No tables yet").homeRow()
         }
         ForEach(description.tables, id: \.name) { table in
             Button {
                 model.push(.databaseTable(machineID: machineID, databaseID: databaseID, table: table.name))
             } label: {
-                FolderRowLabel(title: table.name, subtitle: Self.summary(table)) { FolderGlyph(glyph: .columns) }
+                HomeRowLabel(title: table.name, subtitle: Self.summary(table)) { HomeGlyph(glyph: .columns) }
             }
-            .buttonStyle(FolderRowButtonStyle())
+            .buttonStyle(HomeRowButtonStyle())
             .accessibilityIdentifier("databases-table-\(table.name)")
-            .folderRow()
+            .homeRow()
         }
     }
 

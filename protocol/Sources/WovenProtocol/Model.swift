@@ -51,10 +51,9 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// The setting that holds what a machine's workspace is called under Remote
-/// workspaces in every Mac's sidebar. Unset, it goes by the machine's name,
-/// which stays as it is.
-public func workspaceNameSetting(_ machineID: String) -> String { "workspace.name.\(machineID)" }
+/// The setting that holds the name another device appears as in every Mac's sidebar
+/// and composer. Unset, it goes by the machine's name, which stays as it is.
+public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
@@ -140,7 +139,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var archived: Bool
   /// When it was last moved to Trash.
   public var archivedAt: Date?
-  public var pinned: Bool
+  /// Its place among the pinned, lowest first; 0 when it is not pinned.
+  public var pinOrder: Int64
+  public var pinned: Bool { pinOrder != 0 }
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
@@ -161,7 +162,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
-              archived: Bool, pinned: Bool = false, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
+              archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil) {
     self.id = id
@@ -175,7 +176,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.permission = permission
     self.archived = archived
     self.archivedAt = archivedAt
-    self.pinned = pinned
+    self.pinOrder = pinOrder
     self.goal = goal
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt ?? createdAt
@@ -209,29 +210,197 @@ public struct SessionItem: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-extension Array where Element == SessionItem {
-  /// A newer page of the same session's items (a snapshot, or the saved
-  /// newest page) joined onto older items already held: the page wins for
-  /// the range it covers, and the held items before it stay when they reach
-  /// up to it. Held items that leave a gap before the page are dropped, so
-  /// what is held is always one unbroken run of the session. A tool call
-  /// held whole stays whole where the page has it abridged: an item never
-  /// changes, so it is the same call with what was fetched of it.
-  public func joined(withNewer page: [SessionItem]) -> [SessionItem] {
-    var whole: [String: SessionItem] = [:]
-    for item in self {
-      if case .toolCall(let call) = item.content, call.abridged != true { whole[item.id] = item }
-    }
-    let page = whole.isEmpty ? page : page.map { item in
-      guard case .toolCall(let call) = item.content, call.abridged == true, let held = whole[item.id] else { return item }
-      return held
-    }
-    guard let first = page.map(\.sequence).min() else { return page }
-    let before = filter { $0.sequence < first }.sorted { $0.sequence < $1.sequence }
-    guard before.last?.sequence == first - 1 else { return page }
-    let ids = Set(page.map(\.id))
-    return before.filter { !ids.contains($0.id) } + page
+/// A page of a chat as a reader opens it (`SessionTranscript`, and a
+/// subscriber's snapshot): its messages, notices and visual replies, and in
+/// place of the tool calls and thoughts of each finished turn, one
+/// `SessionWorkBlock` that says where they show and when they ran. A turn's
+/// work shows folded, so its calls are fetched only when it is opened.
+/// Some calls come anyway, abridged (`ToolCall.abridged`): those of a turn
+/// not ended yet, those that show after a turn's last words (they decide
+/// whether those words are its answer or commentary), and plans.
+///
+/// Every item from `start` through `end` is in `items` or in the range of
+/// one of `work`'s blocks, so what a reader holds is one unbroken stretch
+/// of the session.
+public struct SessionPage: Codable, Sendable, Hashable {
+  public var items: [SessionItem]
+  public var work: [SessionWorkBlock]
+  public var start: Int
+  public var end: Int
+
+  /// The messages a subscriber's snapshot holds, and each page back a chat
+  /// asks for (`SessionTranscript`).
+  public static let messages = 40
+
+  public init(items: [SessionItem] = [], work: [SessionWorkBlock] = [], start: Int = 1, end: Int = 0) {
+    self.items = items
+    self.work = work
+    self.start = start
+    self.end = end
   }
+
+  /// It covers nothing.
+  public var isEmpty: Bool { end < start }
+
+  /// A newer page of the same session (a snapshot, the saved newest page)
+  /// joined onto this one: the newer page wins for what it covers, and
+  /// what this one holds before it stays when it reaches up to it;
+  /// otherwise the newer page replaces it, so what is held never has a
+  /// gap. What this one holds whole stays whole where the newer page has
+  /// it abridged or in a block: an item never changes.
+  public func joined(withNewer newer: SessionPage) -> SessionPage {
+    guard !newer.isEmpty else { return isEmpty ? newer : self }
+    var joined = newer.keepingWhole(from: self)
+    guard !isEmpty, start < newer.start, end >= newer.start - 1 else { return joined }
+    let ids = Set(joined.items.map(\.id))
+    joined.items = items.filter { $0.sequence < newer.start && !ids.contains($0.id) } + joined.items
+    // A block that reaches into the newer page stays: what it stands for
+    // below the newer page is in no other. The newer page's block of the
+    // same turn stands for only its part from the newer page's start, and
+    // is named after its own first item there; it ends on the same last
+    // item, which no other turn's block does, so the held one takes its place.
+    let reaching = work.filter { $0.sequences.lowerBound < newer.start }
+    let reachingIDs = Set(reaching.map(\.id))
+    let across = reaching.filter { $0.sequences.upperBound >= newer.start }
+    joined.work = reaching + joined.work.filter { block in
+      !reachingIDs.contains(block.id) && !across.contains { $0.sequences.upperBound == block.sequences.upperBound }
+    }
+    joined.start = start
+    return joined
+  }
+
+  /// This page with the whole items of `range`, which it covers, in it, as
+  /// fetched when a turn's work is opened: they take the place of what it
+  /// held of that range, and of the blocks within it.
+  public func filling(_ range: ClosedRange<Int>, with whole: [SessionItem]) -> SessionPage {
+    var page = self
+    let fetched = Set(whole.map(\.id))
+    page.items = (items.filter { !range.contains($0.sequence) || !fetched.contains($0.id) }
+      + whole.filter { range.contains($0.sequence) }).sorted { $0.sequence < $1.sequence }
+    page.work = work.filter { !range.contains($0.sequences.lowerBound) || !range.contains($0.sequences.upperBound) }
+    return page
+  }
+
+  /// It holds `range` whole: no part of it is outside the page.
+  public func covers(_ range: ClosedRange<Int>) -> Bool { !isEmpty && start <= range.lowerBound && range.upperBound <= end }
+
+  /// The ranges to fetch whole to open these blocks: theirs, joined with
+  /// those of any block they overlap, so no block is left half fetched.
+  public func ranges(opening blocks: [SessionWorkBlock]) -> [ClosedRange<Int>] {
+    var ranges = blocks.map(\.sequences).sorted { $0.lowerBound < $1.lowerBound }
+    var grew = true
+    while grew {
+      grew = false
+      for block in work where !ranges.contains(where: { $0.contains(block.sequences.lowerBound) && $0.contains(block.sequences.upperBound) }) {
+        guard let index = ranges.firstIndex(where: { $0.overlaps(block.sequences) }) else { continue }
+        ranges[index] = min(ranges[index].lowerBound, block.sequences.lowerBound)...max(ranges[index].upperBound, block.sequences.upperBound)
+        grew = true
+      }
+      ranges.sort { $0.lowerBound < $1.lowerBound }
+      var merged: [ClosedRange<Int>] = []
+      for range in ranges {
+        if let last = merged.last, last.overlaps(range) || last.upperBound + 1 == range.lowerBound {
+          merged[merged.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+        } else {
+          merged.append(range)
+        }
+      }
+      ranges = merged
+    }
+    return ranges
+  }
+
+  /// What `held` holds whole in place of this page's abridged calls, and of
+  /// blocks whose whole range it holds as items.
+  private func keepingWhole(from held: SessionPage) -> SessionPage {
+    guard !held.isEmpty else { return self }
+    var whole: [String: SessionItem] = [:]
+    for item in held.items {
+      if case .toolCall(let call) = item.content, call.abridged == true { continue }
+      whole[item.id] = item
+    }
+    var page = self
+    page.items = items.map { item in
+      guard case .toolCall(let call) = item.content, call.abridged == true, let kept = whole[item.id] else { return item }
+      return kept
+    }
+    // Opened: every item of its range is held whole. A block over items
+    // held abridged (a turn's calls, held while it ran) stays a block.
+    let wholeSequences = Set(whole.values.map(\.sequence))
+    let opened = work.filter { block in
+      block.sequences.allSatisfy(wholeSequences.contains)
+    }
+    guard !opened.isEmpty else { return page }
+    let ids = Set(opened.map(\.id))
+    page.work = work.filter { !ids.contains($0.id) }
+    let present = Set(page.items.map(\.id))
+    let added = whole.values.filter { item in
+      !present.contains(item.id) && opened.contains { $0.sequences.contains(item.sequence) }
+    }
+    page.items = (page.items + added).sorted { $0.sequence < $1.sequence }
+    return page
+  }
+}
+
+/// The tool calls and thoughts of one turn left out of a page
+/// (`SessionPage`): where they show, when they ran and the range of the
+/// session's items they lie in, so a reader shows the turn folded and
+/// fetches that range whole when it is opened (`SessionItems`).
+public struct SessionWorkBlock: Codable, Sendable, Hashable, Identifiable {
+  /// The id of its first item as the turn shows it, which also names a
+  /// turn that starts with it.
+  public var id: String
+  /// Where it shows: where its first item does (`sessionItemOrder`).
+  public var sequence: Int
+  public var start: ToolCallStart?
+  /// When its first item, and the last of them, finished.
+  public var firstAt: Date
+  public var lastAt: Date
+  /// The calls and thoughts in it that draw a row when the turn is open: a
+  /// thought with nothing in it, and a visual reply's call that worked
+  /// (the reply shows as its own item), draw none.
+  public var steps: Int
+  /// The sequences of its first and last items; the items between that a
+  /// page holds are in its `items`.
+  public var sequences: ClosedRange<Int>
+
+  public init(id: String, sequence: Int, start: ToolCallStart?, firstAt: Date, lastAt: Date, steps: Int,
+              sequences: ClosedRange<Int>) {
+    self.id = id
+    self.sequence = sequence
+    self.start = start
+    self.firstAt = firstAt
+    self.lastAt = lastAt
+    self.steps = steps
+    self.sequences = sequences
+  }
+}
+
+/// A session's items in the order they started. Items are numbered in the
+/// order they finish, so a call that ran while others finished (a tool a
+/// reply was written beside, a script whose visual reply was saved first)
+/// would otherwise show after them. A call the server saw start says where
+/// (`ToolCallStart`): right after the item it followed, among the calls
+/// that followed that item in the order they started. Every other item
+/// keeps its sequence, so items without a start never change order among
+/// themselves, and a session with none shows as it was saved. An item in
+/// progress without a start (a reply being written) comes last. One sort of
+/// the placed calls and one merge: no clock and no repeated passes.
+public func sessionItemOrder<Value>(_ items: [(start: ToolCallStart?, sequence: Int?, value: Value)]) -> [Value] {
+  let placed = items.compactMap { item in item.start.map { (start: $0, value: item.value) } }
+    .sorted { ($0.start.after, $0.start.order) < ($1.start.after, $1.start.order) }
+  var ordered: [Value] = []
+  var next = placed.startIndex
+  for item in items where item.start == nil {
+    guard let sequence = item.sequence else { continue }
+    while next < placed.endIndex, placed[next].start.after < sequence {
+      ordered.append(placed[next].value)
+      next += 1
+    }
+    ordered.append(item.value)
+  }
+  ordered += placed[next...].map(\.value)
+  return ordered + items.filter { $0.start == nil && $0.sequence == nil }.map(\.value)
 }
 
 /// A bot's main chat (no thread title) or one of its threads. The id is scoped to the bot.
@@ -310,6 +479,10 @@ public struct ToolKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let plan = ToolKind(rawValue: "plan")
   /// A child task (subagent); `output` is its result.
   public static let task = ToolKind(rawValue: "task")
+  /// The runtime compacted the conversation's context: it summarised the
+  /// history so far to free room. `output` is the summary it kept, when the
+  /// runtime shares it; a failed one's `output` says what went wrong.
+  public static let compaction = ToolKind(rawValue: "compaction")
   /// A script the model wrote that calls tools (a harness's code mode).
   /// `input` is the script's source as plain text, `output` what the script
   /// printed or returned, `failed` how it ended, and `calls` the tool calls
@@ -370,10 +543,10 @@ public struct ToolCall: Codable, Sendable, Hashable {
   /// Where the call started among the session's items, set by the server
   /// that ran it. A call that arrived already finished has none.
   public var start: ToolCallStart?
-  /// True when its `input`, `output` and `calls` were left out, as a
-  /// subscriber's snapshot and a page by messages carry a call (`input` is
-  /// then empty), so a chat shows its messages without its work log.
-  /// `SessionItems` with `ids` gives it whole. A thought is never abridged:
+  /// True when its `input`, `output` and `calls` were left out, as a page
+  /// (`SessionPage`) carries the calls it keeps (`input` is then empty), so
+  /// a chat shows its messages without its work log. `SessionItems` with
+  /// `ids` gives it whole. A thought is never abridged:
   /// its text is what a folded turn shows of it. A task handed to a
   /// subagent that its runtime reports as thinking (a `think` call given a
   /// `prompt` and a `description`) is.
@@ -446,8 +619,14 @@ public struct Notice: Codable, Sendable, Hashable {
       try container.encode(rawValue)
     }
 
-    /// The runtime no longer has this chat's native session; offer a new session.
+    /// The runtime no longer has this chat's native session; offer to continue.
     public static let nativeSessionGone = Kind(rawValue: "nativeSessionGone")
+    /// The person continued the chat after its native session was lost; a
+    /// new one takes over from here.
+    public static let nativeSessionContinued = Kind(rawValue: "nativeSessionContinued")
+    /// The chat moved to another folder or machine; a new native session
+    /// takes over there.
+    public static let sessionMoved = Kind(rawValue: "sessionMoved")
     /// A turn failed.
     public static let failure = Kind(rawValue: "failure")
     /// The server stopped while a turn was running; its reply may be cut short.
@@ -468,7 +647,7 @@ public struct Notice: Codable, Sendable, Hashable {
 }
 
 /// A visual reply: self-contained HTML an agent published in the chat with
-/// `render_html`. It is not a Page artifact. Its HTML is stored once, in the
+/// `render_html`. It is not an app. Its HTML is stored once, in the
 /// content store by digest; another machine fetches it when it is opened.
 public struct VisualReply: Codable, Sendable, Hashable {
   public var title: String
@@ -672,7 +851,8 @@ public struct LiveItem: Codable, Sendable, Hashable, Identifiable {
 public enum RunState: String, Codable, Sendable, Hashable {
   case idle
   case running
-  /// The native session is gone; the chat can only be read.
+  /// The native session is gone; the chat can only be read until the person
+  /// continues it.
   case nativeSessionGone
 }
 
@@ -887,23 +1067,22 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
   }
 }
 
-/// Everything a subscriber needs before live events: the newest finished
-/// items, as a page by messages holds them (`SessionItems.pageMessages`,
-/// tool calls abridged; older ones come from `SessionItems` with
-/// `beforeSequence`), the items in progress, whole, run state, open prompts
-/// and the configuration, all taken at one instant.
+/// Everything a subscriber needs before live events: the newest page of
+/// finished items (`SessionPage`, older ones from `SessionTranscript`), the
+/// items in progress, whole, run state, open prompts and the configuration,
+/// all taken at one instant.
 public struct SessionSnapshot: Codable, Sendable, Hashable {
   public var session: Session
-  public var items: [SessionItem]
+  public var page: SessionPage
   public var inProgress: [LiveItem]
   public var run: RunState
   public var prompts: [Prompt]
   public var configuration: SessionConfiguration
 
-  public init(session: Session, items: [SessionItem], inProgress: [LiveItem], run: RunState, prompts: [Prompt],
+  public init(session: Session, page: SessionPage, inProgress: [LiveItem], run: RunState, prompts: [Prompt],
               configuration: SessionConfiguration = SessionConfiguration()) {
     self.session = session
-    self.items = items
+    self.page = page
     self.inProgress = inProgress
     self.run = run
     self.prompts = prompts
@@ -996,33 +1175,75 @@ public enum SessionEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// A name plus a directory on one machine, which owns it.
+/// A directory on one machine, which owns it, in one project.
 public struct Folder: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String
-  public var name: String
+  public var projectID: String
   public var path: String
-  public var pinned: Bool
-  /// Order in the sidebar among the machine's folders, lowest first.
-  public var position: Int
   /// The server made the directory (rather than the person linking one), so
   /// deleting the folder may delete the directory too.
   public var managed: Bool
   /// Other directories on the machine its agents may use.
   public var references: [String]
+  /// The folder new chats in its project use on its machine.
+  public var current: Bool
   public var createdAt: Date
 
-  public init(id: String, machineID: String, name: String, path: String, pinned: Bool = false, position: Int = 0,
-              managed: Bool = false, references: [String] = [], createdAt: Date) {
+  public init(id: String, machineID: String, projectID: String, path: String, managed: Bool = false,
+              references: [String] = [], current: Bool = true, createdAt: Date) {
     self.id = id
     self.machineID = machineID
-    self.name = name
+    self.projectID = projectID
     self.path = path
-    self.pinned = pinned
-    self.position = position
     self.managed = managed
     self.references = references
+    self.current = current
     self.createdAt = createdAt
+  }
+}
+
+/// A project: one name in the sidebar, linked to a folder on each of its devices. Its
+/// notes and apps are in the library, whichever devices it has.
+public struct Project: Codable, Sendable, Hashable, Identifiable {
+  public var id: String
+  public var name: String
+  public var pinned: Bool
+  /// Order in the sidebar, lowest first.
+  public var position: Int
+  /// The device new chats start on while it is online, as the person chose it; nil for
+  /// its first device.
+  public var defaultMachineID: String?
+  /// Where a new chat starts now, as the server answering sees its machines: the
+  /// default device while it is online, else the first of its devices online, else the
+  /// default. Nil with no folders.
+  public var preferredMachineID: String?
+  /// Its folders, its devices in the order they joined, and on each device the
+  /// earlier folders after the current one.
+  public var folders: [Folder]
+  public var createdAt: Date
+
+  public init(id: String, name: String, pinned: Bool = false, position: Int = 0, defaultMachineID: String? = nil,
+              preferredMachineID: String? = nil, folders: [Folder] = [], createdAt: Date) {
+    self.id = id
+    self.name = name
+    self.pinned = pinned
+    self.position = position
+    self.defaultMachineID = defaultMachineID
+    self.preferredMachineID = preferredMachineID
+    self.folders = folders
+    self.createdAt = createdAt
+  }
+
+  /// Its devices, in the order they joined.
+  public var machineIDs: [String] {
+    var seen = Set<String>()
+    return folders.map(\.machineID).filter { seen.insert($0).inserted }
+  }
+
+  /// The folder new chats on `machineID` use.
+  public func current(on machineID: String) -> Folder? {
+    folders.first { $0.machineID == machineID && $0.current }
   }
 }
 
@@ -1071,10 +1292,18 @@ public struct LibraryEvent: Codable, Sendable, Hashable {
   /// The synced tables written since the previous event; every table in the
   /// subscription's first reply.
   public var tables: [String]
+  /// The sessions whose rows or items were written since the previous
+  /// event, when they are few (`fewSessions`), so a list reads only those
+  /// again; nil when they are many, and in the subscription's first reply.
+  public var sessions: [String]?
 
-  public init(changed: Int64, tables: [String]) {
+  /// The most sessions an event names.
+  public static let fewSessions = 32
+
+  public init(changed: Int64, tables: [String], sessions: [String]? = nil) {
     self.changed = changed
     self.tables = tables
+    self.sessions = sessions
   }
 }
 

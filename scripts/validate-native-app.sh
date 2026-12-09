@@ -49,6 +49,7 @@ test -f "$app/Contents/Resources/BrowserLicenses/LICENSE.txt"
 test -f "$app/Contents/Resources/BrowserLicenses/CREDITS.html"
 resources="${app}/Contents/Resources"
 cmp "$repo_root/docs/assets/LUCIDE_LICENSE.txt" "$resources/LUCIDE_LICENSE.txt"
+for font in "$repo_root"/app/App/Fonts/*; do cmp "$font" "$resources/$(basename "$font")"; done
 test -x "${resources}/Cua/cua-driver"
 test -f "${resources}/Cua/LICENSE.txt"
 test -f "${resources}/Cua/THIRD-PARTY-NOTICES.md"
@@ -113,21 +114,21 @@ test -f "${resources}/default-agent/.node-version"
 # static woven-server for each architecture LinuxInstall accepts, and the Linux Node
 # the target downloads, as server/linux-build.json records it. Nothing else.
 python3 -I - "${resources}/linux-server" "${resources}/default-agent/.node-version" "$repo_root/server/linux-build.json" <<'PY'
-import json, pathlib, sys, tarfile
+import json, os, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 record = json.loads(pathlib.Path(sys.argv[3]).read_text())
 expected = {'version': pathlib.Path(sys.argv[2]).read_text().strip(),
             'x86_64': record['nodeLinuxX64SHA256'], 'aarch64': record['nodeLinuxArm64SHA256']}
 assert json.loads((root / 'node.json').read_text()) == expected, 'linux-server/node.json does not match the recorded Linux Node'
 assert sorted(p.relative_to(root).as_posix() for p in root.rglob('*')) == \
-    ['linux-aarch64', 'linux-aarch64/woven-server.tar.xz', 'linux-x86_64', 'linux-x86_64/woven-server.tar.xz', 'node.json'], \
+    ['linux-aarch64', 'linux-aarch64/woven-server', 'linux-x86_64', 'linux-x86_64/woven-server', 'node.json'], \
     'linux-server holds more than the two servers and node.json'
 for arch, machine in (('x86_64', 0x3E), ('aarch64', 0xB7)):
-    with tarfile.open(root / f'linux-{arch}' / 'woven-server.tar.xz') as archive:
-        members = archive.getmembers()
-        assert [(m.name, m.isfile()) for m in members] == [('woven-server', True)], \
-            f'linux-{arch}/woven-server.tar.xz holds more than woven-server'
-        header = archive.extractfile(members[0]).read(20)
+    server = root / f'linux-{arch}' / 'woven-server'
+    assert server.is_file() and not server.is_symlink() and os.access(server, os.X_OK), \
+        f'linux-{arch}/woven-server is not an executable file'
+    with server.open('rb') as executable:
+        header = executable.read(20)
     assert header[:4] == b'\x7fELF' and int.from_bytes(header[18:20], 'little') == machine, \
         f'linux-{arch}/woven-server is not a Linux {arch} executable'
 PY

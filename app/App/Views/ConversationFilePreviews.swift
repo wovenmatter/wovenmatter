@@ -97,7 +97,7 @@ struct ConversationFileAttachment: View {
                     .accessibilityLabel("Save \(file.title)")
                 Menu {
                     Button("Save As…") { perform { await save($0) } }
-                    Button(DocumentExternalApplication.openTitle(for: applicationLookupURL)) {
+                    Button(openTitle) {
                         perform {
                             if !NSWorkspace.shared.open($0) { error = "No application could open this file." }
                         }
@@ -119,6 +119,12 @@ struct ConversationFileAttachment: View {
 
     private func preview() {
         perform { openPreview?($0, "library:" + identity) }
+    }
+
+    /// The app the file opens in: the downloaded file's own, or until then
+    /// the one for its name's extension.
+    private var openTitle: String {
+        DocumentExternalApplication.openTitle(forFileNamed: applicationLookupURL)
     }
 
     // Launch Services can identify the associated app from the filename without

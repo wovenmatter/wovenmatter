@@ -37,3 +37,30 @@ func noteWrittenByTwoWritersOnOneServerKeepsTheNewerAndTheOtherInHistory() async
   let kept = try await agent.call(ReadArtifactVersion(versionID: try #require(versions.first).id))
   #expect(NoteDocument.decode(kept.body).plainText == "agent")
 }
+
+@Test func aNoteEncodedBlockByBlockIsByteForByteTheWholeEncoding() throws {
+  let list = NoteListFormatting(levels: [NoteTextList(markerFormat: "{decimal}.")], headIndent: 28, firstLineHeadIndent: 6)
+  var document = NoteDocument(kind: .note, blocks: [
+    .richText(NoteRichTextBlock(style: .heading1, text: "Plan / goals")),
+    .richText(NoteRichTextBlock(style: .numberedList, runs: [NoteTextRun(text: "One "), NoteTextRun(text: "bold", bold: true)], list: list)),
+    .richText(NoteRichTextBlock(style: .numberedList, text: "Two \"quoted\" é", list: list)),
+    .table(NoteTableBlock(rows: 2, columns: 2, headerRow: true)),
+    .richText(NoteRichTextBlock(text: "")),
+  ])
+  let encoder = NoteDocumentEncoder()
+  #expect(try encoder.encode(document) == document.encoded())
+  // Edit one block, add one, remove one: still identical to a full encoding.
+  guard case .richText(var second) = document.blocks[2] else { Issue.record("not text"); return }
+  second.runs.append(NoteTextRun(text: " more", italic: true))
+  document.blocks[2] = .richText(second)
+  document.blocks.insert(.richText(NoteRichTextBlock(style: .bulletedList, text: "new")), at: 1)
+  document.blocks.remove(at: 4)
+  #expect(try encoder.encode(document) == document.encoded())
+  document.databaseLink = nil
+  document.html = "<p>kept</p>"
+  #expect(try encoder.encode(document) == document.encoded())
+
+  var app = NoteDocument(kind: .html, html: "<b>x</b>")
+  app.artifactState = [:]
+  #expect(try encoder.encode(app) == app.encoded())
+}

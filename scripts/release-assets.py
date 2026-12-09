@@ -22,8 +22,9 @@ def inventory(folder):
 
 def prepare(folder, version, build, revision):
     asset = f'WovenMatter_{version}_{build}_arm64.dmg'
+    assembly = sorted(p.name for p in folder.glob('*.pack')) + (['assembly.json'] if (folder / 'assembly.json').exists() else [])
     record = dict(version=version, build=build, source_revision=revision,
-                  full_asset=asset, public_ed_key=PUBLIC_KEY)
+                  full_asset=asset, assembly_assets=assembly, public_ed_key=PUBLIC_KEY)
     (folder / 'release-build.json').write_text(json.dumps(record, indent=2) + '\n')
     (folder / 'SHA256SUMS.txt').write_text(''.join(f'{digest(folder / name)}  {name}\n' for name in inventory(folder)))
     verify(folder, version, revision)
@@ -33,13 +34,17 @@ def verify(folder, version, revision):
     build = record['build']
     assert isinstance(build, int) and not isinstance(build, bool) and build > 0
     asset = f'WovenMatter_{version}_{build}_arm64.dmg'
+    # The assembled update is its pack and signed index, or nothing.
+    assembly = record.get('assembly_assets')
+    pack = f'WovenMatter_{version}_{build}_arm64.pack'
+    assert assembly in ([], [pack, 'assembly.json']), 'Invalid assembled update assets'
     assert record == dict(version=version, build=build, source_revision=revision,
-                          full_asset=asset, public_ed_key=PUBLIC_KEY), 'Unexpected release record'
+                          full_asset=asset, assembly_assets=assembly, public_ed_key=PUBLIC_KEY), 'Unexpected release record'
     assert re.fullmatch('[0-9a-f]{40}', revision)
     # The feed's archive carries the build; the download badge links the plain name.
     download = f'WovenMatter_{version}_arm64.dmg'
-    # Full-only: a delta asset fails this exact inventory.
-    expected = sorted([asset, download, 'appcast.xml', 'release-build.json'])
+    # Only the recorded assembled update may join the full update; any other file fails.
+    expected = sorted([asset, download, 'appcast.xml', 'release-build.json', *assembly])
     assert inventory(folder) == expected, 'Unexpected release asset inventory'
     checksums = {}
     for line in (folder / 'SHA256SUMS.txt').read_text().splitlines():
@@ -56,12 +61,18 @@ def verify(folder, version, revision):
     item = items[0]
     assert item.findtext(SPARKLE + 'version') == str(build)
     assert item.findtext(SPARKLE + 'shortVersionString') == version
-    assert item.find(SPARKLE + 'deltas') is None, 'Full-only feed must not offer deltas'
-    enclosures = item.findall('enclosure')
-    assert len(enclosures) == 1 and enclosures[0].attrib['url'] == prefix + asset
-    assert int(enclosures[0].attrib['length']) == (folder / asset).stat().st_size
-    assert enclosures[0].attrib.get(SPARKLE + 'edSignature'), 'Unsigned update enclosure'
-    print(f'Verified update inventory: v{version} build {build} at {revision}.')
+    full = item.findall('enclosure')
+    assert len(full) == 1 and full[0].attrib['url'] == prefix + asset
+    assert not item.findall(SPARKLE + 'deltas'), 'Releases offer no deltas'
+    assert int(full[0].attrib['length']) == (folder / asset).stat().st_size
+    assert full[0].attrib.get(SPARKLE + 'edSignature'), 'Unsigned update enclosure'
+    if assembly:
+        # The index's first line is its signature (verify-update-signatures.swift).
+        index = json.loads((folder / 'assembly.json').read_text().split('\n', 1)[1])
+        assert (index['version'], index['build'], index['pack'], index['full']) == (
+            version, build, prefix + pack, int(full[0].attrib['length'])), 'Assembled update differs from the release'
+    print(f'Verified update inventory: v{version} build {build} at {revision}'
+          + (', with an assembled update.' if assembly else ', full-only.'))
     return record
 
 if __name__ == '__main__':

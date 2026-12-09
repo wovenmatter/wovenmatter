@@ -913,6 +913,25 @@ private func codexTurn(_ turn: String, at: String) -> String {
   #expect(received == [LibraryEvent(changed: 2, tables: ["settings", "usage_hours"])])
 }
 
+/// The sessions two events name join as they merge, unless one of them
+/// names none in particular or together they are many: then a list reads all.
+@Test func aReplacedLibraryEventKeepsItsSessionsWhileTheyAreFew() async {
+  func merged(_ first: [String]?, _ second: [String]?) async -> [String]? {
+    let (events, continuation) = AsyncStream<LibraryEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    deliver(LibraryEvent(changed: 1, tables: ["session_items"], sessions: first), to: continuation)
+    deliver(LibraryEvent(changed: 2, tables: ["session_items"], sessions: second), to: continuation)
+    continuation.finish()
+    var received: [LibraryEvent] = []
+    for await event in events { received.append(event) }
+    return received.last?.sessions
+  }
+  #expect(await merged(["b"], ["a", "b"]) == ["a", "b"])
+  #expect(await merged(["a"], nil) == nil)
+  #expect(await merged(nil, ["a"]) == nil)
+  let many = (0...LibraryEvent.fewSessions).map { "s\($0)" }
+  #expect(await merged(Array(many.prefix(20)), Array(many.dropFirst(20))) == nil)
+}
+
 /// Time a test moves by hand: a wait ends once the test moves past its end,
 /// or when its task is cancelled. Each wait's length is told as it begins.
 private final class HandTime: Sendable {

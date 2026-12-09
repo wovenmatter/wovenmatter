@@ -59,7 +59,7 @@ struct InboxRow<Icon: View>: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(accessibilityValue)
         .accessibilityIdentifier(identifier)

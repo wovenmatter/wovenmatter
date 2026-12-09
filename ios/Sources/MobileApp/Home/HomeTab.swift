@@ -3,38 +3,36 @@ import WovenProtocol
 
 /// Home, where the app opens and you find your way around, as the Mac's
 /// sidebar is: New Chat and New Artifact, Scheduled Tasks, Library,
-/// Databases, Usage and Settings; then Folders, with All workspaces, the
-/// local workspace (this device's folders), the remote workspaces (each
-/// machine, online or offline, with its folders) and Trash; then Recents
-/// across everything. Each workspace lists New folder and its folders, and
-/// no agents.
+/// Databases, Usage and Settings; then Projects, with All projects, New
+/// project, every project (pinned first) and Trash, all at one level; then
+/// Recents across everything.
 struct HomeTab: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
-    @State private var actions = FolderItemActions()
-    @State private var newFolderOwner: FolderOwner?
+    @State private var actions = HomeItemActions()
+    @State private var makingProject = false
     /// Headings folded away, kept between launches.
-    @AppStorage("wovenmatter.mobile.folders.collapsed") private var collapsedRaw = ""
+    @AppStorage("wovenmatter.mobile.home.collapsed") private var collapsedRaw = ""
 
     private var app: ApplicationModel { model.app }
-    private var places: FolderPlaces { FolderPlaces(model: model) }
-    private var menus: FolderMenus { FolderMenus(model: model, actions: actions) }
+    private var places: HomePlaces { HomePlaces(model: model) }
+    private var menus: HomeMenus { HomeMenus(model: model, actions: actions) }
 
     var body: some View {
         VStack(spacing: 0) {
             TabRootHeader(title: "Woven Matter")
             List {
                 topRows
-                foldersSection
+                projectsSection
                 recents
             }
-            .folderList()
+            .homeList()
             .refreshable { await app.workspace.refresh() }
         }
-        .sheet(item: $newFolderOwner) { owner in
-            NewFolderSheet(model: model, owner: owner).sheetTheme(theme)
+        .sheet(isPresented: $makingProject) {
+            NewProjectSheet(model: model, purpose: .newProject).sheetTheme(theme)
         }
-        .folderItemPrompts(actions, model: model)
+        .homeItemPrompts(actions, model: model)
     }
 
     // MARK: Top
@@ -43,19 +41,19 @@ struct HomeTab: View {
         Menu {
             NewChatMenuItems(model: model)
         } label: {
-            FolderRowLabel(title: "New Chat") { FolderGlyph(glyph: .squarePen) }
+            HomeRowLabel(title: "New Chat") { HomeGlyph(glyph: .squarePen) }
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .accessibilityIdentifier("home-new-chat")
-        .folderRow()
+        .homeRow()
         Menu {
-            NewArtifactMenuItems { actions.createArtifact($0, folderID: nil, model: model) }
+            NewArtifactMenuItems { actions.createArtifact($0, projectID: nil, model: model) }
         } label: {
-            FolderRowLabel(title: "New Artifact") { FolderGlyph(glyph: .fileText) }
+            HomeRowLabel(title: "New Artifact") { HomeGlyph(glyph: .fileText) }
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .accessibilityIdentifier("home-new-artifact")
-        .folderRow()
+        .homeRow()
         row(glyph: .calendarClock, title: "Scheduled Tasks", identifier: "home-scheduled-tasks") { model.push(.scheduledTasks) }
         row(glyph: .libraryBig, title: "Library", identifier: "home-library") { model.push(.library) }
         row(glyph: .database, title: "Databases", identifier: "home-databases") { model.push(.databases) }
@@ -63,129 +61,79 @@ struct HomeTab: View {
         row(glyph: .settings, title: "Settings", identifier: "home-settings") { model.openSettings() }
     }
 
-    // MARK: Folders
+    // MARK: Projects
 
-    @ViewBuilder private var foldersSection: some View {
-        let key = "folders"
-        FolderHeading(title: "Folders", expanded: isExpanded(key)) { toggle(key) }
-            .folderRow()
+    @ViewBuilder private var projectsSection: some View {
+        let key = "projects"
+        HomeHeading(title: "Projects", expanded: isExpanded(key)) { toggle(key) }
+            .homeRow()
             .padding(.top, 8)
-            .accessibilityIdentifier("folders-heading")
+            .accessibilityIdentifier("home-projects-heading")
         if isExpanded(key) {
-            row(glyph: .folderOpen, title: "All workspaces", identifier: "folders-all") { model.push(.allWorkspaces) }
-            localWorkspace
-            if app.machines.connectedMachines.isEmpty {
-                connectRows
-            } else {
-                remoteWorkspaces
-            }
-            row(glyph: .trash, title: "Trash", identifier: "folders-trash") { model.push(.trash) }
-                .padding(.top, 4)
-        }
-    }
-
-    // MARK: Local workspace
-
-    /// This device's folders.
-    @ViewBuilder private var localWorkspace: some View {
-        let key = "device"
-        FolderHeading(title: "Local workspace", detail: FolderPlaces.deviceTitle, level: 2, expanded: isExpanded(key)) { toggle(key) }
-            .folderRow()
-            .accessibilityIdentifier("folders-device")
-        if isExpanded(key), let deviceID = places.deviceID {
-            folders(machineID: deviceID, indent: 8)
-        }
-    }
-
-    // MARK: Remote workspaces
-
-    @ViewBuilder private var remoteWorkspaces: some View {
-        let key = "remote"
-        FolderHeading(title: "Remote workspaces", level: 2, expanded: isExpanded(key)) { toggle(key) }
-            .folderRow()
-            .accessibilityIdentifier("folders-remote")
-        if isExpanded(key) {
-            ForEach(app.machines.connectedMachines) { machineSection($0) }
-        }
-    }
-
-    /// A machine's folders, at its heading's level, as on the Mac.
-    @ViewBuilder private func machineSection(_ machine: Machine) -> some View {
-        let key = "machine:" + machine.id
-        FolderHeading(title: machine.name, detail: machine.isOnline ? nil : "Offline", level: 2, expanded: isExpanded(key)) { toggle(key) }
-            .folderRow(indent: 8)
-            .accessibilityIdentifier("folders-machine-\(machine.id)")
-        if isExpanded(key) {
-            folders(machineID: machine.id, indent: 8)
-        }
-    }
-
-    /// A workspace's New folder row, then its folders, pinned first.
-    @ViewBuilder private func folders(machineID: String, indent: CGFloat) -> some View {
-        if places.isReachable(machineID) {
-            row(glyph: .plus, title: "New folder", identifier: "folders-new-folder-\(machineID)", indent: indent) {
-                newFolderOwner = places.owner(machineID)
-            }
-        }
-        let counts = places.counts
-        ForEach(places.folders(on: machineID)) { folder in
-            let count = counts[folder.id].map { $0.chats + $0.artifacts } ?? 0
-            Button { model.push(.folder(folder.id)) } label: {
-                FolderRowLabel(title: folder.name) { FolderGlyph(glyph: .folder) } trailing: {
-                    HStack(spacing: 6) {
-                        if folder.isPinned { LucideIcon(glyph: .pin, size: 12) }
-                        Text("\(count)").monospacedDigit()
+            row(glyph: .folderOpen, title: "All projects", identifier: "home-all-projects") { model.push(.allProjects) }
+            row(glyph: .plus, title: "New project", identifier: "home-new-project") { makingProject = true }
+            let counts = places.counts
+            ForEach(places.projects) { project in
+                let count = counts[project.id] ?? 0
+                Button { model.push(.project(project.id)) } label: {
+                    HomeRowLabel(title: project.name) { HomeGlyph(glyph: .folder) } trailing: {
+                        HStack(spacing: 6) {
+                            if project.isPinned { LucideIcon(glyph: .pin, size: 12) }
+                            Text("\(count)").monospacedDigit()
+                        }
+                        .font(.caption)
+                        .foregroundStyle(WovenPalette.mutedForeground)
                     }
-                    .font(.caption)
-                    .foregroundStyle(WovenPalette.mutedForeground)
                 }
+                .buttonStyle(HomeRowButtonStyle())
+                .contextMenu { menus.project(project) }
+                .swipeActions(edge: .leading) { menus.projectPin(project) }
+                .accessibilityValue(project.isPinned ? "Pinned, \(count) items" : "\(count) items")
+                .accessibilityIdentifier("home-project-\(project.id)")
+                .homeRow()
             }
-            .buttonStyle(FolderRowButtonStyle())
-            .contextMenu { menus.folder(folder) }
-            .swipeActions(edge: .leading) { menus.folderPin(folder) }
-            .accessibilityValue(folder.isPinned ? "Pinned, \(count) items" : "\(count) items")
-            .accessibilityIdentifier("folders-folder-\(folder.id)")
-            .folderRow(indent: indent)
+            row(glyph: .trash, title: "Trash", identifier: "home-trash") { model.push(.trash) }
+            if app.machines.connectedMachines.isEmpty { connectRows }
         }
     }
 
     // MARK: No machine yet
 
     @ViewBuilder private var connectRows: some View {
-        row(glyph: .monitor, title: "Connect your Mac", identifier: "folders-connect-mac") {
+        row(glyph: .monitor, title: "Connect your Mac", identifier: "home-connect-mac") {
             model.openSettings(.connectMachine)
         }
         .padding(.top, 4)
-        FolderCaption("Use your Mac’s agents and folders here, with your chats and artifacts on both.")
-            .folderRow()
-            .accessibilityIdentifier("folders-connect-mac-caption")
+        HomeCaption("Use your Mac’s agents and projects here, with your chats, notes and apps on both.")
+            .homeRow()
+            .accessibilityIdentifier("home-connect-mac-caption")
     }
 
     // MARK: Recents
 
     @ViewBuilder private var recents: some View {
         let key = "recents"
-        FolderHeading(title: "Recents", expanded: isExpanded(key)) { toggle(key) }
-            .folderRow()
+        HomeHeading(title: "Recents", expanded: isExpanded(key)) { toggle(key) }
+            .homeRow()
             .padding(.top, 8)
-            .accessibilityIdentifier("folders-recents")
+            .accessibilityIdentifier("home-recents")
         if isExpanded(key) {
             let items = places.recents
-            if items.isEmpty { FolderCaption("No recent items").folderRow() }
+            if items.isEmpty { HomeCaption("No recent items").homeRow() }
             ForEach(items) { item in
                 switch item {
                 case .chat(let chat):
-                    FolderChatRow(conversation: chat, subtitle: places.place(of: chat)) { model.open(sessionID: chat.id) }
+                    HomeChatRow(conversation: chat, subtitle: places.place(of: chat)) { model.open(sessionID: chat.id) }
                         .contextMenu { menus.chat(chat) }
                         .swipeActions(edge: .trailing) { menus.chatSwipes(chat) }
                         .swipeActions(edge: .leading) { menus.chatPin(chat) }
-                        .folderRow()
+                        .homeRow()
                 case .artifact(let note):
-                    FolderArtifactRow(note: note, subtitle: note.kind.displayName) { model.open(artifactID: note.id) }
+                    HomeArtifactRow(note: note, subtitle: note.kind.displayName) { model.open(artifactID: note.id) }
                         .contextMenu { menus.artifact(note) }
                         .swipeActions(edge: .trailing) { menus.artifactSwipes(note) }
                         .swipeActions(edge: .leading) { menus.artifactPin(note) }
-                        .folderRow()
+                        .homeRow()
                 }
             }
         }
@@ -193,14 +141,13 @@ struct HomeTab: View {
 
     // MARK: Parts
 
-    private func row(glyph: LucideGlyph, title: String, identifier: String, indent: CGFloat = 0,
-                     action: @escaping () -> Void) -> some View {
+    private func row(glyph: LucideGlyph, title: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            FolderRowLabel(title: title) { FolderGlyph(glyph: glyph) }
+            HomeRowLabel(title: title) { HomeGlyph(glyph: glyph) }
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .accessibilityIdentifier(identifier)
-        .folderRow(indent: indent)
+        .homeRow()
     }
 
     private var collapsed: Set<String> { Set(collapsedRaw.split(separator: "\n").map(String.init)) }

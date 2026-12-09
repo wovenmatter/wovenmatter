@@ -36,15 +36,12 @@ struct ArtifactScreen: View {
   let record: WorkspaceNoteRecord
   @Environment(\.wovenTheme) private var theme
   @State private var session: ArtifactTextSession
-  @State private var page = PageEditorState()
-  @State private var sheetHistory = SheetUndoHistory()
   @State private var appHistory = ArtifactCodeHistory()
   @State private var documentCache = NoteDocumentCache()
   @State private var renaming = false
   @State private var newTitle = ""
   @State private var versionsPresented = false
   @State private var databasePresented = false
-  @State private var sheetFormatPresented = false
   @State private var linkEditorPresented = false
   @State private var link = ""
   @State private var showsCharacterCount = false
@@ -61,7 +58,7 @@ struct ArtifactScreen: View {
   private var content: String { documents.content(of: record) }
   private var title: String { documents.title(of: record) }
 
-  /// The document for the Sheet and App editors, as the Mac's pane binds it.
+  /// The document for the App editor, as the Mac's pane binds it.
   private var document: Binding<NoteDocument> {
     Binding(
       get: { documentCache.value(noteID: record.id, source: content) },
@@ -72,17 +69,8 @@ struct ArtifactScreen: View {
       })
   }
 
-  /// The Sheet's document, recording each local edit for undo.
-  private var sheetDocument: Binding<NoteDocument> {
-    Binding(get: { document.wrappedValue }, set: { updated in
-      let before = document.wrappedValue
-      document.wrappedValue = updated
-      sheetHistory.recordLocal(from: before, to: document.wrappedValue)
-    })
-  }
-
   private var structuredEditable: Bool { documentCache.isEditable(noteID: record.id, source: content) }
-  private var editable: Bool { kind == .note || kind == .canvas ? session.editable : structuredEditable }
+  private var editable: Bool { kind == .note ? session.editable : structuredEditable }
   private var appCode: String? { kind == .html ? document.wrappedValue.html : nil }
 
   var body: some View {
@@ -90,13 +78,13 @@ struct ArtifactScreen: View {
       editor
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       VStack(spacing: 0) { footer }
-        .background { MobileBottomFade(fades: kind == .note || kind == .canvas) }
+        .background { MobileBottomFade(fades: kind == .note) }
     }
-    .mobileDetailHeader(title: title.isEmpty ? kind.untitledName : title, subtitle: kind.displayName) {
-      ArtifactHeaderControls(model: model, record: record, session: session, page: page,
+    .mobileDetailHeader(title: title.isEmpty ? kind.untitledTitle : title, subtitle: kind.displayName) {
+      ArtifactHeaderControls(model: model, record: record, session: session,
                              undo: undoState, editable: editable, hasDatabaseLinks: !databaseLinks.isEmpty,
                              versions: { versionsPresented = true }, database: { databasePresented = true },
-                             formatSheet: { sheetFormatPresented = true }, editLink: editLink, rename: startRename)
+                             editLink: editLink, rename: startRename)
         // Undo, redo, formatting and dictation continue editing the focused paragraph.
         .keepsKeyboard()
     }
@@ -111,7 +99,7 @@ struct ArtifactScreen: View {
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
     .onDisappear { session.controller.reset() }
     .alert("Rename \(kind.displayName)", isPresented: $renaming) {
-      TextField(kind.untitledName, text: $newTitle)
+      TextField(kind.untitledTitle, text: $newTitle)
         .accessibilityIdentifier("artifact-rename")
       Button("Cancel", role: .cancel) {}
       Button("Rename", action: commitRename)
@@ -121,19 +109,6 @@ struct ArtifactScreen: View {
     }
     .sheet(isPresented: $databasePresented) {
       ArtifactDatabaseLinks(links: databaseLinks, snapshot: model.app.databases.snapshot).sheetTheme(theme)
-    }
-    .sheet(isPresented: $sheetFormatPresented) {
-      NavigationStack {
-        SpreadsheetFormattingBar(document: sheetDocument)
-          .padding(20)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .mobilePageSurface()
-          .navigationTitle("Format sheet")
-          .navigationBarTitleDisplayMode(.inline)
-          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheetFormatPresented = false } } }
-      }
-      .presentationDetents([.height(180)])
-      .sheetTheme(theme)
     }
     .alert("Link", isPresented: $linkEditorPresented) {
       TextField("https://…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -146,19 +121,6 @@ struct ArtifactScreen: View {
     switch kind {
     case .note:
       NoteArtifactBody(session: session)
-    case .canvas:
-      if let document = session.document {
-        MobilePageEditor(model: model, record: record, session: session, state: page, document: document)
-      } else {
-        ArtifactSourceView(content: content)
-      }
-    case .spreadsheet:
-      if structuredEditable {
-        SpreadsheetEditor(document: sheetDocument)
-          .accessibilityLabel("Sheet")
-      } else {
-        ArtifactSourceView(content: content)
-      }
     case .html:
       if !structuredEditable {
         ArtifactSourceView(content: content)
@@ -189,11 +151,11 @@ struct ArtifactScreen: View {
       .accessibilityHint("Dismisses this message")
       .accessibilityIdentifier("artifact-edit-error")
     }
-    if kind == .note || kind == .canvas {
+    if kind == .note {
       if keyboardVisible && editable {
         NoteKeyboardBar(session: session, editLink: editLink)
       } else if let document = session.document {
-        let statistics = NoteTextStatistics(document: kind == .canvas ? document.materializedPage() : document)
+        let statistics = NoteTextStatistics(document: document)
         Button { showsCharacterCount.toggle() } label: {
           Text(showsCharacterCount
                ? "\(statistics.characters.formatted()) \(statistics.characters == 1 ? "character" : "characters")"
@@ -217,13 +179,9 @@ struct ArtifactScreen: View {
 
   private var undoState: ArtifactUndo {
     switch kind {
-    case .note, .canvas:
+    case .note:
       ArtifactUndo(canUndo: session.controller.canUndo, canRedo: session.controller.canRedo,
                    undo: { session.controller.undo() }, redo: { session.controller.redo() })
-    case .spreadsheet:
-      ArtifactUndo(canUndo: sheetHistory.canUndo, canRedo: sheetHistory.canRedo,
-                   undo: { if let value = sheetHistory.undo(current: document.wrappedValue) { document.wrappedValue = value } },
-                   redo: { if let value = sheetHistory.redo(current: document.wrappedValue) { document.wrappedValue = value } })
     case .html:
       ArtifactUndo(canUndo: appHistory.canUndo, canRedo: appHistory.canRedo,
                    undo: { restoreAppCode(appHistory.undo(current: document.wrappedValue.html)) },
@@ -285,16 +243,13 @@ private struct ArtifactHeaderControls: View {
   @Bindable var model: MobileModel
   let record: WorkspaceNoteRecord
   let session: ArtifactTextSession
-  let page: PageEditorState
   let undo: ArtifactUndo
   let editable: Bool
   let hasDatabaseLinks: Bool
   let versions: () -> Void
   let database: () -> Void
-  let formatSheet: () -> Void
   let editLink: () -> Void
   let rename: () -> Void
-  private var dictation: DictationSession { MobileDictation.shared.session }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -326,22 +281,6 @@ private struct ArtifactHeaderControls: View {
     switch record.kind {
     case .note:
       if editable { MobileDictationMicrophone(editor: session.dictation) }
-    case .canvas:
-      if editable {
-        Menu {
-          PageAddActions(model: model, session: session, state: page, folderID: record.folderID, position: insertionPosition)
-        } label: {
-          LucideIcon(glyph: .plus, size: 20).frame(width: 44, height: 44)
-        }
-        .accessibilityLabel("Add component")
-        .accessibilityIdentifier("page-add-component")
-      }
-    case .spreadsheet:
-      if editable {
-        Button(action: formatSheet) { Image(systemName: "textformat").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44) }
-          .accessibilityLabel("Format sheet")
-          .accessibilityIdentifier("sheet-format")
-      }
     case .html:
       Button(action: versions) { Image(systemName: "clock.arrow.circlepath").font(.system(size: 17)).frame(width: 44, height: 44) }
         .accessibilityLabel("Version history")
@@ -356,62 +295,32 @@ private struct ArtifactHeaderControls: View {
     }
     Button(action: database) { Label("Database", glyph: .database) }
       .disabled(!hasDatabaseLinks)
-    if editable {
-      switch record.kind {
-      case .note:
-        Menu {
-          NoteFormatMenuItems(session: session, editLink: editLink)
-        } label: { Label("Format note", systemImage: "textformat") }
-      case .canvas:
-        Menu {
-          NoteFormatMenuItems(session: session, editLink: editLink)
-        } label: { Label("Format page", systemImage: "textformat") }
-        Button(dictationTitle, systemImage: dictation.isRecording ? "stop.circle" : "mic") {
-          if session.controller.activeBlockID == nil { session.focusEnd() }
-          MobileDictation.shared.toggle(session.dictation)
-        }
-        .disabled(dictation.phase == .finishing)
-      case .spreadsheet, .html:
-        EmptyView()
-      }
+    if editable, record.kind == .note {
+      Menu {
+        NoteFormatMenuItems(session: session, editLink: editLink)
+      } label: { Label("Format note", systemImage: "textformat") }
     }
   }
 
   @ViewBuilder private var artifactActions: some View {
-    let workspace = model.app.workspace
     Button("Rename", systemImage: "pencil", action: rename)
       .accessibilityIdentifier("artifact-rename-action")
     Button(record.isPinned ? "Unpin" : "Pin", systemImage: record.isPinned ? "pin.slash" : "pin") {
       mutate(.setPinned(!record.isPinned))
     }
-    let folders = workspace.workspaceOverview?.folders ?? []
-    if !folders.isEmpty {
+    let projects = HomePlaces(model: model).projects
+    if !projects.isEmpty {
       Menu {
-        Button("No folder") { mutate(.moveToFolder(nil)) }.disabled(record.folderID == nil)
-        ForEach(folders) { folder in
-          Button(folderName(folder)) { mutate(.moveToFolder(folder.id)) }.disabled(record.folderID == folder.id)
+        Button("No project") { mutate(.moveToProject(nil)) }.disabled(record.projectID == nil)
+        ForEach(projects) { project in
+          Button(project.name) { mutate(.moveToProject(project.id)) }.disabled(record.projectID == project.id)
         }
-      } label: { Label("Move to folder", glyph: .folder) }
+      } label: { Label("Move to Project", glyph: .folder) }
     }
     Button(role: .destructive) {
       mutate(.moveToTrash)
       model.remove(.artifact(record.id))
     } label: { Label("Move to Trash", glyph: .trash) }
-  }
-
-  private var insertionPosition: PagePosition {
-    guard let document = session.document else { return .init() }
-    return MobilePageEditing.insertionPosition(after: session.selectedBlockID,
-                                               in: MobilePageLayout(page: document, placeholders: session.placeholders))
-  }
-
-  private var dictationTitle: String {
-    dictation.retainedTranscript != nil ? "Insert dictation" : dictation.isRecording ? "Stop dictation" : "Start dictation"
-  }
-
-  private func folderName(_ folder: WorkspaceFolderRecord) -> String {
-    guard let machine = model.app.machines.machine(id: folder.machineID) else { return folder.name }
-    return "\(folder.name) · \(machine.name)"
   }
 
   private func mutate(_ mutation: WorkspaceNoteMutation) {

@@ -226,6 +226,9 @@ private let sentShape = Shape(["sessionID": Field.string], required: ["sessionID
 /// What `stop_session` returns: `stopped` says a turn was running.
 private let stoppedShape = Shape(["sessionID": Field.string, "stopped": Field.boolean], required: ["sessionID"])
 
+/// Whether the person agreed to move the caller's chat, and what to do now.
+private let movingShape = Shape(["moving": Field.boolean, "note": Field.string], required: ["note"])
+
 // MARK: Sessions
 
 private let sessionTools: [WovenTool] = [
@@ -269,38 +272,7 @@ private let sessionTools: [WovenTool] = [
       items.removeAll { if case .notice(let notice) = $0.content { notice.kind == .turnEnded } else { false } }
       if call.arguments.int("afterSequence") == nil { items = Array(items.suffix(limit)) } else { items = Array(items.prefix(limit)) }
       let states = await call.tools.runStates(of: [session.machineID])
-      var result: [String] = []
-      for item in items {
-        let who = item.author?.name
-        switch item.content {
-        case .userMessage(let text, let attachments):
-          let files = attachments.isEmpty ? "" : " [attached: \(attachments.map(\.name).joined(separator: ", "))]"
-          result.append("#\(item.sequence) \(who ?? "person"): \(text)\(files)")
-        case .assistantMessage(let text, let attachments):
-          let files = attachments.isEmpty ? "" : " [sent: \(attachments.map(\.name).joined(separator: ", "))]"
-          result.append("#\(item.sequence) \(who ?? "agent"): \(text)\(files)")
-        case .toolCall(let tool):
-          guard tool.kind != .thinking else { continue }
-          // Questions the agent asked, each with the person's answer.
-          if let questions = tool.questions, tool.kind == .question, !tool.failed {
-            let asked = questions.map { question in
-              let answer = question.answer.map { $0.isEmpty ? "left unanswered" : $0.joined(separator: ", ") } ?? "not answered"
-              return "\(question.text) → \(answer)"
-            }
-            result.append("#\(item.sequence) asked the person: \(asked.joined(separator: "; "))")
-            continue
-          }
-          let output = (tool.output ?? "").prefix(600)
-          // A script names the tools it called.
-          let called = (tool.calls ?? []).map { $0.name.isEmpty ? $0.title ?? "" : $0.name + ($0.failed ? " (failed)" : "") }
-          result.append("#\(item.sequence) tool \(tool.title ?? tool.name)\(tool.failed ? " (failed)" : "")"
-                        + (called.isEmpty ? "" : " calling \(called.joined(separator: ", "))") + ": \(output)")
-        case .notice(let notice):
-          result.append("#\(item.sequence) notice: \(notice.text)")
-        case .visualReply(let reply):
-          result.append("#\(item.sequence) visual reply shown in the chat: \(reply.title)")
-        }
-      }
+      let result = items.compactMap { transcriptLine($0) }
       var fields = await call.tools.fields(of: session, caller: call.caller).merging(runState(session, in: states)) { first, _ in first }
       fields["text"] = .string(result.joined(separator: "\n"))
       fields["lastSequence"] = items.last.map { .count($0.sequence) }
@@ -311,8 +283,8 @@ private let sessionTools: [WovenTool] = [
     description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
-                   "folderID": text("Work in this folder (it decides the machine)."),
-                   "machineID": text("Run on this machine when no folder is given; default this one.")]
+                   "projectID": text("Work in this project, in its folder on the machine."),
+                   "machineID": text("Run on this machine; default where a new chat in the project starts now, else this one.")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
@@ -320,11 +292,7 @@ private let sessionTools: [WovenTool] = [
     groups: [.sessions],
     run: { call in
       let tools = call.tools
-      var owner = call.arguments.optionalString("machineID") ?? tools.machineID
-      if let folderID = call.arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
-      }
+      let (owner, folderID) = try await tools.place(call)
       if let forwarded = try await call.forward(to: owner) {
         // The caller addresses the session next from here: this machine holds it before it hears.
         if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
@@ -333,33 +301,20 @@ private let sessionTools: [WovenTool] = [
       let runtime = RuntimeKind(rawValue: try call.arguments.string("runtime"))
       guard await tools.sessions.supports(runtime) else { throw ToolFailure(await tools.sessions.missing(runtime.rawValue)) }
       let title = try call.arguments.string("title"), message = try call.arguments.string("message")
-      let given = try call.arguments.sessionChoices()
-      // Saved with the session, so its runtime opens with them; checked once it is open.
-      let asked = tools.sessions.named(given, kind: runtime, current: await tools.sessions.newSessionChoices(runtime).model)
-      let session = try await tools.sessions.create(runtime: runtime, title: title, folderID: call.arguments.optionalString("folderID"),
-                                                    asked: asked)
-      let host = try await tools.sessions.host(for: session.id)
-      var shown: SessionConfiguration?
-      if given.isEmpty {
-        // A runtime that cannot start yet still leaves a session to send to later.
-        shown = try? await host.configure(SessionChoices())
-      } else {
-        do {
-          // A level left to the defaults is the one a new chat with the model it runs would take.
-          shown = try await tools.choose(given, kind: runtime, host: host,
-                                         inheriting: given.thinking != nil ? nil : tools.newChatLevel(runtime)).shown
-        } catch {
-          // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
-          guard try await tools.library.deleteSessionIfEmpty(session.id) else {
-            throw ToolFailure("The first message was not sent. \(describe(error)) Session \(session.id) was kept: a message reached it meanwhile.")
-          }
-          await tools.sessions.close(session.id)
-          throw ToolFailure("No session was started. \(describe(error)) `list_models` shows what \(runtime.rawValue) offers.")
+      let author = try await tools.author(call.caller)
+      let session: Session, shown: SessionConfiguration?
+      do {
+        (session, shown) = try await tools.sessions.start(runtime: runtime, title: title, folderID: folderID,
+                                                          given: try call.arguments.sessionChoices()) { host in
+          try await host.send(message, attachments: [], author: author)
         }
+      } catch let failure as SessionNotStarted {
+        if let kept = failure.kept {
+          throw ToolFailure("The first message was not sent. \(failure.reason) Session \(kept) was kept: a message reached it meanwhile.")
+        }
+        throw ToolFailure("No session was started. \(failure.reason)"
+                          + (failure.refused ? " `list_models` shows what \(runtime.rawValue) offers." : ""))
       }
-      try await host.send(message, attachments: [], author: try await tools.author(call.caller))
-      // A runtime that opened only for the first message says now what it runs with.
-      if shown == nil { shown = try? await host.configure(SessionChoices()) }
       // What it runs with, as its runtime said, else as saved while it cannot start.
       let fields = shown.map { choiceValues($0.model, $0.thinking, $0.permission) }
         ?? choiceValues(session.model, session.thinking, session.permission)
@@ -415,16 +370,98 @@ private let sessionTools: [WovenTool] = [
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
       _ = try await call.tools.manager(of: session, call.caller, "change")
       let host = try await call.tools.sessions.host(for: session.id)
-      let (shown, duringTurn) = try await call.tools.choose(given, kind: session.runtime, host: host)
+      let (shown, duringTurn) = try await call.tools.sessions.choose(given, kind: session.runtime, host: host)
       return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(duringTurn)]
         .merging(choiceValues(shown.model, shown.thinking, shown.permission)) { first, _ in first })
     }),
   WovenTool(
+    name: "move_session",
+    description: "Move your own chat, with its conversation, to another device of its project, or to another project: when the person is leaving this device, or the work belongs elsewhere. In a git repository its code comes along too (its branch, commits not pushed and uncommitted changes), into the copy of the repository in the project's folder there, cloned there first when it has none.\nCall it instead of asking in chat; the person is asked to agree in the chat, and for another project whether you go on there. Stop at a safe point first. Then end your turn: the chat moves when it ends, and the agent there starts at once with the conversation so far and `prompt`, unless the person said to stop. Projects and their devices are in `list_places`.",
+    input: schema(["projectID": text("The project to move to; default your chat's own."),
+                   "machineID": text("The device to move to (by id from `list_places`); default your chat's own, else where a new chat in the project starts now."),
+                   "prompt": text("What is left to do: the agent there is sent it as it starts.")]),
+    output: movingShape.schema,
+    groups: [.sessions],
+    run: { call in
+      let tools = call.tools
+      guard let own = call.caller.sessionID, call.caller.botID == nil else { throw ToolFailure("Only an agent session moves itself.") }
+      let session = try await tools.session(own)
+      let library = tools.library
+      let current = if let folderID = session.folderID, let folder = try await library.folder(folderID) {
+        try await library.project(folder.projectID)
+      } else { Project?.none }
+      let given = call.arguments.optionalString("projectID")
+      var project = current
+      if let given {
+        guard let chosen = try await library.project(given) else { throw ToolFailure("No project \(given).") }
+        project = chosen
+      }
+      let asked = call.arguments.optionalString("machineID")
+      guard given != nil || asked != nil else { throw ToolFailure("Give `projectID`, `machineID`, or both.") }
+      let machineID = asked ?? project.flatMap { $0.machineIDs.contains(session.machineID) ? session.machineID : $0.preferredMachineID }
+        ?? session.machineID
+      guard try await library.machine(machineID) != nil else { throw ToolFailure("No device \(machineID).") }
+      let device = await library.deviceName(machineID)
+      let folderID: String?
+      if let project {
+        guard let folder = project.current(on: machineID) else {
+          throw ToolFailure("\(project.name) has no folder on \(device). Its devices are in `list_places`.")
+        }
+        folderID = folder.id
+      } else {
+        folderID = nil
+      }
+      guard machineID != session.machineID || folderID != session.folderID else {
+        return movingShape.result(["note": .string("Your chat is already there.")])
+      }
+      let sameProject = project?.id == current?.id
+      let destination = if let project, !sameProject {
+        machineID == session.machineID ? project.name : "\(project.name) on \(device)"
+      } else { device }
+      // Whether it can go there, before the person is asked.
+      do { try await tools.sessions.checkMove(own, to: machineID, folderID: folderID) } catch let error as ProtocolError {
+        throw ToolFailure(error.message)
+      }
+      let host = try await tools.sessions.host(for: own)
+      // A chat in a git repository takes its code, cloning the repository there when the folder has none.
+      let inRepository = await tools.sessions.code?.repository(of: session.directory) != nil
+      let code = inRepository ? ", with its code," : ""
+      let cloned = inRepository ? " If it doesn't have the repository, it is cloned there first." : ""
+      // Within its project the agent goes on there; into another, the person says.
+      let prompt = sameProject
+        ? Prompt(id: UUID().uuidString.lowercased(), kind: .approval, text: "Move this chat to \(destination)\(code) and go on there?\(cloned)",
+                 options: [PromptOption(id: "go", name: "Move to \(destination)", allowsOnce: true)])
+        : Prompt(id: UUID().uuidString.lowercased(), kind: .approval,
+                 text: "Move this chat to \(destination)\(inRepository ? ", with its code" : "")?\(cloned)",
+                 options: [PromptOption(id: "go", name: "Move and keep going", allowsOnce: true),
+                           PromptOption(id: "move", name: "Move and stop", allowsOnce: true)])
+      let answer = await host.ask(prompt)
+      guard let answer else {
+        return movingShape.result(["note": .string("Your chat has no running turn to ask the person in, so it stays here.")])
+      }
+      let goesOn: Bool
+      switch answer {
+      case .option("go"): goesOn = true
+      case .option("move"): goesOn = false
+      default: return movingShape.result(["note": .string("The person said no: the chat stays here. Do not ask again.")])
+      }
+      let next = call.arguments.optionalString("prompt")
+      let sessions = tools.sessions
+      await host.moveAfterTurn {
+        _ = try await sessions.move(own, to: machineID, folderID: folderID, clone: true, keepGoing: goesOn,
+                                    continuation: goesOn ? next ?? SessionManager.continueText : nil)
+      }
+      let after = goesOn ? " and goes on there" + (next == nil ? "." : " with your `prompt`.")
+        : ", where it waits for the person: they chose to stop it there."
+      return movingShape.result(["moving": .bool(true), "note": .string(
+        "The person agreed. End your turn now: when it ends, the chat moves to \(destination)\(after)")])
+    }),
+  WovenTool(
     name: "list_models",
-    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a folder on it, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a project, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
     input: schema(["runtime": text("Only this runtime, as `list_places` names it."),
                    "machineID": text("This machine's runtimes; default this one."),
-                   "folderID": text("The runtimes of this folder's machine."),
+                   "projectID": text("The runtimes of the machine a new chat in this project starts on now."),
                    "sessionID": text("This session's runtime, on its machine, and what the session runs with now.")]),
     output: modelsShape.schema,
     readOnly: true,
@@ -442,9 +479,8 @@ private let sessionTools: [WovenTool] = [
         guard found.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
         session = found
         owner = found.machineID
-      } else if let folderID = call.arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
+      } else if call.arguments.optionalString("projectID") != nil {
+        owner = try await tools.place(call).machineID
       }
       if let forwarded = try await call.forward(to: owner) { return forwarded }
       let sessions = tools.sessions
@@ -484,77 +520,6 @@ private let sessionTools: [WovenTool] = [
       return modelsShape.result(fields)
     }),
 ]
-
-private extension WovenTools {
-  /// The level a new chat with each model of `kind` would start with.
-  func newChatLevel(_ kind: RuntimeKind) -> @Sendable (String) async -> String? {
-    let sessions = sessions
-    return { model in await sessions.newSessionChoices(kind, model: model).thinking }
-  }
-
-  /// Gives `given` to the session `host` runs, each named against what its
-  /// runtime offers once it is open: the model and permission mode, then the
-  /// thinking level among that model's own levels. Returns what it runs with,
-  /// and whether a turn was running. A choice it refused, or left without a
-  /// word (OpenCode a variant its model lacks), fails, saying what it runs
-  /// with now: the others may have taken.
-  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
-              inheriting: (@Sendable (String) async -> String?)? = nil) async throws
-    -> (shown: SessionConfiguration, duringTurn: Bool) {
-    // Opened first, so each name is checked against this session's own lists.
-    var shown = try await host.configure(SessionChoices())
-    var duringTurn = false
-    func change(_ choices: SessionChoices) async throws {
-      let changed = try await host.change(choices)
-      shown = changed.shown
-      duringTurn = duringTurn || changed.duringTurn
-    }
-    do {
-      var asked = try ChoiceMatch.resolve(SessionChoices(model: given.model, permission: given.permission), in: shown, kind: kind)
-      if !asked.isEmpty { try await change(asked) }
-      if let thinking = given.thinking {
-        asked.thinking = try ChoiceMatch.resolve(SessionChoices(thinking: thinking), in: shown, kind: kind).thinking
-        try await change(SessionChoices(thinking: asked.thinking))
-      } else if let inheriting, let model = shown.model, let level = await inheriting(model), shown.thinking != level,
-                shown.thinkingLevels.contains(where: { $0.id == level }) {
-        // Not asked for, so a refusal of it leaves the runtime's own level.
-        try? await change(SessionChoices(thinking: level))
-      }
-      if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
-    } catch {
-      let (now, running, pending) = await host.inEffect()
-      let state = running ? "It runs \(summary(now)) now." : "Its runtime is not running; it starts with \(summary(now))."
-      let later = pending.isEmpty ? "" : " It takes \(summary(pending)) as its runtime starts again."
-      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) \(state)\(later)")
-    }
-    return (shown, duringTurn)
-  }
-}
-
-private func summary(_ configuration: SessionConfiguration) -> String {
-  ["model \(configuration.model ?? "unset")", "thinking level \(configuration.thinking ?? "unset")",
-   "permission mode \(configuration.permission ?? "unset")"].joined(separator: ", ")
-}
-
-/// Choices still to take, as `summary` says them.
-private func summary(_ choices: SessionChoices) -> String {
-  [choices.model.map { "model \($0)" }, choices.thinking.map { "thinking level \($0)" },
-   choices.permission.map { "permission mode \($0)" }].compactMap { $0 }.joined(separator: ", ")
-}
-
-/// What the runtime runs with instead of a choice asked, if it did not take one.
-private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {
-  let missed = [("model", asked.model, taken.model), ("thinking level", asked.thinking, taken.thinking),
-                ("permission mode", asked.permission, taken.permission)]
-    .filter { $0.1 != nil && $0.1 != $0.2 }
-  guard !missed.isEmpty else { return nil }
-  return missed.map { "It runs \($0.0) \($0.2 ?? "unset") instead of \($0.1!)." }.joined(separator: " ")
-}
-
-/// An error as the caller reads it.
-private func describe(_ error: any Error) -> String {
-  (error as? ToolFailure)?.description ?? ProtocolError(error).message
-}
 
 private extension WovenTools {
   /// A session's own fields, as `sessionShape` has them.
@@ -603,7 +568,7 @@ private let visualReplyTools: [WovenTool] = [
       Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained \
       HTML document, given as `html` or as the `path` of an HTML file you wrote.
       Styles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays \
-      in the chat. It is not a page or an app: it is not in the library and cannot be edited. It fills the chat's \
+      in the chat. It is not a note or an app: it is not in the library and cannot be edited. It fills the chat's \
       width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table \
       (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the \
       document's own <title>. The chat shows `title` \
@@ -720,9 +685,9 @@ private let handedFileTools: [WovenTool] = [
 private let handedShape = Shape(["sentIn": Field.choice(["chat", "forum"]), "name": Field.string, "mimeType": Field.string,
                                "size": Field.integer], required: ["sentIn", "name"])
 
-// MARK: Notes, pages, sheets and apps
+// MARK: Notes and apps
 
-private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "page": .canvas, "sheet": .spreadsheet, "app": .html]
+private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "app": .html]
 
 private func kindName(_ kind: NoteArtifactKind) -> String {
   artifactKinds.first { $0.value == kind }?.key ?? kind.rawValue
@@ -734,7 +699,6 @@ private func checked(_ document: NoteDocument) throws -> String {
   do { _ = try NoteDocument.editableDocument(from: body) } catch {
     throw ToolFailure("That content cannot be saved: \(error.localizedDescription)")
   }
-  if document.kind == .canvas, body.utf8.count > DocumentLimits.maximumBoardBytes { throw ToolFailure("The page would be too large.") }
   return body
 }
 
@@ -743,8 +707,8 @@ private let artifactListing = Listing(name: "artifacts", item: Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "preview": Field.string,
 ], required: ["id"]))
 
-/// An artifact as `read_artifact` shows it: a note's or sheet's `text`, a
-/// page's outline as `text`, or an app's `html` and saved `state`.
+/// An artifact as `read_artifact` shows it: a note's `text`, or an app's
+/// `html` and saved `state`.
 private let artifactShape = Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "basedOn": Field.string,
   "text": Field.string, "html": Field.string, "state": Field.object,
@@ -762,15 +726,15 @@ private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": 
 private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "list_artifacts",
-    description: "List notes, pages, sheets and apps, most recently changed first: id, kind, title, a preview.",
-    input: schema(["kind": choice(["note", "page", "sheet", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
+    description: "List notes and apps, most recently changed first: id, kind, title, a preview.",
+    input: schema(["kind": choice(["note", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
     output: artifactListing.shape.schema,
     readOnly: true,
     groups: [.notes],
     run: { call in
       var artifacts = try await call.tools.library.artifacts()
       if let kind = call.arguments.optionalString("kind") {
-        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note, page, sheet or app.") }
+        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note or app.") }
         artifacts = artifacts.filter { $0.kind == wanted }
       }
       if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
@@ -783,7 +747,7 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "read_artifact",
-    description: "Read a note, page, sheet or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, a page's components with their ids and revisions as `text`, a sheet's rows of cells as `text`, or an app's `html` and saved `state`.",
+    description: "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
     input: schema(["artifactID": text("The artifact.")], required: ["artifactID"]),
     output: artifactShape.schema,
     readOnly: true,
@@ -795,8 +759,7 @@ private let artifactTools: [WovenTool] = [
       var fields: [String: JSONValue?] = ["id": .string(artifact.id), "kind": .string(kindName(artifact.kind)),
                                           "title": .text(artifact.title), "basedOn": .string(artifact.stamp)]
       switch artifact.kind {
-      case .note, .spreadsheet: fields["text"] = .string(DocumentText.text(of: body))
-      case .canvas: fields["text"] = .string(DocumentText.outline(of: body))
+      case .note: fields["text"] = .string(DocumentText.text(of: body))
       case .html:
         fields["html"] = .string(body.html)
         if let state = body.artifactState, !state.isEmpty { fields["state"] = try? JSONValue(encoding: state) }
@@ -805,24 +768,24 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_artifact",
-    description: "Create a note (plain text), a page (empty, then add components with `edit_artifact`) or an app (a whole HTML document); a sheet cannot be created here.\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
-    input: schema(["kind": choice(["note", "page", "app"], "What to create."), "title": text("Its title."),
+    description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
                    "text": text("A note's text: `# ` headings, `- ` and `1. ` lists, a paragraph per line."),
-                   "html": text("An app's whole HTML document."), "folderID": text("File it in this folder."),
+                   "html": text("An app's whole HTML document."), "projectID": text("File it in this project."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["kind", "title"]),
     output: createdArtifactShape.schema,
     groups: [.notes],
     run: { call in
-      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }), kind != .spreadsheet else {
-        throw ToolFailure("kind is note, page or app.")
+      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }) else {
+        throw ToolFailure("kind is note or app.")
       }
       var document = NoteDocument(kind: kind)
       if kind == .note, let text = call.arguments.optionalString("text") { document = DocumentText.note(text) }
       if kind == .html { document.html = call.arguments.optionalString("html") ?? "" }
       try await linkDatabase(call, into: &document)
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
-                                                                folderID: call.arguments.optionalString("folderID"),
+                                                                projectID: call.arguments.optionalString("projectID"),
                                                                 body: try checked(document))
       return createdArtifactShape.result(["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
                                          "basedOn": .string(created.artifact.stamp)])
@@ -830,22 +793,14 @@ private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "edit_artifact",
     description: """
-      Change a note, page or app you have read, or rename a sheet, with the `basedOn` stamp from `read_artifact`.
-      Give any of: `title`; \
-      a note's whole new `text`; an app's whole new `html`; `appState` edits; or `pageEdits` for a page. Each page \
-      edit is an object with `action` (add, update, move, remove, setPurpose), `id` and `expectedRevision` from the \
-      outline (for update, move and remove), `kind` (text, task or section, for add), `patch` (`text`, and for a \
-      task `status` todo|doing|blocked|done, `outcome`, `details`), `position` (`parentID`, `afterID` or `atStart`; \
-      add appends when omitted), `removal` (for a section: promoteChildren, or removeSubtree with the outline's \
-      `subtreeRevision` as `expectedSubtreeRevision`), `purpose`. \
+      Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.
+      Give any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. \
       `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` \
       change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, \
       and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.
       """,
     input: schema(["artifactID": text("The artifact."), "basedOn": text("The stamp from when you read it."),
                    "title": text("A new title."), "text": text("A note's whole new text."), "html": text("An app's whole new HTML."),
-                   "pageEdits": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
-                                         "description": .string("Page component edits, applied in order.")]),
                    "appState": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
                                         "description": .string("Edits to an app's saved state.")]),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
@@ -855,8 +810,7 @@ private let artifactTools: [WovenTool] = [
     run: { call in
       let library = call.tools.library
       let id = try call.arguments.string("artifactID")
-      let current = try await library.artifact(id)
-      let kind = current.artifact.kind
+      let kind = try await library.artifact(id).artifact.kind
       if let edits = call.arguments["appState"], edits != .array([]) {
         guard kind == .html else { throw ToolFailure("Only an app has saved state.") }
         do { _ = try await library.editAppState(id, edits: try edits.decode([ArtifactStateEdit].self)) } catch {
@@ -873,18 +827,6 @@ private let artifactTools: [WovenTool] = [
         var document = try NoteDocument.editableDocument(from: (try await library.artifact(id)).body)
         if let html = call.arguments.optionalString("html") { document.html = html }
         try await linkDatabase(call, into: &document)
-        body = try checked(document)
-      }
-      if let edits = call.arguments["pageEdits"], edits != .array([]) {
-        guard kind == .canvas else { throw ToolFailure("`pageEdits` change a page; this is a \(kindName(kind)).") }
-        var document = try NoteDocument.editableDocument(from: current.body)
-        let decoded: [PageEdit]
-        do { decoded = try edits.decode([PageEdit].self) } catch { throw ToolFailure("A page edit could not be read: \(error)") }
-        for (index, edit) in decoded.enumerated() {
-          do { try document.applyPageEdit(edit) } catch {
-            throw ToolFailure("Page edit \(index + 1) failed, so nothing was changed: \(error.localizedDescription) Read the page again.")
-          }
-        }
         body = try checked(document)
       }
       let title = call.arguments.optionalString("title")

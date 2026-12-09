@@ -40,6 +40,10 @@ struct MachineToolsHost: ToolsHost {
   func databases() async throws -> [Database] {
     try await databaseList.list()
   }
+
+  func onlineMachineIDs() async -> Set<String> {
+    await peers.onlineMachineIDs()
+  }
 }
 
 extension ToolRequest {

@@ -40,8 +40,8 @@ a machine "can't sync right now". Both apps take their version from
 - `Sources/MobileApp`: the SwiftUI app. `App/` (the entry point, `MobileModel`,
   which holds each tab's stack and opens every page, and `DeviceCore`, the one
   place the UI touches the core), `Shell/` (the three tabs, `MobileRoute`, the
-  bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab),
-  `Folders/` (folder pages, All workspaces and Trash), `Inbox/`, `Chat/`,
+  bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
+  `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
   `Bots/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and
   Usage) and `Settings/`.
 - `Sources/WovenDevice`: the in-app host. It runs `WovenServerCore` over the

@@ -48,14 +48,18 @@ public struct RuntimeStart: Sendable {
   /// Where the host has no bridge (a device), the Woven tools this session
   /// is offered, for a runtime in this process to take as its own tools.
   public var sessionTools: SessionTools?
+  /// How long opening may take before it is given up and its process
+  /// stopped; nil for as long as it takes.
+  public var openLimit: Duration?
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
-              tools: ToolAccess? = nil, sessionTools: SessionTools? = nil) {
+              tools: ToolAccess? = nil, sessionTools: SessionTools? = nil, openLimit: Duration? = nil) {
     self.sessionID = sessionID
     self.directory = directory
     self.nativeHandle = nativeHandle
     self.choices = choices
     self.tools = tools
+    self.openLimit = openLimit
     self.sessionTools = sessionTools
   }
 }
@@ -200,28 +204,57 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
 
 /// How a runtime reaches the Woven MCP: a stdio MCP server it starts, which is
 /// a bridge to this server's tool socket, and Woven's instructions for its
-/// own instruction mechanism.
+/// own instruction mechanism. `servers` are the MCP gateway's servers, each
+/// the same bridge with a key of its own, which this server relays.
 public struct ToolAccess: Sendable, Hashable {
   public var command: String
   public var arguments: [String]
   public var environment: [String: String]
   public var instructions: String
 
-  package init(command: String, arguments: [String], environment: [String: String], instructions: String) {
+  public var servers: [GatewayLaunch]
+
+  package init(command: String, arguments: [String], environment: [String: String], instructions: String,
+               servers: [GatewayLaunch] = []) {
     self.command = command
     self.arguments = arguments
     self.environment = environment
     self.instructions = instructions
+    self.servers = servers
   }
 
-  /// As ACP's `mcpServers` lists a stdio server.
-  package var acpServer: JSONValue {
-    .object(["name": .string("woven"), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
+  /// As ACP's `mcpServers` lists the Woven MCP, then the gateway's servers.
+  package var acpServers: [JSONValue] {
+    [Self.acpServer(name: "woven", command: command, arguments: arguments, environment: environment)]
+      + servers.map { Self.acpServer(name: $0.name, command: $0.command, arguments: $0.arguments, environment: $0.environment) }
+  }
+
+  private static func acpServer(name: String, command: String, arguments: [String], environment: [String: String]) -> JSONValue {
+    .object(["name": .string(name), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
              "env": .array(environment.sorted { $0.key < $1.key }.map {
                .object(["name": .string($0.key), "value": .string($0.value)])
              })])
   }
 }
+
+/// One MCP gateway server as a runtime starts it: the bridge, under the
+/// server's own name.
+public struct GatewayLaunch: Sendable, Hashable {
+  public var name: String
+  public var command: String
+  public var arguments: [String]
+  public var environment: [String: String]
+
+  package init(name: String, command: String, arguments: [String], environment: [String: String]) {
+    self.name = name
+    self.command = command
+    self.arguments = arguments
+    self.environment = environment
+  }
+}
+
+/// The setting that keeps the MCP gateway's servers.
+package let gatewaySetting = "mcpGateway"
 
 /// Who a connection to the tool socket speaks for. A bridge says its key
 /// first; the key was given only to that runtime, in memory, by this server.
@@ -234,6 +267,8 @@ package enum ToolGrant: Sendable, Hashable {
   /// An agent outside Woven Matter on this machine; its bridge says no key.
   /// It is answered only while outside agents are turned on.
   case outside
+  /// An MCP gateway server, relayed for the runtime `owner` speaks for.
+  indirect case upstream(owner: ToolGrant, server: String)
 }
 
 public protocol Runtime: Sendable {
@@ -248,9 +283,13 @@ public protocol Runtime: Sendable {
   /// One Woven MCP bridge serves all its sessions, and it names the session
   /// in each call (OpenCode), rather than one bridge per session.
   var sharesToolBridge: Bool { get }
+  /// Ends a session opened only to read what the runtime offers, leaving
+  /// nothing of it in the runtime's own history.
+  func discard(_ session: any RuntimeSession) async
 }
 
 extension Runtime {
+  public func discard(_ session: any RuntimeSession) async { await session.stop() }
   public func status() async -> RuntimeStatus {
     RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true)
   }

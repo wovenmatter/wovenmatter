@@ -26,14 +26,46 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
     guard let checked = probed["url"]?.string, let models = probed["models"]?.array?.compactMap(\.string) else {
       throw ProtocolError(.failed, "Pi Durable could not check the server.")
     }
+    let reported = reportedContextWindows(probed["contextWindows"], models: models)
     let server = LocalModelServer(id: existing.map { saved[$0].server.id } ?? "local-server-" + UUID().uuidString.lowercased(),
-                                  url: checked, models: models, verifiedAt: Date())
+                                  url: checked, models: models, verifiedAt: Date(),
+                                  reportedContextWindows: reported.isEmpty ? nil : reported,
+                                  contextWindows: existing.flatMap { saved[$0].server.contextWindows })
     if let existing { saved[existing] = .init(server: server, key: key) } else { saved.append(.init(server: server, key: key)) }
     try await secrets.setLocalModelServers(saved)
     return server
+  }
+  router.on(SetLocalModelContextWindow.self) { request, _ in
+    var saved = try await secrets.localModelServers()
+    guard let index = saved.firstIndex(where: { $0.server.id == request.id }) else {
+      throw ProtocolError(.notFound, "That model server is no longer connected.")
+    }
+    guard saved[index].server.models.contains(request.model) else {
+      throw ProtocolError(.notFound, "That server no longer lists \(request.model). Connect it again to check its models.")
+    }
+    if let tokens = request.tokens, !LocalModelServer.contextWindowRange.contains(tokens) {
+      throw ProtocolError(.badRequest, "Enter the context window as a whole number of tokens above zero.")
+    }
+    var windows = saved[index].server.contextWindows ?? [:]
+    windows[request.model] = request.tokens
+    saved[index].server.contextWindows = windows.isEmpty ? nil : windows
+    try await secrets.setLocalModelServers(saved)
+    return saved[index].server
   }
   router.on(RemoveLocalModelServer.self) { request, _ in
     try await secrets.setLocalModelServers(try await secrets.localModelServers().filter { $0.server.id != request.id })
     return Done()
   }
+}
+
+/// The context windows a server check reported for `models`, each a count of
+/// tokens a person could also set.
+func reportedContextWindows(_ value: JSONValue?, models: [String]) -> [String: Int] {
+  guard case .object(let fields)? = value else { return [:] }
+  var windows: [String: Int] = [:]
+  for model in models {
+    guard let tokens = fields[model]?.int, LocalModelServer.contextWindowRange.contains(tokens) else { continue }
+    windows[model] = tokens
+  }
+  return windows
 }

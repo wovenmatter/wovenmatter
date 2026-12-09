@@ -33,6 +33,11 @@ final class ConversationTranscriptState {
         expandedItems.contains(key)
     }
 
+    /// The runs with anything of their work open.
+    var expandedRunIDs: Set<String> {
+        Set(expandedItems.compactMap { key in key.split(separator: Self.keySeparator, maxSplits: 1).first.map(String.init) })
+    }
+
     func setExpanded(_ key: String, _ expanded: Bool) {
         if expanded {
             expandedItems.insert(key)
@@ -57,8 +62,10 @@ final class ConversationTranscriptState {
     }
 
     static func disclosureKey(runID: String, itemID: String) -> String {
-        "\(runID)\u{1F}\(itemID)"
+        "\(runID)\(keySeparator)\(itemID)"
     }
+
+    private static let keySeparator: Character = "\u{1F}"
 }
 
 private struct ConversationTranscriptStateKey: EnvironmentKey {

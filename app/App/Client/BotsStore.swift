@@ -811,6 +811,16 @@ final class BotsStore {
         await loadThreads(botID: botID)
     }
 
+    /// Pins or unpins a bot's thread or a Forum thread in the runtime that keeps its pin.
+    func setPinned(_ chat: BotChatSummary, pinned: Bool) async {
+        guard let conversationID = chat.target.conversationID else { return }
+        switch chat.kind {
+        case .thread: await setPinned(botID: chat.target.botID, conversationID: conversationID, pinned: pinned)
+        case .forumThread: await setForumThreadPinned(roomID: conversationID, pinned: pinned)
+        case .main, .forum: break
+        }
+    }
+
     func loadThreads(botID: String) async {
         guard isConnected else { return }
         loadedThreads.insert(botID)

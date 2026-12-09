@@ -113,7 +113,7 @@ struct UsageToggleRow: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(FolderRowButtonStyle())
+        .buttonStyle(HomeRowButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue([isOn ? "Shown" : "Hidden", value, detail].compactMap { $0 }.joined(separator: ", "))
@@ -334,7 +334,7 @@ struct UsageEmptyRange: View {
             Text(hasUsage ? "Everything is hidden" : "No usage in this range")
                 .font(.headline)
             Text(hasUsage
-                 ? "Tap a provider or a machine below to show it again."
+                 ? "Tap a provider or a device below to show it again."
                  : "Your machines’ usage arrives here as they sync, and Quick Chat on this \(device) counts too.")
                 .font(.footnote)
                 .foregroundStyle(WovenPalette.mutedForeground)
@@ -356,7 +356,7 @@ struct UsagePricesUnavailable: View {
     var body: some View {
         VStack(spacing: 8) {
             if !anyMachineOnline {
-                Text("Model prices need a machine online")
+                Text("Model prices need a device online")
                     .font(.headline)
                 Text("API estimates use the public price list one of your machines downloads. None is online right now.")
                     .font(.footnote)

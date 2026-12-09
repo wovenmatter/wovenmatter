@@ -3,17 +3,8 @@ import Foundation
 public struct NoteDocument: Codable, Equatable, Sendable {
   public var kind: NoteArtifactKind
   public var blocks: [NoteBlock]
-  public var canvas: [String: CanvasCardPlacement]?
-  public var canvasSections: [CanvasSection]?
-  public var canvasConnections: [CanvasConnection]?
   public var html: String
   public var databaseLink: DatabaseArtifactLink?
-  /// What a Board is for. Project text read as data, never as authorization.
-  public var boardPurpose: String?
-  /// Collaboration metadata keyed by stable card (block) ID.
-  public var boardItems: [String: BoardItem]?
-  /// The nesting of a Page's blocks. `nil` is a Board from before Pages flowed.
-  public var pageNodes: [String: PageNode]?
   /// Saved inputs and app state of an Artifact, keyed by `app:` or `form:` names.
   public var artifactState: [String: ArtifactStateEntry]?
 
@@ -21,54 +12,29 @@ public struct NoteDocument: Codable, Equatable, Sendable {
     kind: NoteArtifactKind = .note,
     blocks: [NoteBlock] = [],
     html: String = "",
-    canvas: [String: CanvasCardPlacement]? = nil,
-    canvasSections: [CanvasSection]? = nil,
-    canvasConnections: [CanvasConnection]? = nil,
     databaseLink: DatabaseArtifactLink? = nil,
-    boardPurpose: String? = nil,
-    boardItems: [String: BoardItem]? = nil,
-    pageNodes: [String: PageNode]? = nil,
     artifactState: [String: ArtifactStateEntry]? = nil
   ) {
     self.kind = kind
-    self.blocks = if blocks.isEmpty && kind != .canvas {
-      kind == .spreadsheet
-        ? [.table(NoteTableBlock(rows: 20, columns: 8, headerRow: true))]
-        : [.richText(NoteRichTextBlock())]
-    } else {
-      blocks
-    }
-    self.canvas = canvas
-    self.canvasSections = canvasSections
-    self.canvasConnections = canvasConnections
+    self.blocks = blocks.isEmpty ? [.richText(NoteRichTextBlock())] : blocks
     self.html = html
     self.databaseLink = databaseLink
-    self.boardPurpose = boardPurpose
-    self.boardItems = boardItems
-    self.pageNodes = pageNodes
     self.artifactState = artifactState
   }
 
   private enum CodingKeys: String, CodingKey {
-    case kind, blocks, html, databaseLink, canvas, canvasSections, canvasConnections, boardPurpose, boardItems
-    case pageNodes, artifactState
+    case kind, blocks, html, databaseLink, artifactState
   }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     kind = try values.decodeIfPresent(NoteArtifactKind.self, forKey: .kind) ?? .note
     blocks = try values.decodeIfPresent([NoteBlock].self, forKey: .blocks) ?? []
-    canvasSections = try values.decodeIfPresent([CanvasSection].self, forKey: .canvasSections)
-    canvasConnections = try values.decodeIfPresent([CanvasConnection].self, forKey: .canvasConnections)
-    canvas = try values.decodeIfPresent([String: CanvasCardPlacement].self, forKey: .canvas)
     html = try values.decodeIfPresent(String.self, forKey: .html) ?? ""
     databaseLink = try values.decodeIfPresent(
       DatabaseArtifactLink.self,
       forKey: .databaseLink
     )
-    boardPurpose = try values.decodeIfPresent(String.self, forKey: .boardPurpose)
-    boardItems = try values.decodeIfPresent([String: BoardItem].self, forKey: .boardItems)
-    pageNodes = try values.decodeIfPresent([String: PageNode].self, forKey: .pageNodes)
     artifactState = try values.decodeIfPresent([String: ArtifactStateEntry].self, forKey: .artifactState)
   }
 
@@ -82,9 +48,7 @@ public struct NoteDocument: Codable, Equatable, Sendable {
   }
 
   public func encoded() throws -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let data = try encoder.encode(normalized())
+    let data = try Self.makeEncoder().encode(normalized())
     guard let value = String(data: data, encoding: .utf8) else {
       throw NoteDocumentError.invalidEncoding
     }
@@ -95,18 +59,18 @@ public struct NoteDocument: Codable, Equatable, Sendable {
     kind == .html ? html : blocks.map(\.plainText).joined(separator: "\n")
   }
 
+  static func makeEncoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return encoder
+  }
+
   public func normalized() -> NoteDocument {
     NoteDocument(
       kind: kind,
       blocks: blocks.map(\.normalized),
       html: html,
-      canvas: canvas,
-      canvasSections: canvasSections,
-      canvasConnections: canvasConnections,
       databaseLink: databaseLink,
-      boardPurpose: boardPurpose,
-      boardItems: boardItems,
-      pageNodes: pageNodes,
       artifactState: artifactState
     )
   }

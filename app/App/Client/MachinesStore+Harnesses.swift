@@ -141,10 +141,12 @@ extension MachinesStore {
             guard let server = self.connection(for: machineID) else { return self.markUnavailable(machineID) }
             do {
                 let statuses = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates))
-                self.machineRuntimes[machineID] = statuses
-                self.runtimesRead.insert(machineID)
+                // Each observed value changes only when it differs: a read that finds
+                // what was there redraws nothing (every chat reads the machine list).
+                if self.machineRuntimes[machineID] != statuses { self.machineRuntimes[machineID] = statuses }
+                if !self.runtimesRead.contains(machineID) { self.runtimesRead.insert(machineID) }
                 self.runtimesReadAt[machineID] = Date()
-                self.harnessInventoryUnavailable.remove(machineID)
+                if self.harnessInventoryUnavailable.contains(machineID) { self.harnessInventoryUnavailable.remove(machineID) }
                 if checkForUpdates {
                     for status in statuses {
                         guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
@@ -153,7 +155,7 @@ extension MachinesStore {
                 }
                 self.applyRuntimes(on: machineID)
             } catch {
-                self.harnessInventoryUnavailable.insert(machineID)
+                self.markUnavailable(machineID)
             }
         }
         runtimeReads[machineID] = read
@@ -202,10 +204,10 @@ extension MachinesStore {
             signIns[kind] = AgentSignInStatus(
                 id: kind.rawValue, name: status.name, state: signInState, detail: status.detail ?? "",
                 accounts: status.isReady ? status.accounts.map { .init(method: $0.method, name: $0.name, credential: $0.credential) } : [])
-            signInMessages[machineID]?[kind] = nil
+            if signInMessages[machineID]?[kind] != nil { signInMessages[machineID]?[kind] = nil }
         }
-        harnessInstallations[machineID] = installations
-        signInStatuses[machineID] = signIns
+        if harnessInstallations[machineID] != installations { harnessInstallations[machineID] = installations }
+        if signInStatuses[machineID] != signIns { signInStatuses[machineID] = signIns }
         watchAdapterInstalls(on: machineID)
     }
 
@@ -224,7 +226,7 @@ extension MachinesStore {
 
     /// That machine's server is not connected, so its inventory cannot be read.
     private func markUnavailable(_ machineID: String) {
-        harnessInventoryUnavailable.insert(machineID)
+        if !harnessInventoryUnavailable.contains(machineID) { harnessInventoryUnavailable.insert(machineID) }
     }
 
     // MARK: Sign-in
@@ -240,9 +242,10 @@ extension MachinesStore {
     /// Re-reads Pi Durable's providers on that machine, for the Agents page's summary.
     func refreshProviderSignIns(on machineID: String) async {
         guard let server = connection(for: machineID), let list = try? await server.call(ListSignIns()) else { return }
-        providerSignInStatuses[machineID] = list.map {
+        let statuses = list.map {
             AgentSignInStatus(id: $0.provider, name: $0.name, state: $0.connected ? .credentialsPresent : .signInRequired, detail: "")
         }
+        if providerSignInStatuses[machineID] != statuses { providerSignInStatuses[machineID] = statuses }
     }
 
     func signInSession(_ kind: AgentRuntimeKind, on machineID: String) -> HarnessSignInSession? {

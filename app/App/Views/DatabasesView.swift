@@ -48,7 +48,6 @@ private struct DatabaseRowButtonStyle: ButtonStyle {
 struct DatabasesView: View {
     @Environment(\.wovenTheme) private var theme
     @Bindable var model: ApplicationModel
-    @State private var filter = DatabaseFilter.all
     @State private var selectedSourceID: String?
     @State private var selectedDatabaseID: String?
     @State private var showsCreateDatabase = false
@@ -61,12 +60,12 @@ struct DatabasesView: View {
         model.databases.snapshot.sources.filter(\.allowsCreation)
     }
 
-    private var selectedSource: DatabaseSource? {
-        filteredSources.first { $0.id == selectedSourceID }
+    private var sources: [DatabaseSource] {
+        model.databases.snapshot.sources
     }
 
-    private var filteredSources: [DatabaseSource] {
-        model.databases.snapshot.sources.filter { filter.includes($0.kind) }
+    private var selectedSource: DatabaseSource? {
+        sources.first { $0.id == selectedSourceID }
     }
 
     private var selectedDatabase: AgentDatabase? {
@@ -94,11 +93,10 @@ struct DatabasesView: View {
         .onChange(of: model.machines.machines) { _, _ in
             Task { await model.databases.refresh() }
         }
-        .onChange(of: filter) { _, _ in selectDefaultSource() }
         .onChange(of: model.databases.snapshot) { _, _ in selectDefaultSource() }
         .sheet(isPresented: $showsCreateDatabase) {
             CreateDatabaseSheet(
-                workspaceName: model.databases.snapshot.sources.first { $0.id == creationSourceID }?.name ?? "Workspace",
+                deviceName: model.databases.snapshot.sources.first { $0.id == creationSourceID }?.name ?? "Device",
                 isCreating: isCreatingDatabase, error: model.databases.error
             ) { name in
                 guard let sourceID = creationSourceID, !isCreatingDatabase else { return }
@@ -167,13 +165,6 @@ struct DatabasesView: View {
                 .font(.system(size: 22, weight: .semibold))
                 .tracking(-0.3)
             Spacer(minLength: 16)
-            WovenSegmentedSelector(
-                options: DatabaseFilter.allCases,
-                selection: $filter
-            ) { value in
-                value.displayName
-            }
-            .frame(maxWidth: 360)
             Button {
                 Task { await model.databases.refresh() }
             } label: {
@@ -193,8 +184,8 @@ struct DatabasesView: View {
             .buttonStyle(WovenPrimaryButtonStyle())
             .disabled(selectedSource?.allowsCreation != true)
             .help(selectedSource?.allowsCreation == true
-                ? "Create a database owned by this workspace."
-                : "Connect the owning workspace to create a database.")
+                ? "Create a database owned by this machine."
+                : "Connect the owning device to create a database.")
         }
         .padding(.horizontal, 32)
         .padding(.top, 56)
@@ -204,7 +195,7 @@ struct DatabasesView: View {
     private var sourceList: some View {
         ScrollView {
             LazyVStack(spacing: 4) {
-                ForEach(filteredSources) { source in
+                ForEach(sources) { source in
                     Button {
                         selectedSourceID = source.id
                         selectedDatabaseID = nil
@@ -248,7 +239,7 @@ struct DatabasesView: View {
 
     @ViewBuilder
     private var databaseList: some View {
-        if let source = filteredSources.first(where: { $0.id == selectedSourceID }) {
+        if let source = selectedSource {
             VStack(spacing: 0) {
                 sourceHeader(source)
                 if let error = source.error, source.databases.isEmpty {
@@ -285,11 +276,9 @@ struct DatabasesView: View {
             }
         } else {
             ContentUnavailableView(
-                filter == .remote ? "No Remote Workspaces" : "No Database Location",
+                "No Database Location",
                 systemImage: "externaldrive.badge.questionmark",
-                description: Text(filter == .remote
-                    ? "Add a remote workspace in Settings."
-                    : "Choose an available workspace location.")
+                description: Text("Choose an available device.")
             )
         }
     }
@@ -368,13 +357,13 @@ struct DatabasesView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button("Copy to workspace…") {
+            Button("Copy to device…") {
                 model.databases.clearError()
                 databaseToCopy = database
             }
             .disabled(writableSources.isEmpty || (database.offline && !database.hasCopy))
             .help(writableSources.isEmpty
-                ? "Connect a destination workspace to create a copy."
+                ? "Connect a destination device to create a copy."
                 : "Create an independent database. Existing artifact links keep using the original.")
         }
         .padding(.horizontal, 24)
@@ -388,8 +377,8 @@ struct DatabasesView: View {
             Label("No databases yet", systemImage: "cylinder")
         } description: {
             Text(source.allowsCreation
-                ? "Create a managed database owned by this workspace."
-                : "Connect the workspace to create a database.")
+                ? "Create a managed database owned by this machine."
+                : "Connect the device to create a database.")
         } actions: {
             if source.allowsCreation {
                 Button("New database") {
@@ -423,8 +412,8 @@ struct DatabasesView: View {
     }
 
     private func selectDefaultSource() {
-        guard filteredSources.contains(where: { $0.id == selectedSourceID }) else {
-            selectedSourceID = filteredSources.first?.id
+        guard sources.contains(where: { $0.id == selectedSourceID }) else {
+            selectedSourceID = sources.first?.id
             selectedDatabaseID = nil
             return
         }
@@ -442,34 +431,10 @@ struct DatabasesView: View {
     }
 }
 
-private enum DatabaseFilter: String, CaseIterable, Identifiable {
-    case all
-    case local
-    case remote
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .all: "All"
-        case .local: "Local"
-        case .remote: "Remote"
-        }
-    }
-
-    func includes(_ kind: DatabaseSourceKind) -> Bool {
-        switch self {
-        case .all: true
-        case .local: kind == .local
-        case .remote: kind == .remote
-        }
-    }
-}
-
 private struct CreateDatabaseSheet: View {
     @State private var name = ""
     @FocusState private var nameFocused: Bool
-    let workspaceName: String
+    let deviceName: String
     let isCreating: Bool
     let error: String?
     let onCreate: (String) -> Void
@@ -479,7 +444,7 @@ private struct CreateDatabaseSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New database")
                 .font(.system(size: 18, weight: .semibold))
-            Text("Create in \(workspaceName).")
+            Text("Create in \(deviceName).")
                 .font(.system(size: 12))
                 .foregroundStyle(WovenPalette.mutedForeground)
             TextField("Database name", text: $name)
@@ -531,7 +496,7 @@ private struct CopyDatabaseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Copy to Workspace")
+            Text("Copy to Device")
                 .font(.system(size: 18, weight: .semibold))
             Text("Create an independent copy of \(database.name). Existing artifact links keep using the original database.")
                 .font(.system(size: 12))
@@ -545,7 +510,7 @@ private struct CopyDatabaseSheet: View {
             Text(DatabaseFreshness.description(database))
                 .font(.system(size: 11))
                 .foregroundStyle(WovenPalette.mutedForeground)
-            Picker("Destination workspace", selection: $destinationSourceID) {
+            Picker("Destination device", selection: $destinationSourceID) {
                 ForEach(destinations) { Text($0.name).tag($0.id) }
             }
             TextField("Database name", text: $name)

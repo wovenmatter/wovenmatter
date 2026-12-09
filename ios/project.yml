@@ -34,6 +34,7 @@ targets:
       - path: ../app/App/Platform/DictationInsertion.swift
       - path: ../app/App/Platform/DictationRecord.swift
       - path: ../app/App/Platform/DictationTranscript.swift
+      - path: ../app/App/Platform/WebLinkDestination.swift
       - path: ../app/App/Views/WovenStyle.swift
       - path: ../app/App/Views/WovenColors.swift
       - path: ../app/App/Views/ConversationResponse.swift
@@ -48,8 +49,9 @@ targets:
       # Usage's chart and formatting, which the Usage page shares with the Mac.
       - path: ../app/App/Views/UsageChart.swift
       - path: ../app/App/Views/UsageFormat.swift
-      # The artifact editors both apps share: Sheets, Apps and their histories.
+      # The artifact editors both apps share: Apps and their histories.
       - path: ../app/App/Documents
+      - path: ../app/App/Views/AppBuildPrompt.swift
       - path: ../app/App/Views/ArtifactEditor.swift
       - path: ../app/App/Views/ArtifactEditorModels.swift
       - path: ../app/App/Views/ArtifactStateScript.swift

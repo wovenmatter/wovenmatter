@@ -21,50 +21,6 @@ struct NoteTextStatistics: Equatable {
     }
 }
 
-/// Sheet undo: each local edit is a step, with typing in quick succession
-/// merged into one. A change from elsewhere clears the history, so undo never
-/// restores an old Sheet over someone else's work.
-@MainActor @Observable final class SheetUndoHistory {
-    private var undoStack: [NoteDocument] = []
-    private var redoStack: [NoteDocument] = []
-    @ObservationIgnored private var current: NoteDocument?
-    @ObservationIgnored private var lastEdit = Date.distantPast
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
-
-    func recordLocal(from before: NoteDocument, to after: NoteDocument, at now: Date = .now) {
-        guard before.normalized() != after.normalized() else { return }
-        // Creating the Sheet's grid when it first opens is not an edit.
-        guard before.blocks.contains(where: { if case .table = $0 { true } else { false } }) else { current = after; return }
-        if !matches(before) { undoStack.removeAll(); redoStack.removeAll() }
-        if undoStack.isEmpty || now.timeIntervalSince(lastEdit) > 1 {
-            undoStack.append(before)
-            if undoStack.count > 50 { undoStack.removeFirst() }
-        }
-        lastEdit = now
-        redoStack.removeAll()
-        current = after
-    }
-
-    func undo(current document: NoteDocument) -> NoteDocument? {
-        guard matches(document) else { undoStack.removeAll(); redoStack.removeAll(); return nil }
-        guard let previous = undoStack.popLast() else { return nil }
-        redoStack.append(document); current = previous; lastEdit = .distantPast
-        return previous
-    }
-
-    func redo(current document: NoteDocument) -> NoteDocument? {
-        guard matches(document) else { undoStack.removeAll(); redoStack.removeAll(); return nil }
-        guard let next = redoStack.popLast() else { return nil }
-        undoStack.append(document); current = next; lastEdit = .distantPast
-        return next
-    }
-
-    private func matches(_ document: NoteDocument) -> Bool {
-        current.map { $0.normalized() == document.normalized() } ?? true
-    }
-}
-
 /// Artifact undo steps through code changes seen while the Artifact is open,
 /// usually an agent's edits. Saved inputs are not part of it.
 @MainActor @Observable final class ArtifactCodeHistory {

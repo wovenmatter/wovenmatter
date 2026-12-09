@@ -122,7 +122,7 @@ struct DatabasesRowsPage: View {
                             line(values, widths: widths, header: false)
                                 .background(index.isMultiple(of: 2) ? Color.clear : theme.palette.themeWhisper)
                         }
-                        .buttonStyle(FolderRowButtonStyle())
+                        .buttonStyle(HomeRowButtonStyle())
                         .accessibilityLabel("Row \(page * Self.pageSize + index + 1)")
                         .accessibilityValue(zip(rows.columns, values).prefix(3).map { "\($0): \($1)" }.joined(separator: ", "))
                     }
@@ -242,10 +242,10 @@ private struct DatabasesRowSheet: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .accessibilityElement(children: .combine)
-                    .folderRow()
+                    .homeRow()
                 }
             }
-            .folderList()
+            .homeList()
             .mobilePageSurface()
             .navigationTitle("Row \(row.number.formatted())")
             .navigationBarTitleDisplayMode(.inline)

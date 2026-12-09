@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// A workspace the Inbox's filter can choose: this device or one machine.
-struct InboxWorkspace: Identifiable, Equatable {
+/// A device the Inbox's filter can choose: this one, or a Mac or Linux machine.
+struct InboxDevice: Identifiable, Equatable {
     let id: String
     let name: String
-    /// Its folders, pinned first, each part in its saved order.
-    let folders: [WorkspaceFolderRecord]
 }
 
 /// The Inbox's one filter control, beside the search field: a button that
 /// opens a menu of check rows, as the Mac's popover has them. What to show
-/// comes first; then Workspace and Folder for chats, and Bot (the Forum among
+/// comes first; then Device and Project for chats, and Bot (the Forum among
 /// them), Group and Team for bots, each a titled section. Group and Team hide
 /// while there are none. The rows stay in one menu: nested submenus of a menu
 /// button showed every row disabled on iOS 26.
 struct InboxFilterMenu: View {
     @Binding var filter: InboxFilter
-    let workspaces: [InboxWorkspace]
+    let devices: [InboxDevice]
+    /// Every project, in the sidebar's order.
+    let projects: [ProjectRecord]
     /// The bots, or nil while no machine runs them.
     let bots: [PiBotSummary]?
     let groups: [PiBotGroup]
@@ -46,42 +46,25 @@ struct InboxFilterMenu: View {
         }
         .accessibilityLabel("Filter")
         .accessibilityValue(filter.isFiltering ? "On" : "Off")
-        .accessibilityHint("Chooses chats or bots, a workspace, folder, bot, group or team")
+        .accessibilityHint("Chooses chats or bots, a device, project, bot, group or team")
         .accessibilityIdentifier("inbox-filter")
     }
 
     // MARK: Chats
 
     @ViewBuilder private var chatChoices: some View {
-        section("Workspace") {
-            check("All workspaces", chosen: filter.machineID == nil) { chooseWorkspace(nil) }
-            ForEach(workspaces) { workspace in
-                check(workspace.name, chosen: filter.machineID == workspace.id) { chooseWorkspace(workspace.id) }
+        section("Device") {
+            check("All devices", chosen: filter.machineID == nil) { filter.chooseChats { $0.machineID = nil } }
+            ForEach(devices) { device in
+                check(device.name, chosen: filter.machineID == device.id) { filter.chooseChats { $0.machineID = device.id } }
             }
         }
-        let shown = workspaces.filter { filter.machineID == nil || $0.id == filter.machineID }
-            .filter { !$0.folders.isEmpty }
-        if !shown.isEmpty {
-            section("Folder") {
-                check("All folders", chosen: filter.folderID == nil) { filter.chooseChats { $0.folderID = nil } }
-                ForEach(shown) { workspace in
-                    ForEach(workspace.folders) { folder in
-                        // Folders of several workspaces say whose they are.
-                        check(shown.count == 1 ? folder.name : "\(folder.name) · \(workspace.name)",
-                              chosen: filter.folderID == folder.id) { filter.chooseChats { $0.folderID = folder.id } }
-                    }
+        if !projects.isEmpty {
+            section("Project") {
+                check("All projects", chosen: filter.projectID == nil) { filter.chooseChats { $0.projectID = nil } }
+                ForEach(projects) { project in
+                    check(project.name, chosen: filter.projectID == project.id) { filter.chooseChats { $0.projectID = project.id } }
                 }
-            }
-        }
-    }
-
-    /// A workspace choice clears the bot choices, and a folder of another workspace.
-    private func chooseWorkspace(_ id: String?) {
-        filter.chooseChats { filter in
-            filter.machineID = id
-            if let id, let folderID = filter.folderID,
-               workspaces.first(where: { $0.id == id })?.folders.contains(where: { $0.id == folderID }) != true {
-                filter.folderID = nil
             }
         }
     }
@@ -121,7 +104,7 @@ struct InboxFilterMenu: View {
         Section(title) { content() }
     }
 
-    /// A check row, as Move to Folder draws its choices.
+    /// A check row, as Move to Project draws its choices.
     private func check(_ title: String, chosen: Bool, choose: @escaping () -> Void) -> some View {
         Button(action: choose) {
             if chosen { Label(title, glyph: .check) } else { Text(title) }

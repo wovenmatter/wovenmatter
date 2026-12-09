@@ -5,9 +5,9 @@ import SwiftUI
 /// with the bar gone to make room for the keyboard.
 enum MobileRoute: Hashable {
     // Pages that keep the bottom bar.
-    /// Every chat and artifact, folderless ones included.
-    case allWorkspaces
-    case folder(String)
+    /// Every chat, note and app, those in no project included.
+    case allProjects
+    case project(String)
     case trash
     case scheduledTasks, library, databases, usage
     /// One scheduled task, by its entry's id.
@@ -24,7 +24,7 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allWorkspaces, .folder, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .database,
+        case .allProjects, .project, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .database,
              .databaseTable, .usage: false
         case .chat, .bot, .artifact: true
         }
@@ -38,9 +38,9 @@ struct MobileRoutePage: View {
 
     var body: some View {
         switch route {
-        case .allWorkspaces: AllWorkspacesPage(model: model).mobileBarInset()
-        case .folder(let id): FolderPage(model: model, folderID: id).mobileBarInset()
-        case .trash: FoldersTrashPage(model: model).mobileBarInset()
+        case .allProjects: ProjectPage(model: model, projectID: nil).mobileBarInset()
+        case .project(let id): ProjectPage(model: model, projectID: id).mobileBarInset()
+        case .trash: TrashPage(model: model).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
         case .library: LibraryPage(model: model).mobilePageSurface().mobileBarInset()

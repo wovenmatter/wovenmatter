@@ -110,6 +110,14 @@ struct SessionSettingsChange: Hashable, Sendable {
     var model: String?
     var thinking: String?
     var permission: String?
+
+    /// Takes what `later` chooses. A new model drops a thinking level chosen
+    /// before it, which went with the model before.
+    mutating func merge(_ later: SessionSettingsChange) {
+        if let model = later.model { self.model = model; thinking = nil }
+        if let thinking = later.thinking { self.thinking = thinking }
+        if let permission = later.permission { self.permission = permission }
+    }
 }
 
 // MARK: - Questions, approvals and forms

@@ -5,7 +5,7 @@ import SwiftUI
 /// composer at the bottom with only the safe area under it.
 struct ChatPage: View {
     @Bindable var model: MobileModel
-    @State private var actions = FolderItemActions()
+    @State private var actions = HomeItemActions()
 
     private var chat: ChatModel { model.chat }
     private var app: ApplicationModel { model.app }
@@ -20,7 +20,7 @@ struct ChatPage: View {
                 app.workspace.markConversationRead(id: id)
                 await app.sessions.follow(id)
             }
-            .folderItemPrompts(actions, model: model)
+            .homeItemPrompts(actions, model: model)
             // Trashed here or on another machine: back to where it was opened from.
             .onChange(of: chat.conversation?.id) { old, new in
                 if let old, new == nil, chat.sessionID == old { model.remove(.chat) }
@@ -35,7 +35,7 @@ struct ChatPage: View {
                 .accessibilityIdentifier("chat-new-session")
             if let conversation = chat.conversation {
                 Divider()
-                FolderMenus(model: model, actions: actions).chat(conversation)
+                HomeMenus(model: model, actions: actions).chat(conversation)
             }
         } label: {
             Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
@@ -49,14 +49,14 @@ struct ChatPage: View {
         return chat.target.isQuickChat ? "Quick Chat" : "New Chat"
     }
 
-    /// Where the chat runs: Quick Chat, or its agent on its workspace, and the
-    /// folder a new chat starts in.
+    /// Where the chat runs: Quick Chat, or its agent on its device, and the
+    /// project a new chat starts in.
     private var subtitle: String? {
         let target = chat.target
-        let folder = chat.sessionID == nil ? target.folderID.flatMap { app.workspace.folder(id: $0)?.name } : nil
-        if target.isQuickChat { return chat.sessionID == nil ? folder : "Quick Chat" }
+        let project = chat.sessionID == nil ? target.folderID.flatMap { app.workspace.folder(id: $0)?.projectName } : nil
+        if target.isQuickChat { return chat.sessionID == nil ? project : "Quick Chat" }
         let agent = AgentRuntimeKind(runtime: target.runtime)?.displayName ?? chat.conversation?.runtimeName ?? target.runtime.rawValue
-        return (["\(agent) · \(chat.machineName(target))"] + [folder].compactMap { $0 }).joined(separator: " · ")
+        return (["\(agent) · \(chat.machineName(target))"] + [project].compactMap { $0 }).joined(separator: " · ")
     }
 
     @ViewBuilder private var content: some View {
@@ -146,7 +146,7 @@ private struct ChatNotices: View {
               !session.isOwnerReachable, !chat.isSending else { return nil }
         if conversation.machineID == model.deviceID { return nil }
         if let machine = app.machines.machine(id: conversation.machineID) {
-            return Text("\(machine.name) is offline. This chat continues when it’s back.")
+            return Text("\(app.settings.deviceName(of: machine)) is offline. This chat continues when it’s back.")
         }
         return Text("Quick Chat from another device")
     }

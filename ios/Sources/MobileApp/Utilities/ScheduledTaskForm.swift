@@ -2,10 +2,10 @@ import SwiftUI
 import WovenProtocol
 
 /// Adds a task, or edits one, with the Mac task sheet's fields: when it
-/// starts and repeats, its description, then the machine, agent, folder,
+/// starts and repeats, its description, then the project, device, agent,
 /// directory and session choices it runs with, and its prompt. The models,
-/// thinking levels and access modes are read from the agent on that machine.
-/// Saving goes to the machine that runs the task.
+/// thinking levels and access modes are read from the agent on that device.
+/// It is saved in this device's library, whichever device runs it.
 struct ScheduledTaskForm: View {
     let model: MobileModel
     let editing: ScheduledTaskEditing
@@ -34,7 +34,7 @@ struct ScheduledTaskForm: View {
     private var canSave: Bool {
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !store.isSaving && model.app.machines.machine(id: draft.machineID)?.isOnline == true
+        return !store.isSaving && !draft.machineID.isEmpty
             && !title.isEmpty && title.utf8.count <= 4_096 && draft.details.utf8.count <= 65_536
             && !prompt.isEmpty && prompt.utf8.count <= 65_536 && draft.startsAt.timeIntervalSince1970.isFinite
             && TimeZone(identifier: draft.timeZone) != nil
@@ -148,7 +148,16 @@ struct ScheduledTaskForm: View {
 
     @ViewBuilder private var session: some View {
         Section {
-            Picker("Work location", selection: machine) {
+            Picker("Project", selection: project) {
+                ForEach(projectOptions, id: \.self) { id in
+                    Text(ScheduledTaskTerms.projectName(id, model: model)).tag(id)
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(minHeight: 44)
+            .settingsRow()
+            .accessibilityIdentifier("scheduled-task-project")
+            Picker("Preferred device", selection: machine) {
                 ForEach(machineOptions, id: \.self) { id in
                     Text(ScheduledTaskTerms.machineName(id, model: model)).tag(id)
                 }
@@ -164,14 +173,6 @@ struct ScheduledTaskForm: View {
             .frame(minHeight: 44)
             .settingsRow()
             .accessibilityIdentifier("scheduled-task-agent")
-            Picker("Session folder", selection: choice(\.folderID)) {
-                ForEach(folderOptions, id: \.self) { id in
-                    Text(ScheduledTaskTerms.folderName(id, model: model)).tag(id)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(minHeight: 44)
-            .settingsRow()
             TextField("Working directory", text: choice(\.directory))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -254,13 +255,31 @@ struct ScheduledTaskForm: View {
             draft.machineID = id
             let agents = ScheduledTaskTerms.agents(on: id, model: model)
             changeAgent(agents.contains(draft.taskRuntime) ? draft.taskRuntime : agents.first ?? draft.taskRuntime)
-            draft.folderID = nil
         })
     }
 
-    /// The online machines a task can run on, and the one it runs on now.
+    /// The task's project; it runs in the project's current folder on whichever of its
+    /// devices runs it. Choosing one keeps the preferred device when it is one of them.
+    private var project: Binding<String> {
+        Binding(get: { draft.projectID ?? "" }, set: { id in
+            draft.projectID = id.isEmpty ? nil : id
+            guard let chosen = model.app.workspace.project(id: id) else { return }
+            let devices = ScheduledTaskTerms.machines(of: chosen, model: model)
+            guard !devices.contains(draft.machineID),
+                  let device = devices.first(where: { $0 == chosen.preferredMachineID }) ?? devices.first else { return }
+            machine.wrappedValue = device
+        })
+    }
+
+    private var projectOptions: [String] {
+        var ids = [""] + HomePlaces(model: model).projects.map(\.id)
+        if let id = draft.projectID, !ids.contains(id) { ids.append(id) }
+        return ids
+    }
+
+    /// The project's Macs and Linux devices, or every one for a task in no project.
     private var machineOptions: [String] {
-        var ids = ScheduledTaskTerms.onlineMachines(model).map(\.id)
+        var ids = ScheduledTaskTerms.machines(of: model.app.workspace.project(id: draft.projectID), model: model)
         if !draft.machineID.isEmpty, !ids.contains(draft.machineID) { ids.append(draft.machineID) }
         return ids
     }
@@ -269,13 +288,6 @@ struct ScheduledTaskForm: View {
         var kinds = ScheduledTaskTerms.agents(on: draft.machineID, model: model)
         if !kinds.contains(draft.taskRuntime) { kinds.append(draft.taskRuntime) }
         return kinds
-    }
-
-    /// Folders belong to one machine, so only the running machine's are offered.
-    private var folderOptions: [String] {
-        var ids = [""] + model.app.workspace.folders(on: draft.machineID).map(\.id)
-        if let id = draft.folderID, !ids.contains(id) { ids.append(id) }
-        return ids
     }
 
     private func changeAgent(_ runtime: AgentRuntimeKind) {

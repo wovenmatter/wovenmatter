@@ -376,6 +376,11 @@ public struct ChatPanelState: Equatable, Sendable {
     return nil
   }
 
+  /// Puts the typing focus in a panel's composer, as opening a new chat does.
+  public mutating func focusComposer(in panelID: ChatPanelID) {
+    requestComposerFocus(for: panelID)
+  }
+
   private mutating func requestComposerFocus(for panelID: ChatPanelID) {
     focusGeneration += 1
     focusRequest = ChatPanelFocusRequest(
