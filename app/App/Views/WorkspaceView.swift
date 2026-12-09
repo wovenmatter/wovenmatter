@@ -605,7 +605,6 @@ struct WorkspaceView: View {
                 onCreateAgent: {
                     openUtility(.settings)
                 },
-                onCreateConversation: createConversation,
                 onCreateNote: { createNote(projectID: $0) },
                 onCreateApp: { createNote(kind: .html, projectID: $0) },
                 onCreateProject: createProject,

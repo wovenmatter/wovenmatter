@@ -53,7 +53,6 @@ struct SidebarActions {
     let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
-    let onCreateConversation: () -> Void
     /// A new note or app, in a project or in none.
     let onCreateNote: (String?) -> Void
     let onCreateApp: (String?) -> Void
@@ -97,7 +96,6 @@ final class SidebarActionsForwarder {
         onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
         onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
         onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
-        onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
         onCreateNote: { [weak self] in self?.current?.onCreateNote($0) },
         onCreateApp: { [weak self] in self?.current?.onCreateApp($0) },
         onCreateProject: { [weak self] in self?.current?.onCreateProject($0, $1, $2) },
@@ -300,6 +298,7 @@ struct SidebarRail: View, Equatable {
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
+            projects: projects,
             folders: folders,
             selection: selection,
             selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
@@ -424,22 +423,16 @@ struct SidebarNavigationPage: View {
     /// A new chat in the project chosen from its menu, or in none. The sidebar stays
     /// where it is.
     private var newChatButton: some View {
-        RailHeaderNewButton(help: "New chat", projects: menuProjects) {
+        RailHeaderNewButton(help: "New chat", projects: projects) {
             actions.onCreateChatInProject($0)
         }
     }
 
     /// A new note in the project chosen from its menu, or in none.
     private var newNoteButton: some View {
-        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note", projects: menuProjects) {
+        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note", projects: projects) {
             actions.onCreateNote($0)
         }
-    }
-
-    /// The projects in the order the Projects section lists them.
-    private var menuProjects: [ProjectRecord] {
-        let ordered = ProjectRecord.split(projects)
-        return ordered.pinned + ordered.unpinned
     }
 
 
@@ -1353,12 +1346,14 @@ struct RailHeaderNewButton: View {
         content = .action(action)
     }
 
-    /// Opens a menu of No project and `projects`, and makes the new item in the one chosen.
+    /// Opens a menu of No project and `projects`, pinned first as the Projects section
+    /// lists them, and makes the new item in the one chosen.
     init(glyph: LucideGlyph = .squarePen, help: String, projects: [ProjectRecord],
          choose: @escaping (String?) -> Void) {
         self.glyph = glyph
         self.help = help
-        content = .projects(projects, choose)
+        let ordered = ProjectRecord.split(projects)
+        content = .projects(ordered.pinned + ordered.unpinned, choose)
     }
 
     var body: some View {

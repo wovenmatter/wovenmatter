@@ -433,7 +433,7 @@ when an intentional design change is accepted.
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
 - **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
-  the number of chats in it. At the top, with no heading, are the threads to settle: every
+  the number of chats in it; its New chat opens the navigation rail's project menu. At the top, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
   every project that is not settled and not working, pinned first, then newest first,
   with the rows chats use. Below them, **Working** lists every thread with a turn running,

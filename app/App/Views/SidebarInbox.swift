@@ -61,6 +61,7 @@ struct SidebarInboxPage: View {
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
+    let projects: [ProjectRecord]
     let folders: [WorkspaceFolderRecord]
     let selection: SidebarSelection
     let selectedBotTarget: BotTarget?
@@ -93,7 +94,7 @@ struct SidebarInboxPage: View {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
-                RailHeaderNewButton(help: "New chat", action: actions.onCreateConversation)
+                RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
                 filterMenu
             }
             // New's name shows over what follows.
