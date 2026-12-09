@@ -547,7 +547,7 @@ final class LoopbackListener: Sendable {
     let escaped = body.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
     let page = "<!doctype html><meta charset=utf-8><title>Woven Matter</title><body style=\"font: 15px -apple-system, system-ui, sans-serif; margin: 48px\">\(escaped)</body>"
     let response = Array("HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n\(page)".utf8)
-    #if canImport(Glibc)
+    #if os(Linux)
     _ = response.withUnsafeBytes { send(client, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
     #else
     _ = response.withUnsafeBytes { send(client, $0.baseAddress, $0.count, 0) }
@@ -597,9 +597,5 @@ final class LoopbackListener: Sendable {
 }
 
 private func closeDescriptor(_ fd: Int32) {
-  #if canImport(Glibc)
-  _ = Glibc.close(fd)
-  #else
-  _ = Darwin.close(fd)
-  #endif
+  _ = close(fd)
 }
