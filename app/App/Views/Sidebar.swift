@@ -713,14 +713,15 @@ struct SidebarNavigationPage: View {
         VStack(alignment: .leading, spacing: 0) {
             DisclosureHeading(title: "Recents", expanded: recentsOpen) { recentsOpen.toggle() }
             if recentsOpen {
-                if recentItems.isEmpty {
+                let items = recentItems
+                if items.isEmpty {
                     Text("No recent items")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.foreground)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 } else {
-                    ForEach(recentItems) { item in
+                    ForEach(items) { item in
                         switch item {
                         case .conversation(let conversation):
                             SidebarSelectedRow(selection: selection, conversationID: conversation.id) { selected in
@@ -776,27 +777,10 @@ struct SidebarNavigationPage: View {
         return counts
     }
 
+    /// The newest chats and notes.
     private var recentItems: [RecentItem] {
-        var items: [RecentItem] = []
-
-        func insert(_ item: RecentItem) {
-            if let index = items.firstIndex(where: { item.ranksBefore($0) }) {
-                items.insert(item, at: index)
-            } else if items.count < 14 {
-                items.append(item)
-            }
-            if items.count > 14 {
-                items.removeLast()
-            }
-        }
-
-        for conversation in conversations {
-            insert(.conversation(conversation))
-        }
-        for note in notes {
-            insert(.note(note))
-        }
-        return items
+        let items = conversations.map(RecentItem.conversation) + notes.map(RecentItem.note)
+        return Array(items.sorted { $0.ranksBefore($1) }.prefix(50))
     }
 }
 
