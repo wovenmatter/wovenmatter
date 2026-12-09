@@ -70,6 +70,15 @@ private struct LocalModelServerConnectionRow: View {
                 }
             }
             if let error { SettingsError(error) }
+            if let server {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Context windows").font(.settingsRow).padding(.top, 6)
+                    SettingsNote("Pi Durable compacts a chat before it outgrows its model's context window. Connect again to read what the server reports.")
+                    ForEach(server.models, id: \.self) { model in
+                        LocalModelContextWindowRow(agent: agent, machineID: machineID, server: server, model: model)
+                    }
+                }
+            }
         }
         .task { url = server?.url ?? "" }
     }
@@ -83,6 +92,53 @@ private struct LocalModelServerConnectionRow: View {
                 try await agent.connectLocalServer(url: enteredURL, key: enteredKey, replacing: server, on: machineID)
                 key = ""; verified = true; changed()
             } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// One model's context window: what the server reports, or the one set here when it reports
+/// none or the wrong one.
+private struct LocalModelContextWindowRow: View {
+    @Bindable var agent: AgentSettingsStore
+    let machineID: String?
+    let server: LocalModelServer
+    let model: String
+    @State private var entry = ""
+    @State private var busy = false
+    @State private var error: String?
+    private var set: Int? { server.contextWindows?[model] }
+    private var reported: Int? { server.reportedContextWindows?[model] }
+    /// The digits typed, whatever separators group them.
+    private var entered: Int? { Int(entry.filter { $0.isASCII && $0.isNumber }) }
+    private var detail: String {
+        if set != nil { return reported.map { "Set here · the server reports \($0.formatted()) tokens" } ?? "Set here" }
+        if reported != nil { return "Reported by the server" }
+        return "Not reported by the server. Enter the context window it serves."
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SettingsRow(title: model, detail: detail) {
+                TextField("Tokens", text: $entry).wovenInput().frame(width: 120)
+                    .accessibilityLabel("Context window of \(model) in tokens")
+                    .onSubmit { if entered != nil { save(entered) } }
+                Button(busy ? "Saving…" : "Save") { save(entered) }
+                    .buttonStyle(SettingsQuietButtonStyle())
+                    .disabled(busy || entered == nil || entered == server.contextWindow(of: model))
+                if set != nil {
+                    Button(reported == nil ? "Clear" : "Use reported") { save(nil) }
+                        .buttonStyle(SettingsQuietButtonStyle()).disabled(busy)
+                }
+            }
+            if let error { SettingsError(error) }
+        }
+        .task(id: server.contextWindow(of: model)) { entry = server.contextWindow(of: model).map { $0.formatted() } ?? "" }
+    }
+    private func save(_ tokens: Int?) {
+        busy = true; error = nil
+        Task {
+            defer { busy = false }
+            do { try await agent.setLocalContextWindow(tokens, model: model, of: server, on: machineID) }
+            catch { self.error = error.localizedDescription }
         }
     }
 }
