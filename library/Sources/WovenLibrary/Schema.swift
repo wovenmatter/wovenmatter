@@ -545,8 +545,8 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Removes only what `convertEarlier` and
-  /// `convertFolders` find.
+  /// missing columns and indexes. Changes only what `convertEarlier`,
+  /// `convertFolders` and `convertPagesAndSheets` find.
   static func apply(to connection: Connection) throws {
     try convertEarlier(connection)
     for table in tables {
@@ -566,6 +566,7 @@ public enum Schema {
       }
     }
     try convertFolders(connection)
+    try convertPagesAndSheets(connection)
   }
 
   /// Columns earlier releases kept that are gone now, each found by its

@@ -178,6 +178,89 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   await mac.close()
 }
 
+@Test func pagesAndSheetsBecomeTheSameNotesInEveryLibrary() async throws {
+  func text(_ id: String, _ text: String, _ style: String = "paragraph") -> String {
+    let run = text.isEmpty ? "" : #"{"text":"\#(text)","bold":false,"italic":false,"underline":false}"#
+    return #"{"type":"richText","value":{"id":"\#(id)","style":"\#(style)","runs":[\#(run)]}}"#
+  }
+  func cell(_ id: String, _ text: String) -> String {
+    #"{"id":"\#(id)","runs":[\#(text.isEmpty ? "" : #"{"text":"\#(text)","bold":false,"italic":false,"underline":false}"#)]}"#
+  }
+  let image = #""image":{"mediaType":"image/png","data":"aGk=","alt":"A \"cat\""}"#
+  let page = #"{"kind":"canvas","html":"","boardPurpose":"Ship it","blocks":["#
+    + [text("s", "Launch"), text("t", "Write notes"), text("u", "Send"), text("e", ""), text("i", "")].joined(separator: ",")
+    + #"],"pageNodes":{"s":{"isSection":true},"t":{"parentID":"s","isSection":false}},"#
+    + #""canvas":{"e":{"x":0,"y":0,"width":360,"height":300,"assetID":"sheet"},"i":{"x":0,"y":0,"width":360,"height":300,\#(image)}},"#
+    + #""boardItems":{"t":{"role":"content","sessions":[],"task":{"status":"doing","outcome":"","details":"First\nSecond","#
+    + #""assignees":[{"id":"a","kind":"agent","name":"Codex","state":"sent"}]}},"u":{"role":"content","sessions":[],"task":{"status":"done","outcome":"Sent"}}}}"#
+  let board = #"{"kind":"canvas","html":"","blocks":["#
+    + [text("low", "Low"), text("in", "Inside"), text("high", "High")].joined(separator: ",")
+    + #"],"canvasSections":[{"id":"sec","title":"Plan","x":0,"y":100,"width":1000,"height":700,"color":"green"}],"#
+    + #""canvas":{"low":{"x":0,"y":900,"width":360,"height":300},"in":{"x":9,"y":150,"width":360,"height":300,"sectionID":"sec"},"#
+    + #""high":{"x":0,"y":0,"width":360,"height":300,"title":"Top"}}}"#
+  let sheet = #"{"kind":"spreadsheet","html":"","blocks":[{"type":"table","value":{"id":"g","headerRowCount":1,"#
+    + #""columns":[{"id":"c1"},{"id":"c2"},{"id":"c3"}],"rows":[{"id":"r1","cells":[\#(cell("a1", "Item")),\#(cell("a2", "Cost")),\#(cell("a3", ""))]},"#
+    + #"{"id":"r2","cells":[\#(cell("b1", "Tea")),\#(cell("b2", "3")),\#(cell("b3", ""))]},{"id":"r3","cells":[\#(cell("d1", "")),\#(cell("d2", "")),\#(cell("d3", ""))]}]}}]}"#
+
+  // Two machines that both held them before updating.
+  var libraries: [Library] = []
+  let stamp = "000000000001.000000.earlier"
+  for name in ["a", "b"] {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
+    let initial = try await makeLibrary(name, folder: folder)
+    await initial.close()
+    do {
+      let db = try Connection(path: initial.fileURL.path, readOnly: false)
+      for (id, kind, title, body) in [("page", "canvas", "Plan", page), ("board", "canvas", "Board", board), ("sheet", "spreadsheet", "Budget", sheet),
+                                      ("empty", "canvas", "", ""), ("odd", "canvas", "Odd", "not a document")] {
+        try db.run("INSERT INTO artifacts (id, stamp, changed, kind, title, body, project_id) VALUES (?, ?, 1, ?, ?, ?, 'p')",
+                   [.text(id), .text(stamp), .text(kind), .text(title), .text(body)])
+      }
+      try db.run("INSERT INTO artifact_versions (id, stamp, changed, artifact_id, version_stamp, kind, title, body) VALUES ('v', ?, 1, 'sheet', ?, 'spreadsheet', 'Budget', ?)",
+                 [.text(stamp), .text(stamp), .text(sheet)])
+    }
+    // Opening it again changes nothing more.
+    let converted = try await makeLibrary(name, folder: folder)
+    let once = try await contents(converted)
+    await converted.close()
+    let library = try await makeLibrary(name, folder: folder)
+    #expect(try await contents(library) == once)
+    libraries.append(library)
+  }
+  let (a, b) = (libraries[0], libraries[1])
+
+  func lines(_ id: String) async throws -> [String] {
+    let document = try await a.artifact(id)
+    #expect(document.artifact.kind == .note)
+    return try NoteDocument.editableDocument(from: document.body).blocks.map(\.plainText)
+  }
+  #expect(try await lines("page") == [
+    "Ship it", "Launch", "☐ Write notes (In progress)", "Assigned to Codex", "First", "Second", "☑ Send", "Sent",
+    "Embedded: Budget", "Image: A \"cat\" (in the app “Images from Plan”)",
+  ])
+  #expect(try await lines("board") == ["Top", "High", "Plan", "Inside", "Low"])
+  #expect(try await lines("sheet") == ["Item\tCost\nTea\t3"])
+  #expect(try await lines("empty") == [""])
+  let app = try await a.artifact("page-images")
+  #expect(app.artifact.kind == .html && app.artifact.title == "Images from Plan")
+  #expect(try NoteDocument.editableDocument(from: app.body).html.contains(#"src="data:image/png;base64,aGk=" alt="A &quot;cat&quot;""#))
+  let version = try #require(try await a.artifactVersions("sheet").first)
+  #expect(version.kind == .note)
+  #expect(NoteDocument.decode(try await a.artifactVersion(version.id).body).plainText == "Item\tCost\nTea\t3")
+
+  // One that cannot be read keeps its content, and a write over it keeps that in its history.
+  let odd = try await a.artifact("odd")
+  #expect(odd.body == "not a document")
+  func artifacts(_ library: Library) async throws -> Set<SyncRow> {
+    try await contents(library).filter { $0.table.hasPrefix("artifact") }
+  }
+  #expect(try await artifacts(a) == artifacts(b))
+  _ = try await a.writeArtifact("odd", basedOn: odd.artifact.stamp, title: nil, body: try NoteDocument().encoded())
+  #expect(try await a.artifactVersions("odd").count == 1)
+  await a.close()
+  await b.close()
+}
+
 @Test func threeLibrariesConvergeWhenTwoEditApartAndOneRelays() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b"), relay = try await makeLibrary("relay")
   // A and B never talk to each other; everything goes through the relay.

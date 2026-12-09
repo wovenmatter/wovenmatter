@@ -179,7 +179,7 @@ extension Library {
 
   /// An artifact with nothing in it yet, as one is just after it is created.
   private static func isBlank(_ row: Row) -> Bool {
-    let document = NoteDocument.decode(row.text("body") ?? "")
+    guard let document = try? NoteDocument.editableDocument(from: row.text("body") ?? "") else { return false }
     return document.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && document.html.isEmpty
   }
 
