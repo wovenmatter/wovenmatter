@@ -399,8 +399,9 @@ when an intentional design change is accepted.
   the first message it can be changed to another of the project's devices. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
-  execution owner. Project hover cards match chat previews and show the chat count
-  and each device with its root directory and additional reference directories.
+  execution owner. The number on a project's row counts its chats, notes and apps.
+  Project hover cards match chat previews and show how many of each it has, and
+  each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a content-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, New chat and then New note look
