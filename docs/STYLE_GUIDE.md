@@ -427,6 +427,18 @@ when an intentional design change is accepted.
   that project, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All projects lists
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
+- **Managed chats:** in a project's list and the Inbox, a chat another chat started
+  (`start_session`) is not a row of its own while the chat that started it is listed:
+  it is a single line under that chat, the row Recents uses with the chat's agent
+  icon, newest first, from any project or device. A thin line runs down from the
+  managing chat's agent icon with an elbow to each line, ending at the last; a chat
+  that manages others in turn has its own lines under it, one step in. A chevron at
+  the managing row's bottom corner hides and shows them, open by default; while they
+  are hidden, its row shows their working sweep and unread dot, and the open one
+  still shows. A pinned chat stays in Pinned. The search and filter keep a row whose
+  chat or any line under it passes. In the Inbox a chat and its lines move together:
+  by the newest of them, Working while any is, and settled only when all are;
+  settling the row settles its lines, and each line settles alone from its menu.
 - **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
   the number of chats in it. At the top, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from

@@ -104,6 +104,9 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
+    /// The chat that manages it: the one that started it. The sidebar's
+    /// project and Inbox lists draw it as a line under that chat.
+    var managerID: String? = nil
 }
 
 /// A note or app as the sidebar lists it. The document itself is opened

@@ -319,7 +319,8 @@ final class WorkspaceStore {
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
-            hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt)
+            hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
+            managerID: session.managerID)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the

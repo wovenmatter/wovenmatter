@@ -124,12 +124,15 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var settled: Bool
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
+  /// The session that manages it: the one that started it, which sent its
+  /// first message. Nil when the person, a bot or a schedule started it.
+  public var managerID: String?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil) {
+              archivedAt: Date? = nil, managerID: String? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -149,6 +152,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.unread = unread
     self.settled = settled
     self.tools = tools
+    self.managerID = managerID
   }
 }
 

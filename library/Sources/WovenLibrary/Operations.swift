@@ -148,7 +148,9 @@ extension Library {
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
           ORDER BY sequence DESC LIMIT 1), s.created_at) END AS active_at,
       COALESCE(last.created_at, s.created_at) AS shown_at, last.kind AS last_kind,
-      substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text
+      substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text,
+      (SELECT json_extract(author, '$.sessionID') FROM session_items WHERE session_id = s.id AND deleted = 0
+        AND kind = 'userMessage' ORDER BY sequence LIMIT 1) AS manager_id
     FROM sessions s
     LEFT JOIN session_items last ON last.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0 AND \(shownItem)
@@ -769,7 +771,8 @@ extension Library {
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
                    tools: row.text("tools").flatMap(Self.toolGroups),
-                   archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
+                   archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
+                   managerID: row.text("manager_id"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

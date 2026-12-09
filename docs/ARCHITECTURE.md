@@ -790,7 +790,10 @@ window holds, and returns a screenshot; it saves nothing.
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
   machine; each call is carried out by the session's owner. A caller may change
   or stop only a session it manages: one where it is the author of an item,
-  because it started it or sent it a message, and never its own.
+  because it started it or sent it a message, and never its own. The session
+  that sent a session's first message, which started it, is listed with it as
+  its manager (`managerID`), read from that item, so the sidebar can draw a
+  session under the one that started it.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.

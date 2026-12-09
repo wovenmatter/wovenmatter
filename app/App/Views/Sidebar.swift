@@ -275,6 +275,7 @@ struct SidebarRail: View, Equatable {
                 }
             },
             conversations: scopedConversations,
+            allConversations: conversations,
             notes: scoped(notes),
             apps: scoped(apps),
             projects: projects,
@@ -1065,6 +1066,8 @@ struct SidebarProjectPage: View {
     /// A new chat, note or app, as the switch shows.
     let onNew: (ProjectListMode) -> Void
     let conversations: [WorkspaceConversationRecord]
+    /// Every chat, in any project: the chats under one of this page's may be elsewhere.
+    let allConversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
     let apps: [WorkspaceNoteRecord]
     /// The projects Move to project offers for a note or app.
@@ -1088,6 +1091,7 @@ struct SidebarProjectPage: View {
     @State private var content = RightRailContent.empty
     @State private var conversationDetailCardState = ConversationDetailCardState()
     @State private var editingDevices = false
+    @AppStorage(AgentDisclosureStore.storageKey) private var disclosureRaw = "[]"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1146,6 +1150,7 @@ struct SidebarProjectPage: View {
         }
         .task(id: contentTaskID) {
             let conversations = conversations
+            let allConversations = allConversations
             let agents = agents
             let machines = machines
             let folders = folders
@@ -1155,6 +1160,7 @@ struct SidebarProjectPage: View {
             let buildTask = Task.detached(priority: .userInitiated) {
                 let next = RightRailContent(
                     conversations: conversations,
+                    allConversations: allConversations,
                     agents: agents,
                     machines: machines,
                     folders: folders,
@@ -1205,7 +1211,7 @@ struct SidebarProjectPage: View {
             if pinnedOpen {
                 let ids = content.pinnedChats.map(\.id)
                 ForEach(content.pinnedChats) { presentation in
-                    conversationRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
+                    managingRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
                 }
             }
             pinnedSeparator
@@ -1216,7 +1222,7 @@ struct SidebarProjectPage: View {
             }
         } else {
             ForEach(content.recentChats) { presentation in
-                conversationRow(presentation)
+                managingRow(presentation)
             }
         }
     }
@@ -1281,6 +1287,7 @@ struct SidebarProjectPage: View {
     private var contentTaskID: RightRailContentTaskID {
         RightRailContentTaskID(
             conversations: conversations,
+            allConversations: allConversations,
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
@@ -1305,8 +1312,35 @@ struct SidebarProjectPage: View {
         .disabled(mode != .chats)
     }
 
+    /// A chat's row, then the chats it manages as lines under it while they show;
+    /// the open one shows while they are hidden.
+    private func managingRow(_ presentation: ConversationRowPresentation,
+                             pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
+        let lines = content.managedLines[presentation.id] ?? []
+        let key = ManagedChatsDisclosure.key(presentation.id)
+        let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+        let disclosure = lines.isEmpty ? nil : ManagedChatsDisclosure(
+            expanded: expanded, lines: lines, isRunning: { runningConversationIDs.contains($0.id) }
+        ) { AgentDisclosureStore.toggle(key, in: &disclosureRaw) }
+        return VStack(alignment: .leading, spacing: 0) {
+            conversationRow(presentation, pinnedNeighbors: pinnedNeighbors, managedChats: disclosure)
+            ForEach(expanded ? lines : lines.filter { selection.isSelected($0.id) }.map(\.alone)) { line in
+                ManagedChatLineRow(
+                    line: line,
+                    selection: selection,
+                    isRunning: runningConversationIDs.contains(line.id),
+                    onConversationAction: actions.onConversationAction,
+                    onPress: { actions.onPrepareConversation($0 ? line.id : nil) }
+                ) {
+                    actions.onSelectConversation(line.id)
+                }
+            }
+        }
+    }
+
     private func conversationRow(_ presentation: ConversationRowPresentation,
-                                 pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
+                                 pinnedNeighbors: PinnedNeighbors? = nil,
+                                 managedChats: ManagedChatsDisclosure? = nil) -> some View {
         SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
             ConversationRow(
                 presentation: presentation,
@@ -1315,6 +1349,7 @@ struct SidebarProjectPage: View {
                 detailCardState: $conversationDetailCardState,
                 onConversationAction: actions.onConversationAction,
                 pinnedNeighbors: pinnedNeighbors,
+                managedChats: managedChats,
                 onPress: { actions.onPrepareConversation($0 ? presentation.id : nil) }
             ) {
                 actions.onSelectConversation(presentation.id)
@@ -1484,6 +1519,7 @@ struct RailFilterChoice: View {
 
 struct RightRailContentTaskID: Equatable {
     let conversations: [WorkspaceConversationRecord]
+    let allConversations: [WorkspaceConversationRecord]
     let scopeID: String?
     let agents: [WorkspaceAgent]
     let machines: [Machine]
@@ -1704,18 +1740,26 @@ final class ListPresentationCache: @unchecked Sendable {
 }
 
 struct RightRailContent: Equatable, Sendable {
-    static let empty = RightRailContent(pinnedChats: [], recentChats: [])
+    static let empty = RightRailContent(pinnedChats: [], recentChats: [], managedLines: [:])
 
     let pinnedChats: [ConversationRowPresentation]
     let recentChats: [ConversationRowPresentation]
+    /// The chats each row's chat manages, drawn as lines under it, by its id.
+    let managedLines: [String: [ManagedChatLine]]
 
-    private init(pinnedChats: [ConversationRowPresentation], recentChats: [ConversationRowPresentation]) {
+    private init(pinnedChats: [ConversationRowPresentation], recentChats: [ConversationRowPresentation],
+                 managedLines: [String: [ManagedChatLine]]) {
         self.pinnedChats = pinnedChats
         self.recentChats = recentChats
+        self.managedLines = managedLines
     }
 
+    /// A chat the page lists is a row of its own unless a chat it lists manages
+    /// it; the chats a row's chat manages, in any project, are lines under it.
+    /// The search and filter keep a row whose chat or a line under it passes.
     init(
         conversations: [WorkspaceConversationRecord],
+        allConversations: [WorkspaceConversationRecord],
         agents: [WorkspaceAgent],
         machines: [Machine] = [],
         folders: [WorkspaceFolderRecord] = [],
@@ -1732,26 +1776,34 @@ struct RightRailContent: Equatable, Sendable {
 
         var pinnedChats: [ConversationRowPresentation] = []
         var recentChats: [ConversationRowPresentation] = []
+        var managedLines: [String: [ManagedChatLine]] = [:]
 
-        for conversation in conversations {
+        func passes(_ conversation: WorkspaceConversationRecord) -> Bool {
+            guard readFilter?.includes(unread: conversation.unread) != false else { return false }
+            guard !query.isEmpty else { return true }
+            let meta = ConversationListMeta.resolve(
+                conversation: conversation,
+                agent: conversation.agentID.flatMap { agentsByID[$0] },
+                machine: machinesByID[conversation.machineID],
+                foldersByID: foldersByID
+            )
+            return conversation.title.localizedCaseInsensitiveContains(query)
+                || (conversation.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
+                || meta.agentLabel.localizedCaseInsensitiveContains(query)
+                || meta.projectLabel.localizedCaseInsensitiveContains(query)
+        }
+
+        let tree = ManagedChatTree(all: allConversations)
+        let roots = tree.roots(of: conversations)
+        let rootIDs = Set(roots.map(\.id))
+        for conversation in roots {
             if Task.isCancelled { break }
-            guard readFilter?.includes(unread: conversation.unread) != false else { continue }
+            let lines = tree.lines(under: conversation.id, excluding: rootIDs, include: passes)
+            guard passes(conversation) || !lines.isEmpty else { continue }
+            if !lines.isEmpty { managedLines[conversation.id] = lines }
 
             let agent = conversation.agentID.flatMap { agentsByID[$0] }
             let machine = machinesByID[conversation.machineID]
-            let meta = ConversationListMeta.resolve(
-                conversation: conversation,
-                agent: agent,
-                machine: machine,
-                foldersByID: foldersByID
-            )
-            guard query.isEmpty
-                    || conversation.title.localizedCaseInsensitiveContains(query)
-                    || (conversation.lastMessagePreview?.localizedCaseInsensitiveContains(query) ?? false)
-                    || meta.agentLabel.localizedCaseInsensitiveContains(query)
-                    || meta.projectLabel.localizedCaseInsensitiveContains(query)
-            else { continue }
-
             let presentation = presentationCache.presentation(
                 for: conversation,
                 agent: agent,
@@ -1771,6 +1823,7 @@ struct RightRailContent: Equatable, Sendable {
             PinnedOrder.precedes(($0.conversation.pinOrder, $0.id), ($1.conversation.pinOrder, $1.id))
         }
         self.recentChats = recentChats
+        self.managedLines = managedLines
     }
 }
 

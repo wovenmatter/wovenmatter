@@ -441,14 +441,18 @@ struct ConversationRow: View {
     /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
     var inboxAction: InboxRowAction? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
+    /// The chevron that shows or hides the chats it manages; nil while it manages none.
+    var managedChats: ManagedChatsDisclosure? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
     let action: () -> Void
 
     var body: some View {
         let conversation = presentation.conversation
+        // While the chats it manages are hidden, it shows their work and replies too.
+        let hidden = managedChats.map { !$0.expanded } ?? false
         let activityPresentation = ConversationActivityPresentation.resolve(
-            isRunning: isRunning,
+            isRunning: isRunning || (hidden && managedChats?.running == true),
             reduceMotion: reduceMotion
         )
         let meta = presentation.meta
@@ -475,7 +479,7 @@ struct ConversationRow: View {
                 glyph: agentGlyph,
                 harnessLogo: harnessLogo,
                 sessionID: conversation.id,
-                unread: conversation.unread,
+                unread: conversation.unread || (hidden && managedChats?.unread == true),
                 selected: selected,
                 hovered: hovered,
                 activity: activityPresentation,
@@ -483,6 +487,9 @@ struct ConversationRow: View {
             )
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
+        .overlay {
+            if let managedChats { ManagedChatsDisclosureOverlay(disclosure: managedChats, title: presentation.title) }
+        }
         .overlay(alignment: .topTrailing) {
             if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
         }
@@ -491,7 +498,10 @@ struct ConversationRow: View {
         .accessibilityValue(accessibility.value
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
-        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
+        .accessibilityActions {
+            if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
+            if let managedChats { Button(managedChats.expanded ? "Hide chats" : "Show chats", action: managedChats.toggle) }
+        }
         .scrollAwareHover($hovered, token: "conversation:\(conversation.id)")
         .onChange(of: hovered) { _, isHovered in
             hoverCardTask?.cancel()

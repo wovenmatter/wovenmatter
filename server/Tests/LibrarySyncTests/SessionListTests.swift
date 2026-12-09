@@ -131,3 +131,22 @@ import WovenProtocol
   #expect(try await library.updateArtifact(note.id, pinOrder: 1).pinOrder == 1)
   #expect(try await library.updateArtifact(note.id, pinned: false).pinned == false)
 }
+
+@Test func aSessionIsManagedByTheSessionThatSentItsFirstMessage() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-manager-\(UUID().uuidString)"), machineName: "a")
+  let manager = try await library.createSession(runtime: .claudeCode, title: "Manager")
+  let started = try await library.createSession(runtime: .codex, title: "Started")
+  let own = try await library.createSession(runtime: .codex, title: "Own")
+  func listed(_ session: Session) async throws -> Session? { try await library.sessions().first { $0.id == session.id } }
+
+  _ = try await library.appendItem(sessionID: started.id, content: .userMessage(text: "Do this"),
+                                   author: ItemAuthor(botID: nil, name: "Manager", sessionID: manager.id))
+  _ = try await library.appendItem(sessionID: own.id, content: .userMessage(text: "Mine"))
+  // A later message from another session does not make it the manager.
+  _ = try await library.appendItem(sessionID: own.id, content: .userMessage(text: "Also"),
+                                   author: ItemAuthor(botID: nil, name: "Manager", sessionID: manager.id))
+  #expect(try await listed(started)?.managerID == manager.id)
+  #expect(try await listed(own)?.managerID == nil)
+  #expect(try await listed(manager)?.managerID == nil)
+}
