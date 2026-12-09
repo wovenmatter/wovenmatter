@@ -483,7 +483,8 @@ struct SidebarNavigationPage: View {
 
     /// The pages that fill the window, as icons along the bottom of the rail.
     private var utilityBar: some View {
-        HStack(spacing: 4) {
+        // No gaps, so Update still fits between the insets beside the other six.
+        HStack(spacing: 0) {
             utilityButton(.settings, glyph: .settings, title: "Settings")
             utilityButton(.library, glyph: .libraryBig, title: "Library")
             utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
@@ -497,7 +498,8 @@ struct SidebarNavigationPage: View {
             .buttonStyle(WovenIconButtonStyle())
             .help("New browser tab")
             .accessibilityLabel("New browser tab")
-            // Only while the Updates page offers an update.
+            Spacer(minLength: 0)
+            // Only while the Updates page offers an update, at the bar's other end.
             if model.updates.updateOffered {
                 Button(action: actions.onOpenUpdates) {
                     LucideIcon(glyph: .circleArrowUp, size: 14)
@@ -508,11 +510,12 @@ struct SidebarNavigationPage: View {
                 .help("Update")
                 .accessibilityLabel("Update")
             }
-            Spacer(minLength: 0)
         }
         .task { model.updates.loadIfNeeded() }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
+        // The header buttons' inset from the card's side, and the same from its bottom.
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, 8)
+        .padding(.bottom, SidebarHeaderMetrics.side)
     }
 
     private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
@@ -1343,7 +1346,7 @@ struct RailHeaderNewButton: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: size, height: size)
                 .background(
-                    hovered ? theme.palette.themeSoft : .clear,
+                    hovered ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1421,7 +1424,7 @@ struct RailFilterButton<Content: View>: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
                 .background(
-                    hovered || isFiltering ? theme.palette.themeSoft : .clear,
+                    isFiltering ? theme.palette.themeSoft : hovered ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
