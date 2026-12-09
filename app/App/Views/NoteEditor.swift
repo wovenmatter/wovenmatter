@@ -688,6 +688,7 @@ struct NoteEditor: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Binding var document: NoteDocument
     let controller: NoteEditorController
+    var findSession: NoteFindSession? = nil
     var dictationEditor: DictationEditor? = nil
     var dictationIdentity = ""
 
@@ -729,6 +730,7 @@ struct NoteEditor: NSViewRepresentable {
         textView.checkText(in: NSRange(location: 0, length: textView.string.utf16.count),
                            types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: [:])
         dictationEditor?.bind(textView, identity: dictationIdentity)
+        findSession?.register(textView)
         return scrollView
     }
 
@@ -752,6 +754,7 @@ struct NoteEditor: NSViewRepresentable {
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         if let textView = scrollView.documentView as? NSTextView {
+            if let findable = textView as? NoteTextView { coordinator.parent.findSession?.unregister(findable) }
             coordinator.parent.controller.unbind(textView)
             textView.delegate = nil
         }
@@ -1265,7 +1268,7 @@ struct NoteTableActions {
     }
 }
 
-private final class NoteTextView: NSTextView {
+private final class NoteTextView: NSTextView, NoteFindable {
     // Each note owns its editing history; the window's title fields and other
     // editors must not become targets of these toolbar actions.
     private let noteUndoManager = UndoManager()
@@ -1442,13 +1445,56 @@ private final class NoteTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         drawHighlights(in: rect)
+        drawFindMatches(in: rect)
         super.drawBackground(in: rect)
     }
 
-    private func drawHighlights(in rect: NSRect) {
+    // MARK: Find
+
+    private var findMatches: [NSRange] = []
+    private var currentFindMatch: NSRange?
+
+    func showFindMatches(_ matches: [NSRange], current: NSRange?) {
+        guard matches != findMatches || current != currentFindMatch else { return }
+        findMatches = matches
+        currentFindMatch = current
+        needsDisplay = true
+    }
+
+    func revealFindMatch(_ range: NSRange) {
+        guard NSMaxRange(range) <= (textStorage?.length ?? 0) else { return }
+        scrollRangeToVisible(range)
+    }
+
+    private func drawFindMatches(in rect: NSRect) {
+        guard !findMatches.isEmpty, let manager = textLayoutManager, let visible = visibleCharacterRange() else { return }
+        let origin = textContainerOrigin
+        for range in findMatches where NSIntersectionRange(range, visible).length > 0 {
+            guard let textRange = textRange(for: range) else { continue }
+            (range == currentFindMatch ? Self.currentFindColor : Self.findColor).setFill()
+            manager.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
+                let background = frame.offsetBy(dx: origin.x, dy: origin.y)
+                if background.intersects(rect) { NSBezierPath(roundedRect: background, xRadius: 2, yRadius: 2).fill() }
+                return true
+            }
+        }
+    }
+
+    private static let findColor = NSColor.systemOrange.withAlphaComponent(0.25)
+    private static let currentFindColor = NSColor.systemOrange.withAlphaComponent(0.6)
+
+    private func textRange(for range: NSRange) -> NSTextRange? {
+        guard let content = textLayoutManager?.textContentManager,
+              let lower = content.location(content.documentRange.location, offsetBy: range.location),
+              let upper = content.location(lower, offsetBy: range.length) else { return nil }
+        return NSTextRange(location: lower, end: upper)
+    }
+
+    /// The characters laid out in the visible part of the text.
+    private func visibleCharacterRange() -> NSRange? {
         guard let manager = textLayoutManager,
               let content = manager.textContentManager,
-              let storage = textStorage else { return }
+              let storage = textStorage else { return nil }
         let viewport = manager.textViewportLayoutController.viewportRange ?? content.documentRange
         manager.ensureLayout(for: viewport)
         let start = content.documentRange.location
@@ -1456,7 +1502,16 @@ private final class NoteTextView: NSTextView {
             location: content.offset(from: start, to: viewport.location),
             length: content.offset(from: viewport.location, to: viewport.endLocation)
         )
-        guard visibleRange.location >= 0, NSMaxRange(visibleRange) <= storage.length else { return }
+        guard visibleRange.location >= 0, NSMaxRange(visibleRange) <= storage.length else { return nil }
+        return visibleRange
+    }
+
+    private func drawHighlights(in rect: NSRect) {
+        guard let manager = textLayoutManager,
+              let content = manager.textContentManager,
+              let storage = textStorage,
+              let visibleRange = visibleCharacterRange() else { return }
+        let start = content.documentRange.location
         let origin = textContainerOrigin
         storage.enumerateAttribute(.backgroundColor, in: visibleRange) { value, range, _ in
             guard let color = value as? NSColor,
