@@ -108,8 +108,13 @@ private struct LocalModelContextWindowRow: View {
     @State private var error: String?
     private var set: Int? { server.contextWindows?[model] }
     private var reported: Int? { server.reportedContextWindows?[model] }
-    /// The digits typed, whatever separators group them.
-    private var entered: Int? { Int(entry.filter { $0.isASCII && $0.isNumber }) }
+    /// A whole number of tokens, grouped or not ("65,536"); nil for anything else, such as "32k" or "1.5".
+    private var entered: Int? {
+        let grouping = Set([",", " ", "\u{00A0}", "\u{202F}", "'", Locale.current.groupingSeparator ?? ","])
+        let digits = entry.trimmingCharacters(in: .whitespaces).filter { !grouping.contains(String($0)) }
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return Int(digits)
+    }
     private var detail: String {
         if set != nil { return reported.map { "Set here · the server reports \($0.formatted()) tokens" } ?? "Set here" }
         if reported != nil { return "Reported by the server" }

@@ -111,18 +111,16 @@ export function registerLocalServers(runtime, servers = []) {
   }
 }
 
-// The context window a model server's catalog entry reports, from the fields OpenAI-compatible
-// servers use for the window they serve: LM Studio's loaded and maximum lengths, vLLM's and
-// SGLang's `max_model_len`, and the `context_window` or `context_length` of hosted catalogs.
-// llama.cpp's `n_ctx_train` is the length a model was trained on, not what the server serves,
-// so it is not read.
-const contextFields = ['loaded_context_length', 'max_model_len', 'context_window', 'context_length', 'max_context_length'];
+// The context window a model server's catalog entry reports: the smallest of the windows it
+// says it serves, so none is overstated. vLLM and SGLang give `max_model_len`; Magnitude and
+// OpenRouter-style catalogs `context_length`, and OpenRouter the serving provider's own in
+// `top_provider`; others `context_window`; llama.cpp a slot's window in `meta.n_ctx`.
+// llama.cpp's `meta.n_ctx_train` is the length a model was trained on, not what the server
+// serves, so it is not read.
 export function reportedContextWindow(entry) {
-  for (const field of contextFields) {
-    const window = contextWindowOf(entry?.[field]);
-    if (window) return window;
-  }
-  return undefined;
+  const windows = [entry?.max_model_len, entry?.context_length, entry?.context_window, entry?.top_provider?.context_length, entry?.meta?.n_ctx]
+    .map(contextWindowOf).filter(Boolean);
+  return windows.length ? Math.min(...windows) : undefined;
 }
 
 // Checks a model server: its catalog, with the context window of each model that reports

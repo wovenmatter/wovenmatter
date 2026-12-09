@@ -25,13 +25,19 @@ async function runtimeWith(t, servers) {
 }
 
 test("a connection check keeps each model's reported context window, and none for a server that gives only ids", async t => {
+  // Entries as vLLM, Magnitude, llama.cpp and OpenRouter give them, and one with only its id.
   const reporting = await startModelServer(t, { catalog: [
-    { id: 'qwen-64k', object: 'model', max_model_len: 65536 },
-    { id: 'studio', object: 'model', max_context_length: 262144, loaded_context_length: 32768 },
+    { id: 'vllm-64k', object: 'model', owned_by: 'vllm', max_model_len: 65536 },
+    { id: 'hf:magnitudedev/Qwen4-35B-A3B-GGUF/NVFP4/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf', object: 'model', name: 'Qwen4 35B-A3B',
+      context_length: 65536, top_provider: {}, supported_parameters: [] },
+    { id: 'llama', object: 'model', owned_by: 'llamacpp', meta: { n_ctx: 32768, n_ctx_train: 262144 } },
+    { id: 'routed', object: 'model', context_length: 1048576, top_provider: { context_length: 770000 } },
     { id: 'bare', object: 'model' },
   ] });
-  assert.deepEqual(await probeLocalServer(reporting.url, reporting.key),
-    { url: reporting.url, models: ['qwen-64k', 'studio', 'bare'], contextWindows: { 'qwen-64k': 65536, studio: 32768 } });
+  const probed = await probeLocalServer(reporting.url, reporting.key);
+  assert.equal(probed.models.length, 5);
+  assert.deepEqual(probed.contextWindows, { 'vllm-64k': 65536, 'hf:magnitudedev/Qwen4-35B-A3B-GGUF/NVFP4/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf': 65536,
+    llama: 32768, routed: 770000 });
 
   const idsOnly = await startModelServer(t, { catalog: [{ id: 'magnitude', object: 'model', owned_by: 'local' }] });
   assert.deepEqual(await probeLocalServer(idsOnly.url, idsOnly.key), { url: idsOnly.url, models: ['magnitude'], contextWindows: {} });
@@ -40,8 +46,9 @@ test("a connection check keeps each model's reported context window, and none fo
 test('only a whole, positive number of tokens counts as a reported context window', () => {
   for (const value of [0, -1, 1.5, '65536', null, 2 ** 31, Number.NaN, Infinity]) assert.equal(reportedContextWindow({ id: 'm', context_length: value }), undefined);
   assert.equal(reportedContextWindow({ id: 'm', context_window: 131072 }), 131072);
-  // llama.cpp's training length is not the window the server serves.
+  // llama.cpp's training length is not the window the server serves, and an LM Studio maximum is not what it loaded.
   assert.equal(reportedContextWindow({ id: 'm', meta: { n_ctx_train: 131072 } }), undefined);
+  assert.equal(reportedContextWindow({ id: 'm', max_context_length: 262144 }), undefined);
 });
 
 test("each model server model gets its own context window, its output limit unchanged, and a model with none gets the small default", async t => {
