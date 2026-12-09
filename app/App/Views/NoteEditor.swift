@@ -122,7 +122,7 @@ final class NoteEditorController {
         let font = (range.length > 0 && range.location < storage.length
             ? storage.attribute(.font, at: range.location, effectiveRange: nil)
             : textView.typingAttributes[.font]) as? NSFont ?? NoteFonts.font(family: nil)
-        let family = font.familyName ?? NoteFonts.defaultFamily
+        let family = NoteFonts.family(of: font) ?? NoteFonts.defaultFamily
         if selectionFontFamily != family { selectionFontFamily = family }
         if selectionFontSize != Double(font.pointSize) { selectionFontSize = Double(font.pointSize) }
     }
@@ -211,7 +211,7 @@ final class NoteEditorController {
 
     func setFontFamily(_ family: String) {
         applyFont { font in
-            NSFontManager.shared.convert(font, toFamily: family)
+            NSFontManager.shared.convert(font, toFamily: NoteFonts.systemFamily(family))
         }
     }
 
@@ -2312,7 +2312,7 @@ private enum NoteAttributedDocument {
             let foreground = WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor)
             result.append(NoteTextRun(
                 text: raw,
-                fontFamily: font.familyName == NoteFonts.defaultFamily ? nil : font.familyName,
+                fontFamily: NoteFonts.family(of: font),
                 fontSize: font.pointSize == defaultSize ? nil : font.pointSize,
                 bold: !boldByStyle && traits.contains(.boldFontMask),
                 italic: traits.contains(.italicFontMask),

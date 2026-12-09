@@ -1,14 +1,26 @@
 import AppKit
 import CoreText
 
-/// The fonts a note offers. Inter is the body font. The app carries Inter,
-/// Geist, Instrument Serif and Cal Sans; General Sans and Satoshi may not be
-/// shipped in an app, so they are offered only where the Mac has them installed.
+/// The fonts a note offers, by the name the font menu shows. SF Pro, the
+/// system font, is the body font. The app carries Inter, Instrument Serif,
+/// Geist and Cal Sans; New York, SF Mono, Avenir Next and Georgia come with
+/// macOS. General Sans and Satoshi may not be shipped in an app, so they are
+/// offered only where the Mac has them installed.
 enum NoteFonts {
-    static let defaultFamily = "Inter"
+    static let defaultFamily = "SF Pro"
     static let bodySize: CGFloat = 14
 
-    private static let catalog = ["Inter", "Instrument Serif", "General Sans", "Geist", "Satoshi", "Cal Sans"]
+    /// Menu names, in the menu's order.
+    private static let catalog = [
+        "SF Pro", "Inter", "Instrument Serif", "Geist", "Cal Sans",
+        "New York", "SF Mono", "Avenir Next", "Georgia", "General Sans", "Satoshi",
+    ]
+    /// The hidden family names macOS gives its own fonts.
+    private static let systemFamilies = [
+        "SF Pro": ".AppleSystemUIFont",
+        "New York": ".AppleSystemUIFontSerif",
+        "SF Mono": ".AppleSystemUIFontMonospaced",
+    ]
     private static let bundled = [
         "Inter", "Inter-Italic", "Geist", "Geist-Italic",
         "InstrumentSerif", "InstrumentSerif-Italic", "CalSans", "CalSans-Italic",
@@ -22,17 +34,26 @@ enum NoteFonts {
 
     /// The families the font menu lists, in the menu's order.
     static var families: [String] {
-        _ = registration
-        return catalog.filter { NSFontManager.shared.availableMembers(ofFontFamily: $0) != nil }
+        catalog.filter { NSFontManager.shared.availableMembers(ofFontFamily: systemFamily($0)) != nil }
     }
 
-    /// The regular face of `family`, or of Inter when the note names none or
+    /// The family macOS knows `family` by.
+    static func systemFamily(_ family: String) -> String {
+        _ = registration
+        return systemFamilies[family] ?? family
+    }
+
+    /// The menu name of `font`'s family, or nil for SF Pro.
+    static func family(of font: NSFont) -> String? {
+        guard let family = font.familyName else { return nil }
+        let name = systemFamilies.first { $0.value == family }?.key ?? family
+        return name == defaultFamily ? nil : name
+    }
+
+    /// The regular face of `family`, or of SF Pro when the note names none or
     /// names one this Mac does not have.
     static func font(family: String?, size: CGFloat = bodySize) -> NSFont {
-        _ = registration
-        let manager = NSFontManager.shared
-        return family.flatMap { manager.font(withFamily: $0, traits: [], weight: 5, size: size) }
-            ?? manager.font(withFamily: defaultFamily, traits: [], weight: 5, size: size)
+        family.flatMap { NSFontManager.shared.font(withFamily: systemFamily($0), traits: [], weight: 5, size: size) }
             ?? NSFont.systemFont(ofSize: size)
     }
 }
