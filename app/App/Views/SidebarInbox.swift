@@ -190,7 +190,7 @@ struct SidebarInboxPage: View {
         var items: [InboxItem] = []
         let chosenFolders = model.workspace.project(id: projectID)?.folderIDs ?? []
         // Each folder's project name.
-        let projectNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let projectNames = Dictionary(folders.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived

@@ -102,7 +102,7 @@ extension Library {
       if let runtimes = request.runtimes {
         conditions.append(Self.oneOf("s.runtime", runtimes.map(\.rawValue), &values))
       }
-      // A chat is in the project its folder's project stands for now.
+      // A chat's project is its folder's, resolved through any joins.
       let map = try ProjectMap(db)
       if let places = request.places {
         var any: [String] = []

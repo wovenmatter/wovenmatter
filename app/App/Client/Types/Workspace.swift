@@ -46,8 +46,7 @@ struct ProjectRecord: Identifiable, Hashable, Sendable {
 struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     let id: String
     let projectID: String
-    /// Its project's name.
-    var name: String
+    var projectName: String
     /// The machine that owns the folder and runs its sessions.
     let machineID: String
     var rootPath: String?

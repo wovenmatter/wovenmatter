@@ -611,7 +611,7 @@ final class WorkspaceStore {
             id: project.id, name: project.name, isPinned: project.pinned, position: project.position,
             defaultMachineID: project.defaultMachineID, preferredMachineID: project.preferredMachineID,
             folders: project.folders.map { folder in
-                WorkspaceFolderRecord(id: folder.id, projectID: project.id, name: project.name,
+                WorkspaceFolderRecord(id: folder.id, projectID: project.id, projectName: project.name,
                                       machineID: folder.machineID, rootPath: folder.path, managedRoot: folder.managed,
                                       referencePaths: folder.references, isCurrent: folder.current)
             })

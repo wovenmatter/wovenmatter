@@ -892,7 +892,7 @@ struct WorkspaceView: View {
 
     private func showWorkspacePage() {
         destination = .workspace
-        // Only one rail fits a compact window; show the workspace page.
+        // Only one rail fits a compact window; show the content-rail page.
         if sidebarStyle == .split, compactRail == .left {
             compactRail = .right
         }

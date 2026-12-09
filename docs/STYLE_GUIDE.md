@@ -411,7 +411,7 @@ when an intentional design change is accepted.
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
   inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
-  a project does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
+  a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser

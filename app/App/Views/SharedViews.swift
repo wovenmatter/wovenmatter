@@ -724,7 +724,7 @@ struct InboxRowActionButton: View {
     }
 }
 
-/// Hover pop-out for a workspace chat row.
+/// Hover pop-out for a chat row.
 struct ConversationHoverCard: View {
     let presentation: ConversationRowPresentation
 

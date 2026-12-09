@@ -196,7 +196,7 @@ extension Library {
     }
   }
 
-  /// An artifact from its row, filed in the project its project stands for now.
+  /// An artifact from its row, its project ID resolved through any joins.
   private static func artifact(_ row: Row, _ map: ProjectMap) -> Artifact {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0

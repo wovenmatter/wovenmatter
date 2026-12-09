@@ -192,9 +192,9 @@ struct SidebarRail: View, Equatable {
     let selectedNoteID: String?
     let bots: BotsStore
     let selectedBotTarget: BotTarget?
-    /// What the workspace page lists: a project's contents, the Inbox or the bots.
+    /// What the content-rail page lists: a project's contents, the Inbox or the bots.
     let workspaceContent: SidebarWorkspaceContent
-    /// The workspace page on screen, whose row is selected.
+    /// The content-rail page on screen, whose row is selected.
     let shownPage: SidebarWorkspaceContent?
     let destination: WindowDestination
     @AppStorage(AgentDisclosureStore.storageKey) private var agentDisclosureRaw = "[]"
@@ -587,7 +587,7 @@ struct SidebarNavigationPage: View {
     }
 
     private var trashRow: some View {
-        RailRow(icon: .trash, title: "Trash", hoverID: "project:trash") {
+        RailRow(icon: .trash, title: "Trash", hoverID: "navigation:trash") {
             actions.onShowTrash()
         }
     }
@@ -918,7 +918,7 @@ struct NewFolderPopover: View {
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Woven uses this directory as the project root. Existing files are preserved.")
+                Text("Woven uses this directory as the project's folder on this device. Existing files are preserved.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
             } else {
@@ -1284,7 +1284,7 @@ struct SidebarProjectPage: View {
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
-            folderRevisions: folders.map { "\($0.id):\($0.name)" }.joined(separator: ","),
+            folderRevisions: folders.map { "\($0.id):\($0.projectName)" }.joined(separator: ","),
             timeContext: ListTimeContext.current,
             query: query,
             readFilter: readFilter
@@ -1505,7 +1505,7 @@ enum ReadFilter: String, Hashable, Sendable {
     }
 }
 
-/// Secondary metadata for workspace chat list rows and their detail cards.
+/// Secondary metadata for chat rows and their detail cards.
 struct ConversationListMeta: Equatable, Sendable {
     let agentLabel: String
     let projectLabel: String
@@ -1528,7 +1528,7 @@ struct ConversationListMeta: Equatable, Sendable {
         let projectLabel: String
         if let folderID = conversation.folderID,
            let folder = foldersByID[folderID] {
-            let name = folder.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = folder.projectName.trimmingCharacters(in: .whitespacesAndNewlines)
             projectLabel = name.isEmpty ? "Untitled project" : name
         } else {
             projectLabel = "All projects"
