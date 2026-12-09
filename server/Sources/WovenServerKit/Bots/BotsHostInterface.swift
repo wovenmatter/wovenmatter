@@ -14,6 +14,8 @@ struct BotsHostInterface: Sendable {
   let peers: PeerSync
   /// The Woven MCP, once the server has made it.
   let tools = ToolsLink()
+  /// The MCP gateway's servers, which every bot gets.
+  let gateway = GatewayBotsLink()
 
   /// The host: this one.
   private var host: String { library.machineID }
@@ -82,6 +84,15 @@ struct BotsHostInterface: Sendable {
       }
       return try JSONValue(encoding: await tools.call(name, arguments: params["arguments"] ?? .object([:]), caller: caller,
                                                       botGroups: access.groups(for: botID), botFile: file))
+    case "gateway.list":
+      guard let gateway = gateway.current else { return .object(["servers": .array([]), "incomplete": .bool(true)]) }
+      return await gateway.list()
+    case "gateway.call":
+      guard let server = params["server"]?.string, let name = params["name"]?.string else {
+        throw RuntimeError.failed("gateway.call needs a server and a name.")
+      }
+      guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
+      return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
     case "content.file":
       // An image attached to a message or post, for the model that is to see it. The runtime
       // never names a path: only a digest, which the content store checks.

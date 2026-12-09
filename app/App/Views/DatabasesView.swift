@@ -98,7 +98,7 @@ struct DatabasesView: View {
         .onChange(of: model.databases.snapshot) { _, _ in selectDefaultSource() }
         .sheet(isPresented: $showsCreateDatabase) {
             CreateDatabaseSheet(
-                workspaceName: model.databases.snapshot.sources.first { $0.id == creationSourceID }?.name ?? "Workspace",
+                deviceName: model.databases.snapshot.sources.first { $0.id == creationSourceID }?.name ?? "Device",
                 isCreating: isCreatingDatabase, error: model.databases.error
             ) { name in
                 guard let sourceID = creationSourceID, !isCreatingDatabase else { return }
@@ -193,8 +193,8 @@ struct DatabasesView: View {
             .buttonStyle(WovenPrimaryButtonStyle())
             .disabled(selectedSource?.allowsCreation != true)
             .help(selectedSource?.allowsCreation == true
-                ? "Create a database owned by this workspace."
-                : "Connect the owning workspace to create a database.")
+                ? "Create a database owned by this machine."
+                : "Connect the owning device to create a database.")
         }
         .padding(.horizontal, 32)
         .padding(.top, 56)
@@ -285,11 +285,11 @@ struct DatabasesView: View {
             }
         } else {
             ContentUnavailableView(
-                filter == .remote ? "No Remote Workspaces" : "No Database Location",
+                filter == .remote ? "No Other Devices" : "No Database Location",
                 systemImage: "externaldrive.badge.questionmark",
                 description: Text(filter == .remote
-                    ? "Add a remote workspace in Settings."
-                    : "Choose an available workspace location.")
+                    ? "Add a device in Settings."
+                    : "Choose an available device.")
             )
         }
     }
@@ -368,13 +368,13 @@ struct DatabasesView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button("Copy to workspace…") {
+            Button("Copy to device…") {
                 model.databases.clearError()
                 databaseToCopy = database
             }
             .disabled(writableSources.isEmpty || (database.offline && !database.hasCopy))
             .help(writableSources.isEmpty
-                ? "Connect a destination workspace to create a copy."
+                ? "Connect a destination device to create a copy."
                 : "Create an independent database. Existing artifact links keep using the original.")
         }
         .padding(.horizontal, 24)
@@ -388,8 +388,8 @@ struct DatabasesView: View {
             Label("No databases yet", systemImage: "cylinder")
         } description: {
             Text(source.allowsCreation
-                ? "Create a managed database owned by this workspace."
-                : "Connect the workspace to create a database.")
+                ? "Create a managed database owned by this machine."
+                : "Connect the device to create a database.")
         } actions: {
             if source.allowsCreation {
                 Button("New database") {
@@ -469,7 +469,7 @@ private enum DatabaseFilter: String, CaseIterable, Identifiable {
 private struct CreateDatabaseSheet: View {
     @State private var name = ""
     @FocusState private var nameFocused: Bool
-    let workspaceName: String
+    let deviceName: String
     let isCreating: Bool
     let error: String?
     let onCreate: (String) -> Void
@@ -479,7 +479,7 @@ private struct CreateDatabaseSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New database")
                 .font(.system(size: 18, weight: .semibold))
-            Text("Create in \(workspaceName).")
+            Text("Create in \(deviceName).")
                 .font(.system(size: 12))
                 .foregroundStyle(WovenPalette.mutedForeground)
             TextField("Database name", text: $name)
@@ -531,7 +531,7 @@ private struct CopyDatabaseSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Copy to Workspace")
+            Text("Copy to Device")
                 .font(.system(size: 18, weight: .semibold))
             Text("Create an independent copy of \(database.name). Existing artifact links keep using the original database.")
                 .font(.system(size: 12))
@@ -545,7 +545,7 @@ private struct CopyDatabaseSheet: View {
             Text(DatabaseFreshness.description(database))
                 .font(.system(size: 11))
                 .foregroundStyle(WovenPalette.mutedForeground)
-            Picker("Destination workspace", selection: $destinationSourceID) {
+            Picker("Destination device", selection: $destinationSourceID) {
                 ForEach(destinations) { Text($0.name).tag($0.id) }
             }
             TextField("Database name", text: $name)

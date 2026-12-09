@@ -29,7 +29,7 @@ public protocol Tailnet: Sendable {
   func machines() async throws -> [TailnetMachine]
   /// This machine on the tailnet: its name and the address to listen on.
   func thisMachine() async throws -> TailnetMachine
-  /// The other machines of the tailnet that are online now, for adding a workspace.
+  /// The other machines of the tailnet that are online now, for adding a device.
   func machinesToAdd() async throws -> [MachineToAdd]
 }
 

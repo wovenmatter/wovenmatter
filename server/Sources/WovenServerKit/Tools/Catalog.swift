@@ -312,8 +312,8 @@ private let sessionTools: [WovenTool] = [
     description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
-                   "folderID": text("Work in this folder (it decides the machine)."),
-                   "machineID": text("Run on this machine when no folder is given; default this one.")]
+                   "projectID": text("Work in this project, in its folder on the machine."),
+                   "machineID": text("Run on this machine; default where a new chat in the project starts now, else this one.")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
@@ -321,11 +321,7 @@ private let sessionTools: [WovenTool] = [
     groups: [.sessions],
     run: { call in
       let tools = call.tools
-      var owner = call.arguments.optionalString("machineID") ?? tools.machineID
-      if let folderID = call.arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
-      }
+      let (owner, folderID) = try await tools.place(call)
       if let forwarded = try await call.forward(to: owner) {
         // The caller addresses the session next from here: this machine holds it before it hears.
         if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
@@ -334,33 +330,20 @@ private let sessionTools: [WovenTool] = [
       let runtime = RuntimeKind(rawValue: try call.arguments.string("runtime"))
       guard await tools.sessions.supports(runtime) else { throw ToolFailure(await tools.sessions.missing(runtime.rawValue)) }
       let title = try call.arguments.string("title"), message = try call.arguments.string("message")
-      let given = try call.arguments.sessionChoices()
-      // Saved with the session, so its runtime opens with them; checked once it is open.
-      let asked = tools.sessions.named(given, kind: runtime, current: await tools.sessions.newSessionChoices(runtime).model)
-      let session = try await tools.sessions.create(runtime: runtime, title: title, folderID: call.arguments.optionalString("folderID"),
-                                                    asked: asked)
-      let host = try await tools.sessions.host(for: session.id)
-      var shown: SessionConfiguration?
-      if given.isEmpty {
-        // A runtime that cannot start yet still leaves a session to send to later.
-        shown = try? await host.configure(SessionChoices())
-      } else {
-        do {
-          // A level left to the defaults is the one a new chat with the model it runs would take.
-          shown = try await tools.choose(given, kind: runtime, host: host,
-                                         inheriting: given.thinking != nil ? nil : tools.newChatLevel(runtime)).shown
-        } catch {
-          // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
-          guard try await tools.library.deleteSessionIfEmpty(session.id) else {
-            throw ToolFailure("The first message was not sent. \(describe(error)) Session \(session.id) was kept: a message reached it meanwhile.")
-          }
-          await tools.sessions.close(session.id)
-          throw ToolFailure("No session was started. \(describe(error)) `list_models` shows what \(runtime.rawValue) offers.")
+      let author = try await tools.author(call.caller)
+      let session: Session, shown: SessionConfiguration?
+      do {
+        (session, shown) = try await tools.sessions.start(runtime: runtime, title: title, folderID: folderID,
+                                                          given: try call.arguments.sessionChoices()) { host in
+          try await host.send(message, attachments: [], author: author)
         }
+      } catch let failure as SessionNotStarted {
+        if let kept = failure.kept {
+          throw ToolFailure("The first message was not sent. \(failure.reason) Session \(kept) was kept: a message reached it meanwhile.")
+        }
+        throw ToolFailure("No session was started. \(failure.reason)"
+                          + (failure.refused ? " `list_models` shows what \(runtime.rawValue) offers." : ""))
       }
-      try await host.send(message, attachments: [], author: try await tools.author(call.caller))
-      // A runtime that opened only for the first message says now what it runs with.
-      if shown == nil { shown = try? await host.configure(SessionChoices()) }
       // What it runs with, as its runtime said, else as saved while it cannot start.
       let fields = shown.map { choiceValues($0.model, $0.thinking, $0.permission) }
         ?? choiceValues(session.model, session.thinking, session.permission)
@@ -416,16 +399,16 @@ private let sessionTools: [WovenTool] = [
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
       _ = try await call.tools.manager(of: session, call.caller, "change")
       let host = try await call.tools.sessions.host(for: session.id)
-      let (shown, duringTurn) = try await call.tools.choose(given, kind: session.runtime, host: host)
+      let (shown, duringTurn) = try await call.tools.sessions.choose(given, kind: session.runtime, host: host)
       return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(duringTurn)]
         .merging(choiceValues(shown.model, shown.thinking, shown.permission)) { first, _ in first })
     }),
   WovenTool(
     name: "list_models",
-    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a folder on it, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a project, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
     input: schema(["runtime": text("Only this runtime, as `list_places` names it."),
                    "machineID": text("This machine's runtimes; default this one."),
-                   "folderID": text("The runtimes of this folder's machine."),
+                   "projectID": text("The runtimes of the machine a new chat in this project starts on now."),
                    "sessionID": text("This session's runtime, on its machine, and what the session runs with now.")]),
     output: modelsShape.schema,
     readOnly: true,
@@ -443,9 +426,8 @@ private let sessionTools: [WovenTool] = [
         guard found.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
         session = found
         owner = found.machineID
-      } else if let folderID = call.arguments.optionalString("folderID") {
-        guard let folder = try await tools.library.folder(folderID) else { throw ToolFailure("No folder \(folderID).") }
-        owner = folder.machineID
+      } else if call.arguments.optionalString("projectID") != nil {
+        owner = try await tools.place(call).machineID
       }
       if let forwarded = try await call.forward(to: owner) { return forwarded }
       let sessions = tools.sessions
@@ -485,77 +467,6 @@ private let sessionTools: [WovenTool] = [
       return modelsShape.result(fields)
     }),
 ]
-
-private extension WovenTools {
-  /// The level a new chat with each model of `kind` would start with.
-  func newChatLevel(_ kind: RuntimeKind) -> @Sendable (String) async -> String? {
-    let sessions = sessions
-    return { model in await sessions.newSessionChoices(kind, model: model).thinking }
-  }
-
-  /// Gives `given` to the session `host` runs, each named against what its
-  /// runtime offers once it is open: the model and permission mode, then the
-  /// thinking level among that model's own levels. Returns what it runs with,
-  /// and whether a turn was running. A choice it refused, or left without a
-  /// word (OpenCode a variant its model lacks), fails, saying what it runs
-  /// with now: the others may have taken.
-  func choose(_ given: SessionChoices, kind: RuntimeKind, host: SessionHost,
-              inheriting: (@Sendable (String) async -> String?)? = nil) async throws
-    -> (shown: SessionConfiguration, duringTurn: Bool) {
-    // Opened first, so each name is checked against this session's own lists.
-    var shown = try await host.configure(SessionChoices())
-    var duringTurn = false
-    func change(_ choices: SessionChoices) async throws {
-      let changed = try await host.change(choices)
-      shown = changed.shown
-      duringTurn = duringTurn || changed.duringTurn
-    }
-    do {
-      var asked = try ChoiceMatch.resolve(SessionChoices(model: given.model, permission: given.permission), in: shown, kind: kind)
-      if !asked.isEmpty { try await change(asked) }
-      if let thinking = given.thinking {
-        asked.thinking = try ChoiceMatch.resolve(SessionChoices(thinking: thinking), in: shown, kind: kind).thinking
-        try await change(SessionChoices(thinking: asked.thinking))
-      } else if let inheriting, let model = shown.model, let level = await inheriting(model), shown.thinking != level,
-                shown.thinkingLevels.contains(where: { $0.id == level }) {
-        // Not asked for, so a refusal of it leaves the runtime's own level.
-        try? await change(SessionChoices(thinking: level))
-      }
-      if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
-    } catch {
-      let (now, running, pending) = await host.inEffect()
-      let state = running ? "It runs \(summary(now)) now." : "Its runtime is not running; it starts with \(summary(now))."
-      let later = pending.isEmpty ? "" : " It takes \(summary(pending)) as its runtime starts again."
-      throw ToolFailure("\(kind.rawValue) did not take that. \(describe(error)) \(state)\(later)")
-    }
-    return (shown, duringTurn)
-  }
-}
-
-private func summary(_ configuration: SessionConfiguration) -> String {
-  ["model \(configuration.model ?? "unset")", "thinking level \(configuration.thinking ?? "unset")",
-   "permission mode \(configuration.permission ?? "unset")"].joined(separator: ", ")
-}
-
-/// Choices still to take, as `summary` says them.
-private func summary(_ choices: SessionChoices) -> String {
-  [choices.model.map { "model \($0)" }, choices.thinking.map { "thinking level \($0)" },
-   choices.permission.map { "permission mode \($0)" }].compactMap { $0 }.joined(separator: ", ")
-}
-
-/// What the runtime runs with instead of a choice asked, if it did not take one.
-private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {
-  let missed = [("model", asked.model, taken.model), ("thinking level", asked.thinking, taken.thinking),
-                ("permission mode", asked.permission, taken.permission)]
-    .filter { $0.1 != nil && $0.1 != $0.2 }
-  guard !missed.isEmpty else { return nil }
-  return missed.map { "It runs \($0.0) \($0.2 ?? "unset") instead of \($0.1!)." }.joined(separator: " ")
-}
-
-/// An error as the caller reads it.
-private func describe(_ error: any Error) -> String {
-  (error as? ToolFailure)?.description ?? ProtocolError(error).message
-}
 
 private extension WovenTools {
   /// A session's own fields, as `sessionShape` has them.
@@ -604,7 +515,7 @@ private let visualReplyTools: [WovenTool] = [
       Show a chart, table, diagram or anything interactive in this chat as a visual reply: one whole self-contained \
       HTML document, given as `html` or as the `path` of an HTML file you wrote.
       Styles and scripts go inline; libraries may load over HTTPS. It appears above your text and stays \
-      in the chat. It is not a page or an app: it is not in the library and cannot be edited. It fills the chat's \
+      in the chat. It is not a note or an app: it is not in the library and cannot be edited. It fills the chat's \
       width unless you pass `width`, so pass `width` for anything narrower than the chat, such as a small table \
       (about 320). Its height fits its content; `height` is only where it starts, and `title` defaults to the \
       document's own <title>. The chat shows `title` \
@@ -721,9 +632,9 @@ private let handedFileTools: [WovenTool] = [
 private let handedShape = Shape(["sentIn": Field.choice(["chat", "forum"]), "name": Field.string, "mimeType": Field.string,
                                "size": Field.integer], required: ["sentIn", "name"])
 
-// MARK: Notes, pages, sheets and apps
+// MARK: Notes and apps
 
-private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "page": .canvas, "sheet": .spreadsheet, "app": .html]
+private let artifactKinds: [String: NoteArtifactKind] = ["note": .note, "app": .html]
 
 private func kindName(_ kind: NoteArtifactKind) -> String {
   artifactKinds.first { $0.value == kind }?.key ?? kind.rawValue
@@ -735,7 +646,6 @@ private func checked(_ document: NoteDocument) throws -> String {
   do { _ = try NoteDocument.editableDocument(from: body) } catch {
     throw ToolFailure("That content cannot be saved: \(error.localizedDescription)")
   }
-  if document.kind == .canvas, body.utf8.count > DocumentLimits.maximumBoardBytes { throw ToolFailure("The page would be too large.") }
   return body
 }
 
@@ -744,8 +654,8 @@ private let artifactListing = Listing(name: "artifacts", item: Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "preview": Field.string,
 ], required: ["id"]))
 
-/// An artifact as `read_artifact` shows it: a note's or sheet's `text`, a
-/// page's outline as `text`, or an app's `html` and saved `state`.
+/// An artifact as `read_artifact` shows it: a note's `text`, or an app's
+/// `html` and saved `state`.
 private let artifactShape = Shape([
   "id": Field.string, "kind": Field.choice(artifactKinds.keys.sorted()), "title": Field.string, "basedOn": Field.string,
   "text": Field.string, "html": Field.string, "state": Field.object,
@@ -763,15 +673,15 @@ private let editedArtifactShape = Shape(["artifactID": Field.string, "basedOn": 
 private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "list_artifacts",
-    description: "List notes, pages, sheets and apps, most recently changed first: id, kind, title, a preview.",
-    input: schema(["kind": choice(["note", "page", "sheet", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
+    description: "List notes and apps, most recently changed first: id, kind, title, a preview.",
+    input: schema(["kind": choice(["note", "app"], "Only this kind."), "query": text("Words the title or text contains.")]),
     output: artifactListing.shape.schema,
     readOnly: true,
     groups: [.notes],
     run: { call in
       var artifacts = try await call.tools.library.artifacts()
       if let kind = call.arguments.optionalString("kind") {
-        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note, page, sheet or app.") }
+        guard let wanted = artifactKinds[kind] else { throw ToolFailure("kind is note or app.") }
         artifacts = artifacts.filter { $0.kind == wanted }
       }
       if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
@@ -784,7 +694,7 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "read_artifact",
-    description: "Read a note, page, sheet or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, a page's components with their ids and revisions as `text`, a sheet's rows of cells as `text`, or an app's `html` and saved `state`.",
+    description: "Read a note or app: its title, its content and the `basedOn` stamp `edit_artifact` needs.\nThe content is a note's `text`, or an app's `html` and saved `state`.",
     input: schema(["artifactID": text("The artifact.")], required: ["artifactID"]),
     output: artifactShape.schema,
     readOnly: true,
@@ -796,8 +706,7 @@ private let artifactTools: [WovenTool] = [
       var fields: [String: JSONValue?] = ["id": .string(artifact.id), "kind": .string(kindName(artifact.kind)),
                                           "title": .text(artifact.title), "basedOn": .string(artifact.stamp)]
       switch artifact.kind {
-      case .note, .spreadsheet: fields["text"] = .string(DocumentText.text(of: body))
-      case .canvas: fields["text"] = .string(DocumentText.outline(of: body))
+      case .note: fields["text"] = .string(DocumentText.text(of: body))
       case .html:
         fields["html"] = .string(body.html)
         if let state = body.artifactState, !state.isEmpty { fields["state"] = try? JSONValue(encoding: state) }
@@ -806,24 +715,24 @@ private let artifactTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_artifact",
-    description: "Create a note (plain text), a page (empty, then add components with `edit_artifact`) or an app (a whole HTML document); a sheet cannot be created here.\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
-    input: schema(["kind": choice(["note", "page", "app"], "What to create."), "title": text("Its title."),
+    description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
+    input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
                    "text": text("A note's text: `# ` headings, `- ` and `1. ` lists, a paragraph per line."),
-                   "html": text("An app's whole HTML document."), "folderID": text("File it in this folder."),
+                   "html": text("An app's whole HTML document."), "projectID": text("File it in this project."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["kind", "title"]),
     output: createdArtifactShape.schema,
     groups: [.notes],
     run: { call in
-      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }), kind != .spreadsheet else {
-        throw ToolFailure("kind is note, page or app.")
+      guard let kind = call.arguments.optionalString("kind").flatMap({ artifactKinds[$0] }) else {
+        throw ToolFailure("kind is note or app.")
       }
       var document = NoteDocument(kind: kind)
       if kind == .note, let text = call.arguments.optionalString("text") { document = DocumentText.note(text) }
       if kind == .html { document.html = call.arguments.optionalString("html") ?? "" }
       try await linkDatabase(call, into: &document)
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
-                                                                folderID: call.arguments.optionalString("folderID"),
+                                                                projectID: call.arguments.optionalString("projectID"),
                                                                 body: try checked(document))
       return createdArtifactShape.result(["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
                                          "basedOn": .string(created.artifact.stamp)])
@@ -831,22 +740,14 @@ private let artifactTools: [WovenTool] = [
   WovenTool(
     name: "edit_artifact",
     description: """
-      Change a note, page or app you have read, or rename a sheet, with the `basedOn` stamp from `read_artifact`.
-      Give any of: `title`; \
-      a note's whole new `text`; an app's whole new `html`; `appState` edits; or `pageEdits` for a page. Each page \
-      edit is an object with `action` (add, update, move, remove, setPurpose), `id` and `expectedRevision` from the \
-      outline (for update, move and remove), `kind` (text, task or section, for add), `patch` (`text`, and for a \
-      task `status` todo|doing|blocked|done, `outcome`, `details`), `position` (`parentID`, `afterID` or `atStart`; \
-      add appends when omitted), `removal` (for a section: promoteChildren, or removeSubtree with the outline's \
-      `subtreeRevision` as `expectedSubtreeRevision`), `purpose`. \
+      Change a note or app you have read, with the `basedOn` stamp from `read_artifact`.
+      Give any of: `title`; a note's whole new `text`; an app's whole new `html`; or `appState` edits. \
       `appState` edits are `{action: set|remove, key, value, expectedVersion}`. An app's `databaseID` and `query` \
       change the database it reads as `window.wovenMatterData` (see `create_artifact`). Returns the new `basedOn`, \
       and `changedSinceRead` when someone changed it since you read it; their version is kept in its history.
       """,
     input: schema(["artifactID": text("The artifact."), "basedOn": text("The stamp from when you read it."),
                    "title": text("A new title."), "text": text("A note's whole new text."), "html": text("An app's whole new HTML."),
-                   "pageEdits": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
-                                         "description": .string("Page component edits, applied in order.")]),
                    "appState": .object(["type": .string("array"), "items": .object(["type": .string("object")]),
                                         "description": .string("Edits to an app's saved state.")]),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
@@ -856,8 +757,7 @@ private let artifactTools: [WovenTool] = [
     run: { call in
       let library = call.tools.library
       let id = try call.arguments.string("artifactID")
-      let current = try await library.artifact(id)
-      let kind = current.artifact.kind
+      let kind = try await library.artifact(id).artifact.kind
       if let edits = call.arguments["appState"], edits != .array([]) {
         guard kind == .html else { throw ToolFailure("Only an app has saved state.") }
         do { _ = try await library.editAppState(id, edits: try edits.decode([ArtifactStateEdit].self)) } catch {
@@ -874,18 +774,6 @@ private let artifactTools: [WovenTool] = [
         var document = try NoteDocument.editableDocument(from: (try await library.artifact(id)).body)
         if let html = call.arguments.optionalString("html") { document.html = html }
         try await linkDatabase(call, into: &document)
-        body = try checked(document)
-      }
-      if let edits = call.arguments["pageEdits"], edits != .array([]) {
-        guard kind == .canvas else { throw ToolFailure("`pageEdits` change a page; this is a \(kindName(kind)).") }
-        var document = try NoteDocument.editableDocument(from: current.body)
-        let decoded: [PageEdit]
-        do { decoded = try edits.decode([PageEdit].self) } catch { throw ToolFailure("A page edit could not be read: \(error)") }
-        for (index, edit) in decoded.enumerated() {
-          do { try document.applyPageEdit(edit) } catch {
-            throw ToolFailure("Page edit \(index + 1) failed, so nothing was changed: \(error.localizedDescription) Read the page again.")
-          }
-        }
         body = try checked(document)
       }
       let title = call.arguments.optionalString("title")
@@ -994,7 +882,7 @@ private let databaseTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_database",
-    description: "Create an empty database that notes, pages, sheets and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
+    description: "Create an empty database that notes and apps can link to; returns its `databaseID`.\nIt belongs to the machine given (default this one).",
     input: schema(["name": text("Its name."), "description": text("What it holds."),
                    "machineID": text("The machine that owns it.")], required: ["name"]),
     output: createdDatabaseShape.schema,
@@ -1009,19 +897,25 @@ private let databaseTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Machines, folders and the library
-
-private let folderShape = Shape(["id": Field.string, "name": Field.string, "path": Field.string, "otherDirectories": Field.strings],
-                                required: ["id"])
+// MARK: Machines, projects and the library
 
 /// A machine: `runtimes` is missing while it does not say them.
 private let machineShape = Shape([
   "id": Field.string, "name": Field.string, "here": Field.boolean, "platform": Field.string, "online": Field.boolean,
-  "runtimes": Field.strings, "folders": Field.list(folderShape),
+  "runtimes": Field.strings,
+], required: ["id"])
+
+/// The directory a project's new sessions use on one machine.
+private let folderShape = Shape(["machineID": Field.string, "path": Field.string, "otherDirectories": Field.strings],
+                                required: ["machineID"])
+
+private let projectShape = Shape([
+  "id": Field.string, "name": Field.string, "startsOn": Field.string, "folders": Field.list(folderShape),
 ], required: ["id"])
 
 /// `list_places`, and as one server asks another, that machine's `runtimes` alone.
-private let placesShape = Shape(["machines": Field.list(machineShape), "runtimes": Field.strings])
+private let placesShape = Shape(["machines": Field.list(machineShape), "projects": Field.list(projectShape),
+                                 "runtimes": Field.strings])
 
 private let libraryListing = Listing(name: "items", item: Shape([
   "kind": Field.choice(LibraryItemKind.allCases.map(\.rawValue)), "title": Field.string, "source": Field.string,
@@ -1031,7 +925,7 @@ private let libraryListing = Listing(name: "items", item: Shape([
 private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) with each one's folders (id, name, path, and other directories its agents may use).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) and projects (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     input: schema([:]),
     output: placesShape.schema,
     readOnly: true,
@@ -1042,7 +936,6 @@ private let placeTools: [WovenTool] = [
       if call.forwarded { return placesShape.result(["runtimes": .array(here.map(JSONValue.string))]) }
       let statuses = await tools.peers.statuses
       let linked = await tools.peers.linked()
-      let folders = try await tools.library.folders()
       var result: [JSONValue] = []
       for machine in try await tools.library.machines() {
         let isHere = machine.id == tools.machineID
@@ -1057,13 +950,20 @@ private let placeTools: [WovenTool] = [
         result.append(machineShape([
           "id": .string(machine.id), "name": .string(machine.name), "here": .bool(isHere),
           "platform": .string(machine.platform.rawValue), "online": .bool(online), "runtimes": runtimes,
-          "folders": .array(folders.filter { $0.machineID == machine.id }.map { folder in
-            folderShape(["id": .string(folder.id), "name": .string(folder.name), "path": .string(folder.path),
-                         "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
-          }),
         ]))
       }
-      return placesShape.result(["machines": .array(result)])
+      let online = Set(statuses.filter(\.value.online).keys).union([tools.machineID])
+      let projects = try await tools.library.projects(online: online).map { project in
+        projectShape([
+          "id": .string(project.id), "name": .string(project.name),
+          "startsOn": project.preferredMachineID.map(JSONValue.string),
+          "folders": .array(project.folders.filter(\.current).map { folder in
+            folderShape(["machineID": .string(folder.machineID), "path": .string(folder.path),
+                         "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
+          }),
+        ])
+      }
+      return placesShape.result(["machines": .array(result), "projects": .array(projects)])
     }),
   WovenTool(
     name: "search_library",

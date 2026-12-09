@@ -2,11 +2,11 @@
 
 | Problem | Start here |
 | --- | --- |
-| No agent in New chat | Check the agent in Settings → Agents, or the machine in Settings → Workspaces; install it, then sign in. **Set up harnesses** in Settings → Agents reopens the guided setup. |
+| No agent in New chat | Check the agent in Settings → Agents, or the machine in Settings → Devices; install it, then sign in. **Set up harnesses** in Settings → Agents reopens the guided setup. |
 | Installed but not ready | Installing and signing in are separate; check the agent's page in Settings → Agents. |
-| A folder cannot be created | The machine that will own it must be online. Choose an existing directory with **Link Existing**, or check the error shown. |
-| A draft cannot use a folder | Choose a folder on the agent's machine, or **All workspaces**. After the first message, start a new chat to use another folder. |
-| A chat cannot continue | The harness no longer has its session. The chat stays readable; start a new session to go on. |
+| A project cannot be created | The machine for its first folder must be online. Choose an existing directory with **Link Existing**, or check the error shown. |
+| A draft cannot use a project | Choose a project with a folder on the agent's machine, or **All projects**. After the first message, start a new chat to use another project. |
+| A chat cannot continue | The harness no longer has its session. Choose **Continue** beside the notice to go on in the same chat. |
 | Another machine is missing or offline | Confirm Tailscale is connected on both machines and on the same tailnet, and that Woven Matter (on a Mac) or its server (on Linux) is running there. Its chats show their saved messages until it is back. |
 | A Linux install fails | Check that this Mac can reach the machine with SSH over Tailscale, that it runs systemd, and that it is x86_64 or arm64. The error says which step failed. |
 | A machine says "Can't sync right now" | It runs another release, with a different library. Open Settings → Updates and update the machine that is behind. See [Updates](updates.md). |

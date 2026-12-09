@@ -20,8 +20,14 @@ import WovenProtocol
 /// that takes mid-turn input at the end of a tool round would.
 /// `code woven NAME {arguments}` makes that call from a script, as a
 /// harness's code mode does: one `.code` call that holds it.
+/// `mcp SERVER NAME {arguments}` calls a tool of that MCP gateway server
+/// through its bridge, as a runtime would.
 /// With an opening gate, each open waits until it is opened, as a runtime
 /// whose process is slow to start does.
+/// `bench KEY=VALUE…` plays a turn shaped like a real working one, for
+/// measuring the app (`BenchTurn`): steps of a thought, a sentence and tool
+/// calls with outputs, then a long Markdown reply, with a pause between
+/// events when it is to look like a turn running for a while.
 public final class StandInRuntime: Runtime {
   public static let kind = RuntimeKind(rawValue: "standIn")
   public var kind: RuntimeKind { Self.kind }
@@ -152,9 +158,17 @@ private final class StandInSession: RuntimeSession {
     let emit = emit
     let gate = gate
     let script = text.hasPrefix("code woven ")
-    if script || text.hasPrefix("woven ") {
-      let tools = tools
-      let parts = text.dropFirst(script ? 11 : 6).split(separator: " ", maxSplits: 1)
+    // "mcp SERVER TOOL ARGS" calls a tool of an MCP gateway server through its bridge.
+    let gateway = text.hasPrefix("mcp ")
+    if script || gateway || text.hasPrefix("woven ") {
+      var tools = tools
+      var rest = text.dropFirst(script ? 11 : gateway ? 4 : 6)
+      if gateway {
+        let server = rest.prefix { $0 != " " }
+        rest = rest.dropFirst(server.count + 1)
+        if let launch = tools?.servers.first(where: { $0.name == server }) { tools?.environment = launch.environment } else { tools = nil }
+      }
+      let parts = rest.split(separator: " ", maxSplits: 1)
       let name = String(parts.first ?? "")
       let arguments = parts.count > 1 ? String(parts[1]) : "{}"
       let call = Task {
@@ -177,6 +191,10 @@ private final class StandInSession: RuntimeSession {
         self.toolRound.withLock { $0 = nil }
         emit.yield(.turnFinished(failure: nil))
       } }
+      return
+    }
+    if let bench = BenchTurn(text) {
+      turn.withLock { $0 = Task { await bench.play(number: number, emit: emit) } }
       return
     }
     // A turn that says "Ask me:" asks a question and ends once it is answered or dismissed.
@@ -294,4 +312,156 @@ private final class StandInSession: RuntimeSession {
     emit.yield(.exited)
     emit.finish()
   }
+}
+
+/// A `bench` turn: `bench calls=40 thoughts=4 words=400 output=3000 pace=0 seed=7`.
+/// Its steps each have a thought, a sentence and their share of `calls`
+/// tool calls, each with about `output` characters of output; its reply is
+/// about `words` words of Markdown with a list, code and a table. Its text
+/// comes from `seed` and the turn's number, so a chat seeded twice reads
+/// the same. With `pace` milliseconds, it pauses that long between events.
+struct BenchTurn: Sendable {
+  var calls = 12
+  var thoughts = 3
+  var words = 300
+  var output = 2_000
+  var pace = 0
+  var seed = 1
+
+  init?(_ text: String) {
+    let parts = text.split(separator: " ")
+    guard parts.first == "bench" else { return nil }
+    for part in parts.dropFirst() {
+      let pair = part.split(separator: "=", maxSplits: 1)
+      guard pair.count == 2, let value = Int(pair[1]), value >= 0 else { continue }
+      switch pair[0] {
+      case "calls": calls = value
+      case "thoughts": thoughts = value
+      case "words": words = value
+      case "output": output = value
+      case "pace": pace = value
+      case "seed": seed = value
+      default: break
+      }
+    }
+  }
+
+  func play(number: Int, emit: AsyncStream<RuntimeEvent>.Continuation) async {
+    var words = BenchWords(seed: UInt64(seed) &* 1_000_003 &+ UInt64(number))
+    let steps = max(1, thoughts)
+    var made = 0
+    for step in 0..<steps {
+      if thoughts > 0 {
+        guard await pause() else { return }
+        emit.yield(.tool(callID: "think-\(number)-\(step)", call: ToolCall(
+          name: "reasoning", input: "", output: words.prose(60), kind: .thinking), finished: true))
+      }
+      guard await pause() else { return }
+      emit.yield(.text(words.prose(24)))
+      emit.yield(.messageFinished)
+      let share = calls / steps + (step < calls % steps ? 1 : 0)
+      for _ in 0..<share {
+        made += 1
+        let id = "bench-\(number)-\(made)"
+        let (name, kind, input) = words.call()
+        guard await pause() else { return }
+        emit.yield(.tool(callID: id, call: ToolCall(name: name, input: input, title: words.title(name), kind: kind), finished: false))
+        guard await pause() else { return }
+        emit.yield(.tool(callID: id, call: ToolCall(name: name, input: input, output: words.lines(output),
+                                                   title: words.title(name), kind: kind), finished: true))
+      }
+    }
+    let reply = words.markdown(self.words)
+    var start = reply.startIndex
+    while start < reply.endIndex {
+      guard await pause() else { return }
+      let end = reply.index(start, offsetBy: 400, limitedBy: reply.endIndex) ?? reply.endIndex
+      emit.yield(.text(String(reply[start..<end])))
+      start = end
+    }
+    emit.yield(.messageFinished)
+    emit.yield(.turnFinished(failure: nil))
+  }
+
+  /// Waits `pace`, and says whether the turn goes on.
+  private func pause() async -> Bool {
+    if pace > 0 { try? await Task.sleep(for: .milliseconds(pace)) }
+    return !Task.isCancelled
+  }
+}
+
+/// Words for bench turns, from a seed.
+private struct BenchWords {
+  private var state: UInt64
+  private static let vocabulary = ("the of and to in is that for it as with was on be by this are or from at which an "
+    + "server panel scroll layout transcript reply window frame render update view model state chat machine library "
+    + "session item tool call output input result value change index offset height width stack thread queue cache "
+    + "memory budget measure profile sample trace commit draw text folder sidebar build test branch review").split(separator: " ")
+
+  init(seed: UInt64) { state = seed | 1 }
+
+  private mutating func next(_ bound: Int) -> Int {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return Int((state >> 33) % UInt64(max(1, bound)))
+  }
+
+  private mutating func word() -> Substring { Self.vocabulary[next(Self.vocabulary.count)] }
+
+  mutating func prose(_ count: Int) -> String {
+    var sentences: [String] = []
+    var sentence: [Substring] = []
+    for _ in 0..<max(1, count) {
+      sentence.append(word())
+      if sentence.count > 7 + next(10) {
+        sentences.append(sentence.joined(separator: " ").capitalizedFirst + ".")
+        sentence = []
+      }
+    }
+    if !sentence.isEmpty { sentences.append(sentence.joined(separator: " ").capitalizedFirst + ".") }
+    return sentences.joined(separator: " ")
+  }
+
+  mutating func title(_ name: String) -> String {
+    switch name {
+    case "read": "Read \(word())/\(word()).swift"
+    case "edit": "Edit \(word())/\(word()).swift"
+    case "search": "Search for \(word()) \(word())"
+    default: "Run \(word()) \(word())"
+    }
+  }
+
+  mutating func call() -> (name: String, kind: ToolKind, input: String) {
+    switch next(4) {
+    case 0: ("read", .read, #"{"path":"/tmp/bench/\#(word())/\#(word()).swift"}"#)
+    case 1: ("edit", .edit, #"{"path":"/tmp/bench/\#(word()).swift","old":"\#(word())","new":"\#(word())"}"#)
+    case 2: ("search", .search, #"{"query":"\#(word()) \#(word())"}"#)
+    default: ("bash", .execute, #"{"command":"swift build --product \#(word())"}"#)
+    }
+  }
+
+  mutating func lines(_ characters: Int) -> String {
+    var text = ""
+    var line = 1
+    while text.count < characters {
+      text += String(format: "%5d  ", line) + prose(10) + "\n"
+      line += 1
+    }
+    return text
+  }
+
+  mutating func markdown(_ count: Int) -> String {
+    let share = max(10, count / 4)
+    var parts = ["## " + prose(5).dropLast(), prose(share)]
+    parts.append((0..<5).map { _ in "- " + prose(10) }.joined(separator: "\n"))
+    parts.append("```swift\n" + (0..<12).map { index in "let value\(index) = compute(\(index), \"\(word())\")" }
+      .joined(separator: "\n") + "\n```")
+    parts.append("| Name | Value | Note |\n|---|---|---|\n"
+      + (0..<6).map { _ in "| \(word()) | \(next(1_000)) | \(prose(4)) |" }.joined(separator: "\n"))
+    parts.append(prose(share))
+    return parts.joined(separator: "\n\n")
+  }
+}
+
+private extension String {
+  var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

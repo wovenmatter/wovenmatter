@@ -4,48 +4,71 @@ import UniformTypeIdentifiers
 
 enum ConversationMenuAction {
     case setPinned(Bool)
+    /// Into the place of the pinned chat with this id.
+    case movePin(String)
     case rename
     case export(WorkspaceConversationExportFormat)
     case moveToTrash
 }
 
+/// The pinned rows just above and below a pinned row in the list it shows in,
+/// whose places it can move into.
+struct PinnedNeighbors: Hashable {
+    var above: String?
+    var below: String?
+
+    init(_ id: String, in ids: [String]) {
+        let index = ids.firstIndex(of: id)
+        above = index.flatMap { ids.indices.contains($0 - 1) ? ids[$0 - 1] : nil }
+        below = index.flatMap { ids.indices.contains($0 + 1) ? ids[$0 + 1] : nil }
+    }
+}
+
+/// Move up and Move down for a pinned row, into a neighbour's place.
+struct PinnedMoveButtons: View {
+    let neighbors: PinnedNeighbors
+    let onMove: (String) -> Void
+
+    var body: some View {
+        Button("Move up") { if let above = neighbors.above { onMove(above) } }
+            .disabled(neighbors.above == nil)
+        Button("Move down") { if let below = neighbors.below { onMove(below) } }
+            .disabled(neighbors.below == nil)
+    }
+}
+
 /// AppKit can retain a context menu across SwiftUI updates. Recreate its host
 /// only when an action or target changes, not for new messages, previews or dates.
 struct RowMenuIdentity: Hashable {
-    struct Folder: Hashable {
-        let id: String
-        let name: String
-    }
-
     let id: String
     let title: String
     let isPinned: Bool
-    let folderID: String?
     let actionsRestricted: Bool
-    let folders: [Folder]
-
-    init(id: String, title: String, isPinned: Bool, folderID: String?, actionsRestricted: Bool,
-         folders: [WorkspaceFolderRecord]) {
-        self.id = id
-        self.title = title
-        self.isPinned = isPinned
-        self.folderID = folderID
-        self.actionsRestricted = actionsRestricted
-        self.folders = folders.map { Folder(id: $0.id, name: $0.name) }
-    }
+    var settles: String? = nil
+    var pinnedNeighbors: PinnedNeighbors? = nil
 }
 
 struct ConversationContextMenu: ViewModifier {
     let conversation: WorkspaceConversationRecord
-    let folders: [WorkspaceFolderRecord]
     let isRunning: Bool
+    /// Settle or Un-settle, where the list offers it (the Inbox).
+    var inboxAction: InboxRowAction? = nil
+    /// Set where the row shows among the pinned chats, which it can move among.
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
 
     func body(content: Content) -> some View {
         content
             .contextMenu {
+                if let inboxAction {
+                    Button(inboxAction.title, action: inboxAction.action)
+                    Divider()
+                }
                 Button(conversation.isPinned ? "Unpin" : "Pin") {
                     onAction(conversation, .setPinned(!conversation.isPinned))
+                }
+                if conversation.isPinned, let pinnedNeighbors {
+                    PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(conversation, .movePin($0)) }
                 }
                 Button("Rename") { onAction(conversation, .rename) }
                 Divider()
@@ -58,32 +81,8 @@ struct ConversationContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                folderID: conversation.folderID, actionsRestricted: isRunning, folders: folders
+                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pinnedNeighbors
             ))
-    }
-}
-
-struct MoveToFolderMenu: View {
-    let folderID: String?
-    let folders: [WorkspaceFolderRecord]
-    let onMove: (String?) -> Void
-
-    var body: some View {
-        target(title: "Workspace", id: nil)
-        ForEach(folders) { folder in
-            target(title: folder.name, id: folder.id)
-        }
-    }
-
-    private func target(title: String, id: String?) -> some View {
-        Button { onMove(id) } label: {
-            if folderID == id {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
-        .disabled(folderID == id)
     }
 }
 

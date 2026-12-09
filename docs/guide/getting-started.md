@@ -22,10 +22,10 @@ Agents**.
 2. If the harness is not signed in, choose **Sign in** on its page and follow
    the steps shown there. Installed harnesses appear in the sidebar on their
    own.
-3. Optionally choose **New folder** in the sidebar to create a project or link
-   an existing directory. See [Folders and storage](workspaces.md).
-4. Choose **New chat** or the plus beside a folder, choose the agent, and check
-   the folder in the composer before sending.
+3. Optionally choose **New project** in the sidebar, with a new directory or an
+   existing one. See [Projects and storage](projects.md).
+4. Choose **New chat**, or open a project and choose **New**, choose the agent, and check
+   the project in the composer before sending.
 
 Installing a harness and signing in are separate steps. See
 [Agent setup](agents.md) if a harness is unavailable.
@@ -35,7 +35,7 @@ Installing a harness and signing in are separate steps. See
 Ask your agent to research a question, draft a plan, or summarize a file you
 choose. Agent actions use that harness's permissions and your provider account.
 
-You can also write notes and pages without an agent. Keep them in folders
+You can also write notes and pages without an agent. Keep them in projects
 beside your chats as your work grows.
 
 ## Add more machines

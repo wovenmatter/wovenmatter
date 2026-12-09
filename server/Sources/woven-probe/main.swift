@@ -13,7 +13,7 @@ let usage = """
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
     set-key PROVIDER [KEY]           set (or, without KEY, remove) an API key everywhere
-    machines | sessions | folders | settings | folder-create NAME
+    machines | sessions | projects | settings | project-create NAME
     machines-to-add                  tailnet machines without a Woven server
     machine-install HOST [USER]      install the Linux server there over SSH
     machine-update MACHINE | remove MACHINE | rename NAME [MACHINE]
@@ -27,16 +27,17 @@ let usage = """
     items SESSION                    print the saved items
     configure SESSION [--model M] [--thinking T] [--permission P]
     answer SESSION PROMPT ANSWER | interrupt SESSION | stop SESSION | delete SESSION
+    continue SESSION                 continue a chat whose native session the runtime lost
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
-    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--folder ID]
+    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--project ID]
                                      schedule a task on this machine, by default in 5 seconds
     schedule-delete ID
-    artifacts                        notes, pages, sheets and apps, with their stamps
+    artifacts                        notes and apps, with their stamps
     artifact ID                      print an artifact's document
     artifact-create KIND TITLE [FILE]
     artifact-delete ID
-                                     create one (note, canvas, spreadsheet, html), FILE its document
+                                     create one (note, html), FILE its document
     artifact-write ID FILE [--based-on STAMP]
                                      write a document, by default based on an old stamp so it conflicts
     versions ID                      an artifact's version history
@@ -291,11 +292,13 @@ do {
     for session in try await client.call(ListSessions(includeArchived: true)) {
       out("\(session.id)\t\(session.runtime.rawValue)\t\(session.title)\t\(session.directory)\t\(session.model ?? "-")")
     }
-  case "folders":
-    for folder in try await client.call(ListFolders()) { out("\(folder.id)\t\(folder.name)\t\(folder.machineID)\t\(folder.path)") }
-  case "folder-create":
+  case "projects":
+    for project in try await client.call(ListProjects()) {
+      for folder in project.folders { out("\(project.id)\t\(project.name)\t\(folder.id)\t\(folder.machineID)\t\(folder.path)") }
+    }
+  case "project-create":
     let folder = try await client.call(CreateFolder(name: argument(0, "NAME")))
-    out("\(folder.id)\t\(folder.path)")
+    out("\(folder.projectID)\t\(folder.id)\t\(folder.path)")
   case "settings":
     for setting in try await client.call(ListSettings()) { out("\(setting.key)\t\(json(setting.value))") }
   case "create":
@@ -321,7 +324,7 @@ do {
       attached.append(Attachment(name: url.lastPathComponent, mimeType: mimeType(url), digest: stored.digest, size: stored.size))
     }
     let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-    out("(\(subscription.reply.items.count) saved items; run \(subscription.reply.run.rawValue))")
+    out("(\(subscription.reply.page.items.count) saved items; run \(subscription.reply.run.rawValue))")
     _ = try await client.call(SendTurn(sessionID: sessionID, text: text, attachments: attached))
     // A message sent while a turn runs steers it; this follows that turn to its end.
     try await follow(subscription, sessionID: sessionID, untilIdle: true, approve: approve,
@@ -329,7 +332,7 @@ do {
   case "watch":
     let sessionID = argument(0, "SESSION")
     let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-    out("(\(subscription.reply.items.count) saved items; run \(subscription.reply.run.rawValue))")
+    out("(\(subscription.reply.page.items.count) saved items; run \(subscription.reply.run.rawValue))")
     show(subscription.reply.configuration)
     for item in subscription.reply.inProgress { out("… in progress " + describe(item.content)) }
     try await follow(subscription, sessionID: sessionID, untilIdle: false, approve: nil)
@@ -365,11 +368,11 @@ do {
   case "task":
     let delay = TimeInterval(options("--in").first ?? "5") ?? 5
     let every = options("--every").first.flatMap(Recurrence.Unit.init(rawValue:))
-    let model = options("--model").first, folder = options("--folder").first
+    let model = options("--model").first, project = options("--project").first
     guard let machineID = await client.remote?.machine.id else { fail("no server hello") }
     let entry = try await client.call(SaveSchedule(draft: ScheduleDraft(
       machineID: machineID, kind: .task, title: argument(1, "TITLE"), prompt: argument(2, "PROMPT"),
-      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), folderID: folder, model: model,
+      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), projectID: project, model: model,
       startsAt: Date().addingTimeInterval(delay), recurrence: every.map { Recurrence(unit: $0) })))
     out("task \(entry.id) at \(entry.draft.startsAt.formatted(.iso8601))")
   case "schedule-delete":
@@ -380,6 +383,9 @@ do {
     out("done")
   case "stop":
     _ = try await client.call(StopSession(sessionID: argument(0, "SESSION")))
+    out("done")
+  case "continue":
+    _ = try await client.call(ContinueSession(sessionID: argument(0, "SESSION")))
     out("done")
   case "delete":
     _ = try await client.call(DeleteSession(sessionID: argument(0, "SESSION")))

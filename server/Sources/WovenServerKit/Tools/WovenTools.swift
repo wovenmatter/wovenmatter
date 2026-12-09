@@ -146,6 +146,10 @@ final class WovenTools: Sendable {
   /// defaults for new chats on this machine or every machine, else the
   /// defaults for every new chat.
   func enabledGroups(sessionID: String) async -> Set<ToolGroup> {
+    await Self.enabledGroups(sessionID: sessionID, in: library)
+  }
+
+  static func enabledGroups(sessionID: String, in library: Library) async -> Set<ToolGroup> {
     guard let session = try? await library.session(sessionID) else { return [] }
     if let tools = session.tools { return tools }
     let runtime = session.runtime.rawValue
@@ -198,6 +202,22 @@ final class WovenTools: Sendable {
     } catch {
       throw ToolFailure("\(name) is not reachable right now, so this cannot be done until it is back.")
     }
+  }
+
+  /// Where work in a project runs: `machineID` when given, which must have a folder
+  /// in it, else where a new chat in it starts now; and the project's current folder
+  /// there. A forwarded call stays on the machine it reached. No `projectID`: the
+  /// machine given, default this one, and no folder.
+  func place(_ call: ToolRequest) async throws -> (machineID: String, folderID: String?) {
+    let given = call.arguments.optionalString("machineID")
+    guard let id = call.arguments.optionalString("projectID") else { return (given ?? machineID, nil) }
+    let online = await peers.onlineMachineIDs().union([machineID])
+    guard let project = try await library.project(id, online: online) else { throw ToolFailure("No project \(id).") }
+    let machine = given ?? (call.forwarded ? machineID : project.preferredMachineID ?? machineID)
+    guard let folder = project.current(on: machine) else {
+      throw ToolFailure("\(project.name) has no folder on that machine; `list_places` shows its machines.")
+    }
+    return (machine, folder.id)
   }
 
   /// The machine whose app the person sent the session's latest message

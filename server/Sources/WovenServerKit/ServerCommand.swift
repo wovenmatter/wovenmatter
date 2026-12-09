@@ -127,6 +127,7 @@ public enum ServerCommand {
     // A development instance on Linux also runs its bots in its own engine, `woven-bots-engine-NAME`.
     options.instance = instance
     options.offersStandIn = standIn
+    options.learnsRuntimeOptions = true
     options.sshRoute = sshHost.map { ($0, sshUser) }
     options.harnessHome = FileManager.default.homeDirectoryForCurrentUser
     // Only a release server sends usage statistics: never a debug build or a development instance.

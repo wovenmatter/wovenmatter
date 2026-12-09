@@ -89,17 +89,18 @@ final class ApplicationModel {
         machineConnections.whenChanged { [weak self, weak machineConnections] in
             guard let self, let machineConnections else { return }
             let connected = Set(machineConnections.remotes.filter { $0.value.isConnected }.map(\.key))
-            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules", "databases"]) }
+            if !connected.isSubset(of: connectedRemotes) { requestReload(["schedules", "databases"], sessions: []) }
             connectedRemotes = connected
         }
         machines.attach(machineConnections)
         usage.attach(server, machines: machines)
         workspace.attach(server, machines: machines)
+        machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
         settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
-        library.attach(server, machines: machines, settings: settings)
+        library.attach(server)
         documents.attach(server, machines: machines, databases: databases)
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
@@ -112,53 +113,67 @@ final class ApplicationModel {
             await server.follow(SubscribeLibrary(), reply: { [weak self] event in
                 self?.restartIfAnotherRelease(server.remote)
                 self?.reportOpened(server)
-                self?.requestReload(event.tables)
+                self?.requestReload(event.tables, sessions: event.sessions)
             }, event: { [weak self] event in
-                self?.requestReload(event.tables)
+                self?.requestReload(event.tables, sessions: event.sessions)
             })
         }
     }
 
-    /// Library tables written since the running reload began.
+    /// Library tables written since the running reload began, and the
+    /// sessions written, nil once any of them went unnamed.
     @ObservationIgnored private var changedTables: Set<String> = []
+    @ObservationIgnored private var changedSessions: Set<String>? = []
     @ObservationIgnored private var reloading = false
 
     /// One reload runs at a time; changes during it bring one more, for the
-    /// tables they wrote.
-    private func requestReload(_ tables: [String]) {
+    /// tables and sessions they wrote, a moment after it began, so a burst
+    /// of writes (turns running in many chats) is read a batch at a time.
+    private func requestReload(_ tables: [String], sessions: [String]?) {
         changedTables.formUnion(tables)
+        if let sessions { changedSessions?.formUnion(sessions) } else { changedSessions = nil }
         guard !reloading else { return }
         reloading = true
         Task {
             while !changedTables.isEmpty {
+                let began = ContinuousClock.now
                 let tables = changedTables
+                let sessions = changedSessions
                 changedTables = []
-                await reload(tables)
+                changedSessions = []
+                await reload(tables, sessions: sessions)
+                try? await Task.sleep(until: began + Self.reloadInterval)
             }
             reloading = false
         }
     }
+    private static let reloadInterval = Duration.milliseconds(100)
 
-    /// Reads again only the areas whose tables changed.
-    private func reload(_ tables: Set<String>) async {
+    /// Reads again only the areas whose tables changed: of the chats, only
+    /// those written, when the library named them and wrote nothing else they list.
+    private func reload(_ tables: Set<String>, sessions: Set<String>?) async {
         func any(_ names: String...) -> Bool { !tables.isDisjoint(with: names) }
-        // The machines and the folders and chats under them are read together.
+        // The machines and the projects and chats under them are read together.
         let readsMachines = any("machines")
-        let readsWorkspace = any("machines", "sessions", "folders", "session_items", "artifacts")
+        let readsWorkspace = any("machines", "sessions", "projects", "project_joins", "folders", "folder_references",
+                                 "session_items", "artifacts")
+        let readsOnlyChats = !any("machines", "projects", "project_joins", "folders", "folder_references", "artifacts")
+            && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.
         let readsSettings = any("settings", "sealed_secrets")
         async let machinesRead: Void = readsMachines ? machines.reload() : ()
-        async let workspaceRead: Void = readsWorkspace ? workspace.refresh() : ()
+        async let workspaceRead: Void = !readsWorkspace ? ()
+            : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
         _ = await (machinesRead, workspaceRead, settingsRead)
         // After the settings, which name the bots' host.
         if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
         if any("databases") { await databases.refresh() }
-        if any("schedules", "sessions") { await scheduledTasks.reload() }
+        if any("schedules", "sessions", "projects", "project_joins") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
-        if any("sessions", "session_items", "folders", "bot_chats") { library.libraryChanged() }
+        if any("sessions", "session_items", "projects", "project_joins", "folders", "bot_chats") { library.libraryChanged() }
     }
 
     /// A server left running by another release of the app is restarted once,

@@ -40,7 +40,7 @@ struct RootView: View {
                     .font(.system(size: 21, weight: .light))
                     .foregroundStyle(WovenPalette.primaryForeground)
             }
-            Text("Workspace unavailable")
+            Text("Woven Matter unavailable")
                 .font(.system(size: 15, weight: .medium))
                 .padding(.top, 16)
             Text(message)

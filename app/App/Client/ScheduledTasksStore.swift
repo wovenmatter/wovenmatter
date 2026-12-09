@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// Scheduled tasks from this Mac's library, with last-run state from each owner.
+/// Scheduled tasks from this Mac's library, with their latest runs. A task is saved
+/// through this Mac's server, whichever device it prefers.
 @MainActor
 @Observable
 final class ScheduledTasksStore {
@@ -24,16 +25,7 @@ final class ScheduledTasksStore {
 
     func reload() async {
         guard let server, server.isConnected, let listed = try? await server.call(ListSchedules()) else { return }
-        var tasks = listed.filter { $0.kind == .task }
-        let here = server.remote?.machine.id
-        for machineID in Set(tasks.map(\.machineID)) where machineID != here {
-            guard let owner = try? workspace?.server(for: machineID), owner.isConnected,
-                  let theirs = try? await owner.call(ListSchedules()) else { continue }
-            let states = Dictionary(theirs.filter { $0.machineID == machineID }.map { ($0.id, $0.state) }, uniquingKeysWith: { $1 })
-            for index in tasks.indices where tasks[index].machineID == machineID {
-                tasks[index].state = states[tasks[index].id] ?? nil
-            }
-        }
+        let tasks = listed.filter { $0.kind == .task }
         if tasks != self.tasks { self.tasks = tasks }
     }
 
@@ -65,30 +57,28 @@ final class ScheduledTasksStore {
             return false
         }
 
-        let moving = entry.map { $0.machineID != draft.machineID } ?? false
         if detachingFirstOccurrence {
             draft.sessionID = nil
             draft.excluded = []
             draft.enabled = true
-        } else if moving || entry?.draft.runtime != draft.runtime {
+        } else if entry.map({ $0.machineID != draft.machineID || $0.draft.runtime != draft.runtime }) ?? false {
             draft.sessionID = nil
         }
 
         return await mutate {
-            let target = try owner(draft.machineID)
-            if let entry, moving || detachingFirstOccurrence {
-                let previousOwner = try self.owner(entry.machineID)
-                _ = try await target.call(SaveSchedule(draft: draft))
-                _ = try await previousOwner.call(DeleteSchedule(id: entry.id, occurrence: detachingFirstOccurrence ? 0 : nil))
+            let server = try connected()
+            if let entry, detachingFirstOccurrence {
+                _ = try await server.call(SaveSchedule(draft: draft))
+                _ = try await server.call(DeleteSchedule(id: entry.id, occurrence: 0))
             } else {
-                _ = try await target.call(SaveSchedule(id: entry?.id, draft: draft))
+                _ = try await server.call(SaveSchedule(id: entry?.id, draft: draft))
             }
         }
     }
 
     func delete(_ entry: ScheduleEntry, firstOccurrenceOnly: Bool) async -> Bool {
         await mutate {
-            _ = try await owner(entry.machineID).call(DeleteSchedule(id: entry.id, occurrence: firstOccurrenceOnly ? 0 : nil))
+            _ = try await connected().call(DeleteSchedule(id: entry.id, occurrence: firstOccurrenceOnly ? 0 : nil))
         }
     }
 
@@ -106,8 +96,8 @@ final class ScheduledTasksStore {
         return mutationError == nil
     }
 
-    private func owner(_ machineID: String) throws -> ServerConnection {
-        guard let workspace else { throw ClientError.notConnected }
-        return try workspace.server(for: machineID)
+    private func connected() throws -> ServerConnection {
+        guard let server, server.isConnected else { throw ClientError.notConnected }
+        return server
     }
 }

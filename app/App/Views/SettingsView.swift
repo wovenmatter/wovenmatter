@@ -9,9 +9,31 @@ private enum HarnessSettingsOrigin: Equatable {
         switch self {
         case .agents: .agents
         case .general: .general
-        case .machine(let id): .workspaces(id)
+        case .machine(let id): .devices(id)
         }
     }
+}
+
+/// A harness's page in Settings for one machine, as
+/// `pendingConnectionsScope` names it (`harness:KIND:MACHINE`).
+struct SettingsHarnessScope: Equatable {
+    let runtimeKind: AgentRuntimeKind
+    let machineID: String
+    private static let prefix = "harness:"
+
+    init(runtimeKind: AgentRuntimeKind, machineID: String) {
+        self.runtimeKind = runtimeKind
+        self.machineID = machineID
+    }
+
+    init?(scope: String) {
+        guard scope.hasPrefix(Self.prefix) else { return nil }
+        let parts = scope.dropFirst(Self.prefix.count).split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = AgentRuntimeKind(rawValue: parts[0]) else { return nil }
+        self.init(runtimeKind: kind, machineID: parts[1])
+    }
+
+    var scope: String { Self.prefix + runtimeKind.rawValue + ":" + machineID }
 }
 
 /// Pages other pages link to. Each returns to the page that opened it.
@@ -29,10 +51,13 @@ private enum SettingsRoute: Equatable {
     case agents
     case piDurable(String, HarnessSettingsOrigin)
     case harness(AgentRuntimeKind, String?, HarnessSettingsOrigin)
+    /// Woven MCP and the MCP gateway.
+    case mcp
+    case mcpGateway
     case wovenMCP
     /// A bot's own Woven MCP page.
     case wovenMCPBot(String)
-    case workspaces(String?)
+    case devices(String?)
     case backgroundServer
     case dictation
     case analytics
@@ -50,6 +75,7 @@ struct SettingsView: View {
     /// Where each cross-linked page was opened from; Back returns there.
     @State private var origins: [CrossLinkedPage: SettingsRoute] = [:]
     @State private var macAccess = MacAccessSetupModel.shared
+    @State private var gateway = MCPGatewayModel()
     private var updates: UpdatesStore { model.updates }
 
     private var theme: WovenTheme {
@@ -125,6 +151,22 @@ struct SettingsView: View {
                     backTitle: backTitle(origin),
                     onBack: { route = origin.route }
                 )
+            case .mcp:
+                SettingsMCPView(
+                    model: model,
+                    gateway: gateway,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .landing },
+                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .mcp) },
+                    onOpenGateway: { route = .mcpGateway }
+                )
+            case .mcpGateway:
+                SettingsMCPGatewayView(
+                    model: model,
+                    gateway: gateway,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .mcp }
+                )
             case .wovenMCP:
                 SettingsWovenMCPView(
                     model: model,
@@ -142,8 +184,8 @@ struct SettingsView: View {
                     onBack: { route = .wovenMCP },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
                 )
-            case .workspaces(let machineID):
-                SettingsWorkspacesView(
+            case .devices(let machineID):
+                SettingsDevicesView(
                     model: model.machines,
                     application: model,
                     reservesRailControlSpace: reservesRailControlSpace,
@@ -237,12 +279,22 @@ struct SettingsView: View {
     /// open keeps the origin its notification recorded.
     private func openPendingConnections() {
         guard let scope = model.navigation.pendingConnectionsScope else { return }
+        if let harness = SettingsHarnessScope(scope: scope) {
+            // This Mac's harness opens as Agents does; another machine's on that machine's page.
+            route = harness.machineID == model.thisMachineID
+                ? harnessRoute(harness.runtimeKind, machineID: nil, origin: .agents)
+                : harnessRoute(harness.runtimeKind, machineID: harness.machineID, origin: .machine(harness.machineID))
+            model.navigation.pendingConnectionsScope = nil
+            return
+        }
         switch scope {
         case "general": route = .general
+        case "updates": if route != .updates { open(.updates, .updates, from: .landing) }
         #if DEBUG
         case "agents": route = .agents
-        case "updates": route = .updates
-        case "woven-mcp": route = .wovenMCP
+        case "woven-mcp": open(.wovenMCP, .wovenMCP, from: .mcp)
+        case "mcp": route = .mcp
+        case "mcp-gateway": route = .mcpGateway
         case "opencode": route = harnessRoute(.opencode, machineID: nil, origin: .agents)
         case "codex": route = harnessRoute(.codex, machineID: nil, origin: .agents)
         case "claude-code": route = harnessRoute(.claudeCode, machineID: nil, origin: .agents)
@@ -251,7 +303,7 @@ struct SettingsView: View {
         case "github": route = .github
         case "dictation": route = .dictation
         case "analytics": route = .analytics
-        case "workspaces": route = .workspaces(nil)
+        case "devices": route = .devices(nil)
         case "background-server": route = .backgroundServer
         #endif
         case "permissions": if route != .permissions { open(.permissions, .permissions, from: .landing) }
@@ -286,9 +338,11 @@ struct SettingsView: View {
         case .agents: "Agents"
         case .piDurable: "Pi Durable"
         case .harness(let kind, _, _): kind.displayName
+        case .mcp: "MCP"
+        case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
         case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
-        case .workspaces(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Workspaces"
+        case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
         case .backgroundServer: "Background Server"
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
@@ -307,7 +361,7 @@ struct SettingsView: View {
         switch origin {
         case .agents: "Agents"
         case .general: "General"
-        case .machine(let id): model.machines.machine(id: id)?.name ?? "Workspaces"
+        case .machine(let id): model.machines.machine(id: id)?.name ?? "Devices"
         }
     }
 
@@ -378,16 +432,16 @@ struct SettingsView: View {
                     action: { open(.bots, .bots, from: .landing) }
                 )
                 SettingsDestinationRow(
-                    title: "Woven MCP",
-                    detail: "Agent tools, connected apps, bots, and outside access.",
+                    title: "MCP",
+                    detail: "Woven MCP, and MCP servers for every agent.",
                     icon: { LucideIcon(glyph: .plug, size: 15) },
-                    action: { open(.wovenMCP, .wovenMCP, from: .landing) }
+                    action: { route = .mcp }
                 )
                 SettingsDestinationRow(
-                    title: "Workspaces",
-                    detail: "Agents and files on this Mac and on remote Linux machines.",
+                    title: "Devices",
+                    detail: "This Mac and your other machines, where chats run.",
                     icon: { LucideIcon(glyph: .container, size: 15) },
-                    action: { route = .workspaces(nil) }
+                    action: { route = .devices(nil) }
                 )
                 SettingsDestinationRow(
                     title: "Background Server",
@@ -528,7 +582,7 @@ private struct SettingsHarnessView: View {
                 SettingsAgentLogoSection(style: CodexLogoStyle.self, settings: model.settings)
             }
             if showsMachinePicker {
-                SettingsWorkspacePicker(title: "Applies to", scope: $scope, machines: machines)
+                SettingsDevicePicker(title: "Applies to", scope: $scope, machines: machines)
             }
             SettingsHarnessAccounts(model: model, runtimeKind: runtimeKind, scope: scope)
             SettingsAgentDefaultsSection(model: model, runtime: runtimeKind, scope: scope, managesSharing: true)

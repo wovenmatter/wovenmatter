@@ -53,7 +53,7 @@ struct SettingsAccountsView: View {
             SettingsSection(title: "Web search", detail: "Pi Durable uses the selected provider.") {
                 SettingsConnectionsView(model: model, machineID: machineID, focus: .webSearch, embedded: true)
                 if agent.inherits {
-                    SettingsNote("This workspace follows the provider chosen for All workspaces. To choose here, turn off Use shared chat settings on its Pi Durable page.")
+                    SettingsNote("This device follows the provider chosen for All devices. To choose here, turn off Use shared chat settings on its Pi Durable page.")
                 }
             }
             SettingsSection(title: "Local model servers") {
@@ -82,7 +82,7 @@ struct SettingsAccountsView: View {
 /// other machines, each by name.
 enum SignInMachinePicker {
     static let title = "Sign in on"
-    static let pageDetail = "Used by Pi Durable and bots in the selected workspace. Codex, Claude Code, Grok Build, and OpenCode sign in on their own pages. Usage limits shows the accounts signed in on this machine."
+    static let pageDetail = "Used by Pi Durable and bots on the selected device. Codex, Claude Code, Grok Build, and OpenCode sign in on their own pages. Usage limits shows the accounts signed in on this machine."
     /// Marks the machine whose bots use its sign-ins.
     static let botsMark = "Bots"
 
@@ -94,8 +94,8 @@ enum SignInMachinePicker {
     }
 
     static func label(_ id: String, machines: [Machine], botsHost: String?) -> String {
-        guard let machine = machines.first(where: { $0.id == id }) else { return "Local workspace" }
-        let name = machine.isThisMachine ? "Local workspace (\(machine.name))" : machine.name
+        guard let machine = machines.first(where: { $0.id == id }) else { return "This Mac" }
+        let name = machine.isThisMachine ? "This Mac (\(machine.name))" : machine.name
         return machine.id == botsHost ? "\(name) · \(botsMark)" : name
     }
 }

@@ -2,18 +2,26 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// The sidebar's data across every machine: folders, sessions and notes, the
+/// The sidebar's data across every machine: projects, sessions and notes, the
 /// agents each machine offers, and Trash. Commands create, rename, move, pin,
 /// archive and delete them, and start a session with an agent on a machine in
-/// a folder.
+/// a project's folder.
 @MainActor
 @Observable
 final class WorkspaceStore {
-    /// Folders, sessions and notes of every machine; nil until the server has answered.
-    private(set) var workspaceOverview: WorkspaceOverview?
+    /// Projects, sessions and notes of every machine; nil until the server has answered.
+    private(set) var workspaceOverview: WorkspaceOverview? {
+        didSet {
+            let projects = workspaceOverview?.projects ?? []
+            if projects != projectList { projectList = projects }
+        }
+    }
+    /// The overview's projects, observed apart from it: a chat that looks up its
+    /// project is not drawn again when another chat's preview or activity changes.
+    private(set) var projectList: [ProjectRecord] = []
     /// Every machine's agents. Each belongs to the machine that runs it.
     var agents: [WorkspaceAgent] { machines?.agents ?? [] }
-    private(set) var folderMutationError: String?
+    private(set) var projectMutationError: String?
     private(set) var noteMutationError: String?
     /// Notes with a rename, move, export or trash in flight.
     private(set) var noteActionIDs: Set<String> = []
@@ -136,11 +144,20 @@ final class WorkspaceStore {
 
     func folder(id: String?) -> WorkspaceFolderRecord? {
         guard let id else { return nil }
-        return workspaceOverview?.folders.first { $0.id == id }
+        for project in projectList {
+            if let folder = project.folders.first(where: { $0.id == id }) { return folder }
+        }
+        return nil
     }
 
-    func folders(on machineID: String) -> [WorkspaceFolderRecord] {
-        workspaceOverview?.folders.filter { $0.machineID == machineID } ?? []
+    func project(id: String?) -> ProjectRecord? {
+        guard let id else { return nil }
+        return projectList.first { $0.id == id }
+    }
+
+    /// The project a folder is in.
+    func project(containing folderID: String?) -> ProjectRecord? {
+        folder(id: folderID).flatMap { project(id: $0.projectID) }
     }
 
     func conversation(id: String?) -> WorkspaceConversationRecord? {
@@ -159,55 +176,124 @@ final class WorkspaceStore {
         Set(workspaceOverview?.conversations.filter { $0.activity == .working }.map(\.id) ?? [])
     }
 
-    /// Asks the server for the whole overview again (File > Refresh Workspace).
-    /// Of reads that overlap, each shows unless one started after it already
-    /// has, and only when it differs from what shows, so a late answer never
-    /// replaces a newer one and an unchanged list redraws nothing.
+    /// Asks the server for the whole overview again (File > Refresh).
+    /// Of whole reads that overlap, each shows unless one started after it
+    /// already has, and only when it differs from what shows, so a late answer
+    /// never replaces a newer one and an unchanged list redraws nothing. A
+    /// chat read on its own after this read began is read again once it shows.
     func refresh() async {
         guard let server else { return }
         refreshes += 1
         let number = refreshes
         do {
             // Asked together: the sidebar waits for the slowest of the three, not their sum.
-            async let listedFolders = server.call(ListFolders())
+            async let listedProjects = server.call(ListProjects())
             async let listedSessions = server.call(ListSessions())
             async let listedNotes = try? server.call(ListArtifacts())
-            let folders = try await listedFolders
+            let projects = try await listedProjects
             let listed = try await listedSessions
-            // Bot chats and Forum rooms show only in the bots' own surfaces.
+            // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
             let botChats = listed.filter { $0.runtime == .bots }
             let notes = await listedNotes
-            guard number > shownRefresh else { return }
-            shownRefresh = number
+            guard number > shownFullRefresh else { return }
+            shownFullRefresh = number
             let listedIDs = Set(sessions.map(\.id))
             // Kept until listed, or for a minute while its machine syncs with
             // this one: one trashed or deleted on its machine before it reached
             // this Mac is never listed. One whose machine can't sync right now
             // stays, served by its owner.
             let kept = Date().addingTimeInterval(-60)
-            unlistedSessions.removeAll { unlisted in
-                listedIDs.contains(unlisted.session.id)
-                    || (unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
+            let stillUnlisted = unlistedSessions.filter { unlisted in
+                !listedIDs.contains(unlisted.session.id)
+                    && !(unlisted.started < kept && machines?.machine(id: unlisted.session.machineID)?.syncs != false)
+            }
+            // Changed only when one is gone: every chat reads it (`isArriving`).
+            if stillUnlisted.count != unlistedSessions.count { unlistedSessions = stillUnlisted }
+            var conversations = (unlistedSessions.map(\.session) + sessions).map(record)
+            var botRecords = botChats.map(record)
+            // Chats read on their own after this read began are newer as they
+            // show than here: they stay as they show, and are read again.
+            let newer = Set(chatReadsShown.filter { $0.value > number }.keys)
+            chatReadsShown = [:]
+            if !newer.isEmpty, let shown = workspaceOverview {
+                conversations.removeAll { newer.contains($0.id) }
+                conversations += shown.conversations.filter { newer.contains($0.id) }
+                botRecords.removeAll { newer.contains($0.id) }
+                botRecords += shown.botChats.filter { newer.contains($0.id) }
             }
             let overview = WorkspaceOverview(
-                folders: folders.map { folder in
-                    WorkspaceFolderRecord(id: folder.id, name: folder.name, icon: nil, position: folder.position,
-                                          isPinned: folder.pinned, machineID: folder.machineID, rootPath: folder.path,
-                                          managedRoot: folder.managed, referencePaths: folder.references)
-                },
-                conversations: (unlistedSessions.map(\.session) + sessions).map(record),
+                projects: projects.map(Self.projectRecord),
+                conversations: conversations,
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
-                botChats: botChats.map(record))
+                botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
+            if !newer.isEmpty { await refresh(sessions: newer) }
         } catch {
-            guard number > shownRefresh else { return }
-            folderMutationError = error.localizedDescription
+            guard number > shownFullRefresh else { return }
+            projectMutationError = error.localizedDescription
         }
     }
-    /// Reads of the overview started so far, and the newest one shown.
+    /// Reads these chats again and puts them in place in the overview, so
+    /// a turn running in one chat reads that chat, not every chat. A chat
+    /// not listed yet, or one gone from its folder or the list, reads the
+    /// whole overview instead.
+    func refresh(sessions ids: Set<String>) async {
+        guard !ids.isEmpty else { return }
+        guard let server, workspaceOverview != nil else { return await refresh() }
+        refreshes += 1
+        let number = refreshes
+        let listed: [Session]
+        do {
+            listed = try await server.call(ListSessions(ids: Array(ids)))
+        } catch {
+            return await refresh()
+        }
+        // A whole read begun later and already shown has these, as does a
+        // newer read of a chat; what changed meanwhile (run states, a chat read) stays.
+        guard number > shownFullRefresh, let current = workspaceOverview else { return }
+        let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var conversations = current.conversations
+        var botChats = current.botChats
+        for id in ids where chatReadsShown[id, default: 0] < number {
+            chatReadsShown[id] = number
+            guard let session = byID[id], !session.archived else {
+                // Deleted or trashed: gone from the lists.
+                conversations.removeAll { $0.id == id }
+                botChats.removeAll { $0.id == id }
+                continue
+            }
+            if session.runtime == .bots {
+                guard let index = botChats.firstIndex(where: { $0.id == id }) else { return await refresh() }
+                botChats[index] = record(session)
+            } else {
+                guard let index = conversations.firstIndex(where: { $0.id == id }) else { return await refresh() }
+                conversations[index] = record(session)
+            }
+        }
+        // In the order the server lists them: most recently active first.
+        func ordered(_ records: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+            let unlisted = Set(unlistedSessions.map(\.session.id))
+            return records.filter { unlisted.contains($0.id) } + records.filter { !unlisted.contains($0.id) }.sorted {
+                ($0.lastMessageAt ?? .distantPast, $1.id) > ($1.lastMessageAt ?? .distantPast, $0.id)
+            }
+        }
+        // A chat started here that this Mac's library lists now has arrived.
+        // Changed only when one has: every chat reads it (`isArriving`).
+        if unlistedSessions.contains(where: { byID[$0.session.id] != nil }) {
+            unlistedSessions.removeAll { byID[$0.session.id] != nil }
+        }
+        var updated = current
+        updated.conversations = ordered(conversations)
+        updated.botChats = ordered(botChats)
+        if updated != current { workspaceOverview = updated }
+    }
+
+    /// Reads of the overview started so far, whole or of some chats, the
+    /// newest whole one shown, and the newest read of each chat shown since.
     @ObservationIgnored private var refreshes = 0
-    @ObservationIgnored private var shownRefresh = 0
+    @ObservationIgnored private var shownFullRefresh = 0
+    @ObservationIgnored private var chatReadsShown: [String: Int] = [:]
 
     /// Sessions started here that this Mac's library does not list yet,
     /// newest first: one on another machine reaches it by sync. Each shows
@@ -229,7 +315,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            isPinned: session.pinned, isArchived: session.archived, activity: Self.activity(runState(session.id)),
+            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
@@ -246,23 +332,45 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
-    /// Starts a session with `agent` on the machine that runs it, in `folderID`
-    /// (which must belong to that machine), and returns the new session's id.
-    func startSession(agent: WorkspaceAgent, folderID: String?) async throws -> String {
-        try await startSession(runtime: agent.runtimeKind.runtime, on: agent.machineID, folderID: folderID)
-    }
-
-    /// Starts a session with any runtime the machine's server offers. It
-    /// shows at once, from the owner's reply, and the overview is read again
-    /// meanwhile.
-    func startSession(runtime: RuntimeKind, on machineID: String, folderID: String?) async throws -> String {
-        let session = try await server(for: machineID).call(CreateSession(runtime: runtime, title: ConversationTitles.untitled, folderID: folderID))
+    /// Starts a new chat with its first message on its machine, with what
+    /// was chosen in it, and returns its id. It shows at once, from the
+    /// owner's reply. Nothing is left on the owner when it could not start.
+    func startChat(_ draft: NewChatDraft, input: AgentMessageInput) async throws -> String {
+        let owner = try server(for: draft.machineID)
+        let session = try await owner.call(StartSession(
+            runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
+            model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
+            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            context: input.visibleWorkspace?.promptContext,
+            // This Mac, so the turn's browser calls use its window.
+            fromMachine: server?.remote?.machine.id))
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)
         }
         Task { await refresh() }
         return session.id
+    }
+
+    /// A message's attachments as `owner` takes them, each one's content put
+    /// in its content store first when it is not this Mac's server.
+    func attachments(_ drafts: [AgentMessageAttachmentDraft], on owner: ServerConnection) async throws -> [Attachment] {
+        var attachments: [Attachment] = []
+        for draft in drafts {
+            switch draft {
+            case .file(let file):
+                if owner !== server {
+                    let data = try await Task.detached { try Data(contentsOf: file.localURL) }.value
+                    _ = try await owner.call(PutContent(data: data))
+                }
+                attachments.append(Attachment(name: file.fileName, mimeType: file.mimeType, digest: file.contentHash, size: file.sizeBytes))
+            case .reference(let reference):
+                let (data, attachment) = try await referenceAttachment(reference)
+                if owner !== server { _ = try await owner.call(PutContent(data: data)) }
+                attachments.append(attachment)
+            }
+        }
+        return attachments
     }
 
     /// Sessions sync newest-wins, so this Mac's server writes these whichever
@@ -275,6 +383,11 @@ final class WorkspaceStore {
         let server = try server(for: nil)
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateSession(sessionID: id, pinned: pinned))
+        case .movePin(let neighborID):
+            let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
+                _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order))
+            }
         case .rename(let title): _ = try await server.call(UpdateSession(sessionID: id, title: title))
         case .moveToTrash: _ = try await server.call(UpdateSession(sessionID: id, archived: true))
         case .restore: _ = try await server.call(UpdateSession(sessionID: id, archived: false))
@@ -285,13 +398,30 @@ final class WorkspaceStore {
         await refresh()
     }
 
-    /// Deletes a chat its owner's server holds no items for, and says
-    /// whether it did, so a message that has arrived is never thrown away.
-    func deleteIfUnused(id: String) async throws -> Bool {
-        guard let machineID = conversation(id: id)?.machineID else { return false }
-        guard try await server(for: machineID).call(SessionItems(sessionID: id, limit: 1)).isEmpty else { return false }
-        try await mutateConversation(id: id, mutation: .delete)
-        return true
+    /// Settles a chat or bot chat, which leaves the Inbox until something newer
+    /// comes, and marks it read; or brings it back. It moves at once.
+    func setSettled(id: String, settled: Bool) {
+        guard let local = try? server(for: nil) else { return }
+        var server = local
+        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.conversations[index].isSettled = settled
+            if settled { workspaceOverview?.conversations[index].unread = false }
+        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
+            workspaceOverview?.botChats[index].isSettled = settled
+            if settled { workspaceOverview?.botChats[index].unread = false }
+            // The bots' host also writes the thread as its runtime changes it, so it records
+            // the settle too, and a later change there keeps it.
+            server = (try? self.server(for: workspaceOverview?.botChats[index].machineID)) ?? local
+        } else {
+            return
+        }
+        Task {
+            do {
+                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+            } catch {
+                await refresh()
+            }
+        }
     }
 
     /// Records that the person has seen everything in the session so far,
@@ -413,9 +543,9 @@ final class WorkspaceStore {
     // MARK: Notes
 
     /// Creates a note, page, sheet or app and returns its id; nil sets `noteMutationError`.
-    func createNote(folderID: String?, kind: NoteArtifactKind) async -> String? {
+    func createNote(projectID: String?, kind: NoteArtifactKind) async -> String? {
         do {
-            let created = try await server(for: nil).call(CreateArtifact(kind: kind, folderID: folderID))
+            let created = try await server(for: nil).call(CreateArtifact(kind: kind, projectID: projectID))
             noteMutationError = nil
             await refresh()
             return created.artifact.id
@@ -431,9 +561,15 @@ final class WorkspaceStore {
         defer { noteActionIDs.remove(id) }
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateArtifact(artifactID: id, pinned: pinned))
+        case .movePin(let neighborID):
+            let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
+                _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order))
+            }
         case .rename(let title): _ = try await server.call(UpdateArtifact(artifactID: id, title: title))
-        case .moveToFolder(let folderID):
-            _ = try await server.call(UpdateArtifact(artifactID: id, folderID: folderID, removeFromFolder: folderID == nil))
+        case .moveToProject(let projectID):
+            _ = try await server.call(UpdateArtifact(artifactID: id, projectID: projectID,
+                                                     removeFromProject: projectID == nil))
         case .moveToTrash: _ = try await server.call(UpdateArtifact(artifactID: id, trashed: true))
         case .restore: _ = try await server.call(UpdateArtifact(artifactID: id, trashed: false))
         case .delete: _ = try await server.call(DeleteArtifact(artifactID: id))
@@ -461,71 +597,89 @@ final class WorkspaceStore {
     }
 
     private static func noteRecord(_ artifact: Artifact) -> WorkspaceNoteRecord {
-        WorkspaceNoteRecord(id: artifact.id, folderID: artifact.folderID, title: artifact.title, kind: artifact.kind,
-                            isPinned: artifact.pinned, createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
+        WorkspaceNoteRecord(id: artifact.id, projectID: artifact.projectID, title: artifact.title, kind: artifact.kind,
+                            pinOrder: artifact.pinOrder, createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
                             preview: artifact.preview)
     }
 
     func clearNoteMutationError() { noteMutationError = nil }
 
-    // MARK: Folders
+    // MARK: Projects
 
-    /// Asks `machineID`'s server to create the folder on its own disk: a new
-    /// directory, or `externalRoot` when linking an existing one. Returns its id;
-    /// nil sets `folderMutationError`.
-    func createFolder(name: String, machineID: String, externalRoot: URL?) async -> String? {
+    private static func projectRecord(_ project: Project) -> ProjectRecord {
+        ProjectRecord(
+            id: project.id, name: project.name, isPinned: project.pinned, position: project.position,
+            defaultMachineID: project.defaultMachineID, preferredMachineID: project.preferredMachineID,
+            folders: project.folders.map { folder in
+                WorkspaceFolderRecord(id: folder.id, projectID: project.id, projectName: project.name,
+                                      machineID: folder.machineID, rootPath: folder.path, managedRoot: folder.managed,
+                                      referencePaths: folder.references, isCurrent: folder.current)
+            })
+    }
+
+    /// Asks `machineID`'s server to make a folder on its own disk: a new directory, or
+    /// `externalRoot` when linking an existing one. With `projectID` it joins that
+    /// project as the folder new chats use there; without, it starts a new project
+    /// named `name`. Returns the folder as its server made it, which this Mac's library
+    /// may not have yet; nil sets `projectMutationError`.
+    func createFolder(name: String, machineID: String, externalRoot: URL?,
+                      projectID: String? = nil) async -> Folder? {
         do {
-            let folder = try await server(for: machineID).call(CreateFolder(name: name, path: externalRoot?.path))
-            folderMutationError = nil
+            let folder = try await server(for: machineID).call(
+                CreateFolder(name: name, path: externalRoot?.path, projectID: projectID))
+            projectMutationError = nil
             await refresh()
-            return folder.id
+            return folder
         } catch {
-            folderMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
             return nil
         }
     }
 
-    func renameFolder(id: String, name: String) async -> Bool {
-        await folderMutation(id) { try await $0.call(UpdateFolder(folderID: id, name: name)) }
-    }
-
-    /// Pinning and order are the person's, so this Mac's server writes them
-    /// whichever machine owns the folder.
-    func setFolderPinned(id: String, isPinned: Bool) async -> Bool {
-        await folderMutation(id, onOwner: false) { try await $0.call(UpdateFolder(folderID: id, pinned: isPinned)) }
-    }
-
-    /// Swaps the folder with its neighbour among its machine's pinned or other
-    /// folders, then numbers that machine's folders in the order shown.
-    func moveFolder(id: String, direction: WorkspaceFolderMoveDirection) async -> Bool {
-        guard let folder = folder(id: id) else { return false }
-        let sections = FolderSections(folders: folders(on: folder.machineID))
-        var pinned = sections.pinned, unpinned = sections.unpinned
-        func swap(_ group: inout [WorkspaceFolderRecord]) -> Bool {
-            guard let index = group.firstIndex(where: { $0.id == id }) else { return false }
-            let target = direction == .up ? index - 1 : index + 1
-            guard group.indices.contains(target) else { return false }
-            group.swapAt(index, target)
-            return true
+    /// Name, pin and default device are the person's, so this Mac's server writes them.
+    func updateProject(id: String, name: String? = nil, isPinned: Bool? = nil, defaultMachineID: String? = nil) async -> Bool {
+        await projectMutation(on: nil) {
+            _ = try await $0.call(UpdateProject(projectID: id, name: name, pinned: isPinned,
+                                                  defaultMachineID: defaultMachineID))
         }
-        guard folder.isPinned ? swap(&pinned) : swap(&unpinned) else { return false }
-        let moves = (pinned + unpinned).enumerated().filter { $1.position != $0 }
-        return await folderMutation(id, onOwner: false) { server in
-            for (position, folder) in moves {
-                _ = try await server.call(UpdateFolder(folderID: folder.id, position: position))
+    }
+
+    /// Puts the projects in the order shown.
+    func setProjectOrder(_ ordered: [ProjectRecord]) async -> Bool {
+        await projectMutation(on: nil) { _ = try await $0.call(OrderProjects(projectIDs: ordered.map(\.id))) }
+    }
+
+    /// Takes a device's folders out of the project into one of their own.
+    func unlinkDevice(_ machineID: String, from projectID: String) async -> Bool {
+        await projectMutation(on: nil) {
+            _ = try await $0.call(UnlinkProjectDevice(projectID: projectID, machineID: machineID))
+        }
+    }
+
+    /// Removes the project from every library. With `deleteDirectories`, each device's
+    /// server first deletes the directories it made for it; a linked directory stays.
+    func deleteProject(id: String, deleteDirectories: Bool) async -> Bool {
+        let made = deleteDirectories ? project(id: id)?.folders.filter(\.managedRoot) ?? [] : []
+        do {
+            // Every device must be connected before any directory goes; a removal that
+            // still stops part way can be tried again.
+            let owners = try made.map { (folder: $0, server: try server(for: $0.machineID)) }
+            for (folder, server) in owners {
+                _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, projectID: id))
             }
+        } catch {
+            projectMutationError = error.localizedDescription
+            await refresh()
+            return false
         }
-    }
-
-    /// Removes the folder from every library. With `deleteRoot`, its owner's
-    /// server also deletes the directory it made for it; a linked directory stays.
-    func deleteFolder(id: String, deleteRoot: Bool) async -> Bool {
-        await folderMutation(id) { try await $0.call(DeleteFolder(folderID: id, deleteDirectory: deleteRoot)) }
+        return await projectMutation(on: nil) { _ = try await $0.call(DeleteProject(projectID: id)) }
     }
 
     /// Other directories of the folder's machine its agents may use; the owner's server keeps them.
     func setFolderReferencePaths(id: String, paths: [String]) async -> Bool {
-        await folderMutation(id) { try await $0.call(UpdateFolder(folderID: id, references: paths)) }
+        await projectMutation(on: folder(id: id)?.machineID) {
+            _ = try await $0.call(UpdateFolder(folderID: id, references: paths))
+        }
     }
 
     /// The directories directly inside `path` on `machineID` (its home when nil),
@@ -538,18 +692,17 @@ final class WorkspaceStore {
             truncated: listing.truncated)
     }
 
-    func clearFolderMutationError() { folderMutationError = nil }
+    func clearProjectMutationError() { projectMutationError = nil }
 
-    /// Runs `body` on the folder's owner's server, or this Mac's when `onOwner` is false.
-    private func folderMutation<T>(_ id: String, onOwner: Bool = true,
-                                   _ body: (ServerConnection) async throws -> T) async -> Bool {
+    /// Runs `body` on `machineID`'s server, this Mac's when nil, and reads the overview again.
+    private func projectMutation(on machineID: String?, _ body: (ServerConnection) async throws -> Void) async -> Bool {
         do {
-            _ = try await body(try server(for: onOwner ? folder(id: id)?.machineID : nil))
-            folderMutationError = nil
+            try await body(try server(for: machineID))
+            projectMutationError = nil
             await refresh()
             return true
         } catch {
-            folderMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
             return false
         }
     }
@@ -557,6 +710,8 @@ final class WorkspaceStore {
 
 enum WorkspaceConversationMutation: Sendable {
     case setPinned(Bool)
+    /// Into the place of the pinned chat with this id.
+    case movePin(String)
     case rename(String)
     case moveToTrash
     case restore
@@ -584,8 +739,10 @@ enum WorkspaceConversationExportFormat: String, Sendable {
 
 enum WorkspaceNoteMutation: Sendable {
     case setPinned(Bool)
+    /// Into the place of the pinned note or app with this id.
+    case movePin(String)
     case rename(String)
-    case moveToFolder(String?)
+    case moveToProject(String?)
     case moveToTrash
     case restore
     /// Deletes it and its history for good, in every library.

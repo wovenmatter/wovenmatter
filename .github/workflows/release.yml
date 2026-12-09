@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The repository is public; later steps get a token only where they need one.
+          persist-credentials: false
 
       - name: Verify accepted release source
         id: source
@@ -55,6 +57,14 @@ jobs:
             --arg sha "$(shasum -a 256 "$input/WovenMatter-unsigned.zip" | cut -d' ' -f1)" \
             '.version == $version and .source_revision == $revision and .build == $build and .sha256 == $sha' \
             "$input/unsigned-input.json"
+
+      # The latest published release, whose unchanged signed code and patch
+      # chains the new one keeps. Fetched before any signing or update key
+      # reaches the runner, and failing fast.
+      - name: Download the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare-previous-release.py "$RUNNER_TEMP/previous-release" "$(git rev-list --count HEAD)"
 
       - name: Import Developer ID identity
         env:
@@ -100,6 +110,7 @@ jobs:
       - name: 'Release 2/6: sign with Developer ID, seal and validate app'
         env:
           VERSION: ${{ steps.source.outputs.version }}
+          WOVENMATTER_PREVIOUS_RELEASE: ${{ runner.temp }}/previous-release
         run: scripts/build-release.sh "$VERSION" seal
 
       - name: 'Release 3/6: notarize, staple and assess app'
@@ -123,10 +134,11 @@ jobs:
           WOVENMATTER_NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: scripts/build-release.sh "$VERSION" notarize-dmg
 
-      - name: 'Release 6/6: signed full-only feed, checksums, reconstruction'
+      - name: 'Release 6/6: signed feed and assembled update, checksums, reconstruction'
         env:
           VERSION: ${{ steps.source.outputs.version }}
           WOVENMATTER_SPARKLE_PRIVATE_KEY: ${{ runner.temp }}/sparkle-private-key
+          WOVENMATTER_PREVIOUS_RELEASE: ${{ runner.temp }}/previous-release
         run: scripts/build-release.sh "$VERSION" feed
 
       - name: Record release phase timings

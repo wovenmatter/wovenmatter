@@ -18,6 +18,8 @@ actor PeerSync {
   }
 
   private struct SelfLink: Error {}
+  /// A link that was up, and had been pulled from, ended.
+  private struct LinkEnded: Error {}
   /// Another link already reaches the same machine (by its identifier).
   private struct DuplicateLink: Error {}
 
@@ -41,6 +43,8 @@ actor PeerSync {
   /// been pulled from once or could not be: the library holds what the other
   /// machines had when this server started.
   private(set) var firstRoundDone = false
+  /// Tailnet addresses that turned out to be this machine.
+  private var ownAddresses: Set<TailnetMachine> = []
 
   init(library: Library, tailnet: any Tailnet, hello: Hello, interval: Duration) {
     self.library = library
@@ -88,6 +92,21 @@ actor PeerSync {
       links[machine] = Task { [weak self] in await self?.link(machine) }
     }
     if firstRound == nil { firstRound = Set(new) }
+    reached(nil)
+  }
+
+  /// After this machine slept, when its links may be dead without its knowing: every
+  /// link is made afresh and pulled from again, and `firstRoundDone` waits for that,
+  /// as when the server started.
+  func newRound() async {
+    firstRoundDone = false
+    let machines = ((try? await tailnet.machines()) ?? []).filter { !ownAddresses.contains($0) }
+    firstRound = Set(machines)
+    for client in clients.values { await client.close() }
+    for machine in machines where links[machine] == nil {
+      links[machine] = Task { [weak self] in await self?.link(machine) }
+    }
+    for nap in naps.values { nap.cancel() }
     reached(nil)
   }
 
@@ -142,6 +161,16 @@ actor PeerSync {
   /// Whether this server is linked to that machine's server now.
   func isOnline(_ machineID: String) -> Bool {
     statuses[machineID]?.online == true
+  }
+
+  /// The machines whose servers this one is linked to now.
+  func onlineMachineIDs() -> Set<String> {
+    Set(statuses.filter(\.value.online).keys)
+  }
+
+  /// The machines linked now whose libraries sync with this one.
+  func syncingMachineIDs() -> Set<String> {
+    Set(statuses.filter { $0.value.online && $0.value.syncs }.keys)
   }
 
   /// Looks at the tailnet until that machine's server answers, for up to
@@ -199,10 +228,16 @@ actor PeerSync {
   private func link(_ machine: TailnetMachine) async {
     var delay = Duration.seconds(1)
     while !Task.isCancelled {
+      // A link that was up has been reached already; only a failed attempt counts now.
+      var linked = false
       do {
         try await follow(machine)
+        linked = true
         delay = .seconds(1)
+      } catch is LinkEnded {
+        linked = true
       } catch is SelfLink {
+        ownAddresses.insert(machine)
         reached(machine)
         return
       } catch is DuplicateLink {
@@ -211,7 +246,7 @@ actor PeerSync {
         unlinked(machine)
         return
       } catch {}
-      reached(machine)
+      if !linked { reached(machine) }
       // A task of its own, so `retryNow` can end it early.
       let nap = Task { [delay] in _ = try? await Task.sleep(for: delay) }
       naps[machine] = nap
@@ -262,22 +297,37 @@ actor PeerSync {
       // Kept linked, so it stays online and is noticed when it goes, but
       // nothing is pulled until both run the same release.
       reached(machine)
-      for try await _ in changes.events {}
+      do { for try await _ in changes.events {} } catch { throw LinkEnded() }
       return
     }
     try await pull(from: client, machineID: peerID)
     reached(machine)
-    for try await _ in changes.events {
-      try await pull(from: client, machineID: peerID)
+    do {
+      for try await _ in changes.events {
+        try await pull(from: client, machineID: peerID)
+      }
+    } catch {
+      throw LinkEnded()
     }
   }
 
+  /// Pulls everything past the cursor, then puts right what devices did apart, only
+  /// once the whole of it has arrived, so a part of it is never acted on.
   private func pull(from client: Client, machineID: String) async throws {
     while true {
       let cursor = try await library.cursor(for: machineID)
       let page = try await client.call(SyncPull(after: cursor))
       try await library.apply(page, from: machineID)
-      if !page.more { return }
+      if !page.more { break }
     }
+    try await library.settleProjects()
+  }
+
+  /// Asks `machineID`'s server to let this one run a task's occurrence. True when it
+  /// grants it, and when it cannot be reached or does not answer in time, as then it
+  /// is not running it either.
+  func claimRun(_ machineID: String, _ scheduleID: String, _ due: Date) async -> Bool {
+    guard let client = clients[machineID] else { return true }
+    return (try? await client.call(ClaimScheduledRun(scheduleID: scheduleID, dueAt: due), timeout: .seconds(10))) ?? true
   }
 }

@@ -19,10 +19,10 @@ in your installed version.
 
 ### Work with your agents
 
-- [Folders and storage](guide/workspaces.md): project folders, chats without a folder, and where your work lives.
+- [Projects and storage](guide/projects.md): projects and their folders, chats without a project, and where your work lives.
 - [Pi Durable](guide/default-agent.md): the built-in agent, its providers, and its models.
 - [Connections and dictation](guide/connections-and-dictation.md): subscriptions, API keys, GitHub, Mac permissions, and on-device dictation.
-- [Notes and data](guide/notes-and-data.md): notes, pages, sheets, apps, Library, the browser, and databases.
+- [Notes and data](guide/notes-and-data.md): notes, apps, Library, the browser, and databases.
 - [Scheduled work and usage](guide/schedules-and-usage.md): scheduled tasks, timers, wake-ups, and usage.
 
 ### Your machines

@@ -8,8 +8,8 @@ enum DatabaseSourceKind: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .local: "Local workspace"
-        case .remote: "Remote workspaces"
+        case .local: "This Mac"
+        case .remote: "Other devices"
         }
     }
 }

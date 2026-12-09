@@ -1126,9 +1126,9 @@ func anEngineThatNeedsThePasswordIsOfferedForRemoval() async throws {
 
 /// The bots' host removed from Woven removes its engine where sudo asks for
 /// no password, and leaves no host, so a new one can be chosen, and no
-/// workspace name.
+/// device name.
 @Test(.timeLimit(.minutes(1)))
-func aRemovedHostRemovesItsEngineAndLeavesNoHostOrWorkspaceName() async throws {
+func aRemovedHostRemovesItsEngineAndLeavesNoHostOrDeviceName() async throws {
   let engine = StandInRootEngine(installed: true, needsPassword: false)
   let runtimeA = StandInBotsRuntime()
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
@@ -1143,12 +1143,12 @@ func aRemovedHostRemovesItsEngineAndLeavesNoHostOrWorkspaceName() async throws {
   let onB = try await b.connect()
   while try await hostSetting(onB) != a.server.machineID { try await Task.sleep(for: .milliseconds(20)) }
   while try await b.server.library.machine(a.server.machineID) == nil { try await Task.sleep(for: .milliseconds(20)) }
-  _ = try await onB.call(SetSetting(key: workspaceNameSetting(a.server.machineID), value: .string("Desk")))
+  _ = try await onB.call(SetSetting(key: deviceNameSetting(a.server.machineID), value: .string("Desk")))
   _ = try await onB.call(RemoveMachine(machineID: a.server.machineID))
   await a.server.waitUntilRemoved()
   #expect(engine.performed == [.remove])
   #expect(try await hostSetting(onB) == nil)
-  #expect(try await onB.call(ListSettings()).allSatisfy { $0.key != workspaceNameSetting(a.server.machineID) })
+  #expect(try await onB.call(ListSettings()).allSatisfy { $0.key != deviceNameSetting(a.server.machineID) })
   _ = try await onB.call(ChooseBotsHost(machineID: b.server.machineID))
   #expect(try await hostSetting(onB) == b.server.machineID)
 }
