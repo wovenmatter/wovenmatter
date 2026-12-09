@@ -605,7 +605,6 @@ struct WorkspaceView: View {
                 onCreateAgent: {
                     openUtility(.settings)
                 },
-                onCreateConversation: createConversation,
                 onCreateNote: { createNote(projectID: $0) },
                 onCreateApp: { createNote(kind: .html, projectID: $0) },
                 onCreateProject: createProject,
@@ -1095,8 +1094,8 @@ struct WorkspaceView: View {
         }
     }
 
+    /// A new chat in a project or in none. The sidebar stays where it is.
     private func createChatInProject(_ id: String?) {
-        selectProject(id)
         openNewChat(folderID: model.workspace.project(id: id)?.preferredFolder?.id)
     }
 

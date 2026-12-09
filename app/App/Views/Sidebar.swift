@@ -53,7 +53,6 @@ struct SidebarActions {
     let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
-    let onCreateConversation: () -> Void
     /// A new note or app, in a project or in none.
     let onCreateNote: (String?) -> Void
     let onCreateApp: (String?) -> Void
@@ -97,7 +96,6 @@ final class SidebarActionsForwarder {
         onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
         onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
         onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
-        onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
         onCreateNote: { [weak self] in self?.current?.onCreateNote($0) },
         onCreateApp: { [weak self] in self?.current?.onCreateApp($0) },
         onCreateProject: { [weak self] in self?.current?.onCreateProject($0, $1, $2) },
@@ -300,6 +298,7 @@ struct SidebarRail: View, Equatable {
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
+            projects: projects,
             folders: folders,
             selection: selection,
             selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
@@ -421,17 +420,18 @@ struct SidebarNavigationPage: View {
         .padding(.bottom, 1)
     }
 
-    /// A new chat in All projects, in no project: the same button as a page's New.
+    /// A new chat in the project chosen from its menu, or in none. The sidebar stays
+    /// where it is.
     private var newChatButton: some View {
-        RailHeaderNewButton(help: "New chat") {
-            actions.onCreateChatInProject(nil)
+        RailHeaderNewButton(help: "New chat", projects: projects) {
+            actions.onCreateChatInProject($0)
         }
     }
 
-    /// A new note in All projects, in no project.
+    /// A new note in the project chosen from its menu, or in none.
     private var newNoteButton: some View {
-        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note") {
-            actions.onCreateNote(nil)
+        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note", projects: projects) {
+            actions.onCreateNote($0)
         }
     }
 
@@ -1326,51 +1326,105 @@ struct SidebarProjectPage: View {
     }
 }
 
-/// The New button in a rail page's header: a new chat, note or app. Its name shows
-/// below it soon after the pointer rests on it.
+/// The New button in a rail page's header: a new chat, note or app, or a menu of
+/// No project and the projects to make one in. Its name shows below it soon after
+/// the pointer rests on it.
 struct RailHeaderNewButton: View {
+    private enum Content {
+        case action(() -> Void)
+        case projects([ProjectRecord], (String?) -> Void)
+    }
+
     @Environment(\.wovenTheme) private var theme
-    var glyph: LucideGlyph = .squarePen
-    let help: String
-    let action: () -> Void
+    private let glyph: LucideGlyph
+    private let help: String
+    private let content: Content
     @State private var hovered = false
     @State private var hintShown = false
     @State private var hintDelay: Task<Void, Never>?
 
+    init(glyph: LucideGlyph = .squarePen, help: String, action: @escaping () -> Void) {
+        self.glyph = glyph
+        self.help = help
+        content = .action(action)
+    }
+
+    /// Opens a menu of No project and `projects`, pinned first as the Projects section
+    /// lists them, and makes the new item in the one chosen.
+    init(glyph: LucideGlyph = .squarePen, help: String, projects: [ProjectRecord],
+         choose: @escaping (String?) -> Void) {
+        self.glyph = glyph
+        self.help = help
+        let ordered = ProjectRecord.split(projects)
+        content = .projects(ordered.pinned + ordered.unpinned, choose)
+    }
+
     var body: some View {
-        Button {
-            hideHint()
-            action()
-        } label: {
-            LucideIcon(glyph: glyph, size: 14)
-                .foregroundStyle(WovenPalette.foreground)
-                .frame(width: size, height: size)
-                .background(
-                    hovered ? theme.palette.themeWhisper : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            hovered = inside
-            if inside {
-                hintDelay = Task {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    if !Task.isCancelled { hintShown = true }
+        trigger
+            .onHover { inside in
+                hovered = inside
+                if inside {
+                    hintDelay = Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { hintShown = true }
+                    }
+                } else {
+                    hideHint()
                 }
-            } else {
+            }
+            // An open menu covers the name.
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
                 hideHint()
             }
-        }
-        // Lined up with its trailing edge, so it stays inside the rail.
-        .overlay(alignment: .topTrailing) {
-            if hintShown {
-                RailButtonHint(text: help)
-                    .offset(y: size + 4)
+            // Lined up with its trailing edge, so it stays inside the rail.
+            .overlay(alignment: .topTrailing) {
+                if hintShown {
+                    RailButtonHint(text: help)
+                        .offset(y: size + 4)
+                }
             }
+            .accessibilityLabel(help)
+    }
+
+    @ViewBuilder
+    private var trigger: some View {
+        switch content {
+        case .action(let action):
+            Button {
+                hideHint()
+                action()
+            } label: {
+                icon
+            }
+            .buttonStyle(.plain)
+        case .projects(let projects, let choose):
+            Menu {
+                Button("No project") { choose(nil) }
+                if !projects.isEmpty {
+                    Divider()
+                    ForEach(projects) { project in
+                        Button(project.name) { choose(project.id) }
+                    }
+                }
+            } label: {
+                icon
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .fixedSize()
         }
-        .accessibilityLabel(help)
+    }
+
+    private var icon: some View {
+        LucideIcon(glyph: glyph, size: 14)
+            .foregroundStyle(WovenPalette.foreground)
+            .frame(width: size, height: size)
+            .background(
+                hovered ? theme.palette.themeWhisper : .clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var size: CGFloat { SidebarHeaderMetrics.button }
