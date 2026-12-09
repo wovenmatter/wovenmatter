@@ -40,8 +40,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
-    compatible with. The one exception is the conversion of folders from
-    before projects into projects, described below.
+    compatible with. The two exceptions are the conversions of folders from
+    before projects into projects, and of pages and sheets into notes, both
+    described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -663,6 +664,12 @@ opens, each of them becomes a project with the folder's name, pin and place,
 whose only device is the folder's machine, and its notes, apps and scheduled
 tasks go with it. Each project takes its folder's id and stamp, so every
 library makes the same rows, whatever it had synced.
+
+Pages and sheets from earlier releases become notes the same way, keeping their
+ids, stamps and version history. A page's blocks keep their reading order, a task
+becomes a ☐ or ☑ line, and an embedded artifact becomes a line naming it. Notes
+hold no images, so a page's images go to an app beside it. A sheet becomes a
+note with its table.
 
 The servers own all of this. `projects.list` gives each project its folders
 in order (devices as they joined, each device's current folder first) and the
