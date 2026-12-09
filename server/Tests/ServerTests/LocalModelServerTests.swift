@@ -62,16 +62,30 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
   await #expect(throws: (any Error).self) { try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: 0)) }
   await #expect(throws: (any Error).self) { try await client.call(SetLocalModelContextWindow(id: connected.id, model: "gone", tokens: 4096)) }
 
-  // Checking again takes the catalog afresh and keeps what the person set.
-  try #"{"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":131072}}"#.write(to: catalog, atomically: true, encoding: .utf8)
+  // Checking again takes the catalog afresh and keeps what the person set. This time the server reports
+  // reasoning: kept as reported, without names that are not efforts, a default it does not list, or a model it
+  // does not list.
+  try #"""
+  {"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":131072},"reasoning":{
+    "qwen-64k":{"efforts":["none","low","high","xhigh","has space"],"defaultEffort":"high","defaultEnabled":true,"mandatory":false},
+    "bare":{"efforts":[],"defaultEffort":"high"},"gone":{"efforts":["low"]}}}
+  """#.write(to: catalog, atomically: true, encoding: .utf8)
   connected = try await client.call(ConnectLocalModelServer(url: "", key: "", replacing: connected.id))
   #expect(connected.reportedContextWindows == ["qwen-64k": 131072])
   #expect(connected.contextWindows == ["bare": 32768])
+  #expect(connected.reportedReasoning == ["qwen-64k": LocalModelReasoning(efforts: ["none", "low", "high", "xhigh"], defaultEffort: "high",
+                                                                          defaultEnabled: true, mandatory: false)])
+  #expect(try await client.call(ListLocalModelServers()).first { $0.id == connected.id }?.reportedReasoning == connected.reportedReasoning)
 
   // Pi Durable is given each known window, and none for a model without one.
   let pi = await server.secretsForTests.piLocalServers().array ?? []
   #expect(pi.first { $0["id"]?.string == earlier }?["contextWindows"] == .object([:]))
   #expect(pi.first { $0["id"]?.string == connected.id }?["contextWindows"] == .object(["qwen-64k": .integer(131072), "bare": .integer(32768)]))
+  // And the reasoning each model reported; a server saved before reasoning was kept gives none.
+  #expect(pi.first { $0["id"]?.string == earlier }?["reasoning"] == .object([:]))
+  #expect(pi.first { $0["id"]?.string == connected.id }?["reasoning"] == .object(["qwen-64k": .object([
+    "efforts": .array(["none", "low", "high", "xhigh"].map(JSONValue.string)), "defaultEffort": .string("high"),
+    "defaultEnabled": .bool(true), "mandatory": .bool(false)])]))
 
   // Clearing the window the person set leaves the model without one again.
   connected = try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: nil))

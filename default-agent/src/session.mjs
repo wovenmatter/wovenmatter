@@ -13,7 +13,7 @@ import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
@@ -188,11 +188,18 @@ export class Session {
     return model ? this.models.runtime.getModel(model.provider, model.modelId) : undefined;
   }
   async offered() { return offeredModels(await availableModels(this.models), this.settings); }
-  // A new conversation starts on the settings' default model, else the first offered.
+  // A new conversation starts on the settings' default model, else the first offered, at that model's default
+  // thinking level. A conversation whose level its model does not offer goes to the model's default: one with
+  // none chosen yet, or whose model server stopped offering its level. So the level shown is the one sent.
   async ensureModel() {
-    if (await this.currentModel()) return;
+    const current = await this.currentModel();
+    if (current) {
+      const level = defaultThinkingLevel(current);
+      if (level && !thinkingLevels(current).includes((await this.agentState()).thinkingLevel)) await this.conversation.configure({ thinkingLevel: level }, context);
+      return;
+    }
     const [model] = await this.offered();
-    if (model) await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: thinkingLevels(model).includes('medium') ? 'medium' : undefined }, context);
+    if (model) await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: defaultThinkingLevel(model) }, context);
   }
   async configOptions() {
     await this.ensureModel();
@@ -202,10 +209,16 @@ export class Session {
     const options = available.map(model => ({ value: modelReference(model), name: model.name, description: this.models.runtime.getProvider(model.provider)?.name }));
     if (current && !options.some(option => option.value === modelReference(current))) options.unshift({ value: modelReference(current), name: current.name });
     const levels = thinkingLevels(current);
+    // A model server's own default level says so.
+    const serverDefault = current?.defaultThinkingLevel;
+    const level = value => {
+      const name = value[0].toUpperCase() + value.slice(1);
+      return value === serverDefault ? { value, name: `${name} (default)`, description: "The model server's default" } : { value, name };
+    };
     return [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ? modelReference(current) : null, options },
       ...(levels.length > 1 ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: levels.includes(thinkingLevel) ? thinkingLevel : levels[0],
-        options: levels.map(value => ({ value, name: value[0].toUpperCase() + value.slice(1) })) }] : []),
+        options: levels.map(level) }] : []),
     ];
   }
   async setConfigOption(configId, value) {
@@ -214,9 +227,11 @@ export class Session {
       const slash = String(value).indexOf('/');
       const model = slash > 0 ? this.models.runtime.getModel(value.slice(0, slash), value.slice(slash + 1)) : undefined;
       if (!model) throw new AgentError('That model is not available.', -32602);
+      // A level the person chose carries over when the new model offers it. Otherwise, including when the level
+      // was only the last model's default, the new model starts on its own default.
       const { thinkingLevel } = await this.agentState();
-      const levels = thinkingLevels(model);
-      await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: levels.includes(thinkingLevel) ? thinkingLevel : (levels.includes('medium') ? 'medium' : null) }, context);
+      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
+      await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
       await this.conversation.configure({ thinkingLevel: value }, context);
