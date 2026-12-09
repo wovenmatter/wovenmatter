@@ -63,6 +63,8 @@ NS_ASSUME_NONNULL_BEGIN
 // stays fixed for this app process; restarting restores access to saved sessions.
 - (BOOL)startWithProfilePath:(nullable NSString *)profilePath error:(NSError **)error;
 - (nullable WMBrowserPage *)createPage;
+// Whether pages in every tab are shown their dark or their light colors.
+@property(nonatomic) BOOL darkMode;
 // Resolve unload prompts before committing an update/restart. Keep CEF alive
 // and block new tabs until shutdown, or cancel the preparation after a failure.
 - (void)prepareForTerminationWithCompletion:(void (^)(BOOL completed))completion;

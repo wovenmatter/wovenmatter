@@ -216,6 +216,20 @@ class AutomationObserver;
 }
 @end
 
+// What pages see as the preferred color scheme. Alloy-style browsers ignore
+// the request context's Chrome color scheme, so each tab emulates it. The
+// emulation lasts for the tab, across navigations and processes.
+static void ApplyColorScheme(CefRefPtr<CefBrowser> browser, BOOL dark) {
+  auto feature = CefDictionaryValue::Create();
+  feature->SetString("name", "prefers-color-scheme");
+  feature->SetString("value", dark ? "dark" : "light");
+  auto features = CefListValue::Create();
+  features->SetDictionary(0, feature);
+  auto params = CefDictionaryValue::Create();
+  params->SetList("features", features);
+  browser->GetHost()->ExecuteDevToolsMethod(0, "Emulation.setEmulatedMedia", params);
+}
+
 // Loads a page's pending address in a later CEF task: CEF defers a load asked
 // for inside OnAfterCreated to a task that could otherwise run after, and
 // replace, a newer address.
@@ -339,6 +353,7 @@ class BrowserClient final : public CefClient,
     // while its first address is still to load.
     if (page.pendingURL && !page.closing) page.firstLoadQueued = YES;
     page->browser_ = browser;
+    ApplyColorScheme(browser, page.runtime.darkMode);
     NSView *native = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
     native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     native.frame = page.view.bounds;
@@ -887,6 +902,12 @@ static NSString *const CredentialPromptFailure =
   [self schedulePump:0];
   if (_stopping) { [self finishShutdownIfReady]; return; }
   for (WMBrowserPage *page in _pages.allObjects) [page createBrowser];
+}
+- (void)setDarkMode:(BOOL)darkMode {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  if (_darkMode == darkMode) return;
+  _darkMode = darkMode;
+  for (WMBrowserPage *page in _pages) if (page->browser_) ApplyColorScheme(page->browser_, darkMode);
 }
 - (void)failStart:(NSString *)message {
   _starting = NO;
