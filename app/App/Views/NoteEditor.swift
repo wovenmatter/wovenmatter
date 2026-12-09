@@ -1385,8 +1385,26 @@ private final class NoteTextView: NSTextView, NoteFindable {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
+        if !showButtonPointer(for: event) { super.mouseMoved(with: event) }
         showTableEdges(near: convert(event.locationInWindow, from: nil))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !showButtonPointer(for: event) { super.cursorUpdate(with: event) }
+    }
+
+    /// Over a checkbox the pointer is a button's arrow, not the text's I-beam.
+    private func showButtonPointer(for event: NSEvent) -> Bool {
+        guard checkbox(at: event) != nil else { return false }
+        NSCursor.arrow.set()
+        return true
+    }
+
+    /// The checkbox an event's click would toggle.
+    private func checkbox(at event: NSEvent) -> DrawnCheckbox? {
+        guard isEditable else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        return checkboxes.first { $0.frame.insetBy(dx: -4, dy: -4).contains(point) }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1525,9 +1543,9 @@ private final class NoteTextView: NSTextView, NoteFindable {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if isEditable, let box = checkboxes.first(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(point) }) {
+        if let box = checkbox(at: event) {
             toggleChecklistItem(box.id)
+            NSCursor.arrow.set()
             return
         }
         super.mouseDown(with: event)
