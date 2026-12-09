@@ -33,8 +33,11 @@ when an intentional design change is accepted.
   auto mode under the harness's own name (Codex Approve for me, Claude Code and
   Grok Build Auto). List Full access first; it is the default everywhere. Never
   offer an ask-for-approval mode.
-  Permission buttons use the fullest label that fits, then explicit shorter
-  labels, then an icon. Never ellipsize these labels or collapse distinct modes
+  From left to right the selectors are model, thinking level, permissions, then
+  Tools. Only Codex, Claude Code and Grok Build have a permission selector.
+  Permission buttons have a shield icon and use the fullest label that fits,
+  then explicit shorter labels, then the icon alone. Never ellipsize these
+  labels or collapse distinct modes
   such as Auto and Auto Accept into the same text. Popouts retain full labels
   and descriptions. On iPhone, keep the composer controls on one compact row:
   add, model name, thinking level, permission key, tools icon, and send. Keep

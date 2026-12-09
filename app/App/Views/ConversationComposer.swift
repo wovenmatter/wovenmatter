@@ -657,7 +657,7 @@ struct ConversationComposer: View {
                         )
                     }
                     if showsPermissionControl {
-                        permissionMenu(label: .icon)
+                        permissionMenu(label: .compact)
                     }
                 }
                 toolsControl
@@ -786,10 +786,10 @@ struct ConversationComposer: View {
         let selection = sessionMetadata?.permission
         let metadata = sessionMetadata?.permissionOptionMetadata ?? [:]
         let title = permissionTitle
-        if label == .icon {
+        if label == .compact {
             compactSessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
@@ -802,9 +802,10 @@ struct ConversationComposer: View {
         } else {
             sessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 inlineTitle: label == .short ? permissionLabels.short : permissionLabels.full,
+                showsTitle: label != .icon,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
                 options: sessionMetadata?.permissionOptions ?? [],
@@ -841,7 +842,8 @@ struct ConversationComposer: View {
         if kind == .model, let harnessLogo {
             HarnessLogoIcon(logo: harnessLogo, size: size)
         } else {
-            LucideIcon(glyph: glyph, size: size)
+            // The shield's drawing is narrower than the brain's, so it takes more room to look the same size.
+            LucideIcon(glyph: glyph, size: kind == .permission ? size + 2 : size)
         }
     }
 
@@ -880,6 +882,7 @@ struct ConversationComposer: View {
         icon: LucideGlyph,
         title: String,
         inlineTitle: String? = nil,
+        showsTitle: Bool = true,
         menuTitle: String,
         accessibilityLabel: String,
         options: [String],
@@ -891,8 +894,8 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    title: inlineTitle ?? title,
-                    maximumTitleWidth: kind == .thinking ? 40 : nil
+                    title: showsTitle ? inlineTitle ?? title : nil,
+                    maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
                     sessionMenuIcon(kind: kind, glyph: icon, size: 14)
                 }
@@ -1132,7 +1135,7 @@ struct DraftAttachmentChip: View {
 }
 
 private enum ComposerPermissionLabel {
-    case full, short, icon
+    case full, short, icon, compact
 }
 
 private struct ComposerPermissionTitles {
@@ -1156,18 +1159,20 @@ private struct ComposerPermissionTitles {
 }
 
 private struct ComposerSessionLabel<Icon: View>: View {
-    let title: String
+    let title: String?
     var maximumTitleWidth: CGFloat? = nil
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 8) {
             icon()
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
-                .frame(maxWidth: maximumTitleWidth)
+            if let title {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
+                    .frame(maxWidth: maximumTitleWidth)
+            }
             LucideIcon(glyph: .chevronDown, size: 14)
         }
         .font(.system(size: 12, weight: .medium))
