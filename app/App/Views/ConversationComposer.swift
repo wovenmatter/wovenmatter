@@ -264,15 +264,7 @@ struct ConversationComposer: View {
 
             if !isCollapsed {
                 ViewThatFits(in: .horizontal) {
-                    // Compare whole rows so a label's intrinsic width cannot
-                    // skip straight from truncation to the compact fallback.
-                    regularControls(permissionLabel: .full)
-                    if showsSessionControls && showsPermissionControl {
-                        if permissionLabels.short != nil {
-                            regularControls(permissionLabel: .short)
-                        }
-                        regularControls(permissionLabel: .icon)
-                    }
+                    regularControls
                     compactControls
                         .onAppear {
                             if permitsNarrowExpandedControls {
@@ -578,7 +570,7 @@ struct ConversationComposer: View {
         }
     }
 
-    private func regularControls(permissionLabel: ComposerPermissionLabel) -> some View {
+    private var regularControls: some View {
         HStack(spacing: 4) {
             attachmentControl
 
@@ -608,11 +600,9 @@ struct ConversationComposer: View {
                         action: onSelectThinking
                     )
                 }
-                if showsPermissionControl {
-                    permissionMenu(label: permissionLabel)
-                }
             }
             toolsControl
+            permissionControl
 
             Spacer(minLength: 8)
             collapseControl
@@ -656,11 +646,9 @@ struct ConversationComposer: View {
                             action: onSelectThinking
                         )
                     }
-                    if showsPermissionControl {
-                        permissionMenu(label: .icon)
-                    }
                 }
                 toolsControl
+                permissionControl
             }
 
             Spacer(minLength: 8)
@@ -777,39 +765,18 @@ struct ConversationComposer: View {
         } ?? "Permissions"
     }
 
-    private var permissionLabels: ComposerPermissionTitles {
-        ComposerPermissionTitles(title: permissionTitle)
-    }
-
     @ViewBuilder
-    private func permissionMenu(label: ComposerPermissionLabel) -> some View {
-        let selection = sessionMetadata?.permission
-        let metadata = sessionMetadata?.permissionOptionMetadata ?? [:]
-        let title = permissionTitle
-        if label == .icon {
+    private var permissionControl: some View {
+        if showsSessionControls && showsPermissionControl {
             compactSessionMenu(
                 kind: .permission,
-                icon: .keyRound,
-                title: title,
+                icon: .shieldCheck,
+                title: permissionTitle,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
                 options: sessionMetadata?.permissionOptions ?? [],
-                selection: selection,
-                optionMetadata: metadata,
-                capitalizeOptions: true,
-                action: onSelectPermission
-            )
-        } else {
-            sessionMenu(
-                kind: .permission,
-                icon: .keyRound,
-                title: title,
-                inlineTitle: label == .short ? permissionLabels.short : permissionLabels.full,
-                menuTitle: "Permissions",
-                accessibilityLabel: "Choose session permissions",
-                options: sessionMetadata?.permissionOptions ?? [],
-                selection: selection,
-                optionMetadata: metadata,
+                selection: sessionMetadata?.permission,
+                optionMetadata: sessionMetadata?.permissionOptionMetadata ?? [:],
                 capitalizeOptions: true,
                 action: onSelectPermission
             )
@@ -879,7 +846,6 @@ struct ConversationComposer: View {
         kind: ComposerMenuKind,
         icon: LucideGlyph,
         title: String,
-        inlineTitle: String? = nil,
         menuTitle: String,
         accessibilityLabel: String,
         options: [String],
@@ -891,8 +857,8 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    title: inlineTitle ?? title,
-                    maximumTitleWidth: kind == .thinking ? 40 : nil
+                    title: title,
+                    maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
                     sessionMenuIcon(kind: kind, glyph: icon, size: 14)
                 }
@@ -1128,30 +1094,6 @@ struct DraftAttachmentChip: View {
                 .foregroundStyle(WovenPalette.primary)
                 .frame(width: 25, height: 25)
         }
-    }
-}
-
-private enum ComposerPermissionLabel {
-    case full, short, icon
-}
-
-private struct ComposerPermissionTitles {
-    let full: String
-    let short: String?
-
-    init(title: String) {
-        let normalized = title.lowercased()
-            .replacingOccurrences(of: "-", with: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let labels: (String, String?)
-        switch normalized {
-        case "full access": labels = ("Full Access", "Full")
-        case "auto": labels = ("Auto", nil)
-        case "loading permissions…": labels = ("Loading Permissions", "Loading")
-        default: labels = (title, nil)
-        }
-        full = labels.0
-        short = labels.1
     }
 }
 
