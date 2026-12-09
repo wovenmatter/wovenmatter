@@ -8,6 +8,6 @@
   "staticSDKSHA256": "529e6982974de78793c8348c1459105a772f54b464a51edf074e5b9c4bfe7c73",
   "sqliteURL": "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
   "sqliteSHA256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
-  "nodeLinuxX64SHA256": "a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c",
-  "nodeLinuxArm64SHA256": "206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7"
+  "nodeLinuxX64SHA256": "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0",
+  "nodeLinuxArm64SHA256": "7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
 }
