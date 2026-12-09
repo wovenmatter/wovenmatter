@@ -320,7 +320,7 @@ actor PeerSync {
       try await library.apply(page, from: machineID)
       if !page.more { break }
     }
-    try await library.settleWorkspaces()
+    try await library.settleProjects()
   }
 
   /// Asks `machineID`'s server to let this one run a task's occurrence. True when it

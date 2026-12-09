@@ -72,7 +72,7 @@ enum LibraryAgentType {
 /// A link, image or file exchanged in a chat, as the Library lists it.
 struct WorkspaceLibraryItem: Equatable, Identifiable, Sendable {
   let item: WovenProtocol.LibraryItem
-  /// Where its chat is: "Bots", or the workspace and its folder.
+  /// Where its chat is: "Bots", or the project and its folder.
   let placeName: String
 
   var id: String { item.id }

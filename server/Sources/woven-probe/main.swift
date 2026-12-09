@@ -13,7 +13,7 @@ let usage = """
     sign-in PROVIDER                 run a subscription's sign-in; prompts are read from stdin
     sign-out PROVIDER
     set-key PROVIDER [KEY]           set (or, without KEY, remove) an API key everywhere
-    machines | sessions | workspaces | settings | workspace-create NAME
+    machines | sessions | projects | settings | project-create NAME
     machines-to-add                  tailnet machines without a Woven server
     machine-install HOST [USER]      install the Linux server there over SSH
     machine-update MACHINE | remove MACHINE | rename NAME [MACHINE]
@@ -30,7 +30,7 @@ let usage = """
     continue SESSION                 continue a chat whose native session the runtime lost
     goal SESSION [TEXT]              set a session's goal, or without TEXT clear it
     schedules                        the scheduler's entries, with what this machine fired of its own
-    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--workspace ID]
+    task RUNTIME TITLE PROMPT [--in SECONDS] [--every UNIT] [--model M] [--project ID]
                                      schedule a task on this machine, by default in 5 seconds
     schedule-delete ID
     artifacts                        notes and apps, with their stamps
@@ -292,13 +292,13 @@ do {
     for session in try await client.call(ListSessions(includeArchived: true)) {
       out("\(session.id)\t\(session.runtime.rawValue)\t\(session.title)\t\(session.directory)\t\(session.model ?? "-")")
     }
-  case "workspaces":
-    for workspace in try await client.call(ListWorkspaces()) {
-      for folder in workspace.folders { out("\(workspace.id)\t\(workspace.name)\t\(folder.id)\t\(folder.machineID)\t\(folder.path)") }
+  case "projects":
+    for project in try await client.call(ListProjects()) {
+      for folder in project.folders { out("\(project.id)\t\(project.name)\t\(folder.id)\t\(folder.machineID)\t\(folder.path)") }
     }
-  case "workspace-create":
+  case "project-create":
     let folder = try await client.call(CreateFolder(name: argument(0, "NAME")))
-    out("\(folder.workspaceID)\t\(folder.id)\t\(folder.path)")
+    out("\(folder.projectID)\t\(folder.id)\t\(folder.path)")
   case "settings":
     for setting in try await client.call(ListSettings()) { out("\(setting.key)\t\(json(setting.value))") }
   case "create":
@@ -368,11 +368,11 @@ do {
   case "task":
     let delay = TimeInterval(options("--in").first ?? "5") ?? 5
     let every = options("--every").first.flatMap(Recurrence.Unit.init(rawValue:))
-    let model = options("--model").first, workspace = options("--workspace").first
+    let model = options("--model").first, project = options("--project").first
     guard let machineID = await client.remote?.machine.id else { fail("no server hello") }
     let entry = try await client.call(SaveSchedule(draft: ScheduleDraft(
       machineID: machineID, kind: .task, title: argument(1, "TITLE"), prompt: argument(2, "PROMPT"),
-      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), workspaceID: workspace, model: model,
+      runtime: RuntimeKind(rawValue: argument(0, "RUNTIME")), projectID: project, model: model,
       startsAt: Date().addingTimeInterval(delay), recurrence: every.map { Recurrence(unit: $0) })))
     out("task \(entry.id) at \(entry.draft.startsAt.formatted(.iso8601))")
   case "schedule-delete":

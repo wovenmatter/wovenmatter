@@ -4,7 +4,7 @@ import WovenProtocol
 // Typed reads and writes for scheduler entries (`schedules`, synced), a task's latest
 // run (`schedule_runs`, synced) and what this machine has worked out about firing
 // (`schedule_state`, local). A timer or wake-up belongs to its session's machine, and
-// only that machine writes it. A task belongs to its workspace: any machine writes it,
+// only that machine writes it. A task belongs to its project: any machine writes it,
 // and the one that runs an occurrence records it in `schedule_runs`.
 
 /// A task's latest run, as the machine that ran it recorded it.
@@ -23,7 +23,7 @@ extension Library {
   public func schedules() async throws -> [ScheduleEntry] {
     let machineID = machineID
     return try await read { db in
-      let map = try WorkspaceMap(db)
+      let map = try ProjectMap(db)
       return try db.query(Self.scheduleQuery("s.deleted = 0") + " ORDER BY s.starts_at, s.id")
         .compactMap { try Self.schedule($0, here: machineID, map) }
     }
@@ -48,12 +48,12 @@ extension Library {
       if let row = try writer.row("schedules", id), !row.bool("deleted") {
         try Self.checkOwner(row, machineID)
         guard row.text("kind") == draft.kind.rawValue else { throw LibraryError(.invalid, "An entry keeps its kind.") }
-        // A task read through a join keeps the workspace it names, so a removal of the
-        // target made apart from the join still leaves it with that workspace.
-        let map = try WorkspaceMap(writer.db)
-        if let stored = row.text("workspace_id"), let given = draft.workspaceID, stored != given,
+        // A task read through a join keeps the project it names, so a removal of the
+        // target made apart from the join still leaves it with that project.
+        let map = try ProjectMap(writer.db)
+        if let stored = row.text("project_id"), let given = draft.projectID, stored != given,
            let live = map.live(stored), live == map.live(given) {
-          values["workspace_id"] = .text(stored)
+          values["project_id"] = .text(stored)
         }
         values["edited_by"] = sessionID.map(SQLValue.text) ?? .null
         values["edited_at"] = .integer(Writer.now())
@@ -133,7 +133,7 @@ extension Library {
       }
     }
     return try await read { db in
-      let map = try WorkspaceMap(db)
+      let map = try ProjectMap(db)
       return try db.query(Self.scheduleQuery(condition), [.text(machineID)]).compactMap { row in
         guard let entry = try Self.schedule(row, here: machineID, map) else { return nil }
         return RunnableSchedule(entry: entry, stamp: row.text("stamp") ?? "", stateStamp: row.text("st_stamp"),
@@ -261,7 +261,7 @@ extension Library {
       "machine_id": .text(task ? "" : draft.machineID), "preferred_machine_id": task ? .text(draft.machineID) : .null,
       "kind": .text(draft.kind.rawValue), "title": .text(draft.title),
       "details": .text(draft.details), "prompt": .text(draft.prompt), "session_id": text(draft.sessionID),
-      "new_session": .integer(draft.newSessionEachRun ? 1 : 0), "workspace_id": text(task ? draft.workspaceID : nil),
+      "new_session": .integer(draft.newSessionEachRun ? 1 : 0), "project_id": text(task ? draft.projectID : nil),
       "runtime": text(draft.runtime?.rawValue), "directory": text(draft.directory), "model": text(draft.model),
       "thinking": text(draft.thinking), "permission": text(draft.permission),
       "starts_at": .integer(millis(draft.startsAt)), "time_zone": .text(draft.timeZone),
@@ -284,8 +284,8 @@ extension Library {
                        sessionID: row.text("run_session"), error: row.text("run_error"))
   }
 
-  /// An entry from its row. A task's workspace is the one its stored id stands for now.
-  private static func schedule(_ row: Row, here: String, _ map: WorkspaceMap) throws -> ScheduleEntry? {
+  /// An entry from its row. A task's project is the one its stored id stands for now.
+  private static func schedule(_ row: Row, here: String, _ map: ProjectMap) throws -> ScheduleEntry? {
     guard let name = row.text("kind"), let kind = ScheduleKind(rawValue: name) else { return nil }
     let task = kind == .task
     let machineID = (task ? row.text("preferred_machine_id") : row.text("machine_id")) ?? ""
@@ -293,7 +293,7 @@ extension Library {
       machineID: machineID, kind: kind, title: row.text("title") ?? "",
       details: row.text("details") ?? "", prompt: row.text("prompt") ?? "", sessionID: row.text("session_id"),
       newSessionEachRun: row.bool("new_session"), runtime: row.text("runtime").map(RuntimeKind.init(rawValue:)),
-      workspaceID: row.text("workspace_id").map { map.live($0) ?? $0 }, directory: row.text("directory"), model: row.text("model"),
+      projectID: row.text("project_id").map { map.live($0) ?? $0 }, directory: row.text("directory"), model: row.text("model"),
       thinking: row.text("thinking"), permission: row.text("permission"), startsAt: date(row, "starts_at") ?? .distantPast,
       timeZone: (row.text("time_zone") ?? "").isEmpty ? TimeZone.current.identifier : row.text("time_zone")!,
       recurrence: try row.text("recurrence").map { try Wire.decoder.decode(Recurrence.self, from: Data($0.utf8)) },

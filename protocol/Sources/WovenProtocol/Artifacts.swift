@@ -9,7 +9,7 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var kind: NoteArtifactKind
   public var title: String
-  public var workspaceID: String?
+  public var projectID: String?
   /// Its place among the pinned, lowest first; 0 when it is not pinned.
   public var pinOrder: Int64
   public var pinned: Bool { pinOrder != 0 }
@@ -23,12 +23,12 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   /// One line under the title: the start of a note's text.
   public var preview: String
 
-  public init(id: String, kind: NoteArtifactKind, title: String, workspaceID: String?, pinOrder: Int64, trashed: Bool,
+  public init(id: String, kind: NoteArtifactKind, title: String, projectID: String?, pinOrder: Int64, trashed: Bool,
               createdAt: Date, updatedAt: Date, stamp: String, preview: String) {
     self.id = id
     self.kind = kind
     self.title = title
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.pinOrder = pinOrder
     self.trashed = trashed
     self.createdAt = createdAt
@@ -136,12 +136,12 @@ public struct CreateArtifact: Request {
   public typealias Reply = ArtifactDocument
   public var kind: NoteArtifactKind
   public var title: String
-  public var workspaceID: String?
+  public var projectID: String?
   public var body: String?
-  public init(kind: NoteArtifactKind, title: String = "", workspaceID: String? = nil, body: String? = nil) {
+  public init(kind: NoteArtifactKind, title: String = "", projectID: String? = nil, body: String? = nil) {
     self.kind = kind
     self.title = title
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.body = body
   }
 }
@@ -171,18 +171,18 @@ public struct UpdateArtifact: Request {
   public typealias Reply = Artifact
   public var artifactID: String
   public var title: String?
-  public var workspaceID: String?
-  /// Takes it out of its workspace; wins over `workspaceID`.
-  public var removeFromWorkspace: Bool?
+  public var projectID: String?
+  /// Takes it out of its project; wins over `projectID`.
+  public var removeFromProject: Bool?
   public var pinned: Bool?
   public var pinOrder: Int64?
   public var trashed: Bool?
-  public init(artifactID: String, title: String? = nil, workspaceID: String? = nil, removeFromWorkspace: Bool? = nil,
+  public init(artifactID: String, title: String? = nil, projectID: String? = nil, removeFromProject: Bool? = nil,
               pinned: Bool? = nil, pinOrder: Int64? = nil, trashed: Bool? = nil) {
     self.artifactID = artifactID
     self.title = title
-    self.workspaceID = workspaceID
-    self.removeFromWorkspace = removeFromWorkspace
+    self.projectID = projectID
+    self.removeFromProject = removeFromProject
     self.pinned = pinned
     self.pinOrder = pinOrder
     self.trashed = trashed

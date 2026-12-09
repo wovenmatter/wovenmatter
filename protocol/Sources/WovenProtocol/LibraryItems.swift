@@ -11,18 +11,18 @@ public enum LibraryItemKind: String, Codable, CaseIterable, Sendable {
   case link, image, file
 }
 
-/// Where a chat is, as the Library's Workspace filter names it.
+/// Where a chat is, as the Library's Project filter names it.
 public struct LibraryPlace: Codable, Sendable, Hashable {
-  /// The workspace that holds the chat; empty for chats in no workspace. Nil: the
+  /// The project that holds the chat; empty for chats in no project. Nil: the
   /// bots' chats and the Forum, wherever the bots run.
-  public var workspaceID: String?
+  public var projectID: String?
 
-  public init(workspaceID: String?) {
-    self.workspaceID = workspaceID
+  public init(projectID: String?) {
+    self.projectID = projectID
   }
 
   /// The bots' chats and the Forum.
-  public static let bots = LibraryPlace(workspaceID: nil)
+  public static let bots = LibraryPlace(projectID: nil)
 }
 
 /// The bot chat or Forum room an item was sent in, for going to it.
@@ -55,8 +55,8 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   /// The machine that owns the session.
   public var machineID: String
   public var runtime: RuntimeKind
-  /// The workspace its chat is in.
-  public var workspaceID: String?
+  /// The project its chat is in.
+  public var projectID: String?
   /// Set when the session is a bot chat or a Forum room.
   public var bot: LibraryBotChat?
   /// Sent by the person; otherwise sent to them by an agent or a bot.
@@ -71,7 +71,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   public var sentAt: Date
 
   public init(id: String, sessionID: String, sessionItemID: String, sequence: Int, sessionTitle: String,
-              machineID: String, runtime: RuntimeKind, workspaceID: String?, bot: LibraryBotChat?, fromPerson: Bool,
+              machineID: String, runtime: RuntimeKind, projectID: String?, bot: LibraryBotChat?, fromPerson: Bool,
               kind: LibraryItemKind, title: String, url: String?, attachment: Attachment?, sentAt: Date) {
     self.id = id
     self.sessionID = sessionID
@@ -80,7 +80,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
     self.sessionTitle = sessionTitle
     self.machineID = machineID
     self.runtime = runtime
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.bot = bot
     self.fromPerson = fromPerson
     self.kind = kind
@@ -91,8 +91,8 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// A workspace that holds chats with items, for naming it in the filters.
-public struct LibraryWorkspace: Codable, Sendable, Hashable {
+/// A project that holds chats with items, for naming it in the filters.
+public struct LibraryProject: Codable, Sendable, Hashable {
   public var id: String
   public var name: String
 
@@ -107,19 +107,19 @@ public struct LibraryItemsPage: Codable, Sendable, Hashable {
   /// More items match beyond this page.
   public var more: Bool
   /// Every place with items, whatever the filters: the bots, and each
-  /// workspace (empty for chats in no workspace).
+  /// project (empty for chats in no project).
   public var places: [LibraryPlace]
-  /// The names of the workspaces in `places`.
-  public var workspaces: [LibraryWorkspace]
+  /// The names of the projects in `places`.
+  public var projects: [LibraryProject]
   /// Every runtime with items, whatever the filters.
   public var runtimes: [RuntimeKind]
 
-  public init(items: [LibraryItem], more: Bool, places: [LibraryPlace], workspaces: [LibraryWorkspace],
+  public init(items: [LibraryItem], more: Bool, places: [LibraryPlace], projects: [LibraryProject],
               runtimes: [RuntimeKind]) {
     self.items = items
     self.more = more
     self.places = places
-    self.workspaces = workspaces
+    self.projects = projects
     self.runtimes = runtimes
   }
 }

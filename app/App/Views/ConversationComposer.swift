@@ -22,8 +22,8 @@ struct PanelControlButton: View {
     }
 }
 
-/// A workspace in a composer's workspace picker.
-struct ComposerWorkspace: Identifiable, Equatable {
+/// A project in a composer's project picker.
+struct ComposerProject: Identifiable, Equatable {
     let id: String
     let name: String
 }
@@ -120,12 +120,12 @@ struct ConversationComposer: View {
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     let onSend: () -> Void
     var onStop: (() -> Void)? = nil
-    var workspaceLabel: String? = nil
-    /// The workspaces it can move to, in the sidebar's order.
-    var workspaceChoices: [ComposerWorkspace] = []
-    var selectedWorkspaceID: String? = nil
-    var workspaceSelectionHelp = "Choose a workspace"
-    var workspaceSelectionDisabled = true
+    var projectLabel: String? = nil
+    /// The projects it can move to, in the sidebar's order.
+    var projectChoices: [ComposerProject] = []
+    var selectedProjectID: String? = nil
+    var projectSelectionHelp = "Choose a project"
+    var projectSelectionDisabled = true
     var deviceLabel: String? = nil
     var devices: [ComposerDevice] = []
     var selectedDeviceID: String? = nil
@@ -133,7 +133,7 @@ struct ConversationComposer: View {
     /// Why the device can't be changed, when that isn't the first message.
     var deviceFixedHelp = "The device is fixed after the first message."
     var onSelectDevice: ((String) -> Void)? = nil
-    var onSelectWorkspace: ((String?) -> Void)? = nil
+    var onSelectProject: ((String?) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
     var harnesses: [ComposerHarness] = []
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
@@ -168,30 +168,30 @@ struct ConversationComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if let workspaceLabel {
+            if let projectLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All workspaces") { onSelectWorkspace?(nil) }
-                            .disabled(selectedWorkspaceID == nil)
-                        if !workspaceChoices.isEmpty {
-                            Section("Workspaces") {
-                                ForEach(workspaceChoices) { workspace in
-                                    Button(workspace.name) { onSelectWorkspace?(workspace.id) }
-                                        .disabled(selectedWorkspaceID == workspace.id)
+                        Button("All projects") { onSelectProject?(nil) }
+                            .disabled(selectedProjectID == nil)
+                        if !projectChoices.isEmpty {
+                            Section("Projects") {
+                                ForEach(projectChoices) { project in
+                                    Button(project.name) { onSelectProject?(project.id) }
+                                        .disabled(selectedProjectID == project.id)
                                 }
                             }
                         }
                     } label: {
-                        Label(workspaceLabel, systemImage: "folder")
+                        Label(projectLabel, systemImage: "folder")
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
                     }
                     .menuStyle(.borderlessButton)
-                    .menuIndicator(workspaceSelectionDisabled || onSelectWorkspace == nil ? .hidden : .visible)
+                    .menuIndicator(projectSelectionDisabled || onSelectProject == nil ? .hidden : .visible)
                     .fixedSize(horizontal: false, vertical: true)
-                    .disabled(workspaceSelectionDisabled || onSelectWorkspace == nil)
-                    .help(workspaceSelectionDisabled ? "The workspace is fixed after the first message." : workspaceSelectionHelp)
-                    .accessibilityLabel("Chat workspace: \(workspaceLabel)")
+                    .disabled(projectSelectionDisabled || onSelectProject == nil)
+                    .help(projectSelectionDisabled ? "The project is fixed after the first message." : projectSelectionHelp)
+                    .accessibilityLabel("Chat project: \(projectLabel)")
                     if let deviceLabel {
                         Menu {
                             ForEach(devices) { device in
@@ -1555,7 +1555,7 @@ func sessionThinkingLabel(_ value: String) -> String {
     value.replacingOccurrences(of: "_", with: " ").capitalized
 }
 
-/// A device the composer offers a new chat: one its workspace has a folder on.
+/// A device the composer offers a new chat: one its project has a folder on.
 struct ComposerDevice: Identifiable, Hashable {
     let id: String
     let name: String

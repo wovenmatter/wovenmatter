@@ -13,7 +13,7 @@ func registerArtifacts(_ router: inout Router, library: Library) {
   }
   router.on(CreateArtifact.self) { request, _ in
     if let body = request.body { try validate(body, kind: request.kind) }
-    return try await library.createArtifact(kind: request.kind, title: request.title, workspaceID: request.workspaceID,
+    return try await library.createArtifact(kind: request.kind, title: request.title, projectID: request.projectID,
                                             body: request.body)
   }
   router.on(WriteArtifact.self) { request, _ in
@@ -25,8 +25,8 @@ func registerArtifacts(_ router: inout Router, library: Library) {
     return ArtifactWritten(document: document, replacedUnseen: replaced)
   }
   router.on(UpdateArtifact.self) { request, _ in
-    let workspace: String?? = request.removeFromWorkspace == true ? .some(nil) : request.workspaceID.map { .some($0) }
-    return try await library.updateArtifact(request.artifactID, title: request.title, workspaceID: workspace,
+    let project: String?? = request.removeFromProject == true ? .some(nil) : request.projectID.map { .some($0) }
+    return try await library.updateArtifact(request.artifactID, title: request.title, projectID: project,
                                             pinned: request.pinned, pinOrder: request.pinOrder, trashed: request.trashed)
   }
   router.on(DeleteArtifact.self) { request, _ in

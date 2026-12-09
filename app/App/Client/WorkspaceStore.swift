@@ -2,26 +2,26 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// The sidebar's data across every machine: workspaces, sessions and notes, the
+/// The sidebar's data across every machine: projects, sessions and notes, the
 /// agents each machine offers, and Trash. Commands create, rename, move, pin,
 /// archive and delete them, and start a session with an agent on a machine in
-/// a workspace's folder.
+/// a project's folder.
 @MainActor
 @Observable
 final class WorkspaceStore {
-    /// Workspaces, sessions and notes of every machine; nil until the server has answered.
+    /// Projects, sessions and notes of every machine; nil until the server has answered.
     private(set) var workspaceOverview: WorkspaceOverview? {
         didSet {
-            let workspaces = workspaceOverview?.workspaces ?? []
-            if workspaces != workspaceList { workspaceList = workspaces }
+            let projects = workspaceOverview?.projects ?? []
+            if projects != projectList { projectList = projects }
         }
     }
-    /// The overview's workspaces, observed apart from it: a chat that looks up its
-    /// workspace is not drawn again when another chat's preview or activity changes.
-    private(set) var workspaceList: [WorkspaceRecord] = []
+    /// The overview's projects, observed apart from it: a chat that looks up its
+    /// project is not drawn again when another chat's preview or activity changes.
+    private(set) var projectList: [ProjectRecord] = []
     /// Every machine's agents. Each belongs to the machine that runs it.
     var agents: [WorkspaceAgent] { machines?.agents ?? [] }
-    private(set) var workspaceMutationError: String?
+    private(set) var projectMutationError: String?
     private(set) var noteMutationError: String?
     /// Notes with a rename, move, export or trash in flight.
     private(set) var noteActionIDs: Set<String> = []
@@ -144,20 +144,20 @@ final class WorkspaceStore {
 
     func folder(id: String?) -> WorkspaceFolderRecord? {
         guard let id else { return nil }
-        for workspace in workspaceList {
-            if let folder = workspace.folders.first(where: { $0.id == id }) { return folder }
+        for project in projectList {
+            if let folder = project.folders.first(where: { $0.id == id }) { return folder }
         }
         return nil
     }
 
-    func workspace(id: String?) -> WorkspaceRecord? {
+    func project(id: String?) -> ProjectRecord? {
         guard let id else { return nil }
-        return workspaceList.first { $0.id == id }
+        return projectList.first { $0.id == id }
     }
 
-    /// The workspace a folder is in.
-    func workspace(containing folderID: String?) -> WorkspaceRecord? {
-        folder(id: folderID).flatMap { workspace(id: $0.workspaceID) }
+    /// The project a folder is in.
+    func project(containing folderID: String?) -> ProjectRecord? {
+        folder(id: folderID).flatMap { project(id: $0.projectID) }
     }
 
     func conversation(id: String?) -> WorkspaceConversationRecord? {
@@ -187,10 +187,10 @@ final class WorkspaceStore {
         let number = refreshes
         do {
             // Asked together: the sidebar waits for the slowest of the three, not their sum.
-            async let listedWorkspaces = server.call(ListWorkspaces())
+            async let listedProjects = server.call(ListProjects())
             async let listedSessions = server.call(ListSessions())
             async let listedNotes = try? server.call(ListArtifacts())
-            let workspaces = try await listedWorkspaces
+            let projects = try await listedProjects
             let listed = try await listedSessions
             // Bot chats and Forum rooms show only in the bots' own surfaces and the Inbox.
             let sessions = listed.filter { $0.runtime != .bots }
@@ -223,7 +223,7 @@ final class WorkspaceStore {
                 botRecords += shown.botChats.filter { newer.contains($0.id) }
             }
             let overview = WorkspaceOverview(
-                workspaces: workspaces.map(Self.workspaceRecord),
+                projects: projects.map(Self.projectRecord),
                 conversations: conversations,
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 botChats: botRecords)
@@ -231,7 +231,7 @@ final class WorkspaceStore {
             if !newer.isEmpty { await refresh(sessions: newer) }
         } catch {
             guard number > shownFullRefresh else { return }
-            workspaceMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
         }
     }
     /// Reads these chats again and puts them in place in the overview, so
@@ -543,9 +543,9 @@ final class WorkspaceStore {
     // MARK: Notes
 
     /// Creates a note, page, sheet or app and returns its id; nil sets `noteMutationError`.
-    func createNote(workspaceID: String?, kind: NoteArtifactKind) async -> String? {
+    func createNote(projectID: String?, kind: NoteArtifactKind) async -> String? {
         do {
-            let created = try await server(for: nil).call(CreateArtifact(kind: kind, workspaceID: workspaceID))
+            let created = try await server(for: nil).call(CreateArtifact(kind: kind, projectID: projectID))
             noteMutationError = nil
             await refresh()
             return created.artifact.id
@@ -567,9 +567,9 @@ final class WorkspaceStore {
                 _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order))
             }
         case .rename(let title): _ = try await server.call(UpdateArtifact(artifactID: id, title: title))
-        case .moveToWorkspace(let workspaceID):
-            _ = try await server.call(UpdateArtifact(artifactID: id, workspaceID: workspaceID,
-                                                     removeFromWorkspace: workspaceID == nil))
+        case .moveToProject(let projectID):
+            _ = try await server.call(UpdateArtifact(artifactID: id, projectID: projectID,
+                                                     removeFromProject: projectID == nil))
         case .moveToTrash: _ = try await server.call(UpdateArtifact(artifactID: id, trashed: true))
         case .restore: _ = try await server.call(UpdateArtifact(artifactID: id, trashed: false))
         case .delete: _ = try await server.call(DeleteArtifact(artifactID: id))
@@ -597,87 +597,87 @@ final class WorkspaceStore {
     }
 
     private static func noteRecord(_ artifact: Artifact) -> WorkspaceNoteRecord {
-        WorkspaceNoteRecord(id: artifact.id, workspaceID: artifact.workspaceID, title: artifact.title, kind: artifact.kind,
+        WorkspaceNoteRecord(id: artifact.id, projectID: artifact.projectID, title: artifact.title, kind: artifact.kind,
                             pinOrder: artifact.pinOrder, createdAt: artifact.createdAt, updatedAt: artifact.updatedAt,
                             preview: artifact.preview)
     }
 
     func clearNoteMutationError() { noteMutationError = nil }
 
-    // MARK: Workspaces
+    // MARK: Projects
 
-    private static func workspaceRecord(_ workspace: Workspace) -> WorkspaceRecord {
-        WorkspaceRecord(
-            id: workspace.id, name: workspace.name, isPinned: workspace.pinned, position: workspace.position,
-            defaultMachineID: workspace.defaultMachineID, preferredMachineID: workspace.preferredMachineID,
-            folders: workspace.folders.map { folder in
-                WorkspaceFolderRecord(id: folder.id, workspaceID: workspace.id, name: workspace.name,
+    private static func projectRecord(_ project: Project) -> ProjectRecord {
+        ProjectRecord(
+            id: project.id, name: project.name, isPinned: project.pinned, position: project.position,
+            defaultMachineID: project.defaultMachineID, preferredMachineID: project.preferredMachineID,
+            folders: project.folders.map { folder in
+                WorkspaceFolderRecord(id: folder.id, projectID: project.id, projectName: project.name,
                                       machineID: folder.machineID, rootPath: folder.path, managedRoot: folder.managed,
                                       referencePaths: folder.references, isCurrent: folder.current)
             })
     }
 
     /// Asks `machineID`'s server to make a folder on its own disk: a new directory, or
-    /// `externalRoot` when linking an existing one. With `workspaceID` it joins that
-    /// workspace as the folder new chats use there; without, it starts a new workspace
+    /// `externalRoot` when linking an existing one. With `projectID` it joins that
+    /// project as the folder new chats use there; without, it starts a new project
     /// named `name`. Returns the folder as its server made it, which this Mac's library
-    /// may not have yet; nil sets `workspaceMutationError`.
+    /// may not have yet; nil sets `projectMutationError`.
     func createFolder(name: String, machineID: String, externalRoot: URL?,
-                      workspaceID: String? = nil) async -> Folder? {
+                      projectID: String? = nil) async -> Folder? {
         do {
             let folder = try await server(for: machineID).call(
-                CreateFolder(name: name, path: externalRoot?.path, workspaceID: workspaceID))
-            workspaceMutationError = nil
+                CreateFolder(name: name, path: externalRoot?.path, projectID: projectID))
+            projectMutationError = nil
             await refresh()
             return folder
         } catch {
-            workspaceMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
             return nil
         }
     }
 
     /// Name, pin and default device are the person's, so this Mac's server writes them.
-    func updateWorkspace(id: String, name: String? = nil, isPinned: Bool? = nil, defaultMachineID: String? = nil) async -> Bool {
-        await workspaceMutation(on: nil) {
-            _ = try await $0.call(UpdateWorkspace(workspaceID: id, name: name, pinned: isPinned,
+    func updateProject(id: String, name: String? = nil, isPinned: Bool? = nil, defaultMachineID: String? = nil) async -> Bool {
+        await projectMutation(on: nil) {
+            _ = try await $0.call(UpdateProject(projectID: id, name: name, pinned: isPinned,
                                                   defaultMachineID: defaultMachineID))
         }
     }
 
-    /// Puts the workspaces in the order shown.
-    func setWorkspaceOrder(_ ordered: [WorkspaceRecord]) async -> Bool {
-        await workspaceMutation(on: nil) { _ = try await $0.call(OrderWorkspaces(workspaceIDs: ordered.map(\.id))) }
+    /// Puts the projects in the order shown.
+    func setProjectOrder(_ ordered: [ProjectRecord]) async -> Bool {
+        await projectMutation(on: nil) { _ = try await $0.call(OrderProjects(projectIDs: ordered.map(\.id))) }
     }
 
-    /// Takes a device's folders out of the workspace into one of their own.
-    func unlinkDevice(_ machineID: String, from workspaceID: String) async -> Bool {
-        await workspaceMutation(on: nil) {
-            _ = try await $0.call(UnlinkWorkspaceDevice(workspaceID: workspaceID, machineID: machineID))
+    /// Takes a device's folders out of the project into one of their own.
+    func unlinkDevice(_ machineID: String, from projectID: String) async -> Bool {
+        await projectMutation(on: nil) {
+            _ = try await $0.call(UnlinkProjectDevice(projectID: projectID, machineID: machineID))
         }
     }
 
-    /// Removes the workspace from every library. With `deleteDirectories`, each device's
+    /// Removes the project from every library. With `deleteDirectories`, each device's
     /// server first deletes the directories it made for it; a linked directory stays.
-    func deleteWorkspace(id: String, deleteDirectories: Bool) async -> Bool {
-        let made = deleteDirectories ? workspace(id: id)?.folders.filter(\.managedRoot) ?? [] : []
+    func deleteProject(id: String, deleteDirectories: Bool) async -> Bool {
+        let made = deleteDirectories ? project(id: id)?.folders.filter(\.managedRoot) ?? [] : []
         do {
             // Every device must be connected before any directory goes; a removal that
             // still stops part way can be tried again.
             let owners = try made.map { (folder: $0, server: try server(for: $0.machineID)) }
             for (folder, server) in owners {
-                _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, workspaceID: id))
+                _ = try await server.call(DeleteFolder(folderID: folder.id, deleteDirectory: true, projectID: id))
             }
         } catch {
-            workspaceMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
             await refresh()
             return false
         }
-        return await workspaceMutation(on: nil) { _ = try await $0.call(DeleteWorkspace(workspaceID: id)) }
+        return await projectMutation(on: nil) { _ = try await $0.call(DeleteProject(projectID: id)) }
     }
 
     /// Other directories of the folder's machine its agents may use; the owner's server keeps them.
     func setFolderReferencePaths(id: String, paths: [String]) async -> Bool {
-        await workspaceMutation(on: folder(id: id)?.machineID) {
+        await projectMutation(on: folder(id: id)?.machineID) {
             _ = try await $0.call(UpdateFolder(folderID: id, references: paths))
         }
     }
@@ -692,17 +692,17 @@ final class WorkspaceStore {
             truncated: listing.truncated)
     }
 
-    func clearWorkspaceMutationError() { workspaceMutationError = nil }
+    func clearProjectMutationError() { projectMutationError = nil }
 
     /// Runs `body` on `machineID`'s server, this Mac's when nil, and reads the overview again.
-    private func workspaceMutation(on machineID: String?, _ body: (ServerConnection) async throws -> Void) async -> Bool {
+    private func projectMutation(on machineID: String?, _ body: (ServerConnection) async throws -> Void) async -> Bool {
         do {
             try await body(try server(for: machineID))
-            workspaceMutationError = nil
+            projectMutationError = nil
             await refresh()
             return true
         } catch {
-            workspaceMutationError = error.localizedDescription
+            projectMutationError = error.localizedDescription
             return false
         }
     }
@@ -742,7 +742,7 @@ enum WorkspaceNoteMutation: Sendable {
     /// Into the place of the pinned note or app with this id.
     case movePin(String)
     case rename(String)
-    case moveToWorkspace(String?)
+    case moveToProject(String?)
     case moveToTrash
     case restore
     /// Deletes it and its history for good, in every library.

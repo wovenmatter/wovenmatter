@@ -35,8 +35,8 @@ private let taskFields: [String: JSONValue] = [
                          "description": .string("Repeat every `repeatInterval` of these; omit to run once.")]),
   "repeatInterval": integer("How many units between runs (default 1)."),
   "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
-  "workspaceID": text("Run in this workspace, in its current folder on the device running it."),
-  "machineID": text("The preferred device: it runs there while that is online, else on the workspace's first online device. Default: the workspace's default device, else this one."),
+  "projectID": text("Run in this project, in its current folder on the device running it."),
+  "machineID": text("The preferred device: it runs there while that is online, else on the project's first online device. Default: the project's default device, else this one."),
   "model": text("A model of that runtime; default its default."),
   "newSessionEachRun": flag("Start a new session for every run instead of continuing one."),
   "enabled": flag("Whether it runs (default true)."),
@@ -64,7 +64,7 @@ private let entryShape = Shape([
   "id": Field.string, "kind": Field.choice(scheduleKinds), "title": Field.string,
   "startsAt": Field.string, "timeZone": Field.string, "repeatUnit": Field.string, "repeatInterval": Field.integer,
   "runtime": Field.string, "sessionID": Field.string, "newSessionEachRun": Field.boolean, "disabled": Field.boolean,
-  "machineID": Field.string, "workspaceID": Field.string, "nextFireAt": Field.string, "lastError": Field.string,
+  "machineID": Field.string, "projectID": Field.string, "nextFireAt": Field.string, "lastError": Field.string,
   "prompt": Field.string,
 ], required: ["id"])
 
@@ -82,7 +82,7 @@ private func fields(_ entry: ScheduleEntry, here: String) -> JSONValue {
     "repeatInterval": draft.recurrence.map { .count($0.interval) }, "runtime": draft.runtime.map { .string($0.rawValue) },
     "sessionID": draft.sessionID.map(JSONValue.string), "newSessionEachRun": .bool(draft.newSessionEachRun),
     "disabled": .bool(!draft.enabled), "machineID": entry.machineID == here ? nil : .string(entry.machineID),
-    "workspaceID": draft.workspaceID.map(JSONValue.string),
+    "projectID": draft.projectID.map(JSONValue.string),
     "nextFireAt": entry.state?.nextFireAt.map(JSONValue.time), "lastError": .text(entry.state?.lastError),
     "prompt": .text(String(draft.prompt.prefix(200))),
   ])
@@ -119,7 +119,7 @@ let scheduleTools: [WovenTool] = [
     }),
   WovenTool(
     name: "create_scheduled_task",
-    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its workspace's devices while that one is offline, even while no one has the app open.",
+    description: "Schedule a prompt to run in an agent session at a time, once or repeating; returns its `scheduleID`.\nEach run continues the task's session on the device running it (or starts a new one with `newSessionEachRun`). It runs on its preferred device, or on another of its project's devices while that one is offline, even while no one has the app open.",
     input: schema(taskFields, required: ["title", "prompt", "startsAt", "runtime"]),
     output: scheduleActionShape.schema,
     forBots: false,
@@ -130,7 +130,7 @@ let scheduleTools: [WovenTool] = [
       let draft = ScheduleDraft(
         machineID: arguments.optionalString("machineID") ?? "", kind: .task, title: try arguments.string("title"),
         prompt: try arguments.string("prompt"), newSessionEachRun: arguments.bool("newSessionEachRun") ?? false,
-        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), workspaceID: arguments.optionalString("workspaceID"),
+        runtime: RuntimeKind(rawValue: try arguments.string("runtime")), projectID: arguments.optionalString("projectID"),
         model: arguments.optionalString("model"), startsAt: try date(arguments.string("startsAt"), "startsAt")!,
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
         recurrence: try recurrence(arguments) ?? nil,
@@ -152,7 +152,7 @@ let scheduleTools: [WovenTool] = [
       let id = try arguments.string("scheduleID")
       guard let entry = try await tools.library.schedule(id), entry.kind == .task else { throw ToolFailure("No scheduled task \(id).") }
       var draft = entry.draft
-      if let workspaceID = arguments.optionalString("workspaceID") { draft.workspaceID = workspaceID.isEmpty ? nil : workspaceID }
+      if let projectID = arguments.optionalString("projectID") { draft.projectID = projectID.isEmpty ? nil : projectID }
       if let machineID = arguments.optionalString("machineID") { draft.machineID = machineID }
       if let title = arguments.optionalString("title") { draft.title = title }
       if let prompt = arguments.optionalString("prompt") { draft.prompt = prompt }

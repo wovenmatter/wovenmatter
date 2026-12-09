@@ -33,8 +33,8 @@ struct ScheduledTaskFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Session").font(.system(size: 14, weight: .semibold))
-            FormField("Workspace") {
-                FormMenuPicker(title: "Workspace", selection: workspace, options: workspaceOptions, label: workspaceName)
+            FormField("Project") {
+                FormMenuPicker(title: "Project", selection: project, options: projectOptions, label: projectName)
             }
             FormField("Preferred device") {
                 FormMenuPicker(title: "Preferred device", selection: machine, options: machineOptions) { id in
@@ -78,32 +78,32 @@ struct ScheduledTaskFields: View {
         .task(id: catalogKey + "|" + String(refreshID)) { await loadMetadata() }
     }
 
-    private func workspaceName(_ id: String) -> String {
-        guard !id.isEmpty else { return "All workspaces" }
-        return model.workspace.workspace(id: id)?.name ?? "Unavailable workspace"
+    private func projectName(_ id: String) -> String {
+        guard !id.isEmpty else { return "All projects" }
+        return model.workspace.project(id: id)?.name ?? "Unavailable project"
     }
 
-    /// The task's workspace; it runs in the workspace's current folder on whichever of its
+    /// The task's project; it runs in the project's current folder on whichever of its
     /// devices runs it. Choosing one keeps the preferred device when it is one of them.
-    private var workspace: Binding<String> {
-        Binding(get: { draft.workspaceID ?? "" }, set: { id in
-            draft.workspaceID = id.isEmpty ? nil : id
-            guard let chosen = model.workspace.workspace(id: id), !chosen.machineIDs.contains(machine.wrappedValue),
+    private var project: Binding<String> {
+        Binding(get: { draft.projectID ?? "" }, set: { id in
+            draft.projectID = id.isEmpty ? nil : id
+            guard let chosen = model.workspace.project(id: id), !chosen.machineIDs.contains(machine.wrappedValue),
                   let device = chosen.preferredMachineID ?? chosen.machineIDs.first else { return }
             machine.wrappedValue = device
         })
     }
 
-    /// The workspace's devices, or every device for a task in no workspace.
+    /// The project's devices, or every device for a task in no project.
     private var machineOptions: [String] {
-        var options = model.workspace.workspace(id: draft.workspaceID ?? "")?.machineIDs ?? model.machines.machines.map(\.id)
+        var options = model.workspace.project(id: draft.projectID ?? "")?.machineIDs ?? model.machines.machines.map(\.id)
         if !options.contains(machine.wrappedValue) { options.append(machine.wrappedValue) }
         return options
     }
 
-    private var workspaceOptions: [String] {
-        var options = [""] + model.workspaces.map(\.id)
-        if !options.contains(workspace.wrappedValue) { options.append(workspace.wrappedValue) }
+    private var projectOptions: [String] {
+        var options = [""] + model.projects.map(\.id)
+        if !options.contains(project.wrappedValue) { options.append(project.wrappedValue) }
         return options
     }
 

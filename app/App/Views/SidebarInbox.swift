@@ -49,10 +49,10 @@ private enum InboxItem: Identifiable {
 }
 
 /// Every chat, bot chat and Forum room the person has not settled, from every
-/// workspace, newest first, with pinned threads first. Below them, under Working,
+/// project, newest first, with pinned threads first. Below them, under Working,
 /// every thread with a turn running, those waiting on the person first. Settling
 /// one moves it to the Settled shelf at the bottom until something new comes. It
-/// opens in the workspace rail as a workspace does.
+/// opens in the content rail as a project does.
 struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
@@ -71,7 +71,7 @@ struct SidebarInboxPage: View {
     @State private var kind = InboxKind.all
     @State private var query = ""
     @State private var machineID: String?
-    @State private var workspaceID: String?
+    @State private var projectID: String?
     @State private var botID: String?
     @State private var groupID: String?
     @State private var teamID: String?
@@ -188,15 +188,15 @@ struct SidebarInboxPage: View {
     /// Threads that pass the search and filter, newest first: unsettled, pinned and settled.
     private var items: [InboxItem] {
         var items: [InboxItem] = []
-        let chosenFolders = model.workspace.workspace(id: workspaceID)?.folderIDs ?? []
-        // Each folder's workspace name.
-        let workspaceNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let chosenFolders = model.workspace.project(id: projectID)?.folderIDs ?? []
+        // Each folder's project name.
+        let projectNames = Dictionary(folders.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
-                    && (workspaceID == nil || chat.folderID.map(chosenFolders.contains) == true)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { workspaceNames[$0] })
+                    && (projectID == nil || chat.folderID.map(chosenFolders.contains) == true)
+                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
             }.map(InboxItem.chat)
         }
         if showsBots {
@@ -208,11 +208,11 @@ struct SidebarInboxPage: View {
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    /// A device or workspace choice narrows the list to chats, and a bot, group or
+    /// A device or project choice narrows the list to chats, and a bot, group or
     /// team choice to bots.
     private var showsChats: Bool { kind != .bots && !botFiltered }
     private var showsBots: Bool { kind != .chats && !chatFiltered }
-    private var chatFiltered: Bool { machineID != nil || workspaceID != nil }
+    private var chatFiltered: Bool { machineID != nil || projectID != nil }
     private var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
 
     private func matches(_ fields: String?...) -> Bool {
@@ -313,12 +313,12 @@ struct SidebarInboxPage: View {
         return true
     }
 
-    /// What each filter can still choose, so none points at a device, workspace, bot, group
-    /// or team that is gone, or a workspace that joined another.
+    /// What each filter can still choose, so none points at a device, project, bot, group
+    /// or team that is gone, or a project that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
-        for workspace in model.workspaces { choices.insert("workspace:\(workspace.id)") }
+        for project in model.projects { choices.insert("project:\(project.id)") }
         choices.insert("bot:\(BotTarget.forumBotID)")
         for bot in bots.bots { choices.insert("bot:\(bot.id)") }
         for group in bots.groups { choices.insert("group:\(group.id)") }
@@ -328,7 +328,7 @@ struct SidebarInboxPage: View {
 
     private func dropRemovedFilters(_ choices: Set<String>) {
         if let machineID, !choices.contains("machine:\(machineID)") { self.machineID = nil }
-        if let workspaceID, !choices.contains("workspace:\(workspaceID)") { self.workspaceID = nil }
+        if let projectID, !choices.contains("project:\(projectID)") { self.projectID = nil }
         if let botID, !choices.contains("bot:\(botID)") { self.botID = nil }
         if let groupID, !choices.contains("group:\(groupID)") { self.groupID = nil }
         if let teamID, !choices.contains("team:\(teamID)") { self.teamID = nil }
@@ -343,24 +343,24 @@ struct SidebarInboxPage: View {
     private func clearFilters() {
         kind = .all
         machineID = nil
-        workspaceID = nil
+        projectID = nil
         botID = nil
         groupID = nil
         teamID = nil
     }
 
-    /// One filter button in the header's corner, as a workspace has, opening the
-    /// choices: what to show, then device and workspace for chats, bot, group and
+    /// One filter button in the header's corner, as a project has, opening the
+    /// choices: what to show, then device and project for chats, bot, group and
     /// team for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, device, workspace, bot, group or team") {
+                         help: "Filter by chats or bots, device, project, bot, group or team") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
-            // A workspace not on that device would hide everything.
-            if let machine, let workspaceID, model.workspace.workspace(id: workspaceID)?.machineIDs.contains(machine) != true {
-                self.workspaceID = nil
+            // A project not on that device would hide everything.
+            if let machine, let projectID, model.workspace.project(id: projectID)?.machineIDs.contains(machine) != true {
+                self.projectID = nil
             }
         }
     }
@@ -379,13 +379,13 @@ struct SidebarInboxPage: View {
                     chooseChats { machineID = machine.id }
                 }
             }
-            let shownWorkspaces = model.workspaces.filter { workspace in machineID.map(workspace.machineIDs.contains) ?? true }
-            if !shownWorkspaces.isEmpty {
-                RailFilterSection(title: "Workspace")
-                RailFilterChoice(title: "All workspaces", chosen: workspaceID == nil) { workspaceID = nil }
-                ForEach(shownWorkspaces) { workspace in
-                    RailFilterChoice(title: workspace.name, chosen: workspaceID == workspace.id) {
-                        chooseChats { workspaceID = workspace.id }
+            let shownProjects = model.projects.filter { project in machineID.map(project.machineIDs.contains) ?? true }
+            if !shownProjects.isEmpty {
+                RailFilterSection(title: "Project")
+                RailFilterChoice(title: "All projects", chosen: projectID == nil) { projectID = nil }
+                ForEach(shownProjects) { project in
+                    RailFilterChoice(title: project.name, chosen: projectID == project.id) {
+                        chooseChats { projectID = project.id }
                     }
                 }
             }
@@ -419,7 +419,7 @@ struct SidebarInboxPage: View {
     }
 
 
-    /// A device or workspace choice clears the bot choices, which would hide every chat.
+    /// A device or project choice clears the bot choices, which would hide every chat.
     private func chooseChats(_ choose: () -> Void) {
         choose()
         botID = nil
@@ -431,6 +431,6 @@ struct SidebarInboxPage: View {
     private func chooseBots(_ choose: () -> Void) {
         choose()
         machineID = nil
-        workspaceID = nil
+        projectID = nil
     }
 }

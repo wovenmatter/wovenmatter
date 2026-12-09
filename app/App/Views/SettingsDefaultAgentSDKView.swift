@@ -12,33 +12,33 @@ struct SettingsDefaultAgentSDKView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(inScope) { workspace in
-                let state = connections.sdkState(on: workspace.id)
-                if workspace.isThisMachine {
+            ForEach(inScope) { device in
+                let state = connections.sdkState(on: device.id)
+                if device.isThisMachine {
                     VStack(alignment: .leading, spacing: 10) {
                         if connections.scope == "global" {
-                            workspaceLabel(workspace, state: state)
+                            deviceLabel(device, state: state)
                         }
-                        workspaceContent(workspace, state: state)
+                        deviceContent(device, state: state)
                     }
                     .padding(.vertical, 3)
                     .task {
-                        let state = connections.sdkState(on: workspace.id)
-                        if state.status == nil && !state.busy { perform(.status, in: workspace) }
+                        let state = connections.sdkState(on: device.id)
+                        if state.status == nil && !state.busy { perform(.status, in: device) }
                     }
                 } else {
-                    DisclosureGroup(isExpanded: Binding(get: { expanded.contains(workspace.id) }, set: { value in
+                    DisclosureGroup(isExpanded: Binding(get: { expanded.contains(device.id) }, set: { value in
                         if value {
-                            expanded.insert(workspace.id)
-                            let state = connections.sdkState(on: workspace.id)
-                            if state.status == nil && !state.busy { perform(.status, in: workspace) }
-                        } else { expanded.remove(workspace.id) }
+                            expanded.insert(device.id)
+                            let state = connections.sdkState(on: device.id)
+                            if state.status == nil && !state.busy { perform(.status, in: device) }
+                        } else { expanded.remove(device.id) }
                     })) {
-                        if expanded.contains(workspace.id) {
-                            workspaceContent(workspace, state: state).padding(.top, 10).padding(.bottom, 4)
+                        if expanded.contains(device.id) {
+                            deviceContent(device, state: state).padding(.top, 10).padding(.bottom, 4)
                         }
                     } label: {
-                        workspaceLabel(workspace, state: state)
+                        deviceLabel(device, state: state)
                     }
                     .disclosureGroupStyle(SettingsDisclosureGroupStyle())
                     .padding(.vertical, 3)
@@ -47,14 +47,14 @@ struct SettingsDefaultAgentSDKView: View {
         }
     }
 
-    private func workspaceLabel(_ workspace: Machine, state: PiDurableSDKState) -> some View {
+    private func deviceLabel(_ device: Machine, state: PiDurableSDKState) -> some View {
         HStack {
-            Text(workspace.name).font(.settingsBody.weight(.medium))
+            Text(device.name).font(.settingsBody.weight(.medium))
             if state.busy { ProgressView().controlSize(.mini) }
         }
     }
 
-    @ViewBuilder private func workspaceContent(_ workspace: Machine, state: PiDurableSDKState) -> some View {
+    @ViewBuilder private func deviceContent(_ device: Machine, state: PiDurableSDKState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             let hasUpdate = state.status?.sdks.contains { $0.updateAvailable || $0.consistent == false } == true
             let summary = state.status?.sdks.map { sdk in
@@ -69,7 +69,7 @@ struct SettingsDefaultAgentSDKView: View {
                 tone: state.status?.sdks.allSatisfy({ $0.installedVersion != nil }) == true ? .good : .neutral) {
                 Button(state.busy ? (state.operation == .update ? "Updating…" : "Checking…")
                     : hasUpdate ? "Update" : "Check for updates") {
-                    perform(hasUpdate ? .update : .check, in: workspace)
+                    perform(hasUpdate ? .update : .check, in: device)
                 }.buttonStyle(SettingsQuietButtonStyle()).disabled(state.busy)
             }
             if let notice = state.status?.notice { SettingsNote(notice) }

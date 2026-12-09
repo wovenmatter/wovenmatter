@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AgentDisclosureKey {
-    static let workspaces = "section:workspaces"
+    static let projects = "section:projects"
 }
 
 enum AgentDisclosureStore {
@@ -73,9 +73,9 @@ enum SidebarStyle: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .adaptive: "Keep navigation visible and open workspace contents beside it."
-        case .single: "Open workspace contents in place of the navigation sidebar."
-        case .split: "Keep navigation and workspace sidebars visible on opposite sides."
+        case .adaptive: "Keep navigation visible and open the content sidebar beside it."
+        case .single: "Open the content sidebar in place of the navigation sidebar."
+        case .split: "Keep navigation and content sidebars visible on opposite sides."
         }
     }
 }
@@ -92,10 +92,10 @@ enum SidebarPage: Hashable, Sendable {
     case workspace
 }
 
-/// What the workspace page lists: the selected workspace's chats, notes and apps,
+/// What the content-rail page lists: the selected project's chats, notes and apps,
 /// the Inbox or the bots.
 enum SidebarWorkspaceContent: Hashable, Sendable {
-    case workspace
+    case project
     case inbox
     case bots
 }
@@ -103,9 +103,9 @@ enum SidebarWorkspaceContent: Hashable, Sendable {
 struct SidebarNavigationState: Equatable, Sendable {
     private(set) var singlePage = SidebarPage.navigation
     private(set) var adaptiveWorkspaceVisible = false
-    private(set) var content = SidebarWorkspaceContent.workspace
+    private(set) var content = SidebarWorkspaceContent.project
 
-    /// A workspace's contents, the Inbox or the bots, each in the workspace page in
+    /// A project's contents, the Inbox or the bots, each in the content-rail page in
     /// place of the others.
     mutating func show(_ next: SidebarWorkspaceContent) {
         open(next)
@@ -116,7 +116,7 @@ struct SidebarNavigationState: Equatable, Sendable {
         adaptiveWorkspaceVisible = false
     }
 
-    /// The workspace page on screen, if any: Split always shows it.
+    /// The content-rail page on screen, if any: Split always shows it.
     func shownContent(style: SidebarStyle) -> SidebarWorkspaceContent? {
         switch style {
         case .adaptive: adaptiveWorkspaceVisible ? content : nil
@@ -132,7 +132,7 @@ struct SidebarNavigationState: Equatable, Sendable {
     }
 
     /// A compact window has room for one rail page, so Adaptive then shows the
-    /// workspace's contents alone, with a back button, as Single does.
+    /// content-rail page alone, with a back button, as Single does.
     func pages(
         for side: SidebarSide,
         style: SidebarStyle,

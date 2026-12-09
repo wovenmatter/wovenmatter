@@ -289,7 +289,7 @@ private struct DatabaseLinkPopover: View {
                     }
                 }
             }
-            Picker("Workspace", selection: $sourceID) {
+            Picker("Device", selection: $sourceID) {
                 ForEach(sources) { Text($0.name).tag($0.id) }
             }
             Picker("Database", selection: $databaseID) {

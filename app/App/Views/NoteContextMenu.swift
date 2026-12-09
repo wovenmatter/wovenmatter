@@ -6,7 +6,7 @@ enum NoteMenuAction {
     /// Into the place of the pinned note or app with this id.
     case movePin(String)
     case rename
-    case moveToWorkspace(String?)
+    case moveToProject(String?)
     case export(WorkspaceNoteExportFormat)
     case moveToTrash
 }
@@ -14,9 +14,9 @@ enum NoteMenuAction {
 struct NoteContextMenu: ViewModifier {
     @Environment(\.workspaceApplicationModel) private var model
     let note: WorkspaceNoteRecord
-    var workspaceChoices: [WorkspaceRecord] = []
-    var workspaceID: String? = nil
-    var onMoveToWorkspace: ((String?) -> Void)? = nil
+    var projectChoices: [ProjectRecord] = []
+    var projectID: String? = nil
+    var onMoveToProject: ((String?) -> Void)? = nil
     /// Set where the row shows among the pinned notes or apps, which it can move among.
     var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
@@ -32,11 +32,11 @@ struct NoteContextMenu: ViewModifier {
                         PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(note, .movePin($0)) }
                     }
                     Button("Rename") { onAction(note, .rename) }
-                    if let onMoveToWorkspace, !workspaceChoices.isEmpty {
-                        Menu("Move to workspace") {
-                            workspaceTarget("None", id: nil, move: onMoveToWorkspace)
-                            ForEach(workspaceChoices) { workspace in
-                                workspaceTarget(workspace.name, id: workspace.id, move: onMoveToWorkspace)
+                    if let onMoveToProject, !projectChoices.isEmpty {
+                        Menu("Move to project") {
+                            projectTarget("None", id: nil, move: onMoveToProject)
+                            ForEach(projectChoices) { project in
+                                projectTarget(project.name, id: project.id, move: onMoveToProject)
                             }
                         }
                     }
@@ -51,18 +51,18 @@ struct NoteContextMenu: ViewModifier {
             }
             .id(RowMenuIdentity(id: note.id, title: note.title, isPinned: note.isPinned, actionsRestricted: isBusy,
                                 pinnedNeighbors: pinnedNeighbors))
-            .id(workspaceChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (workspaceID ?? ""))
+            .id(projectChoices.map { "\($0.id):\($0.name)" }.joined(separator: ",") + "|" + (projectID ?? ""))
     }
 
-    private func workspaceTarget(_ title: String, id: String?, move: @escaping (String?) -> Void) -> some View {
+    private func projectTarget(_ title: String, id: String?, move: @escaping (String?) -> Void) -> some View {
         Button { move(id) } label: {
-            if workspaceID == id {
+            if projectID == id {
                 Label(title, systemImage: "checkmark")
             } else {
                 Text(title)
             }
         }
-        .disabled(workspaceID == id)
+        .disabled(projectID == id)
     }
 }
 

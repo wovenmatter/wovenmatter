@@ -19,7 +19,7 @@ struct SettingsBackgroundServerView: View {
         self.onBack = onBack
     }
 
-    /// This Mac's server; another machine's is managed from its workspace page.
+    /// This Mac's server; another machine's is managed from its device page.
     private var machineID: String? { model.thisMachine?.id }
 
     var body: some View {
