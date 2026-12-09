@@ -236,6 +236,7 @@ struct SidebarRail: View, Equatable {
             projects: projects,
             conversations: conversations,
             notes: notes,
+            apps: apps,
             runningConversationIDs: runningConversationIDs,
             selectedProjectID: selectedProjectID,
             selection: selection,
@@ -346,6 +347,7 @@ struct SidebarNavigationPage: View {
     let projects: [ProjectRecord]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
+    let apps: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedProjectID: String?
     let selection: SidebarSelection
@@ -765,7 +767,8 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    /// Chats in each project, by the project's id, whichever device's folder they are in.
+    /// The chats, notes and apps in each project, by the project's id. A chat counts
+    /// whichever device's folder it is in.
     private var projectContentCounts: [String: ProjectContentCounts] {
         let projectOf = Dictionary(folders.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         var counts: [String: ProjectContentCounts] = [:]
@@ -773,6 +776,12 @@ struct SidebarNavigationPage: View {
             if let projectID = conversation.folderID.flatMap({ projectOf[$0] }) {
                 counts[projectID, default: .init()].chats += 1
             }
+        }
+        for projectID in notes.compactMap(\.projectID) {
+            counts[projectID, default: .init()].notes += 1
+        }
+        for projectID in apps.compactMap(\.projectID) {
+            counts[projectID, default: .init()].apps += 1
         }
         return counts
     }

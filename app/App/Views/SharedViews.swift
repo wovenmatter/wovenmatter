@@ -1054,12 +1054,16 @@ func shortTime(_ date: Date?) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day())
 }
 
-/// The chats in a project, as its hover card counts them.
+/// The chats, notes and apps in a project: its row shows the total, its hover card each kind it has.
 struct ProjectContentCounts: Equatable {
     var chats = 0
-    var total: Int { chats }
+    var notes = 0
+    var apps = 0
+    var total: Int { chats + notes + apps }
     var summary: String {
-        "\(chats) \(chats == 1 ? "chat" : "chats")"
+        let kinds = [(chats, "chat"), (notes, "note"), (apps, "app")].filter { $0.0 > 0 }
+        guard !kinds.isEmpty else { return "0 items" }
+        return kinds.map { count, noun in "\(count) \(noun)\(count == 1 ? "" : "s")" }.joined(separator: ", ")
     }
 }
 
