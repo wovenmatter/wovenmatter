@@ -25,7 +25,7 @@ struct BotTranscriptScroll<Content: View>: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-                .padding(.bottom, 16)
+                .padding(.bottom, 32)
             }
             .scrollIndicators(.never)
             .scrollDismissesKeyboard(.interactively)

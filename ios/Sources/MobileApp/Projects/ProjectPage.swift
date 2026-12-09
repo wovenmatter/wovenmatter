@@ -162,7 +162,12 @@ struct ProjectPage: View {
                 }
                 .accessibilityIdentifier("project-new-chat-quick-chat")
             } else {
-                ForEach(app.workspace.agents(on: machineID)) { agent in
+                let agents = app.workspace.agents(on: machineID)
+                // A section with nothing in it would not show at all.
+                if agents.isEmpty {
+                    Button(reachable ? "No agents" : "Chats start here when it is back") {}.disabled(true)
+                }
+                ForEach(agents) { agent in
                     Button { model.newChat(ChatTarget(runtime: agent.runtimeKind.runtime, machineID: machineID, folderID: folder.id)) } label: {
                         Label { Text(agent.displayName) } icon: { harnessImage(agent.runtimeKind) }
                     }
