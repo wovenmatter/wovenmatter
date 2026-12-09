@@ -402,6 +402,12 @@ final class AgentSettingsStore {
         try await reloadLocalServers(on: machineID)
     }
 
+    /// Sets one model's context window on that machine, or with nil goes back to what its server reports.
+    func setLocalContextWindow(_ tokens: Int?, model: String, of server: LocalModelServer, on machineID: String?) async throws {
+        _ = try await requireServer(for: machineID).call(SetLocalModelContextWindow(id: server.id, model: model, tokens: tokens))
+        try await reloadLocalServers(on: machineID)
+    }
+
     func removeLocalServer(_ server: LocalModelServer, on machineID: String?) async throws {
         _ = try await requireServer(for: machineID).call(RemoveLocalModelServer(id: server.id))
         try await reloadLocalServers(on: machineID)

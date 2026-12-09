@@ -263,10 +263,14 @@ actor Secrets {
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
   }
 
-  /// The model servers as Pi Durable registers them, without their keys.
+  /// The model servers as Pi Durable registers them, without their keys, with
+  /// the context window of each model that has one.
   func piLocalServers() -> JSONValue {
-    .array(((try? localModelServers()) ?? []).map {
-      .object(["id": .string($0.server.id), "url": .string($0.server.url), "models": .array($0.server.models.map(JSONValue.string))])
+    .array(((try? localModelServers()) ?? []).map { saved in
+      let server = saved.server
+      let windows = server.models.compactMap { model in server.contextWindow(of: model).map { (model, JSONValue.integer(Int64($0))) } }
+      return .object(["id": .string(server.id), "url": .string(server.url), "models": .array(server.models.map(JSONValue.string)),
+                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first }))])
     })
   }
 
