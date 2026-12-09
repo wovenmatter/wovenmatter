@@ -1,12 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// The pages Settings opens, on its own navigation stack.
+/// The pages Settings opens.
 enum SettingsPage: Hashable {
-    case machines
+    case general
+    /// The person's machines, or the connect screen before there are any.
+    case devices
     /// Connecting again with a new code, once machines are connected.
     case connect
-    case device
     case quickChat
     case providers
     /// One provider's sign-ins and keys, by its row's id in `ProviderRow`.
@@ -15,7 +16,6 @@ enum SettingsPage: Hashable {
     case modelServer(String?)
     case defaultModel
     case composerModels
-    case appearance
     case dictation
 }
 
@@ -63,11 +63,11 @@ struct SettingsLinkRow: View {
     var detail: String? = nil
     var value: String? = nil
     var tone: SettingsTone? = nil
-    let page: SettingsPage
+    let route: MobileRoute
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 20
 
     var body: some View {
-        NavigationLink(value: page) {
+        NavigationLink(value: route) {
             HStack(spacing: 12) {
                 if let glyph {
                     LucideIcon(glyph: glyph, size: iconSize).frame(width: iconSize + 4).foregroundStyle(WovenPalette.foreground)
@@ -87,6 +87,13 @@ struct SettingsLinkRow: View {
         .settingsRow()
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "")
+    }
+}
+
+extension SettingsLinkRow {
+    init(title: String, glyph: LucideGlyph? = nil, detail: String? = nil, value: String? = nil,
+         tone: SettingsTone? = nil, page: SettingsPage) {
+        self.init(title: title, glyph: glyph, detail: detail, value: value, tone: tone, route: .settings(page))
     }
 }
 

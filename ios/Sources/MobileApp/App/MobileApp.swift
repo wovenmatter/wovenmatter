@@ -26,7 +26,7 @@ struct MobileApp: App {
                 .onOpenURL { url in
                     // A connection link from a Mac's QR code: `…://connect/<code>`.
                     guard let code = ConnectionCode(link: url) else { return }
-                    model.openSettings(.connect(code))
+                    model.connect(code)
                 }
         }
     }

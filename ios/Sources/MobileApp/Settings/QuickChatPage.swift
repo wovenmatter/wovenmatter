@@ -1,7 +1,7 @@
 import SwiftUI
 import WovenProtocol
 
-/// Quick Chat on this device: its sign-ins, the models it offers, and the
+/// Quick Chat on this device: the models it offers, and the
 /// defaults new chats start with. These are the device's own Pi Durable
 /// settings (`piDurable.<device>`, `agentDefaults.piDurable.<device>`).
 struct QuickChatPage: View {
@@ -12,18 +12,9 @@ struct QuickChatPage: View {
     @State private var error: String?
 
     private var agent: AgentSettingsStore { model.app.connections }
-    private var connections: MachineProviderConnections { agent.connections(on: deviceID) }
 
     var body: some View {
         List {
-            Section {
-                SettingsLinkRow(title: "Subscriptions & API Keys", detail: "Sign in to the providers whose models Quick Chat uses.",
-                                value: providersSummary, tone: connections.availableModelProviderIDs.isEmpty ? .warning : .good,
-                                page: .providers)
-                    .accessibilityIdentifier("quick-chat-providers")
-            } header: {
-                SettingsHeader(title: "Quick Chat", detail: "Quick questions, web search and artifacts on this \(ThisDevice.kind). Powered by Pi Durable.")
-            }
             Section {
                 SettingsLinkRow(title: "Default model", value: defaultModelName, page: .defaultModel)
                     .accessibilityIdentifier("quick-chat-default-model")
@@ -31,7 +22,7 @@ struct QuickChatPage: View {
                                 page: .composerModels)
                     .accessibilityIdentifier("quick-chat-composer-models")
             } header: {
-                SettingsHeader(title: "Models")
+                SettingsHeader(title: "Models", detail: "Quick Chat runs on this \(ThisDevice.kind) with Pi Durable, on your Subscriptions & API Keys.")
             }
             if !thinkingLevels.isEmpty {
                 Section {
@@ -58,11 +49,6 @@ struct QuickChatPage: View {
             await loadThinking()
         }
         .onChange(of: agent.configuration.defaultModel) { _, _ in Task { await loadThinking() } }
-    }
-
-    private var providersSummary: String {
-        let count = connections.availableModelProviderIDs.count
-        return count == 0 ? "None" : "\(count) connected"
     }
 
     private var defaultModelName: String {

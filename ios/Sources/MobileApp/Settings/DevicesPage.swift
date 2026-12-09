@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The person's machines, as this device's core reaches them. With none
 /// remembered it is the connect screen.
-struct MachinesPage: View {
+struct DevicesPage: View {
     @Bindable var model: MobileModel
     @Bindable var connector: MachineConnector
     @State private var confirmsDisconnect = false
@@ -18,25 +18,25 @@ struct MachinesPage: View {
                         MachineRow(machine: machine)
                     }
                 } header: {
-                    SettingsHeader(title: "Your machines")
+                    SettingsHeader(title: "Your devices", detail: "The Mac and Linux machines your chats run on.")
                 }
                 Section {
                     SettingsLinkRow(title: "Connect with a new code", page: .connect)
-                        .accessibilityIdentifier("machines-new-code")
+                        .accessibilityIdentifier("devices-new-code")
                     SettingsActionRow(title: "Disconnect", destructive: true) { confirmsDisconnect = true }
                         .disabled(disconnecting)
-                        .accessibilityIdentifier("machines-disconnect")
+                        .accessibilityIdentifier("devices-disconnect")
                 }
             } else {
                 ConnectSection(model: model, connector: connector)
             }
         }
-        .settingsPage("Machines")
+        .settingsPage("Devices")
         .confirmationDialog("Disconnect this \(ThisDevice.kind)?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { disconnect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This \(ThisDevice.kind) forgets your machines and stops syncing. Its chats and artifacts stay on it.")
+            Text("This \(ThisDevice.kind) forgets your devices and stops syncing. Its chats, notes and apps stay on it.")
         }
     }
 

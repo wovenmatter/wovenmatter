@@ -1,33 +1,44 @@
 import SwiftUI
 
-/// New Chat, as a native menu's items: Quick Chat first, then each connected
-/// machine under its own name with its agents, an offline one's agents off.
-/// Choosing one shows the new chat on the tab the person is on.
+/// New Chat, as a native menu's items: Quick Chat on this device, then No
+/// project and every project, as the Mac's New chat lists them. The chat
+/// opens at once on the tab the person is on, with the harness last used.
 struct NewChatMenuItems: View {
     @Bindable var model: MobileModel
 
-    private var app: ApplicationModel { model.app }
-
     var body: some View {
-        Button { model.newChat(.quickChat) } label: {
+        Button { model.newQuickChat() } label: {
             Label { Text("Quick Chat") } icon: { harnessImage(.defaultAgent) }
         }
         .accessibilityIdentifier("new-chat-quick-chat")
-        ForEach(app.machines.connectedMachines) { machine in
-            let agents = app.workspace.agents(on: machine.id)
-            if !agents.isEmpty {
-                let name = app.settings.deviceName(of: machine)
-                Section(machine.isOnline ? name : "\(name) · Offline") {
-                    ForEach(agents) { agent in
-                        Button {
-                            model.newChat(ChatTarget(runtime: agent.runtimeKind.runtime, machineID: machine.id))
-                        } label: {
-                            Label { Text(agent.displayName) } icon: { harnessImage(agent.runtimeKind) }
-                        }
-                        .disabled(!machine.isOnline)
-                        .accessibilityIdentifier("new-chat-\(agent.id)")
-                    }
-                }
+        let hasMachine = model.app.machines.isConnected
+        let projects = HomePlaces(model: model).projects
+        Section {
+            // Without a machine, a chat in no project is a Quick Chat.
+            if hasMachine {
+                Button("No project") { model.newChat(in: nil) }
+                    .accessibilityIdentifier("new-chat-no-project")
+            }
+            ForEach(projects) { project in
+                Button(project.name) { model.newChat(in: project) }
+                    .accessibilityIdentifier("new-chat-project-\(project.id)")
+            }
+        }
+    }
+}
+
+/// New Note, as a native menu's items: No project and every project.
+struct NewNoteMenuItems: View {
+    @Bindable var model: MobileModel
+    let actions: HomeItemActions
+
+    var body: some View {
+        Button("No project") { actions.create(.note, projectID: nil, model: model) }
+            .accessibilityIdentifier("new-note-no-project")
+        Section {
+            ForEach(HomePlaces(model: model).projects) { project in
+                Button(project.name) { actions.create(.note, projectID: project.id, model: model) }
+                    .accessibilityIdentifier("new-note-project-\(project.id)")
             }
         }
     }

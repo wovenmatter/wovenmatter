@@ -1,17 +1,35 @@
 import SwiftUI
 import UIKit
 
+/// The mark and the name, as the Mac's sidebar heads its list.
+struct WovenWordmark: View {
+    @ScaledMetric(relativeTo: .title3) private var mark: CGFloat = 23
+
+    var body: some View {
+        HStack(spacing: 9) {
+            WovenMark(height: mark)
+            Text("Woven Matter").font(.title3.weight(.semibold)).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// The header every tab's root page starts with: the title, with an optional
-/// line beneath it, and one action at the trailing edge.
+/// line beneath it, and its actions at the trailing edge. Home's title is the wordmark.
 struct TabRootHeader<Trailing: View>: View {
-    let title: String
+    var title: String? = nil
     var subtitle: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                if let title {
+                    Text(title).font(.title3.weight(.semibold)).lineLimit(1)
+                } else {
+                    WovenWordmark()
+                }
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
                 }
@@ -21,7 +39,7 @@ struct TabRootHeader<Trailing: View>: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("tab-title")
             Spacer(minLength: 0)
-            trailing()
+            HStack(spacing: 2) { trailing() }
                 .buttonStyle(WovenIconButtonStyle())
                 .hoverEffect(.highlight)
         }

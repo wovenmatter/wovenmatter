@@ -37,6 +37,7 @@ targets:
       - path: ../app/App/Platform/WebLinkDestination.swift
       - path: ../app/App/Views/WovenStyle.swift
       - path: ../app/App/Views/WovenColors.swift
+      - path: ../app/App/Views/WovenMark.swift
       - path: ../app/App/Views/ConversationResponse.swift
       - path: ../app/App/Views/ConversationWorkTranscript.swift
       - path: ../app/App/Views/ConversationHTMLRenderView.swift

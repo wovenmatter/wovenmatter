@@ -78,7 +78,7 @@ struct ConnectSection: View {
     private var statusLine: (text: String, isError: Bool)? {
         switch connector.phase {
         case .connecting: ("Connecting to your Mac…", false)
-        case .finding: ("Finding your machines…", false)
+        case .finding: ("Finding your devices…", false)
         case .failed(let message): (message, true)
         case .idle: connector.problem.map { ($0, true) }
         }

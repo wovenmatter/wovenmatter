@@ -2,9 +2,10 @@ import SwiftUI
 import WovenProtocol
 
 /// The Inbox: every chat, bot chat and Forum room from every workspace that
-/// is not settled, newest first, under the search field and the one filter
-/// control. Pinned sits above the list while something pinned is in it, and
-/// the Settled shelf, folded by default, sits at the bottom.
+/// is not settled, newest first with the pinned ones on top, under the search
+/// field and the one filter control, as on the Mac. Threads with a turn
+/// running sit below them under Working, and the Settled shelf, folded by
+/// default, at the bottom.
 ///
 /// Swipe a row from its trailing edge to settle it (a full swipe settles),
 /// or from its leading edge to pin it; its context menu has Settle with the
@@ -25,13 +26,12 @@ struct InboxList: View {
     @State private var query = ""
     /// The filter, and which sections are folded, kept for the session.
     @SceneStorage("wovenmatter.mobile.inbox.filter") private var filter = InboxFilter()
-    @SceneStorage("wovenmatter.mobile.inbox.pinned-open") private var pinnedOpen = true
-    @SceneStorage("wovenmatter.mobile.inbox.threads-open") private var threadsOpen = true
+    @SceneStorage("wovenmatter.mobile.inbox.working-open") private var workingOpen = true
     /// The Settled shelf starts folded and stays as it was left, as on the Mac.
     @AppStorage("wovenmatter.mobile.inbox.settled-open") private var settledOpen = false
     /// Settled rows shown before Show more.
     @State private var settledLimit = 10
-    /// Threads just settled out of Pinned, until their unpin arrives.
+    /// Pinned threads just settled, until their unpin arrives.
     @State private var unpinning: Set<String> = []
     @ScaledMetric(relativeTo: .body) private var logo: CGFloat = 22
 
@@ -44,6 +44,15 @@ struct InboxList: View {
     var body: some View {
         let content = InboxContent(model: model, query: query, filter: filter, unpinning: unpinning)
         VStack(spacing: 0) {
+            TabRootHeader(title: "Inbox", subtitle: content.count == 1 ? "1 chat" : "\(content.count) chats") {
+                Menu {
+                    NewChatMenuItems(model: model)
+                } label: {
+                    LucideIcon(glyph: .squarePen, size: 20).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("New Chat")
+                .accessibilityIdentifier("inbox-new-chat")
+            }
             HStack(spacing: 8) {
                 WovenSearchField(text: $query, prompt: "Search inbox")
                     .accessibilityIdentifier("inbox-search")
@@ -84,18 +93,14 @@ struct InboxList: View {
                             glyph: .messageSquare, identifier: "inbox-empty-no-chats")
                 .modifier(InboxListRow(separated: false))
         } else {
-            if !content.pinned.isEmpty {
-                heading("Pinned", expanded: pinnedOpen, identifier: "inbox-pinned") { pinnedOpen.toggle() }
-                if pinnedOpen {
-                    ForEach(content.pinned) { row($0, first: $0.id == content.pinned.first?.id) }
+            if content.count == 0 { emptyState.modifier(InboxListRow(separated: false)) }
+            ForEach(content.threads) { row($0, first: $0.id == content.threads.first?.id) }
+            if !content.working.isEmpty {
+                heading("Working", count: content.working.count, expanded: workingOpen, identifier: "inbox-working") {
+                    workingOpen.toggle()
                 }
-                heading("Threads", expanded: threadsOpen, identifier: "inbox-threads") { threadsOpen.toggle() }
-            }
-            if content.pinned.isEmpty || threadsOpen {
-                if content.threads.isEmpty {
-                    emptyState.modifier(InboxListRow(separated: false))
-                } else {
-                    ForEach(content.threads) { row($0, first: $0.id == content.threads.first?.id) }
+                if workingOpen {
+                    ForEach(content.working) { row($0, first: $0.id == content.working.first?.id) }
                 }
             }
             if !content.settled.isEmpty { shelf(content.settled) }
@@ -105,11 +110,11 @@ struct InboxList: View {
     /// Nothing to settle: the search or the filter hides it, or all is settled.
     @ViewBuilder private var emptyState: some View {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            InboxEmptyState(title: "No threads match", caption: "Try other words, or clear the search.",
+            InboxEmptyState(title: "No chats match", caption: "Try other words, or clear the search.",
                             identifier: "inbox-empty-search")
         } else if filter.isFiltering {
             VStack(spacing: 0) {
-                InboxEmptyState(title: "Nothing to settle here", caption: "The filter hides every other thread.",
+                InboxEmptyState(title: "Nothing to settle here", caption: "The filter hides every other chat.",
                                 identifier: "inbox-empty-filter")
                 Button("Clear filters") { filter.clear() }
                     .buttonStyle(WovenQuietButtonStyle())
@@ -169,7 +174,7 @@ struct InboxList: View {
         switch item {
         case .chat(let chat):
             InboxRow(title: chat.title, place: places.place(of: chat), date: item.date, unread: chat.unread,
-                     isPinned: chat.isPinned, activity: activity(chat.activity), settled: settled,
+                     isPinned: chat.isPinned, activity: InboxContent.activity(item, model: model), settled: settled,
                      identifier: "inbox-chat-\(chat.id)") {
                 AgentIcon(runtime: chat.runtimeKind, size: logo)
             } action: {
@@ -184,7 +189,7 @@ struct InboxList: View {
         case .bot(let chat):
             let label = InboxBotChatLabel(chat)
             InboxRow(title: label.title, place: label.place, date: item.date, unread: chat.unread,
-                     isPinned: chat.isPinned, activity: app.bots.isRunning(chat.target) ? .running : .idle,
+                     isPinned: chat.isPinned, activity: InboxContent.activity(item, model: model),
                      settled: settled, identifier: "inbox-bot-\(chat.sessionID)") {
                 HomeGlyph(glyph: label.glyph)
             } action: {
@@ -200,15 +205,7 @@ struct InboxList: View {
         }
     }
 
-    private func activity(_ activity: SessionActivity) -> InboxRowActivity {
-        switch activity {
-        case .working: .running
-        case .blocked: .waiting
-        default: .idle
-        }
-    }
-
-    /// Settle, or Un-settle on the shelf. A pinned thread settles out of Pinned.
+    /// Settle, or Un-settle on the shelf. Settling unpins it too.
     /// Swipes show the glyph; the context menu has only words, as the chat's
     /// other actions there do.
     @ViewBuilder private func settleButton(_ item: InboxItem, glyph: Bool = true) -> some View {
@@ -221,14 +218,23 @@ struct InboxList: View {
         }
     }
 
-    /// Pinning is the person's and works while the thread's owner is away.
-    private func pinButton(_ item: InboxItem, glyph: Bool = true) -> some View {
-        Button {
-            actions.mutate(chat: item.sessionID, .setPinned(!item.isPinned), app)
-        } label: {
-            InboxActionLabel(title: item.isPinned ? "Unpin" : "Pin", glyph: glyph ? .pin : nil)
+    /// A bot's channel and the Forum have no pin.
+    @ViewBuilder private func pinButton(_ item: InboxItem, glyph: Bool = true) -> some View {
+        if item.canPin {
+            Button { setPinned(item, !item.isPinned) } label: {
+                InboxActionLabel(title: item.isPinned ? "Unpin" : "Pin", glyph: glyph ? .pin : nil)
+            }
+            .accessibilityIdentifier("inbox-pin-\(item.sessionID)")
         }
-        .accessibilityIdentifier("inbox-pin-\(item.sessionID)")
+    }
+
+    /// A chat's pin is in the library; a bot thread's is its runtime's, which
+    /// the library mirrors.
+    private func setPinned(_ item: InboxItem, _ pinned: Bool) {
+        switch item {
+        case .chat(let chat): actions.mutate(chat: chat.id, .setPinned(pinned), app)
+        case .bot(let chat): Task { await app.bots.setPinned(chat, pinned: pinned) }
+        }
     }
 
     /// Marks it read and moves it to the shelf at once; settling unpins it too.
@@ -236,7 +242,7 @@ struct InboxList: View {
         withAnimation(motion) {
             if item.isPinned {
                 unpinning.insert(item.sessionID)
-                actions.mutate(chat: item.sessionID, .setPinned(false), app)
+                setPinned(item, false)
             }
             app.workspace.setSettled(id: item.sessionID, settled: true)
         }

@@ -64,13 +64,13 @@ struct ChatTranscript: View {
                         .id(row.id)
                         .padding(.top, row.id == rows.first?.id ? 0 : row.layout.spacingBefore)
                     }
-                    Color.clear.frame(height: 1).id(Self.end)
+                    // The room the composer fades over, part of the end so following it shows all of the last line.
+                    Color.clear.frame(height: 32).id(Self.end)
                 }
                 .frame(maxWidth: ConversationMetrics.column)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-                .padding(.bottom, 32)
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom, for: .initialOffset)

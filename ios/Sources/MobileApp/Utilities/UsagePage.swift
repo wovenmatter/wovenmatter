@@ -224,7 +224,7 @@ struct UsagePage: View {
                     .accessibilityIdentifier("usage-machine-\(machine.id)")
                 }
                 if !model.app.machines.isConnected {
-                    Button { model.openSettings(.connectMachine) } label: {
+                    Button { model.openConnect() } label: {
                         HomeRowLabel(title: "Connect your Mac", subtitle: "Its usage and its other machines’ show here.") {
                             HomeGlyph(glyph: .monitor)
                         }

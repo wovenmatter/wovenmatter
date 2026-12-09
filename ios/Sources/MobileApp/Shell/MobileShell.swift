@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// The app's frame: Home, Bots and Inbox, each with its own navigation stack
+/// The app's frame: Settings, Home and Inbox, each with its own navigation stack
 /// and state, switched by the bottom bar on iPhone and a leading rail on iPad.
-/// A chat, a bot's page or an artifact takes the whole screen, with the bar
-/// gone. Settings opens over them.
+/// A chat, a bot's page, a note or an app takes the whole screen, with the
+/// bar gone.
 struct MobileShell: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -42,9 +42,6 @@ struct MobileShell: View {
         .environment(\.mobileBarInset, showsBar ? MobileTabBar.contentInset(bottomSafeArea: bottomInset) : 0)
         .environment(\.workspaceApplicationModel, model.app)
         .environment(\.openWorkspaceConversation, { model.open(sessionID: $0) })
-        .sheet(isPresented: $model.settingsPresented) {
-            SettingsRoot(model: model).sheetTheme(theme)
-        }
         // Dictation inserts into the composer it started in, so it ends when that page leaves.
         .onChange(of: model.tab) { _, _ in MobileDictation.shared.stop() }
         .onChange(of: model.paths[model.tab]?.last) { _, _ in MobileDictation.shared.stop() }
@@ -89,37 +86,38 @@ struct MobileShell: View {
     private func root(_ tab: MobileModel.Tab) -> some View {
         switch tab {
         case .home: HomeTab(model: model)
-        case .bots: BotsTab(model: model)
+        case .settings: SettingsTab(model: model)
         case .inbox: InboxTab(model: model)
         }
     }
 }
 
-/// The iPad's leading rail: the same three destinations, Settings at the bottom.
+/// The iPad's leading rail: Home and Inbox, with Settings at the bottom.
 private struct MobileRail: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Woven Matter")
-                .font(.title3.weight(.semibold))
+            WovenWordmark()
                 .padding(.horizontal, 12)
                 .padding(.top, 20)
                 .padding(.bottom, 16)
-            ForEach(MobileModel.Tab.allCases) { tab in
-                MobileRailRow(glyph: tab.glyph, title: tab.title, selected: model.tab == tab,
-                              unread: tab == .inbox ? InboxContent.unreadCount(model: model) : 0) { model.select(tab) }
-                    .accessibilityIdentifier("tab-\(tab.rawValue)")
-            }
+            row(.home)
+            row(.inbox)
             Spacer(minLength: 0)
-            MobileRailRow(glyph: .settings, title: "Settings", selected: false) { model.openSettings() }
-                .accessibilityIdentifier("open-settings")
+            row(.settings)
                 .padding(.bottom, 12)
         }
         .padding(.horizontal, 12)
         .frame(width: WovenMetrics.railWidth)
         .background((theme == .dark ? theme.palette.railFill : theme.palette.themeWhisper).ignoresSafeArea())
+    }
+
+    private func row(_ tab: MobileModel.Tab) -> some View {
+        MobileRailRow(glyph: tab.glyph, title: tab.title, selected: model.tab == tab,
+                      unread: tab == .inbox ? InboxContent.unreadCount(model: model) : 0) { model.select(tab) }
+            .accessibilityIdentifier("tab-\(tab.rawValue)")
     }
 }
 

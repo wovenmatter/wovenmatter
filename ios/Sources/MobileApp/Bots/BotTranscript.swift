@@ -19,13 +19,13 @@ struct BotTranscriptScroll<Content: View>: View {
             ScrollView {
                 VStack(spacing: 0) {
                     content(proxy)
-                    Color.clear.frame(height: 1).id(Self.endID)
+                    // The room the composer fades over, part of the end so following it shows all of the last line.
+                    Color.clear.frame(height: 32).id(Self.endID)
                 }
                 .frame(maxWidth: 768)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-                .padding(.bottom, 32)
             }
             .scrollIndicators(.never)
             .scrollDismissesKeyboard(.interactively)

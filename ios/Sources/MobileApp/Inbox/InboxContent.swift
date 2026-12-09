@@ -33,6 +33,13 @@ enum InboxItem: Identifiable, Equatable {
         }
     }
 
+    var canPin: Bool {
+        switch self {
+        case .chat: true
+        case .bot(let chat): chat.canPin
+        }
+    }
+
     var isSettled: Bool {
         switch self {
         case .chat(let chat): chat.isSettled
@@ -146,20 +153,22 @@ struct InboxFilter: Equatable, RawRepresentable {
 }
 
 /// The Inbox's rows, worked out from what the UI already reads: every chat
-/// and bot chat that passes the search and filter, newest first, split into
-/// Pinned, the threads to settle, and the Settled shelf.
+/// and bot chat that passes the search and filter, newest first, split as the
+/// Mac's Inbox is: the threads to settle, those with a turn running, and the
+/// Settled shelf.
 struct InboxContent {
-    /// Pinned threads, settled or not, while they stay pinned.
-    private(set) var pinned: [InboxItem] = []
-    /// Unsettled threads that are not pinned.
+    /// Threads to settle, the pinned ones first. No turn is running in them.
     private(set) var threads: [InboxItem] = []
+    /// Threads with a turn running, those waiting on the person first.
+    private(set) var working: [InboxItem] = []
     /// Settled threads that are not pinned.
     private(set) var settled: [InboxItem] = []
     /// There is no chat or bot chat at all, whatever the search and filter.
     let isEmpty: Bool
 
-    /// `unpinning` holds threads just settled out of Pinned, which leave it at
-    /// once while their unpin is on its way.
+    /// `unpinning` holds pinned threads just settled, which leave the list at
+    /// once while their unpin is on its way. `activity` is a thread's running
+    /// turn, waiting on the person or not.
     init(
         conversations: [WorkspaceConversationRecord],
         botChats: [BotChatSummary],
@@ -167,7 +176,8 @@ struct InboxContent {
         folders: [WorkspaceFolderRecord],
         query: String,
         filter: InboxFilter,
-        unpinning: Set<String> = []
+        unpinning: Set<String> = [],
+        activity: (InboxItem) -> InboxRowActivity
     ) {
         let conversations = conversations.filter { !$0.isArchived && $0.hasMessages }
         isEmpty = conversations.isEmpty && botChats.isEmpty
@@ -193,20 +203,33 @@ struct InboxContent {
         }
         items.sort { ($0.date, $0.id) > ($1.date, $1.id) }
 
+        var pinned: [InboxItem] = []
+        var waiting: [InboxItem] = []
+        var running: [InboxItem] = []
         for item in items {
-            if item.isPinned && !unpinning.contains(item.sessionID) {
-                pinned.append(item)
-            } else if item.isSettled {
-                settled.append(item)
-            } else {
-                threads.append(item)
+            switch activity(item) {
+            case .waiting: waiting.append(item)
+            case .running: running.append(item)
+            case .idle:
+                if item.isPinned && !unpinning.contains(item.sessionID) {
+                    pinned.append(item)
+                } else if item.isSettled {
+                    settled.append(item)
+                } else {
+                    threads.append(item)
+                }
             }
         }
+        threads = pinned + threads
+        working = waiting + running
     }
+
+    /// The threads not settled, for the Inbox's title.
+    var count: Int { threads.count + working.count }
 
     /// Every row in order, with the sections' bounds, to animate changes by.
     var rowIDs: [String] {
-        pinned.map(\.id) + ["|"] + threads.map(\.id) + ["|"] + settled.map(\.id)
+        threads.map(\.id) + ["|"] + working.map(\.id) + ["|"] + settled.map(\.id)
     }
 
     /// The Inbox as `model` has it now.
@@ -220,8 +243,22 @@ struct InboxContent {
             folders: overview.folders,
             query: query,
             filter: filter,
-            unpinning: unpinning
+            unpinning: unpinning,
+            activity: { Self.activity($0, model: model) }
         )
+    }
+
+    @MainActor
+    static func activity(_ item: InboxItem, model: MobileModel) -> InboxRowActivity {
+        switch item {
+        case .chat(let chat):
+            switch chat.activity {
+            case .working: .running
+            case .blocked: .waiting
+            default: .idle
+            }
+        case .bot(let chat): model.app.bots.isRunning(chat.target) ? .running : .idle
+        }
     }
 
     /// Unsettled threads with something the person has not seen, for the

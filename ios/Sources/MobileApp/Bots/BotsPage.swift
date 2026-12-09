@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The Bots tab: the Forum and your bots, from the bots' host through the
-/// shared `BotsStore`. A row opens that bot's main channel and a chevron shows
-/// its threads; a channel, thread or the Forum opens as its own page. On iPad
-/// the list sits beside the open channel.
-struct BotsTab: View {
+/// The Bots page, opened from Home: New bot, the Forum and your bots, from the
+/// bots' host through the shared `BotsStore`. A row opens that bot's main
+/// channel and a chevron shows its threads; a channel, thread or the Forum
+/// opens as its own page. On iPad the list sits beside the open channel.
+struct BotsPage: View {
     @Bindable var model: MobileModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.wovenTheme) private var theme
@@ -31,12 +31,12 @@ struct BotsTab: View {
                     list
                 }
             } else {
-                VStack(spacing: 0) {
-                    TabRootHeader(title: "Bots")
-                    BotsEmptyState(model: model)
-                }
+                BotsEmptyState(model: model)
             }
         }
+        .navigationTitle("Bots")
+        .navigationSubtitle(subtitle)
+        .navigationBarTitleDisplayMode(.inline)
         .alert("New bot", isPresented: $naming) {
             TextField("Bot name", text: $newName)
             Button("Cancel", role: .cancel) {}
@@ -51,28 +51,27 @@ struct BotsTab: View {
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
-            TabRootHeader(title: "Bots") {
-                Button {
-                    newName = ""
-                    naming = true
-                } label: {
-                    LucideIcon(glyph: .plus, size: 20).frame(width: 44, height: 44)
-                }
-                .disabled(!bots.isConnected)
-                .accessibilityLabel("New bot")
-                .accessibilityIdentifier("bots-new")
-            }
-            BotsList(bots: bots, selected: sizeClass == .regular ? (selection ?? bots.hostMachineID.map { .forum(machineID: $0) }) : nil,
-                     onOpen: open)
-        }
+        BotsList(bots: bots, selected: sizeClass == .regular ? (selection ?? bots.hostMachineID.map { .forum(machineID: $0) }) : nil,
+                 onNew: {
+                     newName = ""
+                     naming = true
+                 },
+                 onOpen: open)
+    }
+
+    /// How many bots there are and where they run, as the Mac's page says it.
+    private var subtitle: String {
+        guard let host = bots.hostMachineID else { return "Not set up" }
+        let name = HomePlaces(model: model).title(of: host)
+        // Until the bots load, a count of none would be wrong.
+        guard !bots.bots.isEmpty || bots.isConnected else { return name }
+        return (bots.bots.count == 1 ? "1 bot" : "\(bots.bots.count) bots") + " · " + name
     }
 
     /// Shows a channel: beside the list on iPad, as its own page on iPhone.
     private func open(_ target: BotTarget) {
         if sizeClass == .regular {
             selection = target
-            model.paths[.bots] = []
         } else {
             model.open(bot: target)
         }
@@ -105,7 +104,7 @@ private struct BotsEmptyState: View {
                 Text("Your bots")
                     .font(.title3.weight(.semibold))
                     .padding(.top, 18)
-                Text("Bots are agents with their own memory and files that you talk with here, one to one and together in the Forum. You set them up in Woven Matter on a Mac, and they run on one of your machines.")
+                Text("Bots are agents with their own memory and files that you talk with here, one to one and together in the Forum. You set them up in Woven Matter on a Mac, and they run on one of your devices.")
                     .font(.callout)
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .multilineTextAlignment(.center)
@@ -113,7 +112,7 @@ private struct BotsEmptyState: View {
                     .frame(maxWidth: 360)
                     .padding(.top, 8)
                 if !hasMachine {
-                    Button("Connect your Mac") { model.openSettings(.connectMachine) }
+                    Button("Connect your Mac") { model.openConnect() }
                         .buttonStyle(WovenPrimaryButtonStyle())
                         .padding(.top, 22)
                         .accessibilityIdentifier("bots-connect-mac")

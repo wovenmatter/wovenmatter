@@ -96,7 +96,7 @@ final class HomeItemActions {
     }
 
     /// Makes a note or app, in `projectID` when given, and opens its page.
-    func createArtifact(_ kind: NoteArtifactKind, projectID: String?, model: MobileModel) {
+    func create(_ kind: NoteArtifactKind, projectID: String?, model: MobileModel) {
         Task {
             if let id = await model.app.workspace.createNote(projectID: projectID, kind: kind) {
                 model.open(artifactID: id)

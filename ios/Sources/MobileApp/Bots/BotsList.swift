@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The Bots tab's list, in the Mac rail's order: the Forum, then Admin Bot
-/// and the orchestrator, the groups, and everyone else. A row opens the
-/// channel; its chevron shows the threads, pinned first and then newest.
-/// Thread lists start closed.
+/// The Bots page's list, in the Mac sidebar's order: New bot, the Forum, the
+/// bots outside groups, then the groups. A row opens the channel; its chevron
+/// shows the threads, pinned first and then newest. Thread lists start closed,
+/// and a closed row also shows what its threads are doing.
 struct BotsList: View {
     @Bindable var bots: BotsStore
     /// The channel shown beside the list, on iPad.
     let selected: BotTarget?
+    let onNew: () -> Void
     let onOpen: (BotTarget) -> Void
     @State private var expanded: Set<String> = []
 
@@ -16,6 +17,20 @@ struct BotsList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                Button(action: onNew) {
+                    HStack(spacing: 12) {
+                        LucideIcon(glyph: .plus, size: 18).frame(width: 34, height: 34)
+                        Text("New bot").font(.body)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 8)
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(HomeRowButtonStyle())
+                .foregroundStyle(WovenPalette.foreground)
+                .disabled(!bots.isConnected)
+                .accessibilityIdentifier("bots-new")
                 if let status = BotsStatusCaption.text(bots) {
                     Text(status)
                         .font(.footnote)
@@ -59,6 +74,8 @@ struct BotsList: View {
         let target = BotTarget.forum(machineID: host)
         return VStack(alignment: .leading, spacing: 2) {
             BotsListRow(glyph: .messageSquareReply, title: "Forum", trailing: bots.forum?.paused == true ? "Paused" : nil,
+                        running: bots.isRunning(target) || (!isOpen && bots.isAnyThreadRunning(botID: BotTarget.forumBotID)),
+                        unread: bots.isUnread(target) || (!isOpen && bots.isAnyThreadUnread(botID: BotTarget.forumBotID)),
                         expanded: isOpen, selected: selected == target,
                         onOpen: { onOpen(target) }, onToggle: { toggle(BotTarget.forumBotID) })
                 .accessibilityIdentifier("bots-forum")
@@ -69,7 +86,8 @@ struct BotsList: View {
                 }
                 ForEach(threads) { thread in
                     let target = BotTarget.forum(machineID: host, roomID: thread.roomId)
-                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, selected: selected == target,
+                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, running: bots.isRunning(target),
+                                  unread: bots.isUnread(target), selected: selected == target,
                                   canPin: bots.isConnected, onOpen: { onOpen(target) }) {
                         Task { await bots.setForumThreadPinned(roomID: thread.roomId, pinned: !thread.isPinned) }
                     }
@@ -85,7 +103,10 @@ struct BotsList: View {
         let target = BotTarget(machineID: host, botID: bot.id)
         return VStack(alignment: .leading, spacing: 2) {
             BotsListRow(glyph: bot.manager ? .circleUser : .bot, title: bot.name,
-                        trailing: Self.statusLabel(bot), expanded: isOpen, selected: selected == target,
+                        trailing: Self.statusLabel(bot),
+                        running: bots.isRunning(target) || (!isOpen && bots.isAnyThreadRunning(botID: bot.id)),
+                        unread: bots.isUnread(target) || (!isOpen && bots.isAnyThreadUnread(botID: bot.id)),
+                        expanded: isOpen, selected: selected == target,
                         onOpen: { onOpen(target) }, onToggle: { toggle(bot.id) })
                 .accessibilityIdentifier("bots-bot-\(bot.id)")
             if isOpen {
@@ -95,7 +116,8 @@ struct BotsList: View {
                 }
                 ForEach(threads) { thread in
                     let target = BotTarget(machineID: host, botID: bot.id, conversationID: thread.conversationId)
-                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, selected: selected == target,
+                    BotsThreadRow(title: thread.label, isPinned: thread.isPinned, running: bots.isRunning(target),
+                                  unread: bots.isUnread(target), selected: selected == target,
                                   canPin: bots.isConnected, onOpen: { onOpen(target) }) {
                         Task { await bots.setPinned(botID: bot.id, conversationID: thread.conversationId, pinned: !thread.isPinned) }
                     }
@@ -149,6 +171,8 @@ private struct BotsListRow: View {
     let glyph: LucideGlyph
     let title: String
     let trailing: String?
+    let running: Bool
+    let unread: Bool
     let expanded: Bool
     let selected: Bool
     let onOpen: () -> Void
@@ -163,7 +187,7 @@ private struct BotsListRow: View {
                         .frame(width: 34, height: 34)
                         .background(theme.palette.themeSoft, in: Circle())
                     Text(title)
-                        .font(.body)
+                        .font(.body.weight(unread ? .semibold : .regular))
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     if let trailing {
@@ -172,6 +196,7 @@ private struct BotsListRow: View {
                             .foregroundStyle(WovenPalette.mutedForeground)
                             .lineLimit(1)
                     }
+                    BotsRowMarks(running: running, unread: unread)
                 }
                 .padding(.leading, 8)
                 .frame(minHeight: 52)
@@ -179,6 +204,7 @@ private struct BotsListRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(trailing.map { "\(title), \($0)" } ?? title)
+            .accessibilityValue(BotsRowMarks.words(running: running, unread: unread))
             .accessibilityAddTraits(selected ? .isSelected : [])
             Button(action: onToggle) {
                 LucideIcon(glyph: .chevronDown, size: 13)
@@ -201,6 +227,8 @@ private struct BotsListRow: View {
 private struct BotsThreadRow: View {
     let title: String
     let isPinned: Bool
+    let running: Bool
+    let unread: Bool
     let selected: Bool
     let canPin: Bool
     let onOpen: () -> Void
@@ -213,9 +241,10 @@ private struct BotsThreadRow: View {
                 LucideIcon(glyph: .messageSquare, size: 15)
                     .foregroundStyle(WovenPalette.mutedForeground)
                 Text(title)
-                    .font(.subheadline)
+                    .font(.subheadline.weight(unread ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 8)
+                BotsRowMarks(running: running, unread: unread)
                 if isPinned {
                     LucideIcon(glyph: .pin, size: 13)
                         .foregroundStyle(WovenPalette.mutedForeground)
@@ -236,7 +265,24 @@ private struct BotsThreadRow: View {
             Button(isPinned ? "Unpin thread" : "Pin thread", action: onTogglePin).disabled(!canPin)
         }
         .accessibilityLabel(isPinned ? "\(title), pinned" : title)
+        .accessibilityValue(BotsRowMarks.words(running: running, unread: unread))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A row's marks: a turn running, and something the person has not seen.
+private struct BotsRowMarks: View {
+    let running: Bool
+    let unread: Bool
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        if running { ConversationRunningDots() }
+        if unread { Circle().fill(theme.palette.themeAccent).frame(width: 8, height: 8) }
+    }
+
+    static func words(running: Bool, unread: Bool) -> String {
+        [running ? "Running" : nil, unread ? "Unread" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

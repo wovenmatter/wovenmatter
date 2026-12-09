@@ -7,6 +7,18 @@ enum ProjectSection: String, CaseIterable {
 
     var title: String { rawValue.capitalized }
 
+    var noun: String { String(rawValue.dropLast()) }
+
+    /// New's icon, as the Mac's: the square and pen for a chat, the page and
+    /// pen for a note, the lines and pen for an app.
+    var newGlyph: LucideGlyph {
+        switch self {
+        case .chats: .squarePen
+        case .notes: .filePenLine
+        case .apps: .textPen
+        }
+    }
+
     /// The kind of note or app it lists; nil for chats.
     var kind: NoteArtifactKind? {
         switch self {
@@ -19,15 +31,19 @@ enum ProjectSection: String, CaseIterable {
 
 /// One project, or All projects when `projectID` is nil: the Mac's Chats,
 /// Notes and Apps switch, a search field, then what the switch shows, pinned
-/// first. New makes one in the project: a chat on one of its devices, or a
-/// note or app.
+/// first. New makes one of what the switch shows, in the project.
 struct ProjectPage: View {
     @Bindable var model: MobileModel
     let projectID: String?
     @State private var actions = HomeItemActions()
-    @State private var section = ProjectSection.chats
+    /// What the switch shows, kept between projects.
+    @AppStorage("wovenmatter.layout.project-mode") private var section = ProjectSection.chats
     @State private var search = ""
+    /// The chats the filter shows: unread, read, or every one.
+    @State private var unread: Bool?
+    @State private var pinnedOpen = true
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.wovenTheme) private var theme
 
     private var app: ApplicationModel { model.app }
     private var places: HomePlaces { HomePlaces(model: model) }
@@ -42,10 +58,10 @@ struct ProjectPage: View {
         .refreshable { await app.workspace.refresh() }
         .mobilePageSurface()
         .navigationTitle(projectID == nil ? "All projects" : project?.name ?? "")
-        .navigationSubtitle(project.map { $0.machineIDs.map(places.title).joined(separator: ", ") } ?? "")
+        .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { addMenu }
+            ToolbarItem(placement: .topBarTrailing) { newButton }
             if let project {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { menus.project(project) } label: {
@@ -69,36 +85,73 @@ struct ProjectPage: View {
             .padding(.vertical, 4)
             .homeRow()
             .accessibilityIdentifier("project-section")
-        WovenSearchField(text: $search, prompt: "Search \(section.rawValue)")
-            .textInputAutocapitalization(.never)
-            .padding(.horizontal, 6)
-            .padding(.bottom, 6)
-            .homeRow()
-            .accessibilityIdentifier("project-search")
+        HStack(spacing: 8) {
+            WovenSearchField(text: $search, prompt: "Search \(section.rawValue)")
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("project-search")
+            if section == .chats { filterMenu }
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 6)
+        .homeRow()
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = { (title: String) in query.isEmpty || title.localizedCaseInsensitiveContains(query) }
-        let overview = places.overview
-        if let kind = section.kind {
-            let rows = places.sorted(overview.notes.filter {
-                $0.kind == kind && (projectID == nil || $0.projectID == projectID) && matches($0.displayTitle)
-            })
-            if rows.isEmpty { empty(query) }
-            ForEach(rows) { artifactRow($0) }
+        if section == .chats {
+            let rows = chats.filter { chat in
+                (query.isEmpty || chat.title.localizedCaseInsensitiveContains(query)) && (unread == nil || chat.unread == unread)
+            }
+            if rows.isEmpty { empty(query.isEmpty && unread == nil) }
+            sections(pinned: rows.filter(\.isPinned), others: rows.filter { !$0.isPinned }, row: chatRow)
         } else {
-            let rows = chats(overview, matches)
-            if rows.isEmpty { empty(query) }
-            ForEach(rows) { chatRow($0) }
+            let rows = documents.filter { document in
+                query.isEmpty || document.displayTitle.localizedCaseInsensitiveContains(query)
+                    || document.kind == .note && document.preview.localizedCaseInsensitiveContains(query)
+            }
+            if rows.isEmpty { empty(query.isEmpty) }
+            sections(pinned: rows.filter(\.isPinned), others: rows.filter { !$0.isPinned }, row: artifactRow)
         }
     }
 
-    private func empty(_ query: String) -> some View {
-        HomeCaption(query.isEmpty ? "No \(section.rawValue)" : "No matches").homeRow()
+    /// The pinned ones under their own heading, a line, then the rest.
+    @ViewBuilder
+    private func sections<Item: Identifiable, Row: View>(pinned: [Item], others: [Item],
+                                                         row: @escaping (Item) -> Row) -> some View {
+        if !pinned.isEmpty {
+            HomeHeading(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
+                .homeRow()
+                .accessibilityIdentifier("project-pinned")
+            if pinnedOpen { ForEach(pinned) { row($0) } }
+            Rectangle().fill(theme.palette.border).frame(height: 1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .homeRow()
+        }
+        ForEach(others) { row($0) }
     }
 
-    private func chats(_ overview: WorkspaceOverview, _ matches: (String) -> Bool) -> [WorkspaceConversationRecord] {
+    private func empty(_ all: Bool) -> some View {
+        HomeCaption(all ? "No \(section.rawValue)" : "No \(section.rawValue) match").homeRow()
+    }
+
+    /// How many the switch shows, and the project's devices.
+    private var subtitle: String {
+        let count = section == .chats ? chats.count : documents.count
+        let devices = project.map { $0.machineIDs.map(places.title) } ?? []
+        return ([count == 1 ? "1 \(section.noun)" : "\(count) \(section.rawValue)"]
+            + (devices.isEmpty ? [] : [devices.joined(separator: ", ")])).joined(separator: " · ")
+    }
+
+    /// The project's chats, the pinned ones first.
+    private var chats: [WorkspaceConversationRecord] {
         let folderIDs = project?.folderIDs
-        return places.sorted(overview.conversations.filter { chat in
-            (projectID == nil || chat.folderID.map { folderIDs?.contains($0) == true } == true) && matches(chat.title)
+        return places.sorted(places.overview.conversations.filter { chat in
+            projectID == nil || chat.folderID.map { folderIDs?.contains($0) == true } == true
+        })
+    }
+
+    /// The project's notes or apps, the pinned ones first.
+    private var documents: [WorkspaceNoteRecord] {
+        places.sorted(places.overview.notes.filter {
+            $0.kind == section.kind && (projectID == nil || $0.projectID == projectID)
         })
     }
 
@@ -111,11 +164,17 @@ struct ProjectPage: View {
     }
 
     private func artifactRow(_ note: WorkspaceNoteRecord) -> some View {
-        HomeArtifactRow(note: note, subtitle: Self.line(note.preview) ?? note.kind.displayName) { model.open(artifactID: note.id) }
+        HomeArtifactRow(note: note, subtitle: detail(of: note)) { model.open(artifactID: note.id) }
             .contextMenu { menus.artifact(note) }
             .swipeActions(edge: .trailing) { menus.artifactSwipes(note) }
             .swipeActions(edge: .leading) { menus.artifactPin(note) }
             .homeRow()
+    }
+
+    /// What a note starts with, or when an app last changed.
+    private func detail(of note: WorkspaceNoteRecord) -> String? {
+        guard note.kind == .html else { return Self.line(note.preview) }
+        return note.updatedAt.map { "Updated \($0.formatted(.relative(presentation: .named)))" }
     }
 
     /// The first line of a preview, or nil for none.
@@ -127,54 +186,38 @@ struct ProjectPage: View {
 
     // MARK: New
 
-    @ViewBuilder private var addMenu: some View {
-        Menu {
-            if let project {
-                ForEach(project.machineIDs, id: \.self) { machineID in
-                    if let folder = project.current(on: machineID) { newChats(on: machineID, in: folder) }
-                }
+    /// A new chat, note or app, as the switch shows, in the project.
+    @ViewBuilder private var newButton: some View {
+        Button {
+            if let kind = section.kind {
+                actions.create(kind, projectID: projectID, model: model)
             } else {
-                Menu {
-                    NewChatMenuItems(model: model)
-                } label: {
-                    Label("New Chat", glyph: .squarePen)
-                }
-            }
-            Section {
-                NewArtifactMenuItems { actions.createArtifact($0, projectID: projectID, model: model) }
+                model.newChat(in: project)
             }
         } label: {
-            Image(LucideGlyph.plus.rawValue).renderingMode(.template).frame(minWidth: 44, minHeight: 44)
+            Image(section.newGlyph.rawValue).renderingMode(.template).frame(minWidth: 44, minHeight: 44)
         }
-        .accessibilityLabel(project.map { "New in \($0.name)" } ?? "New")
+        .accessibilityLabel("New \(section.noun)" + (project.map { " in \($0.name)" } ?? ""))
         .accessibilityIdentifier("project-add")
     }
 
-    /// New Chat in the project's folder on one device: Quick Chat on this one,
-    /// the device's agents on another, off while it is offline.
-    private func newChats(on machineID: String, in folder: WorkspaceFolderRecord) -> some View {
-        let reachable = places.isReachable(machineID)
-        let title = "New Chat · " + places.title(of: machineID)
-        return Section(reachable ? title : title + " · Offline") {
-            if places.isDevice(machineID) {
-                Button { model.newChat(ChatTarget(runtime: .piDurable, machineID: nil, folderID: folder.id)) } label: {
-                    Label { Text("Quick Chat") } icon: { harnessImage(.defaultAgent) }
-                }
-                .accessibilityIdentifier("project-new-chat-quick-chat")
-            } else {
-                let agents = app.workspace.agents(on: machineID)
-                // A section with nothing in it would not show at all.
-                if agents.isEmpty {
-                    Button(reachable ? "No agents" : "Chats start here when it is back") {}.disabled(true)
-                }
-                ForEach(agents) { agent in
-                    Button { model.newChat(ChatTarget(runtime: agent.runtimeKind.runtime, machineID: machineID, folderID: folder.id)) } label: {
-                        Label { Text(agent.displayName) } icon: { harnessImage(agent.runtimeKind) }
-                    }
-                    .disabled(!reachable)
-                    .accessibilityIdentifier("project-new-chat-\(agent.id)")
-                }
+    /// All, unread or read chats, as the Mac's filter has them.
+    private var filterMenu: some View {
+        Menu {
+            Picker("Filter", selection: $unread) {
+                Text("All").tag(Bool?.none)
+                Text("Unread").tag(Bool?.some(true))
+                Text("Read").tag(Bool?.some(false))
             }
+        } label: {
+            LucideIcon(glyph: .listFilter, size: 18)
+                .foregroundStyle(unread == nil ? WovenPalette.mutedForeground : WovenPalette.foreground)
+                .frame(width: 44, height: 44)
+                .background(unread == nil ? theme.palette.themeWhisper : theme.palette.themeSoft,
+                            in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("Filter")
+        .accessibilityIdentifier("project-filter")
     }
 }

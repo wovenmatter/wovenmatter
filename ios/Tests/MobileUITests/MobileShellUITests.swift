@@ -2,8 +2,8 @@ import XCTest
 
 /// A fresh install with no machine connected: the app opens on Home, the
 /// three tabs are there, switch, and each stands on its own without a Mac.
-/// The Inbox says it has no chats yet, and a page opened from Home keeps the
-/// bottom bar. A new Quick Chat fills the screen without the bar, says what
+/// The Inbox says it has no chats yet, Settings is a page like the others,
+/// and a page opened from Home or Settings keeps the bottom bar. A new Quick Chat fills the screen without the bar, says what
 /// it needs, and back returns to Home with the bar.
 @MainActor
 final class MobileShellUITests: XCTestCase {
@@ -16,8 +16,10 @@ final class MobileShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab-home"].isSelected)
         XCTAssertTrue(any["home-connect-mac"].exists)
 
-        let pages = ["bots": "bots-empty-state", "inbox": "inbox-new-chat", "home": "home-new-chat"]
-        for tab in ["bots", "inbox", "home"] {
+        XCTAssertLessThan(app.buttons["tab-settings"].frame.midX, app.buttons["tab-home"].frame.midX, "Settings, Home, Inbox")
+        XCTAssertLessThan(app.buttons["tab-home"].frame.midX, app.buttons["tab-inbox"].frame.midX, "Settings, Home, Inbox")
+        let pages = ["settings": "settings-scheduled-tasks", "inbox": "inbox-new-chat", "home": "home-new-chat"]
+        for tab in ["settings", "inbox", "home"] {
             let button = app.buttons["tab-\(tab)"]
             XCTAssertTrue(button.exists, "tab-\(tab)")
             button.tap()
@@ -31,11 +33,20 @@ final class MobileShellUITests: XCTestCase {
         app.buttons["tab-home"].tap()
 
         // A page opened from Home keeps the bar, and back returns to Home.
-        any["home-usage"].tap()
-        XCTAssertTrue(any["usage-page"].waitForExistence(timeout: 5), "Usage opens from Home")
-        XCTAssertTrue(app.buttons["tab-home"].exists, "Usage keeps the bar")
+        any["home-bots"].tap()
+        XCTAssertTrue(any["bots-empty-state"].waitForExistence(timeout: 5), "Bots opens from Home")
+        XCTAssertTrue(app.buttons["tab-home"].exists, "Bots keeps the bar")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(any["home-new-chat"].waitForExistence(timeout: 5), "Back returns to Home")
+        XCTAssertTrue(any["home-bots"].waitForExistence(timeout: 5), "Back returns to Home")
+
+        // Settings holds Usage, which opens on its stack.
+        app.buttons["tab-settings"].tap()
+        any["settings-usage"].tap()
+        XCTAssertTrue(any["usage-page"].waitForExistence(timeout: 5), "Usage opens from Settings")
+        XCTAssertTrue(app.buttons["tab-settings"].exists, "Usage keeps the bar")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(any["settings-general"].waitForExistence(timeout: 5), "Back returns to Settings")
+        app.buttons["tab-home"].tap()
 
         // New Chat's menu: Quick Chat first.
         any["home-new-chat"].tap()

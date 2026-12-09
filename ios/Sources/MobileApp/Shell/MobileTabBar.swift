@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The iPhone's bottom bar: three icon-only tabs clustered in the middle, on
+/// The iPhone's bottom bar: Settings, Home and Inbox as icons clustered in the middle, on
 /// the page itself, with no plate or divider. The selected icon sits
 /// full-strength on a soft capsule; the others are quieter. Content scrolls
 /// beneath it into a soft fade. It floats over the pages, so it can leave

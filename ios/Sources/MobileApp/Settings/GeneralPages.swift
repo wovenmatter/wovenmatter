@@ -1,13 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// This iPhone or iPad: its name, as the person's Macs list it.
-struct DevicePage: View {
+/// This device: its name as the person's Macs list it, the theme, which also
+/// sets light or dark appearance, and the version.
+struct GeneralPage: View {
     @Bindable var model: MobileModel
     let deviceID: String
     @State private var name = ""
     @State private var error: String?
     @FocusState private var focused: Bool
+    @AppStorage(WovenTheme.storageKey) private var storedTheme = WovenTheme.green.rawValue
 
     private var savedName: String { model.app.devices.device(id: deviceID)?.device.name ?? "" }
 
@@ -24,10 +26,30 @@ struct DevicePage: View {
                     .accessibilityIdentifier("device-name")
                 if let error { SettingsCaption(error, isError: true) }
             } header: {
-                SettingsHeader(title: "Name")
+                SettingsHeader(title: "This \(ThisDevice.kind)’s name")
+            }
+            Section {
+                WovenSegmentedSelector(options: WovenTheme.allCases.map(\.rawValue), selection: $storedTheme) {
+                    WovenTheme(rawValue: $0)?.title ?? $0
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Theme")
+                .accessibilityIdentifier("appearance-theme")
+                .settingsFieldRow()
+            } header: {
+                SettingsHeader(title: "Theme")
+            }
+            Section {
+                SettingsControlRow(title: "Woven Matter") {
+                    Text(ThisDevice.appVersion).font(.subheadline).foregroundStyle(WovenPalette.mutedForeground)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings-version")
+            } header: {
+                SettingsHeader(title: "Version")
             }
         }
-        .settingsPage("This \(ThisDevice.kind)")
+        .settingsPage("General")
         .onAppear { name = savedName }
         .onChange(of: savedName) { _, saved in if !focused { name = saved } }
         .onChange(of: focused) { _, focused in if !focused { save() } }
@@ -46,28 +68,6 @@ struct DevicePage: View {
                 self.error = error.localizedDescription
             }
         }
-    }
-}
-
-/// The theme, which also sets light or dark appearance.
-struct AppearancePage: View {
-    @AppStorage(WovenTheme.storageKey) private var storedTheme = WovenTheme.green.rawValue
-
-    var body: some View {
-        List {
-            Section {
-                WovenSegmentedSelector(options: WovenTheme.allCases.map(\.rawValue), selection: $storedTheme) {
-                    WovenTheme(rawValue: $0)?.title ?? $0
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Theme")
-                .accessibilityIdentifier("appearance-theme")
-                .settingsFieldRow()
-            } header: {
-                SettingsHeader(title: "Theme")
-            }
-        }
-        .settingsPage("Appearance")
     }
 }
 

@@ -12,7 +12,7 @@ The app is a TestFlight beta and is not generally available; to request
 access, email [trey@wovenmatter.com](mailto:trey@wovenmatter.com).
 
 The app is complete without a Mac. Quick Chat uses only sign-ins made on the
-device (Settings → Quick Chat → Subscriptions & API Keys), kept in its
+device (Settings → Subscriptions & API Keys), kept in its
 Keychain: ChatGPT, Claude and Grok subscriptions, API keys, a web search key
 (Exa, Brave Search or Firecrawl), or a model server on the tailnet.
 
@@ -22,16 +22,16 @@ One of the person's Macs shows a QR code and a short code in Settings → Apple
 Devices. Both carry only that Mac's tailnet address and port; there is no
 secret, nothing to approve and no pairing, and Tailscale decides who may
 connect. The phone must be on the same tailnet, with the Tailscale app running.
-In Settings → Machines the person scans the code or types it (any case, dashes
+In Settings → Devices the person scans the code or types it (any case, dashes
 optional, or the link). The core dials that Mac, learns every machine's
 address from it and remembers them, so it works with whichever machines are
 online. Disconnect forgets the machines; the device keeps its library.
 
 A link opened outside the app, `wovenmatter://connect/<code>`, opens Settings →
-Machines and connects.
+Devices and connects.
 
 The device and the machines link on any releases and sync while their
-libraries have the same shape; until the one behind is updated, Machines says
+libraries have the same shape; until the one behind is updated, Devices says
 a machine "can't sync right now". Both apps take their version from
 [app/Version.xcconfig](../app/Version.xcconfig).
 
@@ -39,7 +39,7 @@ a machine "can't sync right now". Both apps take their version from
 
 - `Sources/MobileApp`: the SwiftUI app. `App/` (the entry point, `MobileModel`,
   which holds each tab's stack and opens every page, and `DeviceCore`, the one
-  place the UI touches the core), `Shell/` (the three tabs, `MobileRoute`, the
+  place the UI touches the core), `Shell/` (the Settings, Home and Inbox tabs, `MobileRoute`, the
   bottom bar, the iPad rail and the shared headers), `Home/` (the Home tab and Trash),
   `Projects/` (project pages and their devices), `Inbox/`, `Chat/`,
   `Bots/`, `Artifacts/`, `Utilities/` (Scheduled Tasks, Library, Databases and

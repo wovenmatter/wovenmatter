@@ -157,7 +157,7 @@ struct InboxSectionHeading: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 10) {
-                Text(count.map { "\(title) (\($0))" } ?? title)
+                Text(count.map { "\(title) · \($0)" } ?? title)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .lineLimit(1)

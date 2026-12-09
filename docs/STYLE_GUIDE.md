@@ -717,64 +717,70 @@ logos, Green/Cognac/Dark palettes, radii, search field, segmented selectors, and
 primary/quiet/icon buttons.
 Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
-The app draws chats, replies, work and artifacts with the Mac's shared views.
+The app draws chats, replies, work, notes and apps with the Mac's shared views.
 
-- **Frame:** three destinations, Home, Bots and Inbox; the app opens on Home.
+- **Frame:** three destinations, Settings, Home and Inbox, from left to right; the app
+  opens on Home.
   On iPhone they are an icon-only bottom bar on the page itself, with no plate
   or divider: the three icons cluster in the middle, 78 points apart, and the
   selected one sits full-strength on a soft 60 by 38 point capsule whose centre
   is 43 points above the bottom of the screen; the others are muted. Content
   ends 14 points above the capsule and fades beneath it. The bar floats over the
   pages, hides while the keyboard is up, and leaves with the push of a chat, a
-  bot's page or an artifact, coming back on the way out. At regular width a
-  leading rail lists the three by name with Settings at its foot, and stays on
+  bot's page, a note or an app, coming back on the way out. At regular width a
+  leading rail lists Home and Inbox by name, with Settings at its foot, and stays on
   every page. Each destination keeps its own stack, scroll position and
-  drafts; a chat, bot or artifact opens on the stack of the tab the person is
+  drafts; a chat, bot, note or app opens on the stack of the tab the person is
   on, so back returns to where they were, and choosing the tab showing returns
   it to its root. Every root page starts with the same header: the title, and
-  one action at the trailing edge.
-- **Open pages:** a chat, a bot's channel or thread, the Forum and an artifact
+  its actions at the trailing edge.
+- **Open pages:** a chat, a bot's channel or thread, the Forum, a note and an app
   fill the screen with one header, as an open session looks: a round glass back
   button in the top-left corner, the title in a strong weight with a muted line
   under it beside the back button, and the page's actions in one glass group at
-  the trailing edge. The edge swipe goes back. A page whose chat or artifact is trashed
-  anywhere closes.
-- **Home:** "Woven Matter", then New Chat, New Artifact, Scheduled Tasks,
-  Library, Databases, Usage and Settings, with the Mac sidebar's glyphs; then
-  Projects as the Mac's sidebar has it: one heading holding All projects, New
-  project, every project (pinned first) and Trash, all at one level; then
-  Recents, in a 760-point column. Headings fold. With no machine yet, one
-  "Connect your Mac" row and one caption saying what a Mac adds follow the
-  projects. A project's page has the Mac's Chats, Notes and Apps switch, its
-  devices and their folders in its "…" menu, and New in its header. Scheduled Tasks, Library, Databases and
-  Usage each open as their own page.
-- **New Chat and New Artifact:** native pop-out menus, never sheets. New Chat
-  lists Quick Chat, then a section per device titled with its name, each agent
-  with its harness logo; an offline device's section says Offline and its
-  agents are off. New Artifact lists Note and App.
-- **Chat:** the open chat, or a new one. The subtitle says where the chat runs
-  ("Claude Code · Mac name", "Quick Chat") and the project a new chat starts in;
-  the "…" menu starts a new chat with the same agent and holds the chat's own
-  actions. The composer sits at the bottom with only the safe area under it.
-- **Bots:** the Forum and the bots in the rail's order; a row opens its channel and
-  its chevron its threads. At regular width the list sits beside the open
+  the trailing edge. The edge swipe goes back. A page whose chat, note or app is
+  trashed anywhere closes.
+- **Home:** the mark and "Woven Matter", with New Chat and New Note at the
+  trailing edge as the Mac sidebar's icons; then Bots; then Projects as the
+  Mac's sidebar has it: one heading holding All projects, New project, every
+  project (pinned first) with how many chats it holds, and Trash, all at one
+  level; then Recents, the newest chats and notes, in a 760-point column.
+  Headings fold. With no machine yet, one "Connect your Mac" row and one
+  caption saying what a Mac adds follow the projects. A project's page has the
+  Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
+  their own heading, its devices and their folders in its "…" menu, and one
+  New in its header: a chat, note or app, as the switch shows.
+- **New Chat and New Note:** native pop-out menus, never sheets. New Chat
+  lists Quick Chat, then No project and every project; New Note lists No
+  project and every project. A chat opens at once with the harness last used.
+- **Chat:** the open chat, or a new one. The subtitle says where an open chat
+  runs ("Claude Code · Mac name", "Quick Chat"). A new chat has its project and
+  device above the composer, as menus until its first message, and the model
+  popout has the device's harnesses under the models, as the Mac's does; an
+  open chat's harness is fixed. The "…" menu starts another new chat in the
+  same project and holds the chat's own actions. The composer sits at the
+  bottom with only the safe area under it.
+- **Bots:** opened from Home: New bot, the Forum and the bots in the Mac's
+  order, under "Bots" and how many there are and where; a row opens its channel
+  and its chevron its threads. At regular width the list sits beside the open
   channel. With no machine running bots it says what bots are and that they are
   set up on a Mac, with Connect your Mac while no machine is connected.
 - **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
-  with New Chat at the trailing edge of its header, under a search field and
-  one filter button. Its menu holds check rows in flat sections: Show;
+  the pinned ones on top, under "Inbox" and how many, with New Chat at the
+  trailing edge of its header, a search field and one filter button. Its menu holds check rows in flat sections: Show;
   Device and Project; Bot, Group and Team. Don't use submenus or toggles.
   Rows: agent logo or bot glyph; the title (semibold while unread) with a short
   time ("<1m", "12m", "3h"); then where it lives, with pin, running and unread
   marks; on hairlines that start under the text. Swipe from the trailing edge
   to Settle (a full swipe settles), from the leading edge to Pin. The context
-  menu has Settle, Pin and the chat's actions as words only. Pinned sits on top
-  while anything is pinned, and settling unpins. "Settled (n)" is a shelf
+  menu has Settle, Pin and the chat's actions as words only. Settling
+  unpins. Chats with a turn running sit below under "Working · n", those
+  waiting on the person first. "Settled · n" is a shelf
   folded at the bottom: ten rows, then Show more, and Un-settle by swipe or
-  menu. Empty states: No chats yet, All settled, No threads match, Nothing to
+  menu. Empty states: No chats yet, All settled, No chats match, Nothing to
   settle here (with Clear filters). The Inbox's icon in the bar and its row in
   the rail show the unread count only when there is one.
-- **Artifacts:** an artifact opens as its own page, with the kind's controls in
+- **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
@@ -805,14 +811,16 @@ The app draws chats, replies, work and artifacts with the Mac's shared views.
   period's values. This device is "This iPhone" and its Pi Durable is "Quick
   Chat". API estimates use the price list an online machine downloads. Limits
   stay in Usage on the Mac, and the page says so.
-- **Settings:** a sheet (a form sheet on iPad) with Done, opened from Home's
-  Settings row or the rail. Machines, This iPhone, Quick Chat, Appearance and
-  Dictation, then the version. Machines is the connect screen until a Mac is
+- **Settings:** a tab like the others, one list of an icon, a title and one
+  line each, as the Mac's starts: Scheduled Tasks, Library, Databases and
+  Usage; then General (name, theme and version), Subscriptions & API Keys,
+  Quick Chat, Devices and Dictation. A link from another page opens its
+  Settings page on the tab showing, so back returns. Devices is the connect screen until a Mac is
   connected (Scan code, the typed code and Connect), then lists every machine
   with its status, Connect with a new code, and Disconnect, which asks first. It
   is "Connect" and a "code", never pairing. Machines on any releases connect;
   one whose library has another shape reads "Can't sync right now", as on a Mac,
-  and the landing list shows one "Can't sync right now" link to Machines.
+  and the Devices row says so.
 
 The iOS app keeps Dynamic Type, including the shared transcript and user bubble,
 and a 44-point minimum for shared touch controls; desktop sizing is unchanged.

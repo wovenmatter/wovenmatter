@@ -26,8 +26,8 @@ struct InboxFilterMenu: View {
         Menu {
             section("Show") {
                 check("Chats and bots", chosen: filter.show == .all) { filter.show = .all }
-                check("Chats", chosen: filter.show == .chats) { filter.show = .chats }
-                check("Bots", chosen: filter.show == .bots) { filter.show = .bots }
+                check("Chats", chosen: filter.show == .chats) { filter.chooseChats { $0.show = .chats } }
+                check("Bots", chosen: filter.show == .bots) { filter.chooseBots { $0.show = .bots } }
             }
             if filter.show != .bots { chatChoices }
             if filter.show != .chats, let bots { botChoices(bots) }
@@ -56,9 +56,18 @@ struct InboxFilterMenu: View {
         section("Device") {
             check("All devices", chosen: filter.machineID == nil) { filter.chooseChats { $0.machineID = nil } }
             ForEach(devices) { device in
-                check(device.name, chosen: filter.machineID == device.id) { filter.chooseChats { $0.machineID = device.id } }
+                check(device.name, chosen: filter.machineID == device.id) {
+                    filter.chooseChats {
+                        $0.machineID = device.id
+                        // A project not on that device would hide everything.
+                        if projects.first(where: { $0.id == filter.projectID })?.machineIDs.contains(device.id) != true {
+                            $0.projectID = nil
+                        }
+                    }
+                }
             }
         }
+        let projects = projects.filter { project in filter.machineID.map(project.machineIDs.contains) ?? true }
         if !projects.isEmpty {
             section("Project") {
                 check("All projects", chosen: filter.projectID == nil) { filter.chooseChats { $0.projectID = nil } }

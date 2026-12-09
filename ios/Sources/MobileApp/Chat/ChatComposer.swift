@@ -16,9 +16,11 @@ struct ChatComposer: View {
     private var chat: ChatModel { model.chat }
     private var session: SessionStore? { chat.session }
     private var isRunning: Bool { session?.isRunning == true }
-    /// A new chat can always be written; an open one while its owner answers.
-    private var reachable: Bool { session.map(\.isOwnerReachable) ?? (model.app.server?.isConnected == true || !chat.target.isQuickChat) }
-    private var prompt: String { isRunning ? "Steer this run…" : "Chat…" }
+    /// Its owner answers: the open chat's, or the machine a new chat starts on.
+    private var reachable: Bool {
+        session.map(\.isOwnerReachable) ?? (chat.isQuickChat ? model.app.server?.isConnected == true : chat.isMachineOnline)
+    }
+    private var prompt: String { isRunning ? "Steer this run…" : "Message \(chat.agentName)…" }
 
     private var draft: Binding<String> {
         Binding(get: { chat.drafts[chat.draftKey, default: ""] }, set: { chat.drafts[chat.draftKey] = $0 })
@@ -47,7 +49,9 @@ struct ChatComposer: View {
                 MobileDictationMicrophone(editor: dictationEditor)
             }
             ChatComposerControls(settings: session?.settings ?? chat.newChatSettings, sessionID: session?.sessionID,
-                                 error: session?.error,
+                                 error: session?.error, harnesses: chat.harnesses,
+                                 chooseHarness: { [chat] in chat.choose($0) },
+                                 offersPermissions: AgentRuntimeKind(runtime: chat.runtime)?.offersPermissions == true,
                                  apply: { [chat] change in
                                      guard let session = chat.session else {
                                          chat.chooseForNewChat(change)
@@ -57,7 +61,9 @@ struct ChatComposer: View {
                                      return session.error == nil
                                  },
                                  tools: model.app.agentTools,
-                                 configurable: (session.map(\.canChangeChoices) ?? reachable) && !isRunning) {
+                                 newChatTools: chat.newChatTools,
+                                 setNewChatTool: { [chat] in chat.setNewChatTool($0, enabled: $1) },
+                                 configurable: (session.map(\.canChangeChoices) ?? true) && !isRunning) {
                 addMenu
             } submission: {
                 submission

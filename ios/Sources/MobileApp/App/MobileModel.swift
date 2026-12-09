@@ -9,22 +9,22 @@ import WovenProtocol
 @Observable
 final class MobileModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case home, bots, inbox
+        case settings, home, inbox
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .settings: "Settings"
             case .home: "Home"
-            case .bots: "Bots"
             case .inbox: "Inbox"
             }
         }
 
         var glyph: LucideGlyph {
             switch self {
+            case .settings: .settings
             case .home: .house
-            case .bots: .bot
             case .inbox: .inbox
             }
         }
@@ -40,11 +40,8 @@ final class MobileModel {
     var tab: Tab = .home
     /// Each tab's own navigation stack; reselecting a tab empties its stack.
     var paths: [Tab: [MobileRoute]] = [:]
-    /// Settings, over whatever tab is showing.
-    var settingsPresented = false
-    /// The Settings page to open on, for a link elsewhere in the app (a
-    /// composer setup notice, say). The Settings root reads and clears it.
-    var settingsDestination: SettingsDestination?
+    /// Connecting to the person's machines, as the Devices and Connect pages show it.
+    let connector = MachineConnector()
 
     init() {
         chat = ChatModel(app: app)
@@ -99,9 +96,15 @@ final class MobileModel {
         showChat()
     }
 
-    /// Shows a new chat with `target`; its session starts with the first message.
-    func newChat(_ target: ChatTarget) {
-        chat.newChat(target)
+    /// Shows a new Quick Chat on this device; its session starts with the first message.
+    func newQuickChat() {
+        chat.startQuickChat()
+        showChat()
+    }
+
+    /// Shows a new chat in `project`, or in none, with the harness last used.
+    func newChat(in project: ProjectRecord?) {
+        chat.startChat(in: project)
         showChat()
     }
 
@@ -128,21 +131,24 @@ final class MobileModel {
         push(.bot(target))
     }
 
-    /// Opens Settings, on `destination` when one is given.
-    func openSettings(_ destination: SettingsDestination? = nil) {
-        settingsDestination = destination
-        settingsPresented = true
+    /// Shows a Settings page on the showing tab's stack, for a link from
+    /// another page: back returns to it.
+    func openSettings(_ page: SettingsPage) {
+        guard paths[tab]?.last != .settings(page) else { return }
+        push(.settings(page))
     }
-}
 
-/// A Settings page another part of the app links to.
-enum SettingsDestination: Hashable {
-    /// Where Quick Chat's model providers are signed in on this device.
-    case modelProviders
-    /// Where a web search key is added for Quick Chat.
-    case webSearch
-    /// Connecting to the Mac a scanned or opened link names.
-    case connect(ConnectionCode)
-    /// The connect screen, with no code yet.
-    case connectMachine
+    /// Opens the Devices page, which with no machine yet is the connect screen.
+    func openConnect() {
+        openSettings(app.machines.isConnected ? .connect : .devices)
+    }
+
+    /// Connects to the Mac a scanned or opened link names.
+    func connect(_ code: ConnectionCode) {
+        openConnect()
+        connector.connect(code, model: self) { [self] in
+            // Connecting again from its own page returns to the devices.
+            remove(.settings(.connect))
+        }
+    }
 }

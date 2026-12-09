@@ -72,23 +72,20 @@ struct HomePlaces {
             }
     }
 
-    /// How many chats, notes and apps each project holds.
+    /// How many chats each project holds, as the Mac's sidebar counts them.
     var counts: [String: Int] {
         var counts: [String: Int] = [:]
         let projectOfFolder = Dictionary(overview.folders.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         for conversation in overview.conversations where !conversation.isArchived && conversation.hasMessages {
             if let id = conversation.folderID.flatMap({ projectOfFolder[$0] }) { counts[id, default: 0] += 1 }
         }
-        for note in overview.notes {
-            if let id = note.projectID { counts[id, default: 0] += 1 }
-        }
         return counts
     }
 
-    /// The newest chats, notes and apps across every project, as the Mac's Recents shows them.
+    /// The newest chats and notes across every project, as the Mac's Recents shows them.
     var recents: [HomeRecentItem] {
         let items = overview.conversations.filter { !$0.isArchived && $0.hasMessages }.map(HomeRecentItem.chat)
-            + overview.notes.map(HomeRecentItem.artifact)
+            + overview.notes.filter { $0.kind == .note }.map(HomeRecentItem.artifact)
         return Array(items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(14))
     }
 }

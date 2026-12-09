@@ -9,6 +9,9 @@ enum MobileRoute: Hashable {
     case allProjects
     case project(String)
     case trash
+    /// The Forum and the bots.
+    case bots
+    case settings(SettingsPage)
     case scheduledTasks, library, databases, usage
     /// One scheduled task, by its entry's id.
     case scheduledTask(String)
@@ -24,7 +27,7 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allProjects, .project, .trash, .scheduledTasks, .scheduledTask, .library, .databases, .database,
+        case .allProjects, .project, .trash, .bots, .settings, .scheduledTasks, .scheduledTask, .library, .databases, .database,
              .databaseTable, .usage: false
         case .chat, .bot, .artifact: true
         }
@@ -41,6 +44,8 @@ struct MobileRoutePage: View {
         case .allProjects: ProjectPage(model: model, projectID: nil).mobileBarInset()
         case .project(let id): ProjectPage(model: model, projectID: id).mobileBarInset()
         case .trash: TrashPage(model: model).mobileBarInset()
+        case .bots: BotsPage(model: model).mobilePageSurface().mobileBarInset()
+        case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
         case .library: LibraryPage(model: model).mobilePageSurface().mobileBarInset()

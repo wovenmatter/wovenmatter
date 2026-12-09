@@ -1,4 +1,5 @@
 import SwiftUI
+import WovenProtocol
 
 /// The open chat, or a new one, filling the screen: the shared detail header
 /// (where it runs under its title, and its actions), the transcript, and the
@@ -20,6 +21,9 @@ struct ChatPage: View {
                 app.workspace.markConversationRead(id: id)
                 await app.sessions.follow(id)
             }
+            .task(id: [chat.machineID, chat.runtime.rawValue, chat.isMachineOnline ? "online" : nil]) {
+                await chat.loadNewChatOptions()
+            }
             .homeItemPrompts(actions, model: model)
             // Trashed here or on another machine: back to where it was opened from.
             .onChange(of: chat.conversation?.id) { old, new in
@@ -27,10 +31,10 @@ struct ChatPage: View {
             }
     }
 
-    /// New chat with this agent, then the chat's own actions once it exists.
+    /// Another new chat where this one is, then the chat's own actions once it exists.
     private var menu: some View {
         Menu {
-            Button { model.newChat(chat.target) } label: { Label("New Chat with This Agent", glyph: .squarePen) }
+            Button { chat.startAnother() } label: { Label(newChatTitle, glyph: .squarePen) }
                 .disabled(chat.sessionID == nil)
                 .accessibilityIdentifier("chat-new-session")
             if let conversation = chat.conversation {
@@ -46,17 +50,20 @@ struct ChatPage: View {
 
     private var title: String {
         if let conversation = chat.conversation { return conversation.title }
-        return chat.target.isQuickChat ? "Quick Chat" : "New Chat"
+        return chat.isQuickChat ? "Quick Chat" : "New Chat"
     }
 
-    /// Where the chat runs: Quick Chat, or its agent on its device, and the
-    /// project a new chat starts in.
+    private var newChatTitle: String {
+        if chat.isQuickChat, chat.project == nil { return "New Quick Chat" }
+        return chat.project.map { "New Chat in \($0.name)" } ?? "New Chat"
+    }
+
+    /// Where an open chat runs: Quick Chat, or its agent on its device. A new
+    /// chat says its project and device above its composer.
     private var subtitle: String? {
-        let target = chat.target
-        let project = chat.sessionID == nil ? target.folderID.flatMap { app.workspace.folder(id: $0)?.projectName } : nil
-        if target.isQuickChat { return chat.sessionID == nil ? project : "Quick Chat" }
-        let agent = AgentRuntimeKind(runtime: target.runtime)?.displayName ?? chat.conversation?.runtimeName ?? target.runtime.rawValue
-        return (["\(agent) · \(chat.machineName(target))"] + [project].compactMap { $0 }).joined(separator: " · ")
+        if chat.sessionID == nil { return chat.isQuickChat ? chat.project?.name : nil }
+        if chat.isQuickChat { return "Quick Chat" }
+        return chat.machineID.map { "\(chat.agentName) · \(chat.machineName($0))" }
     }
 
     @ViewBuilder private var content: some View {
@@ -67,7 +74,7 @@ struct ChatPage: View {
                 Color.clear
             }
         } else {
-            NewChatEmptyState(target: chat.target, name: title)
+            NewChatEmptyState(runtime: chat.runtime, title: title, agent: chat.isQuickChat ? nil : chat.agentName)
         }
     }
 
@@ -81,6 +88,7 @@ struct ChatPage: View {
                 .id(interaction.id)
             }
             ChatNotices(model: model)
+            if chat.sessionID == nil, !chat.isQuickChat { NewChatPlace(chat: chat) }
             ChatComposer(model: model)
         }
         .frame(maxWidth: 768)
@@ -92,19 +100,90 @@ struct ChatPage: View {
     }
 }
 
-/// A new chat before its first message: who it is with.
+/// A new chat before its first message: who it is with, as on the Mac.
 private struct NewChatEmptyState: View {
-    let target: ChatTarget
-    let name: String
+    let runtime: RuntimeKind
+    let title: String
+    /// Whom a message goes to; a Quick Chat has only itself.
+    let agent: String?
 
     var body: some View {
-        VStack(spacing: 12) {
-            AgentIcon(runtime: AgentRuntimeKind(runtime: target.runtime), size: 40)
-            Text(name).font(.title3.weight(.semibold))
+        VStack(spacing: 6) {
+            AgentIcon(runtime: AgentRuntimeKind(runtime: runtime), size: 40).padding(.bottom, 6)
+            Text(title).font(.title3.weight(.semibold))
+            Text(agent.map { "Send a message to \($0) to start this chat." } ?? "Send a message to start this chat.")
+                .font(.subheadline)
+                .foregroundStyle(WovenPalette.mutedForeground)
+                .multilineTextAlignment(.center)
         }
+        .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-empty-state")
+    }
+}
+
+/// A new chat's project and the device it runs on, above its composer as on
+/// the Mac: each a menu until the first message fixes them.
+private struct NewChatPlace: View {
+    let chat: ChatModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Menu {
+                choice("No project", chosen: chat.project == nil) { chat.choose(project: nil) }
+                Section("Projects") {
+                    ForEach(chat.projectChoices) { project in
+                        choice(project.name, chosen: chat.project?.id == project.id) { chat.choose(project: project) }
+                    }
+                }
+            } label: {
+                chip(.folder, chat.project?.name ?? "No project")
+            }
+            .accessibilityLabel("Project")
+            .accessibilityValue(chat.project?.name ?? "No project")
+            .accessibilityIdentifier("new-chat-project")
+            let machines = chat.machineChoices
+            if machines.count < 2 {
+                chip(.monitor, chat.machineName(chat.machineID))
+            } else {
+                Menu {
+                    ForEach(machines) { machine in
+                        let name = chat.machineName(machine.id)
+                        choice(machine.isOnline ? name : "\(name) · Offline", chosen: machine.id == chat.machineID) {
+                            chat.choose(machineID: machine.id)
+                        }
+                        .disabled(!machine.isOnline)
+                    }
+                } label: {
+                    chip(.monitor, chat.machineName(chat.machineID))
+                }
+                .accessibilityLabel("Device")
+                .accessibilityValue(chat.machineName(chat.machineID))
+                .accessibilityIdentifier("new-chat-device")
+            }
+            Spacer(minLength: 0)
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 2)
+    }
+
+    private func chip(_ glyph: LucideGlyph, _ title: String) -> some View {
+        HStack(spacing: 6) {
+            LucideIcon(glyph: glyph, size: 14)
+            Text(title).font(.footnote.weight(.medium)).lineLimit(1)
+        }
+        .foregroundStyle(WovenPalette.mutedForeground)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private func choice(_ title: String, chosen: Bool, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            if chosen { Label(title, glyph: .check) } else { Text(title) }
+        }
     }
 }
 
@@ -119,7 +198,7 @@ private struct ChatNotices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if chat.target.isQuickChat, let deviceID = model.deviceID {
+            if chat.isQuickChat, let deviceID = model.deviceID {
                 QuickChatSetupNotice(model: model, deviceID: deviceID)
             }
             if let caption = ownerCaption {
@@ -140,8 +219,11 @@ private struct ChatNotices: View {
     }
 
     /// An open chat whose owner the device cannot reach now shows its saved
-    /// items; this says why sending is off.
+    /// items, and a new chat can be written; this says why sending is off.
     private var ownerCaption: Text? {
+        if chat.sessionID == nil, !chat.isQuickChat, !chat.isMachineOnline {
+            return Text("\(chat.machineName(chat.machineID)) is offline. Choose another device, or send when it’s back.")
+        }
         guard let session = chat.session, let conversation = chat.conversation, session.hasLoaded,
               !session.isOwnerReachable, !chat.isSending else { return nil }
         if conversation.machineID == model.deviceID { return nil }
@@ -169,11 +251,11 @@ private struct QuickChatSetupNotice: View {
         Group {
             if quickChat?.signedIn == false {
                 notice("Sign in to a model provider to use Quick Chat", identifier: "quick-chat-setup") {
-                    model.openSettings(.modelProviders)
+                    model.openSettings(.providers)
                 }
             } else if quickChat != nil, model.chat.sessionID == nil, !searchKey {
                 notice("Add a web search key for answers from the web", identifier: "quick-chat-web-search-setup") {
-                    model.openSettings(.webSearch)
+                    model.openSettings(.provider(model.app.connections.configuration.searchProvider))
                 }
             }
         }

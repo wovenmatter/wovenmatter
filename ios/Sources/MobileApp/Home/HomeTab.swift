@@ -2,10 +2,9 @@ import SwiftUI
 import WovenProtocol
 
 /// Home, where the app opens and you find your way around, as the Mac's
-/// sidebar is: New Chat and New Artifact, Scheduled Tasks, Library,
-/// Databases, Usage and Settings; then Projects, with All projects, New
-/// project, every project (pinned first) and Trash, all at one level; then
-/// Recents across everything.
+/// sidebar is: the mark and the name with New Chat and New Note; Bots; then
+/// Projects, with All projects, New project, every project (pinned first)
+/// and Trash, all at one level; then Recents across everything.
 struct HomeTab: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -20,9 +19,14 @@ struct HomeTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TabRootHeader(title: "Woven Matter")
+            TabRootHeader {
+                newButton(.squarePen, "New Chat", identifier: "home-new-chat") { NewChatMenuItems(model: model) }
+                newButton(.filePenLine, "New Note", identifier: "home-new-note") {
+                    NewNoteMenuItems(model: model, actions: actions)
+                }
+            }
             List {
-                topRows
+                row(glyph: .bot, title: "Bots", identifier: "home-bots") { model.push(.bots) }
                 projectsSection
                 recents
             }
@@ -33,32 +37,6 @@ struct HomeTab: View {
             NewProjectSheet(model: model, purpose: .newProject).sheetTheme(theme)
         }
         .homeItemPrompts(actions, model: model)
-    }
-
-    // MARK: Top
-
-    @ViewBuilder private var topRows: some View {
-        Menu {
-            NewChatMenuItems(model: model)
-        } label: {
-            HomeRowLabel(title: "New Chat") { HomeGlyph(glyph: .squarePen) }
-        }
-        .buttonStyle(HomeRowButtonStyle())
-        .accessibilityIdentifier("home-new-chat")
-        .homeRow()
-        Menu {
-            NewArtifactMenuItems { actions.createArtifact($0, projectID: nil, model: model) }
-        } label: {
-            HomeRowLabel(title: "New Artifact") { HomeGlyph(glyph: .fileText) }
-        }
-        .buttonStyle(HomeRowButtonStyle())
-        .accessibilityIdentifier("home-new-artifact")
-        .homeRow()
-        row(glyph: .calendarClock, title: "Scheduled Tasks", identifier: "home-scheduled-tasks") { model.push(.scheduledTasks) }
-        row(glyph: .libraryBig, title: "Library", identifier: "home-library") { model.push(.library) }
-        row(glyph: .database, title: "Databases", identifier: "home-databases") { model.push(.databases) }
-        row(glyph: .barChart, title: "Usage", identifier: "home-usage") { model.push(.usage) }
-        row(glyph: .settings, title: "Settings", identifier: "home-settings") { model.openSettings() }
     }
 
     // MARK: Projects
@@ -88,7 +66,7 @@ struct HomeTab: View {
                 .buttonStyle(HomeRowButtonStyle())
                 .contextMenu { menus.project(project) }
                 .swipeActions(edge: .leading) { menus.projectPin(project) }
-                .accessibilityValue(project.isPinned ? "Pinned, \(count) items" : "\(count) items")
+                .accessibilityValue((project.isPinned ? "Pinned, " : "") + (count == 1 ? "1 chat" : "\(count) chats"))
                 .accessibilityIdentifier("home-project-\(project.id)")
                 .homeRow()
             }
@@ -101,7 +79,7 @@ struct HomeTab: View {
 
     @ViewBuilder private var connectRows: some View {
         row(glyph: .monitor, title: "Connect your Mac", identifier: "home-connect-mac") {
-            model.openSettings(.connectMachine)
+            model.openConnect()
         }
         .padding(.top, 4)
         HomeCaption("Use your Mac’s agents and projects here, with your chats, notes and apps on both.")
@@ -140,6 +118,15 @@ struct HomeTab: View {
     }
 
     // MARK: Parts
+
+    private func newButton<Items: View>(_ glyph: LucideGlyph, _ title: String, identifier: String,
+                                        @ViewBuilder items: () -> Items) -> some View {
+        Menu(content: items) {
+            LucideIcon(glyph: glyph, size: 20).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+    }
 
     private func row(glyph: LucideGlyph, title: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {

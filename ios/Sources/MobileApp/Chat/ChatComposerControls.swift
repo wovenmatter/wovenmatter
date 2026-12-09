@@ -33,9 +33,17 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
     let sessionID: String?
     /// The last change that failed.
     let error: String?
+    /// The harnesses under the models: a new chat's choices, an open chat's own.
+    let harnesses: [ComposerHarness]
+    let chooseHarness: @MainActor (ComposerHarness) -> Void
+    /// The chat's harness has permission modes to choose from.
+    let offersPermissions: Bool
     /// Makes a change; true once it took.
     let apply: @MainActor (SessionSettingsChange) async -> Bool
     let tools: AgentToolsStore
+    /// The tools a chat not started yet will have.
+    let newChatTools: Set<WorkspaceToolGroup>
+    let setNewChatTool: @MainActor (WorkspaceToolGroup, Bool) -> Void
     /// The chat can be changed now: its owner is reachable and no turn runs.
     let configurable: Bool
     @ViewBuilder var accessory: () -> Accessory
@@ -69,6 +77,12 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
 
     private var changeable: Bool { configurable && settings != nil }
 
+    /// Something to choose in the model popout: another model, or a harness.
+    private var offersModels: Bool {
+        let models = settings?.selectableModels ?? []
+        return configurable && (models.count > 1 || models.first != settings?.model || !harnesses.isEmpty)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             accessory()
@@ -83,7 +97,7 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
             }
             .buttonStyle(.plain)
             .layoutPriority(1)
-            .disabled(!changeable || (settings?.selectableModels.count ?? 0) < 2 && settings?.selectableModels.first == settings?.model)
+            .disabled(!offersModels)
             .accessibilityLabel("Choose model")
             .accessibilityValue(modelLabel)
             .accessibilityIdentifier("chat-model")
@@ -108,19 +122,21 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
                 }
             }
 
-            Button { show(.permission) } label: {
-                LucideIcon(glyph: .keyRound, size: 18).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!changeable)
-            .accessibilityLabel("Choose session permissions")
-            .accessibilityValue(permissionLabel)
-            .accessibilityIdentifier("chat-permissions")
-            .popover(item: popout(.permission)) { _ in
-                popoutPage("Permissions", rows: max(1, settings?.permissionOptions.count ?? 0) * 2) {
-                    ForEach(settings?.permissionOptions ?? [], id: \.self) { id in
-                        selectionRow(permissionName(id), detail: settings?.permissionOptionMetadata[id]?.description,
-                                     selected: id == settings?.permission) { change(SessionSettingsChange(permission: id)) }
+            if offersPermissions {
+                Button { show(.permission) } label: {
+                    LucideIcon(glyph: .keyRound, size: 18).frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!changeable)
+                .accessibilityLabel("Choose session permissions")
+                .accessibilityValue(permissionLabel)
+                .accessibilityIdentifier("chat-permissions")
+                .popover(item: popout(.permission)) { _ in
+                    popoutPage("Permissions", rows: max(1, settings?.permissionOptions.count ?? 0) * 2) {
+                        ForEach(settings?.permissionOptions ?? [], id: \.self) { id in
+                            selectionRow(permissionName(id), detail: settings?.permissionOptionMetadata[id]?.description,
+                                         selected: id == settings?.permission) { change(SessionSettingsChange(permission: id)) }
+                        }
                     }
                 }
             }
@@ -129,7 +145,7 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
                 LucideIcon(glyph: .settings, size: 18).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(sessionID == nil || !configurable)
+            .disabled(!configurable)
             .accessibilityLabel("Session tools")
             .accessibilityIdentifier("chat-tools")
             .popover(item: popout(.tools)) { _ in toolsPopout }
@@ -142,31 +158,45 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
 
     // MARK: Popouts
 
+    private func modelName(_ id: String) -> String {
+        SessionOptionMetadata.modelLabel(id: id, metadata: settings?.modelOptionMetadata[id])
+    }
+
+    /// What tells apart two models with one name, as the Mac's menu says it:
+    /// where it comes from, else its id.
+    private func modelDetail(_ id: String, among models: [String]) -> String? {
+        let namesakes = models.filter { $0 != id && modelName($0) == modelName(id) }
+        guard !namesakes.isEmpty else { return nil }
+        let source = settings?.modelOptionMetadata[id]?.description
+        guard let source, !source.isEmpty, !namesakes.contains(where: { settings?.modelOptionMetadata[$0]?.description == source })
+        else { return id }
+        return source
+    }
+
     private var modelPopout: some View {
         let models = settings?.selectableModels ?? []
         let matches = models.filter {
-            search.isEmpty || SessionOptionMetadata.modelLabel(id: $0, metadata: settings?.modelOptionMetadata[$0])
-                .localizedCaseInsensitiveContains(search)
+            search.isEmpty || modelName($0).localizedCaseInsensitiveContains(search)
         }
-        // Grouped by the connection each model comes through, in catalog order.
-        var groups: [(name: String?, ids: [String])] = []
-        for id in matches {
-            let name = settings?.modelOptionMetadata[id]?.description
-            if let index = groups.firstIndex(where: { $0.name == name }) { groups[index].ids.append(id) } else { groups.append((name, [id])) }
-        }
-        return popoutPage("Model", rows: models.count + groups.count + 2) {
-            WovenSearchField(text: $search, prompt: "Search models").padding(.bottom, 6)
-            ForEach(groups, id: \.name) { group in
-                if let name = group.name, groups.count > 1 || !name.isEmpty {
-                    Text(name).font(.caption.weight(.semibold)).foregroundStyle(WovenPalette.mutedForeground).padding(.top, 8)
-                }
-                ForEach(group.ids, id: \.self) { id in
-                    selectionRow(SessionOptionMetadata.modelLabel(id: id, metadata: settings?.modelOptionMetadata[id]),
-                                 selected: id == settings?.model) { change(SessionSettingsChange(model: id)) }
-                }
+        return popoutPage("Model", rows: max(1, models.count) + 1 + (harnesses.isEmpty ? 0 : 2)) {
+            if !models.isEmpty {
+                WovenSearchField(text: $search, prompt: "Search models").padding(.bottom, 6)
+            }
+            ForEach(matches, id: \.self) { id in
+                selectionRow(modelName(id), detail: modelDetail(id, among: models),
+                             selected: id == settings?.model) { change(SessionSettingsChange(model: id)) }
             }
             if matches.isEmpty {
-                Text("No matching models.").font(.callout).foregroundStyle(WovenPalette.mutedForeground)
+                Text(models.isEmpty ? "This harness’s own default model." : "No matching models.")
+                    .font(.callout).foregroundStyle(WovenPalette.mutedForeground)
+            }
+        } footer: {
+            if !harnesses.isEmpty {
+                Rectangle().fill(theme.palette.border).frame(height: 1)
+                ChatHarnessRow(harnesses: harnesses) { harness in
+                    search = ""
+                    chooseHarness(harness)
+                }
             }
         }
         .onDisappear { search = "" }
@@ -174,14 +204,14 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
 
     private var toolsPopout: some View {
         popoutPage("Tools", rows: WorkspaceToolGroup.allCases.count) {
-            if let sessionID {
-                ForEach(WorkspaceToolGroup.allCases) { group in
-                    Toggle(group.title, isOn: Binding(
-                        get: { tools.policy(for: sessionID).enabled.contains(group) },
-                        set: { setTool(group, enabled: $0, sessionID: sessionID) }))
-                    .toggleStyle(CompactToolToggleStyle())
-                    .padding(.horizontal, 4)
-                }
+            ForEach(WorkspaceToolGroup.allCases) { group in
+                Toggle(group.title, isOn: Binding(
+                    get: { (sessionID.map { tools.policy(for: $0).enabled } ?? newChatTools).contains(group) },
+                    set: { enabled in
+                        if let sessionID { setTool(group, enabled: enabled, sessionID: sessionID) } else { setNewChatTool(group, enabled) }
+                    }))
+                .toggleStyle(CompactToolToggleStyle())
+                .padding(.horizontal, 4)
             }
         }
         .confirmationDialog("Removing timer access pauses this session’s timers.", isPresented: $confirmTimers,
@@ -204,6 +234,12 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
     }
 
     private func popoutPage<Content: View>(_ title: String, rows: Int, @ViewBuilder content: () -> Content) -> some View {
+        popoutPage(title, rows: rows, content: content) { EmptyView() }
+    }
+
+    /// `footer` stays under the rows as they scroll.
+    private func popoutPage<Content: View, Footer: View>(_ title: String, rows: Int, @ViewBuilder content: () -> Content,
+                                                         @ViewBuilder footer: () -> Footer) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.headline)
             ScrollView {
@@ -211,6 +247,7 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
+            footer()
             if let problem = problem ?? error {
                 Text(problem).font(.caption).foregroundStyle(WovenPalette.danger)
             }
@@ -256,6 +293,53 @@ struct ChatComposerControls<Accessory: View, Submission: View>: View {
             } catch {
                 problem = error.localizedDescription
             }
+        }
+    }
+}
+
+/// The model popout's harnesses, as the Mac's model menu has them: each one's
+/// logo and name side by side, why one cannot be chosen under it, and only
+/// the chat's own once it has started.
+private struct ChatHarnessRow: View {
+    let harnesses: [ComposerHarness]
+    let choose: (ComposerHarness) -> Void
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 2) {
+            ForEach(harnesses) { harness in
+                Button { if harness.state == .available { choose(harness) } } label: {
+                    VStack(spacing: 4) {
+                        HarnessLogoIcon(logo: HarnessLogo(runtimeKind: harness.runtimeKind), size: 22).frame(height: 24)
+                        Text(harness.runtimeKind.displayName)
+                            .font(.caption2.weight(harness.state == .selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        if case .unavailable(let reason) = harness.state {
+                            Text(reason).font(.caption2).foregroundStyle(WovenPalette.mutedForeground)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
+                    .opacity(opacity(harness.state))
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(harness.state == .selected ? theme.palette.themeSoft : .clear,
+                                in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(harness.state != .available && harness.state != .selected)
+                .accessibilityAddTraits(harness.state == .selected ? .isSelected : [])
+                .accessibilityIdentifier("chat-harness-\(harness.id)")
+            }
+        }
+    }
+
+    private func opacity(_ state: ComposerHarness.State) -> Double {
+        switch state {
+        case .selected, .available: 1
+        case .unavailable: 0.5
+        case .locked: 0.35
         }
     }
 }
