@@ -1095,8 +1095,8 @@ struct WorkspaceView: View {
         }
     }
 
+    /// A new chat in a project or in none. The sidebar stays where it is.
     private func createChatInProject(_ id: String?) {
-        selectProject(id)
         openNewChat(folderID: model.workspace.project(id: id)?.preferredFolder?.id)
     }
 

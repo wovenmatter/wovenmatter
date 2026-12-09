@@ -400,8 +400,10 @@ when an intentional design change is accepted.
   and each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a content-rail page's title and in its font (13-point
-  semibold). Beside the button that hides the sidebar, New chat and then New note start a
-  chat or a note in All projects, in no project; they are the same button as a page's New.
+  semibold). Beside the button that hides the sidebar, New chat and then New note look
+  like a page's New and open a menu: No project, a separator, then the projects in the
+  Projects section's order. The chat or note starts in the one chosen, and the sidebar
+  stays where it is.
   These New buttons show their names in a small label under them soon after the pointer
   rests on them. The header and the top actions, Projects and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
