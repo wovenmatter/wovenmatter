@@ -391,12 +391,6 @@ struct SettingsView: View {
                     action: { route = .general }
                 )
                 SettingsDestinationRow(
-                    title: "Browser",
-                    detail: "Where links open, and dark mode.",
-                    icon: { LucideIcon(glyph: .globe, size: 15) },
-                    action: { route = .browser }
-                )
-                SettingsDestinationRow(
                     title: "Updates",
                     detail: "Woven Matter and harnesses on every machine.",
                     status: updates.availableCount > 0 || updates.running ? updates.summary : nil,
@@ -440,6 +434,12 @@ struct SettingsView: View {
                     detail: "Where your bots run, their models, and their resources.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
                     action: { open(.bots, .bots, from: .landing) }
+                )
+                SettingsDestinationRow(
+                    title: "Browser",
+                    detail: "Where links open, and dark mode.",
+                    icon: { LucideIcon(glyph: .globe, size: 15) },
+                    action: { route = .browser }
                 )
                 SettingsDestinationRow(
                     title: "MCP",

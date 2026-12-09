@@ -97,8 +97,8 @@ when an intentional design change is accepted.
 - **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
-  the app. Order the main Settings page as General, Browser, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, MCP, Devices, Apple
+  the app. Order the main Settings page as General, Updates, Permissions & Access,
+  Subscriptions & API Keys, GitHub, Agents, Bots, Browser, MCP, Devices, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
   two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
