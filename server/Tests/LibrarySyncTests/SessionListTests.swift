@@ -109,6 +109,34 @@ import WovenProtocol
   #expect(try await library.updateSession(session.id, settled: false).settled == false)
 }
 
+@Test func aPinInTheInboxIsApartFromAPinInAProjectAndGoesWhenSettled() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-inbox-pins-\(UUID().uuidString)"), machineName: "a")
+  let chat = try await library.createSession(runtime: .codex, title: "Chat")
+  let other = try await library.createSession(runtime: .codex, title: "Other")
+
+  // Each pin leaves the other alone.
+  #expect(try await library.updateSession(chat.id, pinned: true).inboxPinOrder == 0)
+  let inbox = try await library.updateSession(other.id, inboxPinned: true)
+  #expect(inbox.inboxPinOrder > 0 && !inbox.pinned)
+
+  // Settling unpins it in the Inbox alone, and un-settling does not pin it again.
+  #expect(try await library.updateSession(chat.id, inboxPinned: true).inboxPinOrder > 0)
+  #expect(try await library.updateSession(chat.id, inboxPinOrder: 2).inboxPinOrder == 2)
+  let settled = try await library.updateSession(chat.id, settled: true)
+  #expect(settled.settled && settled.inboxPinOrder == 0 && settled.pinned)
+  // A move that comes after it was settled does not pin it.
+  #expect(try await library.updateSession(chat.id, inboxPinOrder: 3).inboxPinOrder == 0)
+  #expect(try await library.updateSession(chat.id, settled: false).inboxPinOrder == 0)
+
+  // Pinning a settled one brings it back.
+  _ = try await library.updateSession(chat.id, settled: true)
+  let pinnedAgain = try await library.updateSession(chat.id, inboxPinned: true)
+  #expect(!pinnedAgain.settled && pinnedAgain.inboxPinOrder > 0)
+  let unpinned = try await library.updateSession(chat.id, inboxPinned: false)
+  #expect(unpinned.inboxPinOrder == 0 && unpinned.pinned)
+}
+
 @Test func aPinGoesAfterThePinnedAndMovesOnlyWhenMoved() async throws {
   let library = try await Library.open(
     folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")

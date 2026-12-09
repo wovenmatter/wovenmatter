@@ -122,13 +122,17 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
   public var settled: Bool
+  /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
+  /// pinned there. Apart from `pinOrder`, its pin in its project.
+  public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
+              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil) {
     self.id = id
     self.machineID = machineID
@@ -148,6 +152,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.preview = preview
     self.unread = unread
     self.settled = settled
+    self.inboxPinOrder = inboxPinOrder
     self.tools = tools
   }
 }

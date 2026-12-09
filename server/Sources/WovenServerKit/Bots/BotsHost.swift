@@ -716,7 +716,8 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: isBotChat ? nil : request.title, archived: request.archived,
                                            pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
-                                           settled: request.settled, folderID: folder, tools: request.tools)
+                                           settled: request.settled, inboxPinned: request.inboxPinned,
+                                           inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
   // A bot chat is deleted in the runtime first, so it is gone at the source
   // and the bots never save it again (on this host or the next). Replaces

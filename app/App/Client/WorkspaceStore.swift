@@ -315,7 +315,8 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, unread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
+            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled,
+            inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
@@ -397,25 +398,60 @@ final class WorkspaceStore {
     }
 
     /// Settles a chat or bot chat, which leaves the Inbox until something newer
-    /// comes, and marks it read; or brings it back. It moves at once.
+    /// comes, unpins it there and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
+        updateInInbox([UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled)]) { record, _ in
+            record.isSettled = settled
+            if settled {
+                record.unread = false
+                record.inboxPinOrder = 0
+            }
+        }
+    }
+
+    /// Pins a chat or bot chat in the Inbox, which un-settles it, or unpins it.
+    /// Its pin in its project is another. It moves at once.
+    func setInboxPinned(id: String, pinned: Bool) {
+        updateInInbox([UpdateSession(sessionID: id, inboxPinned: pinned)]) { record, _ in
+            record.inboxPinOrder = pinned ? Int64(Date().timeIntervalSince1970 * 1000) : 0
+            if pinned { record.isSettled = false }
+        }
+    }
+
+    /// Moves a chat or bot chat pinned in the Inbox into the place of another pinned there.
+    func moveInboxPin(id: String, to neighborID: String) {
+        let records = (workspaceOverview?.conversations ?? []) + (workspaceOverview?.botChats ?? [])
+        let pinned = records.filter { $0.inboxPinOrder != 0 }.map { (order: $0.inboxPinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        updateInInbox(moves.map { UpdateSession(sessionID: $0.id, inboxPinOrder: $0.order) }) { record, update in
+            record.inboxPinOrder = update.inboxPinOrder ?? record.inboxPinOrder
+        }
+    }
+
+    /// Shows what the person did in the Inbox at once, with `show`, then saves it.
+    private func updateInInbox(_ updates: [UpdateSession], show: (inout WorkspaceConversationRecord, UpdateSession) -> Void) {
         guard let local = try? server(for: nil) else { return }
-        var server = local
-        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
-            workspaceOverview?.conversations[index].isSettled = settled
-            if settled { workspaceOverview?.conversations[index].unread = false }
-        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
-            workspaceOverview?.botChats[index].isSettled = settled
-            if settled { workspaceOverview?.botChats[index].unread = false }
-            // The bots' host also writes the thread as its runtime changes it, so it records
-            // the settle too, and a later change there keeps it.
-            server = (try? self.server(for: workspaceOverview?.botChats[index].machineID)) ?? local
-        } else {
-            return
+        var saves: [(server: ServerConnection, update: UpdateSession)] = []
+        for update in updates {
+            if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == update.sessionID }) {
+                if var record = workspaceOverview?.conversations[index] {
+                    show(&record, update)
+                    workspaceOverview?.conversations[index] = record
+                }
+                saves.append((local, update))
+            } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == update.sessionID }) {
+                if var record = workspaceOverview?.botChats[index] {
+                    show(&record, update)
+                    workspaceOverview?.botChats[index] = record
+                }
+                // The bots' host also writes the thread as its runtime changes it, so it records
+                // this too, and a later change there keeps it.
+                saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
+            }
         }
         Task {
             do {
-                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+                for save in saves { _ = try await save.server.call(save.update) }
             } catch {
                 await refresh()
             }
