@@ -89,9 +89,9 @@ export function contextWindowOf(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1 ? value : undefined;
 }
 
-// What Pi Durable plans for when neither the server nor the person gives a model's context
-// window. OpenAI's /models gives only ids, and the SDK needs a number to compact by, so this
-// stays as small as the windows local servers commonly start with.
+// What Pi Durable plans for when a saved server gives no usable context window for a model.
+// Woven sends every model's window (its own `LocalModelServer.unknownContextWindow` when none
+// is known, the same number), and the SDK needs a number to compact by.
 export const unknownContextWindow = 16384;
 
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
@@ -123,8 +123,15 @@ export function reportedContextWindow(entry) {
   return windows.length ? Math.min(...windows) : undefined;
 }
 
-// Checks a model server: its catalog, with the context window of each model that reports
-// one, then a tiny unsaved Responses turn.
+// The display name a model server's catalog entry gives, such as Magnitude's `name`: one line,
+// and none that only repeats the id. Only for showing; requests use the id.
+export function reportedName(entry) {
+  const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+  return name && name !== entry.id && name.length <= 256 && !/\p{Cc}/u.test(name) ? name : undefined;
+}
+
+// Checks a model server: its catalog, with the context window and display name of each model
+// that reports one, then a tiny unsaved Responses turn.
 export async function probeLocalServer(address, key) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
@@ -150,15 +157,18 @@ export async function probeLocalServer(address, key) {
   const models = [...new Set(entries.map(model => model.id))];
   if (!models.length || models.length > 1000) throw new Error('The server did not return a usable model catalog. Load a model and reconnect.');
   const contextWindows = {};
+  const names = {};
   for (const entry of entries) {
     const window = reportedContextWindow(entry);
     if (window && !Object.hasOwn(contextWindows, entry.id)) contextWindows[entry.id] = window;
+    const name = reportedName(entry);
+    if (name && !Object.hasOwn(names, entry.id)) names[entry.id] = name;
   }
   const reply = await request('/responses', { model: models[0], input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');
   }
-  return { url: base, models, contextWindows };
+  return { url: base, models, contextWindows, names };
 }
 
 export const modelReference = model => `${model.provider}/${model.id}`;

@@ -27,10 +27,12 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
       throw ProtocolError(.failed, "Pi Durable could not check the server.")
     }
     let reported = reportedContextWindows(probed["contextWindows"], models: models)
+    let names = reportedNames(probed["names"], models: models)
     let server = LocalModelServer(id: existing.map { saved[$0].server.id } ?? "local-server-" + UUID().uuidString.lowercased(),
                                   url: checked, models: models, verifiedAt: Date(),
                                   reportedContextWindows: reported.isEmpty ? nil : reported,
-                                  contextWindows: existing.flatMap { saved[$0].server.contextWindows })
+                                  contextWindows: existing.flatMap { saved[$0].server.contextWindows },
+                                  reportedNames: names.isEmpty ? nil : names)
     if let existing { saved[existing] = .init(server: server, key: key) } else { saved.append(.init(server: server, key: key)) }
     try await secrets.setLocalModelServers(saved)
     return server
@@ -68,4 +70,17 @@ func reportedContextWindows(_ value: JSONValue?, models: [String]) -> [String: I
     windows[model] = tokens
   }
   return windows
+}
+
+/// The display names a server check reported for `models`: one line of at most 256
+/// characters each, and none that only repeats the id.
+func reportedNames(_ value: JSONValue?, models: [String]) -> [String: String] {
+  guard case .object(let fields)? = value else { return [:] }
+  var names: [String: String] = [:]
+  for model in models {
+    guard let name = fields[model]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, name != model,
+          name.count <= 256, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { continue }
+    names[model] = name
+  }
+  return names
 }
