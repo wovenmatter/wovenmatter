@@ -391,8 +391,6 @@ final class WorkspaceStore {
         case .rename(let title): _ = try await server.call(UpdateSession(sessionID: id, title: title))
         case .moveToTrash: _ = try await server.call(UpdateSession(sessionID: id, archived: true))
         case .restore: _ = try await server.call(UpdateSession(sessionID: id, archived: false))
-        case .moveToFolder(let folderID):
-            _ = try await server.call(UpdateSession(sessionID: id, folderID: folderID, removeFromFolder: folderID == nil))
         case .delete: _ = try await server.call(DeleteSession(sessionID: id))
         }
         await refresh()
@@ -422,6 +420,25 @@ final class WorkspaceStore {
                 await refresh()
             }
         }
+    }
+
+    /// Moves a chat to a device, in a project's folder there or in no project,
+    /// through the server of the machine that owns it, which hands it over when the
+    /// device is another. One that moved since this Mac last heard is asked of the
+    /// owner the refusal names. `clone` and `keepGoing` answer the server's questions
+    /// (`cloneNeeded`, `keepGoingNeeded`).
+    func moveConversation(id: String, to machineID: String, folderID: String?, clone: Bool = false,
+                          keepGoing: Bool? = nil) async throws -> Session {
+        guard let owner = conversation(id: id)?.machineID else { throw ClientError.notConnected }
+        let request = MoveSession(sessionID: id, machineID: machineID, folderID: folderID, clone: clone, keepGoing: keepGoing)
+        let moved: Session
+        do {
+            moved = try await server(for: owner).call(request)
+        } catch let error as ProtocolError where error.code == .notOwner && error.machineID != nil {
+            moved = try await server(for: error.machineID).call(request)
+        }
+        await refresh()
+        return moved
     }
 
     /// Records that the person has seen everything in the session so far,
@@ -715,8 +732,6 @@ enum WorkspaceConversationMutation: Sendable {
     case rename(String)
     case moveToTrash
     case restore
-    /// Into a folder of the session's machine, or out of its folder with nil.
-    case moveToFolder(String?)
     /// Deletes the session and its transcript from every library.
     case delete
 }

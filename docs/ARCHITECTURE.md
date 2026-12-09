@@ -27,7 +27,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 3. No SQL triggers. Whatever a write must also do, the writer does in the same
    transaction, in code.
 4. One sync mechanism for every synced table. No per-feature channel.
-5. A session has one owning machine for its whole life. It never moves.
+5. A session has one owning machine at a time. Only a move the person makes
+   or agrees to changes it, through a handover between the two servers;
+   nothing else ever moves a session.
 6. A transcript is stored once in the library. Each runtime keeps its own
    native log; the library's copy is for reading when the owner is away.
 7. The database is not in the live path. A server streams to the UI directly
@@ -392,8 +394,94 @@ so in the chat and asks whether to continue; until the person does, the chat
 can only be read. Continuing gives the same chat a new native session on its
 machine, with its saved choices, and the chat says it was picked back up. The
 session keeps its id and its transcript. The new native session's first input
-points the runtime to the saved transcript in the library by session id
-instead of resending it.
+says why it is new, names the saved transcript in the library by session id,
+and gives the conversation so far within 64,000 characters: the person's last
+message, the agent's last words, the person's first message and the last tool
+call first, then the other messages newest first, then everything else newest
+first, in order, with each tool call's output cut to its last 2,000 characters
+and what was left out named by sequence numbers for `read_session`.
+
+The person can move a chat to another device of its project, or to another
+project on any device (or to no project there): into the project's
+current folder on that device. It stays the same session, with its id, its
+transcript and its choices. Before anything stops, the owner asks the new
+place whether it can take the chat (`session.checkTake`: its runtime runs
+there, and the folder has the chat's repository, see below), and, when a turn
+is running and the chat moves to another project, the person whether its
+agent keeps going there (refused with `keepGoingNeeded` until the move says,
+with `keepGoing`). A running turn then stops, as Stop stops it, with a notice
+that it stopped for the move, and the owner's server stops the runtime. Within
+its machine it then writes the new folder and
+directory. To another machine it sends `session.take` to that machine's
+server, which waits until its library holds every item the owner has saved,
+then writes itself as owner with the new folder and directory; the old owner
+writes the same in its own library before it answers, with the chat's timers
+and wake-ups handed to the new owner in that write, ends every live view
+there and refuses the session from then on, naming the new owner, so views
+follow it. When anything was said in the chat, the runtime in its new place
+starts a new native session, as a continued chat's does, told that the chat
+moved, where it works, where the conversation so far is saved in the library
+(the same session, which it goes on writing to) and, in a git repository,
+what of its code came along, with the conversation so far; the chat says
+where it moved, with its branch in a git repository, and that the prompt
+cache starts over. A chat whose turn was running goes on in its new place at
+once when it moved within its project, from one of its devices to another
+(or from one device to another in no project), and when it moved to another project only if the person said to keep it
+going: a move to another project is a filing, made for other reasons. Going
+on starts a turn there, so the agent picks up where it left off; no message is
+saved for it, the notice stands for it. An idle chat waits for the person's
+next message. Should the move fail after the turn stopped, the agent goes on
+where it was, if it would have gone on, unless the new machine stopped
+answering and may have taken the chat. The new machine takes it only from
+its owner, one take at a time, and refuses when more was said in the chat
+while its code was set up. The native sessions it had stay recorded where they ran, so
+their usage stays filed under it. A bot's chat stays with the bots. Should
+the new owner's answer be lost, the old one learns of the handover from the
+row sync brings: it ends its host for the chat and hands over its timers and
+wake-ups then.
+
+A chat whose directory is not in a git repository just moves: nothing of
+its directory comes along, and nothing is said of code. In a git repository,
+its code comes along into the copy of that repository in the folder it moves
+to: the folder itself, or a directory right inside it, known by its remote's
+address (`origin`, else its first), else by its first commit; moved into no
+project, into such a copy in the folder where that machine makes
+folders. Where there is none, the move is refused with `cloneNeeded`, whose
+message asks the person whether to clone the repository there; agreeing
+sends the move again with `clone`, and the new place clones it from its
+remote (or from the bundle alone, which then holds its whole history, when
+it has none) into a new directory there named after it, which is then the
+copy later moves find. Within its machine, a chat moving to a folder of the
+same repository, or out of every folder, keeps working where its code is.
+The owner packs the commit checked out, its branch, and its uncommitted
+changes as commits: the working tree with untracked files (ignored ones
+stay), through an index of its own, and what was staged, from a copy of the
+person's index, when that differs. What no remote has goes into a git bundle
+of at most 50 MiB in the owner's content store, which the new place fetches
+like any content. There, fetching from the repository's remotes first when
+the bundle needs commits it lacks, the work lands in the copy itself when
+that is a fresh clone, or when it is clean and on the same commit and branch
+and the chat brings no uncommitted changes, and otherwise in a new worktree
+of it under the server's `worktrees` folder, on the chat's branch (created,
+or fast-forwarded when it is behind and not checked out; on no branch, at
+the chat's commit, when the branch is checked out elsewhere, which the agent
+and the notice say; refused when it has commits the chat's lacks), with the
+changes uncommitted, deleted files deleted and the staged ones staged. No git hook runs, and an existing checkout and its index are never
+changed. A move that packs a repository's work refuses it in the middle of a
+merge, rebase, cherry-pick or revert, or with conflicts, before anything
+stops. Git LFS files land as their pointers. A chat with nothing said in it yet just moves.
+
+An agent can ask to move its own chat (`move_session`, with a device, a
+project or both, and what is left to do). Once the same checks pass, the person is asked in the chat,
+as a runtime's approvals are, and told that the repository is cloned there
+when it has none; for another project they choose whether it keeps going
+there. Once they agree, the chat moves when the turn ends, cloning the
+repository if need be, and, within its project or when they said to keep
+going, the turn there starts with what is left to do. A message from the
+person, Stop, another turn, or a turn that loses its native session, before
+the move runs, keeps it where it is, and no goal turn starts while it moves. A move that fails then says why in the chat, as does a turn there
+that cannot start, and a goal goes on where the chat is, unless the new
+machine stopped answering and may have taken it.
 
 Questions, approvals and run state are live state on the owning server. They
 are not stored in the library.
@@ -426,7 +514,7 @@ page on any machine reads its own library and so shows every machine.
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
   of which native session each of its sessions is (`native_sessions`, and
-  `earlier_native_sessions` for those a session had before) names
+  `earlier_native_sessions` for those a continued or moved chat had before) names
   the session and marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
@@ -543,7 +631,8 @@ a place in the order and a default device. Its `folders` table holds each
 project's folders: a directory on one machine, which belongs to that machine
 and is created by the server of the machine that will own it. A chat belongs to
 a folder, and through it to the folder's project. A chat's project is
-chosen before its first message and stays after that.
+chosen before its first message; after that it changes only when the chat moves
+(see Sessions).
 
 On each device the folder chosen last is the project's current folder there,
 which its new chats use. A device's earlier folders stay in the project when
@@ -703,7 +792,8 @@ window holds, and returns a screenshot; it saves nothing.
   or stop only a session it manages: one where it is the author of an item,
   because it started it or sent it a message, and never its own.
   `start_session` returns once the caller's machine holds the new session, so
-  the next call can name it.
+  the next call can name it. A session moves only itself (`move_session`),
+  once the person agrees.
 - Every session's model, thinking level and permission mode show with it
   (`list_sessions`, `read_session`), from its synced row. `list_models` asks
   the owning machine what each runtime offers there, as its picker does, and

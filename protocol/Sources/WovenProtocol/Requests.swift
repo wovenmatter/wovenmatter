@@ -331,6 +331,118 @@ public struct ContinueSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
+/// Moves a chat to a device, into its project's folder there or into no
+/// project, sent to the server of the machine that owns it. It stays the
+/// same chat, with its transcript and choices; when anything was said in it,
+/// the runtime there goes on in a new native session, whose first turn is
+/// told where the conversation so far is saved, and the chat says it moved.
+/// When it works in a git repository, its git work comes along into the copy
+/// of that repository there; without one there, it is refused with
+/// `cloneNeeded` unless `clone` says to clone the repository there first. A
+/// running turn stops for the move; within the chat's project its agent
+/// goes on there, and into another project it does as `keepGoing` says,
+/// refused with `keepGoingNeeded` until it is given. Both questions come
+/// before anything of the move happens.
+public struct MoveSession: Request {
+  public static let method = "session.move"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var machineID: String
+  /// Nil moves it out of any project.
+  public var folderID: String?
+  public var clone: Bool
+  public var keepGoing: Bool?
+  public init(sessionID: String, machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil) {
+    self.sessionID = sessionID
+    self.machineID = machineID
+    self.folderID = folderID
+    self.clone = clone
+    self.keepGoing = keepGoing
+  }
+}
+
+/// From the server that owns a chat to the server of the machine it would move
+/// to, before anything of the move happens: whether that machine can take a
+/// chat of `runtime` into `folderID`, or into no project. `repository` names
+/// the git repository it works in (`CarriedCode.repository`); without a copy of
+/// it there, it is refused with `cloneNeeded` unless `clone` says to clone it.
+public struct CheckTakeSession: Request {
+  public static let method = "session.checkTake"
+  public typealias Reply = Done
+  public var runtime: RuntimeKind
+  public var folderID: String?
+  public var repository: String?
+  public var clone: Bool
+  public init(runtime: RuntimeKind, folderID: String?, repository: String?, clone: Bool) {
+    self.runtime = runtime
+    self.folderID = folderID
+    self.repository = repository
+    self.clone = clone
+  }
+}
+
+/// From the server that owns a chat to the server of the machine it moves
+/// to: that machine takes it, once its library holds every item up to
+/// `lastSequence`, and owns it from then on. `code` is the git work that
+/// comes along, cloning its repository there first when `clone` says so;
+/// `continuation`, when set, starts a turn there at once.
+public struct TakeSession: Request {
+  public static let method = "session.take"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var folderID: String?
+  public var lastSequence: Int
+  public var code: CarriedCode?
+  public var clone: Bool
+  public var continuation: String?
+  public init(sessionID: String, folderID: String?, lastSequence: Int, code: CarriedCode? = nil, clone: Bool = false,
+              continuation: String? = nil) {
+    self.sessionID = sessionID
+    self.folderID = folderID
+    self.lastSequence = lastSequence
+    self.code = code
+    self.clone = clone
+    self.continuation = continuation
+  }
+}
+
+/// The git work a moving chat takes along: the commit it is on, its branch,
+/// and its uncommitted changes, as commits in a git bundle in the content
+/// store of the machine it leaves.
+public struct CarriedCode: Codable, Sendable, Hashable {
+  /// The repository, as its remote's address names it, else its first commit.
+  public var repository: String
+  /// That remote's address, to clone the repository from; nil without one.
+  public var remote: String?
+  /// The name of the repository's directory, for a clone of it.
+  public var name: String
+  /// Where the chat worked, relative to the repository's top; empty at the top.
+  public var path: String
+  public var branch: String?
+  /// The commit checked out.
+  public var tip: String
+  /// A commit on `tip` holding the working tree as it was, with untracked
+  /// files; `tip` itself when nothing was changed.
+  public var snapshot: String
+  /// A commit on `tip` holding what was staged, when that differs from `tip`.
+  public var staged: String?
+  /// The bundle's digest; nil when every commit is on the repository's remotes.
+  public var bundle: String?
+
+  public init(repository: String, remote: String?, name: String, path: String, branch: String?, tip: String,
+              snapshot: String, staged: String?, bundle: String?) {
+    self.repository = repository
+    self.remote = remote
+    self.name = name
+    self.path = path
+    self.branch = branch
+    self.tip = tip
+    self.snapshot = snapshot
+    self.staged = staged
+    self.bundle = bundle
+  }
+}
+
 // MARK: Projects and folders
 
 /// Every project, with its folders and where a new chat in it starts now.

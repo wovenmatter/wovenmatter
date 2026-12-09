@@ -227,6 +227,9 @@ private let sentShape = Shape(["sessionID": Field.string], required: ["sessionID
 /// What `stop_session` returns: `stopped` says a turn was running.
 private let stoppedShape = Shape(["sessionID": Field.string, "stopped": Field.boolean], required: ["sessionID"])
 
+/// Whether the person agreed to move the caller's chat, and what to do now.
+private let movingShape = Shape(["moving": Field.boolean, "note": Field.string], required: ["note"])
+
 // MARK: Sessions
 
 private let sessionTools: [WovenTool] = [
@@ -270,38 +273,7 @@ private let sessionTools: [WovenTool] = [
       items.removeAll { if case .notice(let notice) = $0.content { notice.kind == .turnEnded } else { false } }
       if call.arguments.int("afterSequence") == nil { items = Array(items.suffix(limit)) } else { items = Array(items.prefix(limit)) }
       let states = await call.tools.runStates(of: [session.machineID])
-      var result: [String] = []
-      for item in items {
-        let who = item.author?.name
-        switch item.content {
-        case .userMessage(let text, let attachments):
-          let files = attachments.isEmpty ? "" : " [attached: \(attachments.map(\.name).joined(separator: ", "))]"
-          result.append("#\(item.sequence) \(who ?? "person"): \(text)\(files)")
-        case .assistantMessage(let text, let attachments):
-          let files = attachments.isEmpty ? "" : " [sent: \(attachments.map(\.name).joined(separator: ", "))]"
-          result.append("#\(item.sequence) \(who ?? "agent"): \(text)\(files)")
-        case .toolCall(let tool):
-          guard tool.kind != .thinking else { continue }
-          // Questions the agent asked, each with the person's answer.
-          if let questions = tool.questions, tool.kind == .question, !tool.failed {
-            let asked = questions.map { question in
-              let answer = question.answer.map { $0.isEmpty ? "left unanswered" : $0.joined(separator: ", ") } ?? "not answered"
-              return "\(question.text) → \(answer)"
-            }
-            result.append("#\(item.sequence) asked the person: \(asked.joined(separator: "; "))")
-            continue
-          }
-          let output = (tool.output ?? "").prefix(600)
-          // A script names the tools it called.
-          let called = (tool.calls ?? []).map { $0.name.isEmpty ? $0.title ?? "" : $0.name + ($0.failed ? " (failed)" : "") }
-          result.append("#\(item.sequence) tool \(tool.title ?? tool.name)\(tool.failed ? " (failed)" : "")"
-                        + (called.isEmpty ? "" : " calling \(called.joined(separator: ", "))") + ": \(output)")
-        case .notice(let notice):
-          result.append("#\(item.sequence) notice: \(notice.text)")
-        case .visualReply(let reply):
-          result.append("#\(item.sequence) visual reply shown in the chat: \(reply.title)")
-        }
-      }
+      let result = items.compactMap { transcriptLine($0) }
       var fields = await call.tools.fields(of: session, caller: call.caller).merging(runState(session, in: states)) { first, _ in first }
       fields["text"] = .string(result.joined(separator: "\n"))
       fields["lastSequence"] = items.last.map { .count($0.sequence) }
@@ -402,6 +374,88 @@ private let sessionTools: [WovenTool] = [
       let (shown, duringTurn) = try await call.tools.sessions.choose(given, kind: session.runtime, host: host)
       return configuredShape.result(["sessionID": .string(session.id), "turnRunning": .bool(duringTurn)]
         .merging(choiceValues(shown.model, shown.thinking, shown.permission)) { first, _ in first })
+    }),
+  WovenTool(
+    name: "move_session",
+    description: "Move your own chat, with its conversation, to another device of its project, or to another project: when the person is leaving this device, or the work belongs elsewhere. In a git repository its code comes along too (its branch, commits not pushed and uncommitted changes), into the copy of the repository in the project's folder there, cloned there first when it has none.\nCall it instead of asking in chat; the person is asked to agree in the chat, and for another project whether you go on there. Stop at a safe point first. Then end your turn: the chat moves when it ends, and the agent there starts at once with the conversation so far and `prompt`, unless the person said to stop. Projects and their devices are in `list_places`.",
+    input: schema(["projectID": text("The project to move to; default your chat's own."),
+                   "machineID": text("The device to move to (by id from `list_places`); default your chat's own, else where a new chat in the project starts now."),
+                   "prompt": text("What is left to do: the agent there is sent it as it starts.")]),
+    output: movingShape.schema,
+    groups: [.sessions],
+    run: { call in
+      let tools = call.tools
+      guard let own = call.caller.sessionID, call.caller.botID == nil else { throw ToolFailure("Only an agent session moves itself.") }
+      let session = try await tools.session(own)
+      let library = tools.library
+      let current = if let folderID = session.folderID, let folder = try await library.folder(folderID) {
+        try await library.project(folder.projectID)
+      } else { Project?.none }
+      let given = call.arguments.optionalString("projectID")
+      var project = current
+      if let given {
+        guard let chosen = try await library.project(given) else { throw ToolFailure("No project \(given).") }
+        project = chosen
+      }
+      let asked = call.arguments.optionalString("machineID")
+      guard given != nil || asked != nil else { throw ToolFailure("Give `projectID`, `machineID`, or both.") }
+      let machineID = asked ?? project.flatMap { $0.machineIDs.contains(session.machineID) ? session.machineID : $0.preferredMachineID }
+        ?? session.machineID
+      guard try await library.machine(machineID) != nil else { throw ToolFailure("No device \(machineID).") }
+      let device = await library.deviceName(machineID)
+      let folderID: String?
+      if let project {
+        guard let folder = project.current(on: machineID) else {
+          throw ToolFailure("\(project.name) has no folder on \(device). Its devices are in `list_places`.")
+        }
+        folderID = folder.id
+      } else {
+        folderID = nil
+      }
+      guard machineID != session.machineID || folderID != session.folderID else {
+        return movingShape.result(["note": .string("Your chat is already there.")])
+      }
+      let sameProject = project?.id == current?.id
+      let destination = if let project, !sameProject {
+        machineID == session.machineID ? project.name : "\(project.name) on \(device)"
+      } else { device }
+      // Whether it can go there, before the person is asked.
+      do { try await tools.sessions.checkMove(own, to: machineID, folderID: folderID) } catch let error as ProtocolError {
+        throw ToolFailure(error.message)
+      }
+      let host = try await tools.sessions.host(for: own)
+      // A chat in a git repository takes its code, cloning the repository there when the folder has none.
+      let inRepository = await CodeMove.repository(of: session.directory) != nil
+      let code = inRepository ? ", with its code," : ""
+      let cloned = inRepository ? " If it doesn't have the repository, it is cloned there first." : ""
+      // Within its project the agent goes on there; into another, the person says.
+      let prompt = sameProject
+        ? Prompt(id: UUID().uuidString.lowercased(), kind: .approval, text: "Move this chat to \(destination)\(code) and go on there?\(cloned)",
+                 options: [PromptOption(id: "go", name: "Move to \(destination)", allowsOnce: true)])
+        : Prompt(id: UUID().uuidString.lowercased(), kind: .approval,
+                 text: "Move this chat to \(destination)\(inRepository ? ", with its code" : "")?\(cloned)",
+                 options: [PromptOption(id: "go", name: "Move and keep going", allowsOnce: true),
+                           PromptOption(id: "move", name: "Move and stop", allowsOnce: true)])
+      let answer = await host.ask(prompt)
+      guard let answer else {
+        return movingShape.result(["note": .string("Your chat has no running turn to ask the person in, so it stays here.")])
+      }
+      let goesOn: Bool
+      switch answer {
+      case .option("go"): goesOn = true
+      case .option("move"): goesOn = false
+      default: return movingShape.result(["note": .string("The person said no: the chat stays here. Do not ask again.")])
+      }
+      let next = call.arguments.optionalString("prompt")
+      let sessions = tools.sessions
+      await host.moveAfterTurn {
+        _ = try await sessions.move(own, to: machineID, folderID: folderID, clone: true, keepGoing: goesOn,
+                                    continuation: goesOn ? next ?? SessionManager.continueText : nil)
+      }
+      let after = goesOn ? " and goes on there" + (next == nil ? "." : " with your `prompt`.")
+        : ", where it waits for the person: they chose to stop it there."
+      return movingShape.result(["moving": .bool(true), "note": .string(
+        "The person agreed. End your turn now: when it ends, the chat moves to \(destination)\(after)")])
     }),
   WovenTool(
     name: "list_models",

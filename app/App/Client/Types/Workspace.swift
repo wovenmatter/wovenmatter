@@ -75,7 +75,7 @@ enum SessionActivity: Hashable, Sendable {
 /// A session as the sidebar lists it. The transcript lives in its `SessionStore`.
 struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     let id: String
-    /// The machine that owns the session for its whole life.
+    /// The machine that owns the session; it changes only when the chat moves.
     let machineID: String
     var agentID: String?
     var runtimeKind: AgentRuntimeKind?

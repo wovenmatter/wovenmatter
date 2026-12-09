@@ -37,6 +37,7 @@ public final class StandInRuntime: Runtime {
   public final class NativeStore: Sendable {
     private let sessions = Mutex<[String: Int]>([:])
     private let counts = Mutex<(started: Int, resumed: Int, running: Int)>((0, 0, 0))
+    private let directories = Mutex<[String]>([])
 
     public init() {}
 
@@ -45,6 +46,10 @@ public final class StandInRuntime: Runtime {
     public var resumed: Int { counts.withLock { $0.resumed } }
     /// Sessions open now: opened and not stopped, as processes would be.
     public var running: Int { counts.withLock { $0.running } }
+    /// The directory the last session opened works in.
+    public var lastDirectory: String? { directories.withLock { $0.last } }
+
+    func opened(in directory: String) { directories.withLock { $0.append(directory) } }
 
     func opened() { counts.withLock { $0.running += 1 } }
     func stopped() { counts.withLock { $0.running -= 1 } }
@@ -113,6 +118,7 @@ public final class StandInRuntime: Runtime {
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     await opening?.wait()
+    store.opened(in: start.directory)
     if let handle = start.nativeHandle {
       guard store.resume(handle) else { throw RuntimeError.nativeSessionGone }
       return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools)
