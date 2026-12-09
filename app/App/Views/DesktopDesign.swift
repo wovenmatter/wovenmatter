@@ -255,7 +255,7 @@ struct ActiveConversationRowBackground: View {
             shape.fill(
                 selected
                     ? theme.palette.themeStrong
-                    : hovered ? theme.palette.themeSoft : .clear
+                    : hovered ? theme.palette.themeWhisper : .clear
             )
         }
     }

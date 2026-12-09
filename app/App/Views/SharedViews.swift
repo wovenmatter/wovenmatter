@@ -845,7 +845,7 @@ struct NoteRow: View {
             .padding(.horizontal, 12)
             .frame(height: 54)
             .background(
-                selected ? theme.palette.themeStrong : hovered ? theme.palette.themeSoft : .clear,
+                selected ? theme.palette.themeStrong : hovered ? theme.palette.themeWhisper : .clear,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))

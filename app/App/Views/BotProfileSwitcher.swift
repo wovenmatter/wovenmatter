@@ -3,6 +3,7 @@ import SwiftUI
 /// A bot's profile in its chat header. It opens the saved profiles; a chosen
 /// profile applies only on Save, so a stray click changes nothing.
 struct BotProfileSwitcher: View {
+    @Environment(\.wovenTheme) private var theme
     @Bindable var bots: BotsStore
     let bot: PiBotSummary
 
@@ -24,7 +25,7 @@ struct BotProfileSwitcher: View {
             .foregroundStyle(hovered || isOpen ? WovenPalette.foreground : WovenPalette.mutedForeground)
             .padding(.horizontal, 8)
             .frame(height: 28)
-            .background(hovered || isOpen ? WovenPalette.muted.opacity(0.55) : .clear,
+            .background(hovered || isOpen ? theme.palette.themeWhisper : .clear,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }

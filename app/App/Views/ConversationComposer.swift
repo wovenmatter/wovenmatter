@@ -1520,7 +1520,7 @@ struct ComposerPopoverRow<Content: View>: View {
         }
         .buttonStyle(.plain)
         .background(
-            hovered ? theme.palette.themeSoft : .clear,
+            hovered ? theme.palette.themeWhisper : .clear,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .onHover { hovered = $0 }

@@ -636,9 +636,9 @@ private struct ConversationElapsedButtonStyle: ButtonStyle {
             .padding(.vertical, -verticalReach)
             .background {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isEnabled && (configuration.isPressed || hovered)
-                        ? theme.palette.themeSoft.opacity(configuration.isPressed ? 1 : 0.65)
-                        : .clear)
+                    .fill(!isEnabled ? .clear
+                        : configuration.isPressed ? theme.palette.themeSoft
+                        : hovered ? theme.palette.themeWhisper : .clear)
                     .padding(.horizontal, -4)
                     .padding(.vertical, -3)
             }

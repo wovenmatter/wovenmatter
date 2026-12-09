@@ -1343,7 +1343,7 @@ struct RailHeaderNewButton: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: size, height: size)
                 .background(
-                    hovered ? theme.palette.themeSoft : .clear,
+                    hovered ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1421,7 +1421,7 @@ struct RailFilterButton<Content: View>: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
                 .background(
-                    hovered || isFiltering ? theme.palette.themeSoft : .clear,
+                    isFiltering ? theme.palette.themeSoft : hovered ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
