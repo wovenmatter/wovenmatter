@@ -97,7 +97,7 @@ when an intentional design change is accepted.
 - **Settings navigation:** group Pi Durable, Codex, Claude Code, Grok Build, and
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
-  the app. Order the main Settings page as General, Updates, Permissions & Access,
+  the app. Order the main Settings page as General, Browser, Updates, Permissions & Access,
   Subscriptions & API Keys, GitHub, Agents, Bots, MCP, Devices, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
   two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
@@ -133,8 +133,11 @@ when an intentional design change is accepted.
   show only a "Versions don't match" link here.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
-  there. Then Appearance, Conversation titles, and Open Links. Open Links defaults
-  to the in-app browser. Other settings live on the page for what they affect.
+  there. Then Appearance and Conversation titles. Other settings live on the page
+  for what they affect.
+- **Browser:** Open Links, then Appearance with one Dark mode switch. Open Links
+  defaults to the in-app browser. Dark mode defaults off and tells every tab's
+  pages, including frames, to prefer dark colors; it does not restyle pages.
   Summary rows whose value would be unclear before opening (Agent icons) show a
   one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
