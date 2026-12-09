@@ -2,15 +2,15 @@ import SwiftUI
 import WovenProtocol
 
 /// The Inbox: every chat, bot chat and Forum room from every workspace that
-/// is not settled, newest first with the pinned ones on top, under the search
-/// field and the one filter control, as on the Mac. Threads with a turn
-/// running sit below them under Working, and the Settled shelf, folded by
-/// default, at the bottom.
+/// is not settled, newest first, under the search field and the one filter
+/// control, as on the Mac. Those pinned in the Inbox sit above them under
+/// Pinned, the others with a turn running below them under Working, and the
+/// Settled shelf, folded by default, at the bottom.
 ///
 /// Swipe a row from its trailing edge to settle it (a full swipe settles),
 /// or from its leading edge to pin it; its context menu has Settle with the
 /// chat's usual actions. Settling marks it read and moves it to the shelf at
-/// once, and a pinned thread is unpinned; on the shelf the same swipe and the
+/// once, and unpins it here; on the shelf the same swipe and the
 /// menu Un-settle it. Anything new in a settled thread brings it back. It is
 /// drawn from what the UI already reads and has no request of its own.
 struct InboxList: View {
@@ -26,13 +26,12 @@ struct InboxList: View {
     @State private var query = ""
     /// The filter, and which sections are folded, kept for the session.
     @SceneStorage("wovenmatter.mobile.inbox.filter") private var filter = InboxFilter()
+    @SceneStorage("wovenmatter.mobile.inbox.pinned-open") private var pinnedOpen = true
     @SceneStorage("wovenmatter.mobile.inbox.working-open") private var workingOpen = true
     /// The Settled shelf starts folded and stays as it was left, as on the Mac.
     @AppStorage("wovenmatter.mobile.inbox.settled-open") private var settledOpen = false
     /// Settled rows shown before Show more.
     @State private var settledLimit = 10
-    /// Pinned threads just settled, until their unpin arrives.
-    @State private var unpinning: Set<String> = []
     @ScaledMetric(relativeTo: .body) private var logo: CGFloat = 22
 
     private var app: ApplicationModel { model.app }
@@ -42,7 +41,7 @@ struct InboxList: View {
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
     var body: some View {
-        let content = InboxContent(model: model, query: query, filter: filter, unpinning: unpinning)
+        let content = InboxContent(model: model, query: query, filter: filter)
         VStack(spacing: 0) {
             TabRootHeader(title: "Inbox", subtitle: content.count == 1 ? "1 chat" : "\(content.count) chats") {
                 Menu {
@@ -80,7 +79,6 @@ struct InboxList: View {
             let kept = filter.keeping(choices)
             if kept != filter { filter = kept }
         }
-        .onChange(of: pinnedSessionIDs) { _, pinned in unpinning.formIntersection(pinned) }
         .homeItemPrompts(actions, model: model)
     }
 
@@ -94,6 +92,16 @@ struct InboxList: View {
                 .modifier(InboxListRow(separated: false))
         } else {
             if content.count == 0 { emptyState.modifier(InboxListRow(separated: false)) }
+            if !content.pinned.isEmpty {
+                heading("Pinned", expanded: pinnedOpen, identifier: "inbox-pinned") { pinnedOpen.toggle() }
+                if pinnedOpen {
+                    let ids = content.pinned.map(\.sessionID)
+                    ForEach(content.pinned) { item in
+                        row(item, first: item.id == content.pinned.first?.id, neighbors: PinnedNeighbors(item.sessionID, in: ids))
+                    }
+                }
+                if !content.threads.isEmpty { pinnedSeparator }
+            }
             ForEach(content.threads) { row($0, first: $0.id == content.threads.first?.id) }
             if !content.working.isEmpty {
                 heading("Working", count: content.working.count, expanded: workingOpen, identifier: "inbox-working") {
@@ -167,14 +175,23 @@ struct InboxList: View {
         .modifier(InboxListRow(separated: false))
     }
 
+    /// The line under the pinned threads.
+    private var pinnedSeparator: some View {
+        Rectangle().fill(theme.palette.border).frame(height: 1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .modifier(InboxListRow(separated: false))
+    }
+
     // MARK: Rows
 
     /// `first` is the first row under a heading or the search field, with no hairline above it.
-    @ViewBuilder private func row(_ item: InboxItem, settled: Bool = false, first: Bool) -> some View {
+    @ViewBuilder private func row(_ item: InboxItem, settled: Bool = false, first: Bool,
+                                  neighbors: PinnedNeighbors? = nil) -> some View {
         switch item {
         case .chat(let chat):
             InboxRow(title: chat.title, place: places.place(of: chat), date: item.date, unread: chat.unread,
-                     isPinned: chat.isPinned, activity: InboxContent.activity(item, model: model), settled: settled,
+                     isPinned: item.isPinned, activity: InboxContent.activity(item, model: model), settled: settled,
                      identifier: "inbox-chat-\(chat.id)") {
                 AgentIcon(runtime: chat.runtimeKind, size: logo)
             } action: {
@@ -183,13 +200,13 @@ struct InboxList: View {
             .contextMenu {
                 settleButton(item, glyph: false)
                 Divider()
-                menus.chat(chat)
+                menus.chat(chat, pin: pin(item, neighbors: neighbors))
             }
             .modifier(InboxRowGestures(settle: settleButton(item), pin: pinButton(item), first: first))
         case .bot(let chat):
             let label = InboxBotChatLabel(chat)
             InboxRow(title: label.title, place: label.place, date: item.date, unread: chat.unread,
-                     isPinned: chat.isPinned, activity: InboxContent.activity(item, model: model),
+                     isPinned: item.isPinned, activity: InboxContent.activity(item, model: model),
                      settled: settled, identifier: "inbox-bot-\(chat.sessionID)") {
                 HomeGlyph(glyph: label.glyph)
             } action: {
@@ -199,7 +216,8 @@ struct InboxList: View {
             }
             .contextMenu {
                 settleButton(item, glyph: false)
-                pinButton(item, glyph: false)
+                let pin = pin(item, neighbors: neighbors)
+                PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
             }
             .modifier(InboxRowGestures(settle: settleButton(item), pin: pinButton(item), first: first))
         }
@@ -209,7 +227,7 @@ struct InboxList: View {
     /// Swipes show the glyph; the context menu has only words, as the chat's
     /// other actions there do.
     @ViewBuilder private func settleButton(_ item: InboxItem, glyph: Bool = true) -> some View {
-        if item.isSettled && !item.isPinned {
+        if item.isSettled {
             Button { unsettle(item) } label: { InboxActionLabel(title: "Un-settle", glyph: glyph ? .rotate : nil) }
                 .accessibilityIdentifier("inbox-unsettle-\(item.sessionID)")
         } else {
@@ -218,34 +236,29 @@ struct InboxList: View {
         }
     }
 
-    /// A bot's channel and the Forum have no pin.
-    @ViewBuilder private func pinButton(_ item: InboxItem, glyph: Bool = true) -> some View {
-        if item.canPin {
-            Button { setPinned(item, !item.isPinned) } label: {
-                InboxActionLabel(title: item.isPinned ? "Unpin" : "Pin", glyph: glyph ? .pin : nil)
-            }
-            .accessibilityIdentifier("inbox-pin-\(item.sessionID)")
+    private func pinButton(_ item: InboxItem) -> some View {
+        Button { setPinned(item, !item.isPinned) } label: {
+            InboxActionLabel(title: item.isPinned ? "Unpin" : "Pin", glyph: .pin)
         }
+        .accessibilityIdentifier("inbox-pin-\(item.sessionID)")
     }
 
-    /// A chat's pin is in the library; a bot thread's is its runtime's, which
-    /// the library mirrors.
+    private func pin(_ item: InboxItem, neighbors: PinnedNeighbors?) -> RowPin {
+        RowPin(isPinned: item.isPinned, neighbors: neighbors,
+               setPinned: { setPinned(item, $0) },
+               move: { neighbor in
+                   withAnimation(motion) { app.workspace.moveInboxPin(id: item.sessionID, to: neighbor) }
+               })
+    }
+
+    /// Pins it in the Inbox alone, which brings a settled one back.
     private func setPinned(_ item: InboxItem, _ pinned: Bool) {
-        switch item {
-        case .chat(let chat): actions.mutate(chat: chat.id, .setPinned(pinned), app)
-        case .bot(let chat): Task { await app.bots.setPinned(chat, pinned: pinned) }
-        }
+        withAnimation(motion) { app.workspace.setInboxPinned(id: item.sessionID, pinned: pinned) }
     }
 
     /// Marks it read and moves it to the shelf at once; settling unpins it too.
     private func settle(_ item: InboxItem) {
-        withAnimation(motion) {
-            if item.isPinned {
-                unpinning.insert(item.sessionID)
-                setPinned(item, false)
-            }
-            app.workspace.setSettled(id: item.sessionID, settled: true)
-        }
+        withAnimation(motion) { app.workspace.setSettled(id: item.sessionID, settled: true) }
     }
 
     private func unsettle(_ item: InboxItem) {
@@ -275,12 +288,6 @@ struct InboxList: View {
             choices.teams = Set(InboxFilterMenu.teams(bots.bots).map(\.id))
         }
         return choices
-    }
-
-    /// Every pinned thread as the library has it.
-    private var pinnedSessionIDs: Set<String> {
-        let overview = app.workspace.workspaceOverview ?? .empty
-        return Set((overview.conversations + overview.botChats).filter(\.isPinned).map(\.id))
     }
 }
 

@@ -26,19 +26,16 @@ enum InboxItem: Identifiable, Equatable {
         }
     }
 
-    var isPinned: Bool {
+    /// Its place among those pinned in the Inbox; 0 when it is not. A pin in
+    /// a project is another, and does not show here.
+    var pinOrder: Int64 {
         switch self {
-        case .chat(let chat): chat.isPinned
-        case .bot(let chat): chat.isPinned
+        case .chat(let chat): chat.inboxPinOrder
+        case .bot(let chat): chat.inboxPinOrder
         }
     }
 
-    var canPin: Bool {
-        switch self {
-        case .chat: true
-        case .bot(let chat): chat.canPin
-        }
-    }
+    var isPinned: Bool { pinOrder != 0 }
 
     var isSettled: Bool {
         switch self {
@@ -154,21 +151,22 @@ struct InboxFilter: Equatable, RawRepresentable {
 
 /// The Inbox's rows, worked out from what the UI already reads: every chat
 /// and bot chat that passes the search and filter, newest first, split as the
-/// Mac's Inbox is: the threads to settle, those with a turn running, and the
-/// Settled shelf.
+/// Mac's Inbox is: those pinned in the Inbox, the threads to settle, those
+/// with a turn running, and the Settled shelf.
 struct InboxContent {
-    /// Threads to settle, the pinned ones first. No turn is running in them.
+    /// Threads pinned in the Inbox, in the order the person gave them; they
+    /// stay here while they work.
+    private(set) var pinned: [InboxItem] = []
+    /// Threads to settle. No turn is running in them.
     private(set) var threads: [InboxItem] = []
     /// Threads with a turn running, those waiting on the person first.
     private(set) var working: [InboxItem] = []
-    /// Settled threads that are not pinned.
+    /// Settled threads.
     private(set) var settled: [InboxItem] = []
     /// There is no chat or bot chat at all, whatever the search and filter.
     let isEmpty: Bool
 
-    /// `unpinning` holds pinned threads just settled, which leave the list at
-    /// once while their unpin is on its way. `activity` is a thread's running
-    /// turn, waiting on the person or not.
+    /// `activity` is a thread's running turn, waiting on the person or not.
     init(
         conversations: [WorkspaceConversationRecord],
         botChats: [BotChatSummary],
@@ -176,7 +174,6 @@ struct InboxContent {
         folders: [WorkspaceFolderRecord],
         query: String,
         filter: InboxFilter,
-        unpinning: Set<String> = [],
         activity: (InboxItem) -> InboxRowActivity
     ) {
         let conversations = conversations.filter { !$0.isArchived && $0.hasMessages }
@@ -203,38 +200,31 @@ struct InboxContent {
         }
         items.sort { ($0.date, $0.id) > ($1.date, $1.id) }
 
-        var pinned: [InboxItem] = []
+        pinned = items.filter(\.isPinned).sorted { PinnedOrder.precedes(($0.pinOrder, $0.sessionID), ($1.pinOrder, $1.sessionID)) }
         var waiting: [InboxItem] = []
         var running: [InboxItem] = []
-        for item in items {
+        for item in items where !item.isPinned {
             switch activity(item) {
             case .waiting: waiting.append(item)
             case .running: running.append(item)
             case .idle:
-                if item.isPinned && !unpinning.contains(item.sessionID) {
-                    pinned.append(item)
-                } else if item.isSettled {
-                    settled.append(item)
-                } else {
-                    threads.append(item)
-                }
+                if item.isSettled { settled.append(item) } else { threads.append(item) }
             }
         }
-        threads = pinned + threads
         working = waiting + running
     }
 
     /// The threads not settled, for the Inbox's title.
-    var count: Int { threads.count + working.count }
+    var count: Int { pinned.count + threads.count + working.count }
 
     /// Every row in order, with the sections' bounds, to animate changes by.
     var rowIDs: [String] {
-        threads.map(\.id) + ["|"] + working.map(\.id) + ["|"] + settled.map(\.id)
+        pinned.map(\.id) + ["|"] + threads.map(\.id) + ["|"] + working.map(\.id) + ["|"] + settled.map(\.id)
     }
 
     /// The Inbox as `model` has it now.
     @MainActor
-    init(model: MobileModel, query: String = "", filter: InboxFilter = InboxFilter(), unpinning: Set<String> = []) {
+    init(model: MobileModel, query: String = "", filter: InboxFilter = InboxFilter()) {
         let overview = model.app.workspace.workspaceOverview ?? .empty
         self.init(
             conversations: overview.conversations,
@@ -243,7 +233,6 @@ struct InboxContent {
             folders: overview.folders,
             query: query,
             filter: filter,
-            unpinning: unpinning,
             activity: { Self.activity($0, model: model) }
         )
     }

@@ -128,9 +128,14 @@ struct HomeMenus {
     private var app: ApplicationModel { model.app }
     private var places: HomePlaces { HomePlaces(model: model) }
 
+    /// `pin` is the chat's pin where it is listed, when that is not its
+    /// project's; `neighbors` is set where it shows among the pinned ones.
     @ViewBuilder
-    func chat(_ chat: WorkspaceConversationRecord) -> some View {
-        Button(chat.isPinned ? "Unpin" : "Pin") { actions.mutate(chat: chat.id, .setPinned(!chat.isPinned), app) }
+    func chat(_ chat: WorkspaceConversationRecord, pin: RowPin? = nil, neighbors: PinnedNeighbors? = nil) -> some View {
+        let pin = pin ?? RowPin(isPinned: chat.isPinned, neighbors: neighbors,
+                                setPinned: { actions.mutate(chat: chat.id, .setPinned($0), app) },
+                                move: { actions.mutate(chat: chat.id, .movePin($0), app) })
+        PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
         Button("Rename") { actions.rename(.chat(chat.id), from: chat.title) }
         moveMenu(chat)
         Divider()
@@ -139,8 +144,10 @@ struct HomeMenus {
     }
 
     @ViewBuilder
-    func artifact(_ note: WorkspaceNoteRecord) -> some View {
-        Button(note.isPinned ? "Unpin" : "Pin") { actions.mutate(artifact: note.id, .setPinned(!note.isPinned), app) }
+    func artifact(_ note: WorkspaceNoteRecord, neighbors: PinnedNeighbors? = nil) -> some View {
+        PinMenuButtons(isPinned: note.isPinned, neighbors: neighbors,
+                       onSetPinned: { actions.mutate(artifact: note.id, .setPinned($0), app) },
+                       onMove: { actions.mutate(artifact: note.id, .movePin($0), app) })
         Button("Rename") { actions.rename(.artifact(note.id), from: note.title) }
         let projects = places.projects
         if !projects.isEmpty {

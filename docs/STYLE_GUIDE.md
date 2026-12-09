@@ -454,16 +454,20 @@ when an intentional design change is accepted.
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
 - **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
-  the number of chats in it; its New chat opens the navigation rail's project menu. At the top, with no heading, are the threads to settle: every
+  the number of chats in it; its New chat opens the navigation rail's project menu. Threads pinned in the Inbox lead
+  the list under a Pinned heading with a line below, as in a project, and stay there
+  while they work. Pin in a row's menu in the Inbox pins it there alone, and a pin in a
+  project does not show in the Inbox. Next, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
-  every project that is not settled and not working, pinned first, then newest first,
-  with the rows chats use. Below them, **Working** lists every thread with a turn running,
+  every project that is not pinned, settled or working, newest first,
+  with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
   marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
   default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
   new in a settled thread brings it back. Settling the open thread opens the next one, and
-  settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
+  settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
+  new in it, does not pin it again. The filter opens a popover of check rows: chats and
   bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
@@ -743,7 +747,7 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
 - **Home:** the mark and "Woven Matter", with New Chat and New Note at the
   trailing edge as the Mac sidebar's icons; then Bots; then Projects as the
   Mac's sidebar has it: one heading holding All projects, New project, every
-  project (pinned first) with how many chats it holds, and Trash, all at one
+  project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
   Headings fold. With no machine yet, one "Connect your Mac" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
@@ -766,16 +770,19 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   channel. With no machine running bots it says what bots are and that they are
   set up on a Mac, with Connect your Mac while no machine is connected.
 - **Inbox:** every chat, bot chat and Forum room not yet settled, newest first,
-  the pinned ones on top, under "Inbox" and how many, with New Chat at the
-  trailing edge of its header, a search field and one filter button. Its menu holds check rows in flat sections: Show;
-  Device and Project; Bot, Group and Team. Don't use submenus or toggles.
+  under "Inbox" and how many, with New Chat at the trailing edge of its header,
+  a search field and one filter button. Its menu holds check rows in flat
+  sections: Show; Device and Project; Bot, Group and Team. Don't use submenus or
+  toggles.
   Rows: agent logo or bot glyph; the title (semibold while unread) with a short
   time ("<1m", "12m", "3h"); then where it lives, with pin, running and unread
   marks; on hairlines that start under the text. Swipe from the trailing edge
   to Settle (a full swipe settles), from the leading edge to Pin. The context
-  menu has Settle, Pin and the chat's actions as words only. Settling
-  unpins. Chats with a turn running sit below under "Working · n", those
-  waiting on the person first. "Settled · n" is a shelf
+  menu has Settle, Pin and the chat's actions as words only. Those pinned in
+  the Inbox lead under a Pinned heading with a line below, with Move up and Move
+  down in their menus; a pin in a project is another and doesn't show here, and
+  settling unpins. The others with a turn running sit below under "Working · n",
+  those waiting on the person first. "Settled · n" is a shelf
   folded at the bottom: ten rows, then Show more, and Un-settle by swipe or
   menu. Empty states: No chats yet, All settled, No chats match, Nothing to
   settle here (with Clear filters). The Inbox's icon in the bar and its row in

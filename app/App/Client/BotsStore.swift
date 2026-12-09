@@ -671,7 +671,7 @@ final class BotsStore {
                 sessionID: record.id, target: target, kind: chat.kind, title: title,
                 botName: botName, preview: record.lastMessagePreview,
                 lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
-                isPinned: record.isPinned, isSettled: record.isSettled)
+                isSettled: record.isSettled, inboxPinOrder: record.inboxPinOrder)
         }
         .sorted { ($0.lastActivityAt, $0.sessionID) > ($1.lastActivityAt, $1.sessionID) }
     }
@@ -809,16 +809,6 @@ final class BotsStore {
                                                     "pinned": .bool(pinned)])
         }
         await loadThreads(botID: botID)
-    }
-
-    /// Pins or unpins a bot's thread or a Forum thread in the runtime that keeps its pin.
-    func setPinned(_ chat: BotChatSummary, pinned: Bool) async {
-        guard let conversationID = chat.target.conversationID else { return }
-        switch chat.kind {
-        case .thread: await setPinned(botID: chat.target.botID, conversationID: conversationID, pinned: pinned)
-        case .forumThread: await setForumThreadPinned(roomID: conversationID, pinned: pinned)
-        case .main, .forum: break
-        }
     }
 
     func loadThreads(botID: String) async {

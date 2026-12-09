@@ -113,19 +113,22 @@ struct ProjectPage: View {
 
     /// The pinned ones under their own heading, a line, then the rest.
     @ViewBuilder
-    private func sections<Item: Identifiable, Row: View>(pinned: [Item], others: [Item],
-                                                         row: @escaping (Item) -> Row) -> some View {
+    private func sections<Item: Identifiable<String>, Row: View>(pinned: [Item], others: [Item],
+                                                                 row: @escaping (Item, PinnedNeighbors?) -> Row) -> some View {
         if !pinned.isEmpty {
             HomeHeading(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
                 .homeRow()
                 .accessibilityIdentifier("project-pinned")
-            if pinnedOpen { ForEach(pinned) { row($0) } }
+            if pinnedOpen {
+                let ids = pinned.map(\.id)
+                ForEach(pinned) { row($0, PinnedNeighbors($0.id, in: ids)) }
+            }
             Rectangle().fill(theme.palette.border).frame(height: 1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .homeRow()
         }
-        ForEach(others) { row($0) }
+        ForEach(others) { row($0, nil) }
     }
 
     private func empty(_ all: Bool) -> some View {
@@ -155,17 +158,17 @@ struct ProjectPage: View {
         })
     }
 
-    private func chatRow(_ chat: WorkspaceConversationRecord) -> some View {
+    private func chatRow(_ chat: WorkspaceConversationRecord, neighbors: PinnedNeighbors?) -> some View {
         HomeChatRow(conversation: chat, subtitle: places.place(of: chat)) { model.open(sessionID: chat.id) }
-            .contextMenu { menus.chat(chat) }
+            .contextMenu { menus.chat(chat, neighbors: neighbors) }
             .swipeActions(edge: .trailing) { menus.chatSwipes(chat) }
             .swipeActions(edge: .leading) { menus.chatPin(chat) }
             .homeRow()
     }
 
-    private func artifactRow(_ note: WorkspaceNoteRecord) -> some View {
+    private func artifactRow(_ note: WorkspaceNoteRecord, neighbors: PinnedNeighbors?) -> some View {
         HomeArtifactRow(note: note, subtitle: detail(of: note)) { model.open(artifactID: note.id) }
-            .contextMenu { menus.artifact(note) }
+            .contextMenu { menus.artifact(note, neighbors: neighbors) }
             .swipeActions(edge: .trailing) { menus.artifactSwipes(note) }
             .swipeActions(edge: .leading) { menus.artifactPin(note) }
             .homeRow()

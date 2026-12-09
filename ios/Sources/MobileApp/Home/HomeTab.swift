@@ -66,7 +66,7 @@ struct HomeTab: View {
                 .buttonStyle(HomeRowButtonStyle())
                 .contextMenu { menus.project(project) }
                 .swipeActions(edge: .leading) { menus.projectPin(project) }
-                .accessibilityValue((project.isPinned ? "Pinned, " : "") + (count == 1 ? "1 chat" : "\(count) chats"))
+                .accessibilityValue((project.isPinned ? "Pinned, " : "") + (count == 1 ? "1 item" : "\(count) items"))
                 .accessibilityIdentifier("home-project-\(project.id)")
                 .homeRow()
             }

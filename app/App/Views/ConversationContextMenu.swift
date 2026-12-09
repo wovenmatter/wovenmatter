@@ -13,32 +13,6 @@ enum ConversationMenuAction {
     case moveToTrash
 }
 
-/// The pinned rows just above and below a pinned row in the list it shows in,
-/// whose places it can move into.
-struct PinnedNeighbors: Hashable {
-    var above: String?
-    var below: String?
-
-    init(_ id: String, in ids: [String]) {
-        let index = ids.firstIndex(of: id)
-        above = index.flatMap { ids.indices.contains($0 - 1) ? ids[$0 - 1] : nil }
-        below = index.flatMap { ids.indices.contains($0 + 1) ? ids[$0 + 1] : nil }
-    }
-}
-
-/// Move up and Move down for a pinned row, into a neighbour's place.
-struct PinnedMoveButtons: View {
-    let neighbors: PinnedNeighbors
-    let onMove: (String) -> Void
-
-    var body: some View {
-        Button("Move up") { if let above = neighbors.above { onMove(above) } }
-            .disabled(neighbors.above == nil)
-        Button("Move down") { if let below = neighbors.below { onMove(below) } }
-            .disabled(neighbors.below == nil)
-    }
-}
-
 /// AppKit can retain a context menu across SwiftUI updates. Recreate its host
 /// only when an action or target changes, not for new messages, previews or dates.
 struct RowMenuIdentity: Hashable {
@@ -72,6 +46,9 @@ struct ConversationContextMenu: ViewModifier {
     let isRunning: Bool
     /// Settle or Un-settle, where the list offers it (the Inbox).
     var inboxAction: InboxRowAction? = nil
+    /// The chat's pin in the Inbox, which Pin sets there; elsewhere Pin sets its
+    /// pin in its project.
+    var inboxPin: RowPin? = nil
     /// Set where the row shows among the pinned chats, which it can move among.
     var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
@@ -105,18 +82,16 @@ struct ConversationContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let targets = moveTargets
+        let pin = inboxPin ?? RowPin(
+            isPinned: conversation.isPinned, neighbors: pinnedNeighbors,
+            setPinned: { onAction(conversation, .setPinned($0)) }, move: { onAction(conversation, .movePin($0)) })
         return content
             .contextMenu {
                 if let inboxAction {
                     Button(inboxAction.title, action: inboxAction.action)
                     Divider()
                 }
-                Button(conversation.isPinned ? "Unpin" : "Pin") {
-                    onAction(conversation, .setPinned(!conversation.isPinned))
-                }
-                if conversation.isPinned, let pinnedNeighbors {
-                    PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(conversation, .movePin($0)) }
-                }
+                PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
                 Button("Rename") { onAction(conversation, .rename) }
                 if !targets.isEmpty {
                     Menu("Move to") {
@@ -135,8 +110,8 @@ struct ConversationContextMenu: ViewModifier {
                     .help(isRunning ? "Stop this chat before moving it to Trash." : "Move this chat to Trash")
             }
             .id(RowMenuIdentity(
-                id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pinnedNeighbors,
+                id: conversation.id, title: conversation.title, isPinned: pin.isPinned,
+                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pin.neighbors,
                 moveTargets: targets
             ))
     }

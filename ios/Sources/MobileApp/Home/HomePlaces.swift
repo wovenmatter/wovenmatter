@@ -72,12 +72,15 @@ struct HomePlaces {
             }
     }
 
-    /// How many chats each project holds, as the Mac's sidebar counts them.
+    /// How many chats, notes and apps each project holds.
     var counts: [String: Int] {
         var counts: [String: Int] = [:]
         let projectOfFolder = Dictionary(overview.folders.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         for conversation in overview.conversations where !conversation.isArchived && conversation.hasMessages {
             if let id = conversation.folderID.flatMap({ projectOfFolder[$0] }) { counts[id, default: 0] += 1 }
+        }
+        for note in overview.notes {
+            if let id = note.projectID { counts[id, default: 0] += 1 }
         }
         return counts
     }

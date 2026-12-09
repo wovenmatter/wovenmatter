@@ -118,15 +118,12 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let preview: String?
     let lastActivityAt: Date
     let unread: Bool
-    let isPinned: Bool
     /// Settled in the Inbox, and nothing newer has come since.
     let isSettled: Bool
+    /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
+    let inboxPinOrder: Int64
 
     var id: String { sessionID }
-
-    /// A bot's threads and the Forum's threads have a pin; a bot's main channel and the
-    /// Forum do not.
-    var canPin: Bool { kind == .thread || kind == .forumThread }
 }
 
 struct PiBotGroup: Equatable, Identifiable, Sendable {
