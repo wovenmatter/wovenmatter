@@ -92,3 +92,103 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
   #expect(connected.contextWindows == nil)
   #expect(connected.contextWindow(of: "bare") == nil)
 }
+
+/// A stand-in for Pi Durable that answers its control process and speaks ACP. It offers every model of the
+/// model servers its settings name, with each model's reported efforts as its thinking levels.
+private let offeringAgent = """
+import { createInterface } from 'node:readline';
+import { readFileSync } from 'node:fs';
+const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
+let servers = [], current, starting;
+const configOptions = () => {
+  const models = servers.flatMap(server => server.models.map(id => ({ value: server.id + '/' + id, name: id, efforts: server.reasoning[id]?.efforts ?? [] })));
+  current = models.find(model => model.value === current)?.value ?? models[0]?.value;
+  const efforts = models.find(model => model.value === current)?.efforts ?? [];
+  return [{ id: 'model', category: 'model', currentValue: current, options: models.map(({ value, name }) => ({ value, name })) },
+    ...(efforts.length ? [{ id: 'thinking', category: 'thought_level', currentValue: efforts[0], options: efforts.map(value => ({ value, name: value })) }] : [])];
+};
+createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line);
+  if (process.argv.includes('--control')) {
+    const catalog = JSON.parse(readFileSync(new URL('./catalog', import.meta.url), 'utf8'));
+    send({ result: message.action === 'probe-local-server' ? { url: message.url, ...catalog } : { providers: [] } });
+    return process.exit(0);
+  }
+  if (message.id === 'settings') {
+    servers = message.result.settings.localServers ?? [];
+    return send({ jsonrpc: '2.0', id: starting, result: { sessionId: '0190a000-0000-7000-8000-00000000000a', configOptions: configOptions() } });
+  }
+  if (message.id === undefined) return;
+  if (message.method === 'session/new') { starting = message.id; return send({ jsonrpc: '2.0', id: 'settings', method: 'woven/settings', params: {} }); }
+  if (message.method === 'session/set_config_option') {
+    if (message.params.configId === 'model') current = message.params.value;
+    return send({ jsonrpc: '2.0', id: message.id, result: { configOptions: configOptions() } });
+  }
+  send({ jsonrpc: '2.0', id: message.id, result: message.method === 'initialize' ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } : {} });
+});
+"""
+
+/// A new chat offers a model server's models, by their full ids and with each one's own thinking levels, once the
+/// server is connected. No other sign-in is needed, nor a chat or a restart.
+@Test(.enabled(if: Resources.node != nil), .timeLimit(.minutes(2)))
+func aNewChatOffersAModelServersModelsOnceItIsConnected() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let agent = folder.appendingPathComponent("agent", isDirectory: true)
+  let package = agent.appendingPathComponent("node_modules/@earendil-works/pi-durable", isDirectory: true)
+  try FileManager.default.createDirectory(at: agent.appendingPathComponent("src"), withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+  try #"{"version":"1.0.0"}"#.write(to: package.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+  try offeringAgent.write(to: agent.appendingPathComponent("src/main.mjs"), atomically: true, encoding: .utf8)
+  let model = "hf:magnitudedev/Qwen4-35B-A3B-GGUF/NVFP4/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf"
+  let catalog = agent.appendingPathComponent("src/catalog")
+  try """
+  {"models":["\(model)","bare"],"contextWindows":{},"reasoning":{"\(model)":{"efforts":["none","low","high","xhigh"],"defaultEffort":"high"}}}
+  """.write(to: catalog, atomically: true, encoding: .utf8)
+
+  let socket = "/tmp/wvm-\(UUID().uuidString.prefix(8)).sock"
+  var options = WovenServer.Options(dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "test",
+                                    tailnet: StandInTailnet(), runtimes: [PiDurableRuntime(dataFolder: folder, agent: agent)],
+                                    discoveryInterval: .seconds(3600))
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = try await WovenServer.start(options)
+  defer { server.stopLater() }
+  let client = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+
+  // With nothing to sign in to and no model server, Pi Durable is signed out and offers nothing.
+  #expect(try await client.call(ListRuntimes()).first { $0.runtime == .piDurable }?.signedIn == false)
+  #expect(try await client.call(GetRuntimeConfiguration(runtime: .piDurable)) == nil)
+
+  let connected = try await client.call(ConnectLocalModelServer(url: "http://127.0.0.1:8/v1", key: "key"))
+  let qwen = "\(connected.id)/\(model)"
+  #expect(try await client.call(ListRuntimes()).first { $0.runtime == .piDurable }?.signedIn == true)
+  #expect(try await eventually {
+    (try? await client.call(GetRuntimeConfiguration(runtime: .piDurable)))?.models.map(\.id) == [qwen, "\(connected.id)/bare"]
+  })
+  // Each model's own levels reach the options new chats choose from.
+  let key = RuntimeOptions.setting(.piDurable)
+  #expect(try await eventually {
+    let levels = ((try? await server.library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }?.modelThinkingLevels
+    return levels?[qwen]?.map(\.id) == ["none", "low", "high", "xhigh"] && levels?["\(connected.id)/bare"] == []
+  })
+
+  // Connected again once its catalog changed, it offers what it lists now.
+  try """
+  {"models":["\(model)","added"],"contextWindows":{},"reasoning":{"\(model)":{"efforts":["none","high"],"defaultEffort":"high"}}}
+  """.write(to: catalog, atomically: true, encoding: .utf8)
+  _ = try await client.call(ConnectLocalModelServer(url: "", key: "", replacing: connected.id))
+  #expect(try await eventually {
+    let levels = ((try? await server.library.setting(key))?.value).flatMap { try? $0.decode(RuntimeOptions.self) }?.modelThinkingLevels
+    return (try? await client.call(GetRuntimeConfiguration(runtime: .piDurable)))?.models.map(\.id) == [qwen, "\(connected.id)/added"]
+      && levels?[qwen]?.map(\.id) == ["none", "high"]
+  })
+}
+
+private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
+  for _ in 0..<600 {
+    if try await check() { return true }
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  return false
+}
