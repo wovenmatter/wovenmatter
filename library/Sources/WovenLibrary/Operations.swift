@@ -163,8 +163,11 @@ extension Library {
   /// field. `read` true marks every item so far read, false marks it unread.
   /// `settled` true settles it until a newer item, false brings it back.
   /// Pinning puts it after the pinned ones; `pinOrder` moves it among them.
+  /// `inboxPinned` and `inboxPinOrder` do the same in the Inbox, apart from
+  /// `pinned`: settling unpins it there, and pinning it there un-settles it.
   public func updateSession(_ id: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil,
-                            pinOrder: Int64? = nil, read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
+                            pinOrder: Int64? = nil, read: Bool? = nil, settled: Bool? = nil, inboxPinned: Bool? = nil,
+                            inboxPinOrder: Int64? = nil, folderID: String?? = nil, goal: String?? = nil,
                             tools: Set<ToolGroup>? = nil) async throws -> Session {
     var values: [String: SQLValue] = [:]
     if let tools {
@@ -183,6 +186,14 @@ extension Library {
       }
       var changes = fixed
       if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
+      if settled == true || inboxPinned == false {
+        changes["inbox_pinned"] = .integer(0)
+      } else if inboxPinned == true {
+        changes["settled_at"] = .integer(0)
+        if !row.bool("inbox_pinned") { changes["inbox_pinned"] = .integer(Self.newPinOrder()) }
+      } else if let inboxPinOrder, inboxPinOrder > 0, row.bool("inbox_pinned") {
+        changes["inbox_pinned"] = .integer(inboxPinOrder)
+      }
       if read != nil || settled != nil {
         // Up to the newest item, by the owner's clock that stamped it.
         let newest = try writer.db.query(
@@ -768,6 +779,7 @@ extension Library {
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }

@@ -165,6 +165,9 @@ public enum Schema {
       // The newest item when the person settled it, by its `created_at`; a
       // newer item brings it back. 0 when it is not settled.
       .integer("settled_at", 0),
+      // Its place among those pinned in the Inbox, apart from `pinned`, which is
+      // its pin in its project. Settling clears it.
+      .integer("inbox_pinned", 0),
       .text("goal"),
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),

@@ -416,6 +416,19 @@ struct DisclosureHeading: View {
     }
 }
 
+/// The line under a list's pinned rows.
+struct PinnedSeparator: View {
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        Rectangle()
+            .fill(theme.palette.border)
+            .frame(height: 1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+    }
+}
+
 struct EmptyListRow: View {
     let text: String
 
@@ -440,6 +453,8 @@ struct ConversationRow: View {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
     var inboxAction: InboxRowAction? = nil
+    /// The chat's pin in the Inbox, in the Inbox.
+    var inboxPin: RowPin? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
@@ -517,6 +532,7 @@ struct ConversationRow: View {
             conversation: conversation,
             isRunning: isRunning,
             inboxAction: inboxAction,
+            inboxPin: inboxPin,
             pinnedNeighbors: pinnedNeighbors,
             onAction: onConversationAction
         ))
@@ -637,13 +653,15 @@ struct ConversationRowLabel: View {
 
 /// A bot's main channel or own thread, the Forum or a Forum thread, listed like a chat.
 struct BotChatRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     let chat: BotChatSummary
     let selected: Bool
+    let isRunning: Bool
     /// Settle or Un-settle, from a button that replaces the time on hover.
     var inboxAction: InboxRowAction? = nil
-    /// Pins or unpins it.
-    var onTogglePin: (() -> Void)? = nil
+    /// Its pin in the Inbox.
+    let inboxPin: RowPin
     let action: () -> Void
 
     var body: some View {
@@ -663,7 +681,7 @@ struct BotChatRow: View {
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
-                activity: .inactive,
+                activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
                 showsSettle: hovered && inboxAction != nil
             )
         }
@@ -673,8 +691,11 @@ struct BotChatRow: View {
         }
         .contextMenu {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
-            if let onTogglePin { Button(chat.isPinned ? "Unpin" : "Pin", action: onTogglePin) }
+            PinMenuButtons(isPinned: inboxPin.isPinned, neighbors: inboxPin.neighbors,
+                           onSetPinned: inboxPin.setPinned, onMove: inboxPin.move)
         }
+        .id(RowMenuIdentity(id: chat.id, title: title, isPinned: inboxPin.isPinned, actionsRestricted: false,
+                            settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]

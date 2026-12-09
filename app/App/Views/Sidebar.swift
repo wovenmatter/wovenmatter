@@ -1059,7 +1059,6 @@ struct FolderReferencesPopover: View {
 /// A project's chats, notes or apps, as its switch shows: a header with New and the
 /// filter, the switch, the search field, then the list.
 struct SidebarProjectPage: View {
-    @Environment(\.wovenTheme) private var theme
     let model: ApplicationModel
     /// The project shown, nil for All projects.
     let project: ProjectRecord?
@@ -1211,7 +1210,7 @@ struct SidebarProjectPage: View {
                     conversationRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
                 }
             }
-            pinnedSeparator
+            PinnedSeparator()
         }
         if content.recentChats.isEmpty {
             if content.pinnedChats.isEmpty {
@@ -1245,21 +1244,13 @@ struct SidebarProjectPage: View {
                     documentRow(document, pinnedNeighbors: PinnedNeighbors(document.id, in: ids))
                 }
             }
-            pinnedSeparator
+            PinnedSeparator()
         }
         if matching.isEmpty {
             EmptyListRow(text: words.isEmpty ? "No \(mode.noun)s" : "No \(mode.noun)s match")
         } else {
             ForEach(rest) { document in documentRow(document) }
         }
-    }
-
-    private var pinnedSeparator: some View {
-        Rectangle()
-            .fill(theme.palette.border)
-            .frame(height: 1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
     }
 
     private func documentRow(_ document: WorkspaceNoteRecord, pinnedNeighbors: PinnedNeighbors? = nil) -> some View {

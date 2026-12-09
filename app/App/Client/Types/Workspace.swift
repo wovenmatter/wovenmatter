@@ -89,12 +89,14 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?
-    /// Its place among the pinned chats, lowest first; 0 when not pinned.
+    /// Its place among the pinned chats of its project, lowest first; 0 when not pinned there.
     var pinOrder: Int64
     var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
     /// The person settled it in the Inbox, and nothing newer has come since.
     var isSettled: Bool = false
+    /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
+    var inboxPinOrder: Int64 = 0
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.

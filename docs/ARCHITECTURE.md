@@ -690,7 +690,10 @@ settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling is
 a session's `settled_at`, synced like `read_at`: the newest item when it was
 settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox.
+activity brings it back to the Inbox. A pin in the Inbox is a session's
+`inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
+threads: neither changes the other. Settling a session clears `inbox_pinned`,
+bringing it back leaves it clear, and pinning a settled one un-settles it.
 
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,
