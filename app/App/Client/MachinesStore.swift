@@ -112,7 +112,7 @@ final class MachinesStore {
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
 
     /// Called when a machine comes online or goes offline, which moves where new chats
-    /// in a workspace start.
+    /// in a project start.
     @ObservationIgnored var onOnlineChange: (@MainActor () -> Void)?
 
     /// A machine that joins while an install runs reads as starting until it connects.

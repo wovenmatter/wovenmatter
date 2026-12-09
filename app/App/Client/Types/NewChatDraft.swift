@@ -135,15 +135,15 @@ struct NewChatPresentation {
     /// What it will start with, and the options its harness last reported.
     let settings: SessionSettings?
     let harnesses: [ComposerHarness]
-    /// Its workspace, and the name it shows; nil without one.
-    let workspaceID: String?
-    let workspaceName: String?
-    let workspaceChoices: [ComposerWorkspace]
+    /// Its project, and the name it shows; nil without one.
+    let projectID: String?
+    let projectName: String?
+    let projectChoices: [ComposerProject]
     /// The device it runs on, and those it can move to.
     let deviceName: String?
     let devices: [ComposerDevice]
     let tools: NewChatTools
-    let onSelectWorkspace: (String?) -> Void
+    let onSelectProject: (String?) -> Void
     let onSelectDevice: (String) -> Void
     let onSelectHarness: (ComposerHarness) -> Void
     let onChange: (SessionSettingsChange) -> Void
@@ -154,8 +154,8 @@ extension NewChatPresentation: Equatable {
     /// new chat as it is when it runs, so an older one does the same.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.draft == rhs.draft && lhs.runtimeKind == rhs.runtimeKind && lhs.harnessName == rhs.harnessName
-            && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.workspaceID == rhs.workspaceID
-            && lhs.workspaceName == rhs.workspaceName && lhs.workspaceChoices == rhs.workspaceChoices && lhs.deviceName == rhs.deviceName && lhs.devices == rhs.devices
+            && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.projectID == rhs.projectID
+            && lhs.projectName == rhs.projectName && lhs.projectChoices == rhs.projectChoices && lhs.deviceName == rhs.deviceName && lhs.devices == rhs.devices
             && lhs.tools.enabled == rhs.tools.enabled
     }
 }

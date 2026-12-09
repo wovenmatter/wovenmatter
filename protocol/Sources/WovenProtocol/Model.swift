@@ -1137,26 +1137,26 @@ public enum SessionEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// A directory on one machine, which owns it, in one workspace.
+/// A directory on one machine, which owns it, in one project.
 public struct Folder: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String
-  public var workspaceID: String
+  public var projectID: String
   public var path: String
   /// The server made the directory (rather than the person linking one), so
   /// deleting the folder may delete the directory too.
   public var managed: Bool
   /// Other directories on the machine its agents may use.
   public var references: [String]
-  /// The folder new chats in its workspace use on its machine.
+  /// The folder new chats in its project use on its machine.
   public var current: Bool
   public var createdAt: Date
 
-  public init(id: String, machineID: String, workspaceID: String, path: String, managed: Bool = false,
+  public init(id: String, machineID: String, projectID: String, path: String, managed: Bool = false,
               references: [String] = [], current: Bool = true, createdAt: Date) {
     self.id = id
     self.machineID = machineID
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.path = path
     self.managed = managed
     self.references = references
@@ -1165,9 +1165,9 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// A workspace: one name in the sidebar, linked to a folder on each of its devices. Its
+/// A project: one name in the sidebar, linked to a folder on each of its devices. Its
 /// notes and apps are in the library, whichever devices it has.
-public struct Workspace: Codable, Sendable, Hashable, Identifiable {
+public struct Project: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var name: String
   public var pinned: Bool

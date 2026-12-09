@@ -102,21 +102,21 @@ extension Library {
       if let runtimes = request.runtimes {
         conditions.append(Self.oneOf("s.runtime", runtimes.map(\.rawValue), &values))
       }
-      // A chat is in the workspace its folder's workspace stands for now.
-      let map = try WorkspaceMap(db)
+      // A chat is in the project its folder's project stands for now.
+      let map = try ProjectMap(db)
       if let places = request.places {
         var any: [String] = []
         for place in places {
-          guard let workspaceID = place.workspaceID else {
+          guard let projectID = place.projectID else {
             any.append("s.runtime = 'bots'")
             continue
           }
-          // A workspace chosen before it joined another stands for the one it joined.
-          let chosen = map.live(workspaceID)
+          // A project chosen before it joined another stands for the one it joined.
+          let chosen = map.live(projectID)
           let filed = map.ids.filter { map.live($0) == chosen && chosen != nil }
-          let inPlace = workspaceID.isEmpty
-            ? "NOT (" + Self.oneOf("COALESCE(f.workspace_id, '')", map.ids.filter { map.live($0) != nil }, &values) + ")"
-            : Self.oneOf("f.workspace_id", filed, &values)
+          let inPlace = projectID.isEmpty
+            ? "NOT (" + Self.oneOf("COALESCE(f.project_id, '')", map.ids.filter { map.live($0) != nil }, &values) + ")"
+            : Self.oneOf("f.project_id", filed, &values)
           any.append("(s.runtime <> 'bots' AND \(inPlace))")
         }
         conditions.append(any.isEmpty ? "0" : "(" + any.joined(separator: " OR ") + ")")
@@ -138,7 +138,7 @@ extension Library {
       let order = request.oldestFirst ? "ASC" : "DESC"
       let limit = min(max(1, request.limit), 500), offset = max(0, request.offset)
       let rows = try db.query("""
-        SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, f.workspace_id,
+        SELECT li.*, s.title AS session_title, s.machine_id, s.runtime, f.project_id,
           b.bot_id, b.conversation_id, b.kind AS chat_kind
         FROM library_items li
         JOIN sessions s ON s.id = li.session_id AND s.deleted = 0
@@ -151,24 +151,24 @@ extension Library {
       let items = rows.prefix(limit).map { Self.libraryItem($0, map) }
 
       // The choices, from every session with items, whatever the filters.
-      var places: [LibraryPlace] = [], workspaces: [LibraryWorkspace] = [], runtimes: [RuntimeKind] = []
+      var places: [LibraryPlace] = [], projects: [LibraryProject] = [], runtimes: [RuntimeKind] = []
       for row in try db.query("""
-        SELECT s.runtime, f.workspace_id
+        SELECT s.runtime, f.project_id
         FROM sessions s LEFT JOIN folders f ON f.id = s.folder_id AND f.deleted = 0
         WHERE s.deleted = 0 AND s.id IN (SELECT DISTINCT session_id FROM library_items)
-        GROUP BY s.runtime, f.workspace_id
+        GROUP BY s.runtime, f.project_id
         """) {
         let runtime = RuntimeKind(rawValue: row.text("runtime") ?? "")
         if !runtimes.contains(runtime) { runtimes.append(runtime) }
-        let workspaceID = row.text("workspace_id").flatMap(map.live) ?? ""
-        let place = runtime == .bots ? LibraryPlace.bots : LibraryPlace(workspaceID: workspaceID)
+        let projectID = row.text("project_id").flatMap(map.live) ?? ""
+        let place = runtime == .bots ? LibraryPlace.bots : LibraryPlace(projectID: projectID)
         guard !places.contains(place) else { continue }
         places.append(place)
-        if !workspaceID.isEmpty, runtime != .bots {
-          workspaces.append(LibraryWorkspace(id: workspaceID, name: map.names[workspaceID] ?? ""))
+        if !projectID.isEmpty, runtime != .bots {
+          projects.append(LibraryProject(id: projectID, name: map.names[projectID] ?? ""))
         }
       }
-      return LibraryItemsPage(items: items, more: rows.count > limit, places: places, workspaces: workspaces,
+      return LibraryItemsPage(items: items, more: rows.count > limit, places: places, projects: projects,
                               runtimes: runtimes)
     }
   }
@@ -179,7 +179,7 @@ extension Library {
     return "\(column) IN (\(options.map { _ in "?" }.joined(separator: ", ")))"
   }
 
-  private static func libraryItem(_ row: Row, _ map: WorkspaceMap) -> LibraryItem {
+  private static func libraryItem(_ row: Row, _ map: ProjectMap) -> LibraryItem {
     let sessionItemID = row.text("session_item_id") ?? ""
     let bot = row.text("chat_kind").flatMap(SavedBotChat.Kind.init(rawValue:)).map { kind in
       LibraryBotChat(botID: kind == .forum || kind == .forumThread ? nil : row.text("bot_id"),
@@ -190,7 +190,7 @@ extension Library {
       id: row.text("id") ?? "", sessionID: row.text("session_id") ?? "", sessionItemID: sessionItemID,
       sequence: Int(row.integer("sequence") ?? 0), sessionTitle: row.text("session_title") ?? "",
       machineID: row.text("machine_id") ?? "", runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""),
-      workspaceID: row.text("workspace_id").flatMap(map.live), bot: bot, fromPerson: row.bool("from_person"),
+      projectID: row.text("project_id").flatMap(map.live), bot: bot, fromPerson: row.bool("from_person"),
       kind: LibraryItemKind(rawValue: row.text("kind") ?? "") ?? .file, title: row.text("title") ?? "",
       url: row.text("url"),
       attachment: row.text("attachment").flatMap { try? Wire.decoder.decode(Attachment.self, from: Data($0.utf8)) },

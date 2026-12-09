@@ -99,7 +99,7 @@ func runsMissedWhileTheServerWasOffRunOnceLateThenCarryOn() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aTaskRunsOnAnotherDeviceOfItsWorkspaceWhileThePreferredOneIsOffAndOnlyThere() async throws {
+func aTaskRunsOnAnotherDeviceOfItsProjectWhileThePreferredOneIsOffAndOnlyThere() async throws {
   let store = StandInRuntime.NativeStore()
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
   let a = try await TestServer.start(store: store, tailnet: tailnetA, listen: true)
@@ -115,15 +115,15 @@ func aTaskRunsOnAnotherDeviceOfItsWorkspaceWhileThePreferredOneIsOffAndOnlyThere
     try FileManager.default.createDirectory(at: directories.appendingPathComponent(name), withIntermediateDirectories: true)
   }
   let work = try await onA.call(CreateFolder(name: "Work", path: directories.appendingPathComponent("a").path))
-  try await waitFor { try await onB.call(ListWorkspaces()).contains { $0.id == work.workspaceID } }
+  try await waitFor { try await onB.call(ListProjects()).contains { $0.id == work.projectID } }
   let onBFolder = try await onB.call(CreateFolder(name: "Work", path: directories.appendingPathComponent("b").path,
-                                                  workspaceID: work.workspaceID))
+                                                  projectID: work.projectID))
 
-  // A, the preferred device, goes away; B runs the task in its folder of the workspace.
+  // A, the preferred device, goes away; B runs the task in its folder of the project.
   await a.server.stop()
   try await waitFor { try await onB.call(ListMachines()).first { $0.machine.id == a.server.machineID }?.online == false }
   var draft = task(on: a.server.machineID, startsAt: Date().addingTimeInterval(1))
-  draft.workspaceID = work.workspaceID
+  draft.projectID = work.projectID
   _ = try await onB.call(SaveSchedule(draft: draft))
   try await waitFor { try await runs(onB).count == 1 }
   let ran = try await onB.call(ListSessions()).filter { $0.machineID == b.server.machineID }

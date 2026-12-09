@@ -124,7 +124,7 @@ import WovenProtocol
   #expect(try await library.updateSession(first.id, pinOrder: 2).pinOrder == 2)
   #expect(try await library.updateSession(first.id, pinned: false).pinned == false)
 
-  let note = try await library.createArtifact(kind: .note, title: "Note", workspaceID: nil, body: nil).artifact
+  let note = try await library.createArtifact(kind: .note, title: "Note", projectID: nil, body: nil).artifact
   let pinnedNote = try await library.updateArtifact(note.id, pinned: true).pinOrder
   #expect(pinnedNote > 0)
   #expect(try await library.updateArtifact(note.id, pinned: true).pinOrder == pinnedNote)

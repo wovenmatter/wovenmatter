@@ -1117,19 +1117,19 @@ struct SettingsHarnessSignInPanel: View {
 
 /// One machine selector per page: every machine, or one. Hidden when a page has only
 /// one thing to apply to.
-struct SettingsWorkspacePicker: View {
+struct SettingsDevicePicker: View {
     let title: String
     /// "global" or a machine ID.
     @Binding var scope: String
     let machines: [Machine]
-    var sharedLabel = "All workspaces"
+    var sharedLabel = "All devices"
 
     private var options: [String] { ["global"] + machines.map(\.id) }
 
     var body: some View {
         SettingsRow(title: title) {
             SettingsPicker(title, selection: $scope, options: options) { option in
-                option == "global" ? sharedLabel : machines.first { $0.id == option }?.name ?? "Workspace"
+                option == "global" ? sharedLabel : machines.first { $0.id == option }?.name ?? "Device"
             }
         }
     }

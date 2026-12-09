@@ -312,8 +312,8 @@ private let sessionTools: [WovenTool] = [
     description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
-                   "workspaceID": text("Work in this workspace, in its folder on the machine."),
-                   "machineID": text("Run on this machine; default where a new chat in the workspace starts now, else this one.")]
+                   "projectID": text("Work in this project, in its folder on the machine."),
+                   "machineID": text("Run on this machine; default where a new chat in the project starts now, else this one.")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
@@ -405,10 +405,10 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "list_models",
-    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a workspace, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
+    description: "What each runtime on a machine offers: its models, each with its thinking levels (which runtimes also call reasoning or effort levels), and its permission modes, by id and name, and what a new session there starts with when none is chosen (`newSession`; one missing there is the runtime's own default).\nName the machine, a project, or a session, which also shows what that session runs with now; default this machine. Give `runtime` for one runtime only. Use the ids or names with `start_session` and `configure_session`. A model without `thinkingLevels` has not run yet; a level given for it is checked as the session starts.",
     input: schema(["runtime": text("Only this runtime, as `list_places` names it."),
                    "machineID": text("This machine's runtimes; default this one."),
-                   "workspaceID": text("The runtimes of the machine a new chat in this workspace starts on now."),
+                   "projectID": text("The runtimes of the machine a new chat in this project starts on now."),
                    "sessionID": text("This session's runtime, on its machine, and what the session runs with now.")]),
     output: modelsShape.schema,
     readOnly: true,
@@ -426,7 +426,7 @@ private let sessionTools: [WovenTool] = [
         guard found.runtime != .bots else { throw ToolFailure("That is a bot chat, not an agent session.") }
         session = found
         owner = found.machineID
-      } else if call.arguments.optionalString("workspaceID") != nil {
+      } else if call.arguments.optionalString("projectID") != nil {
         owner = try await tools.place(call).machineID
       }
       if let forwarded = try await call.forward(to: owner) { return forwarded }
@@ -718,7 +718,7 @@ private let artifactTools: [WovenTool] = [
     description: "Create a note (plain text) or an app (a whole HTML document).\nAn app can link a database: give `databaseID` and `query`. The rows (an array of objects) arrive as `window.wovenMatterData`, often after the app has loaded, and each arrival fires a `wovenmatterdatachange` event on `window`, so render on that event too. Returns its `artifactID` and `basedOn` stamp.",
     input: schema(["kind": choice(["note", "app"], "What to create."), "title": text("Its title."),
                    "text": text("A note's text: `# ` headings, `- ` and `1. ` lists, a paragraph per line."),
-                   "html": text("An app's whole HTML document."), "workspaceID": text("File it in this workspace."),
+                   "html": text("An app's whole HTML document."), "projectID": text("File it in this project."),
                    "databaseID": text("An app's linked database."), "query": text("The SELECT whose rows an app reads.")],
                   required: ["kind", "title"]),
     output: createdArtifactShape.schema,
@@ -732,7 +732,7 @@ private let artifactTools: [WovenTool] = [
       if kind == .html { document.html = call.arguments.optionalString("html") ?? "" }
       try await linkDatabase(call, into: &document)
       let created = try await call.tools.library.createArtifact(kind: kind, title: try call.arguments.string("title"),
-                                                                workspaceID: call.arguments.optionalString("workspaceID"),
+                                                                projectID: call.arguments.optionalString("projectID"),
                                                                 body: try checked(document))
       return createdArtifactShape.result(["artifactID": .string(created.artifact.id), "kind": .string(kindName(kind)),
                                          "basedOn": .string(created.artifact.stamp)])
@@ -897,7 +897,7 @@ private let databaseTools: [WovenTool] = [
     }),
 ]
 
-// MARK: Machines, workspaces and the library
+// MARK: Machines, projects and the library
 
 /// A machine: `runtimes` is missing while it does not say them.
 private let machineShape = Shape([
@@ -905,16 +905,16 @@ private let machineShape = Shape([
   "runtimes": Field.strings,
 ], required: ["id"])
 
-/// The directory a workspace's new sessions use on one machine.
+/// The directory a project's new sessions use on one machine.
 private let folderShape = Shape(["machineID": Field.string, "path": Field.string, "otherDirectories": Field.strings],
                                 required: ["machineID"])
 
-private let workspaceShape = Shape([
+private let projectShape = Shape([
   "id": Field.string, "name": Field.string, "startsOn": Field.string, "folders": Field.list(folderShape),
 ], required: ["id"])
 
 /// `list_places`, and as one server asks another, that machine's `runtimes` alone.
-private let placesShape = Shape(["machines": Field.list(machineShape), "workspaces": Field.list(workspaceShape),
+private let placesShape = Shape(["machines": Field.list(machineShape), "projects": Field.list(projectShape),
                                  "runtimes": Field.strings])
 
 private let libraryListing = Listing(name: "items", item: Shape([
@@ -925,7 +925,7 @@ private let libraryListing = Listing(name: "items", item: Shape([
 private let placeTools: [WovenTool] = [
   WovenTool(
     name: "list_places",
-    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) and workspaces (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
+    description: "The person's machines (id, name, online, the runtimes `start_session` can use there) and projects (id, name, the machine a new session in it starts on now, and its folder on each machine: the path and other directories its agents may use there).\nUse the ids with `start_session` and `create_database`, and `list_models` for each runtime's models, thinking levels and permission modes.",
     input: schema([:]),
     output: placesShape.schema,
     readOnly: true,
@@ -953,17 +953,17 @@ private let placeTools: [WovenTool] = [
         ]))
       }
       let online = Set(statuses.filter(\.value.online).keys).union([tools.machineID])
-      let workspaces = try await tools.library.workspaces(online: online).map { workspace in
-        workspaceShape([
-          "id": .string(workspace.id), "name": .string(workspace.name),
-          "startsOn": workspace.preferredMachineID.map(JSONValue.string),
-          "folders": .array(workspace.folders.filter(\.current).map { folder in
+      let projects = try await tools.library.projects(online: online).map { project in
+        projectShape([
+          "id": .string(project.id), "name": .string(project.name),
+          "startsOn": project.preferredMachineID.map(JSONValue.string),
+          "folders": .array(project.folders.filter(\.current).map { folder in
             folderShape(["machineID": .string(folder.machineID), "path": .string(folder.path),
                          "otherDirectories": folder.references.isEmpty ? nil : .array(folder.references.map(JSONValue.string))])
           }),
         ])
       }
-      return placesShape.result(["machines": .array(result), "workspaces": .array(workspaces)])
+      return placesShape.result(["machines": .array(result), "projects": .array(projects)])
     }),
   WovenTool(
     name: "search_library",

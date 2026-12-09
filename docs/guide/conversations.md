@@ -5,14 +5,14 @@ the agents of your other machines, each with its machine's name; a chat runs
 on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
-The composer shows the chat's workspace and, beside it, its device. Before the
-first message, the workspace selector lists **All workspaces** and every
-workspace. The device selector lists the workspace's devices, or every device
-in **All workspaces**; the chat keeps its harness where that is ready on the
-new device, and works in the workspace's folder there. **All workspaces** gives
+The composer shows the chat's project and, beside it, its device. Before the
+first message, the project selector lists **All projects** and every
+project. The device selector lists the project's devices, or every device
+in **All projects**; the chat keeps its harness where that is ready on the
+new device, and works in the project's folder there. **All projects** gives
 the chat its own empty working directory. The first message fixes the
-workspace, device and working directory; start a new chat for another one. See
-[Workspaces and storage](workspaces.md).
+project, device and working directory; start a new chat for another one. See
+[Projects and storage](projects.md).
 
 The first message names the chat. With **Generate titles** in **Settings →
 General → Conversation titles**, on by default, your Codex account on this Mac

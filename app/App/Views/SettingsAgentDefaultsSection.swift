@@ -48,7 +48,7 @@ struct SettingsAgentDefaultsSection: View {
                 SettingsToggleRow(
                     title: "Use shared chat settings",
                     detail: usesShared
-                        ? "Models, thinking, permissions, and tool defaults follow All workspaces."
+                        ? "Models, thinking, permissions, and tool defaults follow All devices."
                         : "Defaults apply only to this device.",
                     isOn: Binding(get: { usesShared }, set: { setSharing($0) })
                 )

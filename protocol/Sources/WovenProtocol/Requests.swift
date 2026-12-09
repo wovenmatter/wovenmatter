@@ -331,78 +331,78 @@ public struct ContinueSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
-// MARK: Workspaces and folders
+// MARK: Projects and folders
 
-/// Every workspace, with its folders and where a new chat in it starts now.
-public struct ListWorkspaces: Request {
-  public static let method = "workspaces.list"
-  public typealias Reply = [Workspace]
+/// Every project, with its folders and where a new chat in it starts now.
+public struct ListProjects: Request {
+  public static let method = "projects.list"
+  public typealias Reply = [Project]
   public init() {}
 }
 
-/// Changes a workspace's name, pin, place in the sidebar or default device. Fields left
+/// Changes a project's name, pin, place in the sidebar or default device. Fields left
 /// nil stay; `defaultMachineID` empty goes back to its first device.
-public struct UpdateWorkspace: Request {
-  public static let method = "workspaces.update"
-  public typealias Reply = Workspace
-  public var workspaceID: String
+public struct UpdateProject: Request {
+  public static let method = "projects.update"
+  public typealias Reply = Project
+  public var projectID: String
   public var name: String?
   public var pinned: Bool?
   public var defaultMachineID: String?
-  public init(workspaceID: String, name: String? = nil, pinned: Bool? = nil, defaultMachineID: String? = nil) {
-    self.workspaceID = workspaceID
+  public init(projectID: String, name: String? = nil, pinned: Bool? = nil, defaultMachineID: String? = nil) {
+    self.projectID = projectID
     self.name = name
     self.pinned = pinned
     self.defaultMachineID = defaultMachineID
   }
 }
 
-/// Puts the workspaces in this order in the sidebar.
-public struct OrderWorkspaces: Request {
-  public static let method = "workspaces.order"
+/// Puts the projects in this order in the sidebar.
+public struct OrderProjects: Request {
+  public static let method = "projects.order"
   public typealias Reply = Done
-  public var workspaceIDs: [String]
-  public init(workspaceIDs: [String]) { self.workspaceIDs = workspaceIDs }
+  public var projectIDs: [String]
+  public init(projectIDs: [String]) { self.projectIDs = projectIDs }
 }
 
-/// Takes a device's folders out of a workspace. They become a workspace of their own, of
-/// the same name, with their chats. A workspace's only device stays.
-public struct UnlinkWorkspaceDevice: Request {
-  public static let method = "workspaces.unlink"
-  public typealias Reply = Workspace
-  public var workspaceID: String
+/// Takes a device's folders out of a project. They become a project of their own, of
+/// the same name, with their chats. A project's only device stays.
+public struct UnlinkProjectDevice: Request {
+  public static let method = "projects.unlink"
+  public typealias Reply = Project
+  public var projectID: String
   public var machineID: String
-  public init(workspaceID: String, machineID: String) {
-    self.workspaceID = workspaceID
+  public init(projectID: String, machineID: String) {
+    self.projectID = projectID
     self.machineID = machineID
   }
 }
 
-/// Removes a workspace and its folders from every library. Its chats, notes and apps stay,
-/// in no workspace. A directory a server made is deleted only by `DeleteFolder` on its
+/// Removes a project and its folders from every library. Its chats, notes and apps stay,
+/// in no project. A directory a server made is deleted only by `DeleteFolder` on its
 /// machine first.
-public struct DeleteWorkspace: Request {
-  public static let method = "workspaces.delete"
+public struct DeleteProject: Request {
+  public static let method = "projects.delete"
   public typealias Reply = Done
-  public var workspaceID: String
-  public init(workspaceID: String) { self.workspaceID = workspaceID }
+  public var projectID: String
+  public init(projectID: String) { self.projectID = projectID }
 }
 
 /// Makes a folder on the machine of the server asked, for an existing directory there or,
-/// with `path` nil, a new blank directory it makes, named `name`. With `workspaceID` it
-/// joins that workspace as the current folder on this machine; a directory already a
-/// folder here is chosen again, and its workspace, if another, joins this one with all its
-/// devices. Without, it is the first folder of a new workspace named `name`.
+/// with `path` nil, a new blank directory it makes, named `name`. With `projectID` it
+/// joins that project as the current folder on this machine; a directory already a
+/// folder here is chosen again, and its project, if another, joins this one with all its
+/// devices. Without, it is the first folder of a new project named `name`.
 public struct CreateFolder: Request {
   public static let method = "folders.create"
   public typealias Reply = Folder
   public var name: String
   public var path: String?
-  public var workspaceID: String?
-  public init(name: String, path: String? = nil, workspaceID: String? = nil) {
+  public var projectID: String?
+  public init(name: String, path: String? = nil, projectID: String? = nil) {
     self.name = name
     self.path = path
-    self.workspaceID = workspaceID
+    self.projectID = projectID
   }
 }
 
@@ -426,12 +426,12 @@ public struct DeleteFolder: Request {
   public typealias Reply = Done
   public var folderID: String
   public var deleteDirectory: Bool
-  /// When given, the folder is deleted only while it is still in this workspace.
-  public var workspaceID: String?
-  public init(folderID: String, deleteDirectory: Bool = false, workspaceID: String? = nil) {
+  /// When given, the folder is deleted only while it is still in this project.
+  public var projectID: String?
+  public init(folderID: String, deleteDirectory: Bool = false, projectID: String? = nil) {
     self.folderID = folderID
     self.deleteDirectory = deleteDirectory
-    self.workspaceID = workspaceID
+    self.projectID = projectID
   }
 }
 

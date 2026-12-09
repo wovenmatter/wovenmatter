@@ -153,17 +153,17 @@ final class ApplicationModel {
     /// those written, when the library named them and wrote nothing else they list.
     private func reload(_ tables: Set<String>, sessions: Set<String>?) async {
         func any(_ names: String...) -> Bool { !tables.isDisjoint(with: names) }
-        // The machines and the workspaces and chats under them are read together.
+        // The machines and the projects and chats under them are read together.
         let readsMachines = any("machines")
-        let readsWorkspace = any("machines", "sessions", "workspaces", "folders", "session_items", "artifacts")
-        let readsOnlyChats = !any("machines", "workspaces", "folders", "artifacts") && sessions != nil
+        let readsProject = any("machines", "sessions", "projects", "folders", "session_items", "artifacts")
+        let readsOnlyChats = !any("machines", "projects", "folders", "artifacts") && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.
         let readsSettings = any("settings", "sealed_secrets")
         async let machinesRead: Void = readsMachines ? machines.reload() : ()
-        async let workspaceRead: Void = !readsWorkspace ? ()
+        async let projectRead: Void = !readsProject ? ()
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
-        _ = await (machinesRead, workspaceRead, settingsRead)
+        _ = await (machinesRead, projectRead, settingsRead)
         // After the settings, which name the bots' host.
         if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }
@@ -171,7 +171,7 @@ final class ApplicationModel {
         if any("schedules", "sessions") { await scheduledTasks.reload() }
         if any("schedules", "sessions", "settings") { await agentTools.reload() }
         if any("usage_hours") { usage.usageChanged() }
-        if any("sessions", "session_items", "workspaces", "folders", "bot_chats") { library.libraryChanged() }
+        if any("sessions", "session_items", "projects", "folders", "bot_chats") { library.libraryChanged() }
     }
 
     /// A server left running by another release of the app is restarted once,

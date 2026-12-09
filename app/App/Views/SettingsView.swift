@@ -582,7 +582,7 @@ private struct SettingsHarnessView: View {
                 SettingsAgentLogoSection(style: CodexLogoStyle.self, settings: model.settings)
             }
             if showsMachinePicker {
-                SettingsWorkspacePicker(title: "Applies to", scope: $scope, machines: machines)
+                SettingsDevicePicker(title: "Applies to", scope: $scope, machines: machines)
             }
             SettingsHarnessAccounts(model: model, runtimeKind: runtimeKind, scope: scope)
             SettingsAgentDefaultsSection(model: model, runtime: runtimeKind, scope: scope, managesSharing: true)

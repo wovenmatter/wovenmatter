@@ -115,7 +115,7 @@ enum WovenInstructions {
 
   private static func about(preview: String, reports: String) -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
-    Woven keeps notes, apps (live HTML documents), databases, workspaces, every agent session, and the \
+    Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
     bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
@@ -136,7 +136,7 @@ enum WovenInstructions {
     - A database belongs to one machine. Writes go to it and fail while it is offline; reads use the latest copy.
     - Sessions run on one machine. `start_session`, `send_to_session`, `configure_session` and `stop_session` \
     reach other machines' sessions too; use them only when the work needs another agent. `list_places` shows the \
-    machines, workspaces and runtimes, and `list_models` each runtime's models, thinking levels and permission \
+    machines, projects and runtimes, and `list_models` each runtime's models, thinking levels and permission \
     modes. The thinking level is what people and runtimes also call the reasoning or effort level: one setting. \
     When the person names a model, level or mode, choose it with `start_session` or change it with \
     `configure_session`; otherwise leave it, and the session starts as a new chat would. \(reports)

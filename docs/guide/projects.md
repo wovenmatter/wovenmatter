@@ -1,16 +1,16 @@
-# Workspaces and storage
+# Projects and storage
 
-A workspace is one name in the sidebar with a folder on each of its devices. A
-folder is a directory on one device. Chats in a workspace run on one of its
+A project is one name in the sidebar with a folder on each of its devices. A
+folder is a directory on one device. Chats in a project run on one of its
 devices, in its folder there. Conversations, notes and apps are kept in your
 library; project files stay in the folders' directories.
 
-## Create a workspace
+## Create a project
 
-In the sidebar, choose **New workspace**, then the device for its first folder.
+In the sidebar, choose **New project**, then the device for its first folder.
 That device must be online.
 
-- **Create New** makes an empty directory with the workspace's name in
+- **Create New** makes an empty directory with the project's name in
   `~/Woven Matter` on that machine. A number is added when the name is taken.
 - **Link Existing** uses a directory that is already on that machine. Its
   files and project instructions are kept as they are. For another machine,
@@ -18,34 +18,34 @@ That device must be online.
 
 New folders get no preset files, `AGENTS.md` or `CLAUDE.md`.
 
-## A workspace on several devices
+## A project on several devices
 
-Click the devices under the count on a workspace's page, or choose **Devices…**
+Click the devices under the count on a project's page, or choose **Devices…**
 on its right-click menu, to see each device with its folder there.
 
 - **Add device…** links a folder on another device: a new directory or one you
-  have. Linking a directory that is already a folder in another workspace brings
-  that workspace in, with its devices, chats, notes and apps.
+  have. Linking a directory that is already a folder in another project brings
+  that project in, with its devices, chats, notes and apps.
 - **Make default** picks the device new chats start on. While it is offline,
-  they start on another online device of the workspace.
+  they start on another online device of the project.
 - **Change folder…** gives a device a new folder for new chats. Chats in the
-  earlier folder stay in the workspace.
-- **Unlink** takes a device out. Its folders become a workspace of their own,
+  earlier folder stay in the project.
+- **Unlink** takes a device out. Its folders become a project of their own,
   with the same name and their chats.
 
-Rename, pin, reorder and remove apply to the workspace on every device.
+Rename, pin, reorder and remove apply to the project on every device.
 
-**Rename** changes the workspace's name in Woven Matter, not its directories.
-**Remove workspace…** offers **Remove workspace only** or, for directories Woven
-Matter made, **Delete workspace and directories**. A directory you linked is
-never deleted. Its chats, notes and apps stay, under **All workspaces**.
+**Rename** changes the project's name in Woven Matter, not its directories.
+**Remove project…** offers **Remove project only** or, for directories Woven
+Matter made, **Delete project and directories**. A directory you linked is
+never deleted. Its chats, notes and apps stay, under **All projects**.
 
-## Chats without a workspace
+## Chats without a project
 
-A chat started without a workspace gets its own empty working directory in the
+A chat started without a project gets its own empty working directory in the
 server's data folder on its device. Before the first message, the composer's
-workspace and device selectors can still move the chat. After the first message
-the workspace, device and working directory are fixed; start a new chat to work
+project and device selectors can still move the chat. After the first message
+the project, device and working directory are fixed; start a new chat to work
 somewhere else.
 
 Project files do not sync between machines. Copy them yourself when you move
@@ -56,7 +56,7 @@ work from one machine to another.
 | Location | What it holds |
 | --- | --- |
 | A folder's directory | Project files and your project instructions |
-| The Woven server's data folder on each machine | That machine's copy of your library, its databases, and working directories for chats without a workspace |
+| The Woven server's data folder on each machine | That machine's copy of your library, its databases, and working directories for chats without a project |
 | Each harness's own storage | Its sign-ins, configuration and native session history |
 
 Each database is its own SQLite file owned by one machine; see

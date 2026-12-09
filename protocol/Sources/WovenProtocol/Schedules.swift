@@ -34,7 +34,7 @@ public struct Recurrence: Codable, Sendable, Hashable {
 /// What a person or an agent sets on an entry.
 public struct ScheduleDraft: Codable, Sendable, Hashable {
   /// A timer's or wake-up's machine: its session's. A task's preferred device: it
-  /// runs there while that is online, else on the first of its workspace's devices
+  /// runs there while that is online, else on the first of its project's devices
   /// that is.
   public var machineID: String
   public var kind: ScheduleKind
@@ -48,11 +48,11 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
   public var sessionID: String?
   /// A task starts a new session for every run.
   public var newSessionEachRun: Bool
-  /// A task's runtime, workspace, working directory and choices. A new session runs
-  /// in the workspace's current folder on the device running it, and in the working
+  /// A task's runtime, project, working directory and choices. A new session runs
+  /// in the project's current folder on the device running it, and in the working
   /// directory where that device has it. Nil choices are the runtime's defaults there.
   public var runtime: RuntimeKind?
-  public var workspaceID: String?
+  public var projectID: String?
   public var directory: String?
   public var model: String?
   public var thinking: String?
@@ -67,7 +67,7 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
 
   public init(machineID: String, kind: ScheduleKind, title: String, details: String = "", prompt: String = "",
               sessionID: String? = nil, newSessionEachRun: Bool = false, runtime: RuntimeKind? = nil,
-              workspaceID: String? = nil, directory: String? = nil, model: String? = nil, thinking: String? = nil,
+              projectID: String? = nil, directory: String? = nil, model: String? = nil, thinking: String? = nil,
               permission: String? = nil, startsAt: Date,
               timeZone: String = TimeZone.current.identifier, recurrence: Recurrence? = nil, excluded: [Int] = [],
               enabled: Bool = true) {
@@ -79,7 +79,7 @@ public struct ScheduleDraft: Codable, Sendable, Hashable {
     self.sessionID = sessionID
     self.newSessionEachRun = newSessionEachRun
     self.runtime = runtime
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.directory = directory
     self.model = model
     self.thinking = thinking

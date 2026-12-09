@@ -39,7 +39,7 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
     compatible with. The one exception is the conversion of folders from
-    before workspaces into workspaces, described below.
+    before projects into projects, described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -69,11 +69,11 @@ that starts as its tailnet name and can be renamed; the name syncs.
 
 The words for these things are fixed, in the code and in everything a person
 or an agent reads. A **machine** is the computer itself. A **device** is a
-machine as the person works with it: what a workspace has a folder on and what a
-chat runs on. A **workspace** is one name in the sidebar, with a folder on each
-of its devices, and **All workspaces** is the choice of none. A **folder** is a
-directory on one device, in one workspace. The **host** is only the machine the
-bots run on. The **library** is the synced database, never a workspace. iPhones
+machine as the person works with it: what a project has a folder on and what a
+chat runs on. A **project** is one name in the sidebar, with a folder on each
+of its devices, and **All projects** is the choice of none. A **folder** is a
+directory on one device, in one project. The **host** is only the machine the
+bots run on. The **library** is the synced database. iPhones
 and iPads are **Apple devices**. What a bot keeps in its container is its
 **files**.
 
@@ -210,13 +210,13 @@ fetched by digest when needed.
 
 - **Append-only**: session items, dictation history. Written
   once by the owning machine, never edited.
-- **Newest write wins**: machines, sessions (title, folder, archived), workspaces,
-  workspace joins, folders, folder references, settings, schedules, scheduled
+- **Newest write wins**: machines, sessions (title, folder, archived), projects,
+  project joins, folders, folder references, settings, schedules, scheduled
   task runs, sealed secrets, database descriptions, usage hours.
   Only the owning machine writes its timers, wake-ups and `usage_hours` rows; a
   request about another machine's timer or wake-up is refused with the owner's
   name, so the caller can send it there. A scheduled task belongs to its
-  workspace, and any machine writes it.
+  project, and any machine writes it.
 - **Newest write wins, loser kept**: notes and apps. Each write records
   the latest write it has seen from each machine. When a received write has
   not seen everything the local one has, the two were edited apart: the newer
@@ -341,7 +341,7 @@ behind one adapter interface in the server and are treated alike:
   live view resumes. A chat whose row is pressed is read and made ready
   while the press lasts, so letting go shows it the same way.
 - A new chat is only the UI's own until its first message: nothing is
-  saved or started on any machine while its harness, workspace, choices and
+  saved or started on any machine while its harness, project, choices and
   tools are picked. Its first Send is one request to the owner
   (`sessions.start`), which saves the session with its choices and tools in
   one write, checks the choices once its runtime opens and sends the
@@ -536,61 +536,61 @@ apps and visual replies are not in it.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
 
-## Workspaces and the sidebar
+## Projects and the sidebar
 
-The library's `workspaces` table holds the sidebar's workspaces: a name, a pin,
+The library's `projects` table holds the sidebar's projects: a name, a pin,
 a place in the order and a default device. Its `folders` table holds each
-workspace's folders: a directory on one machine, which belongs to that machine
+project's folders: a directory on one machine, which belongs to that machine
 and is created by the server of the machine that will own it. A chat belongs to
-a folder, and through it to the folder's workspace. A chat's workspace is
+a folder, and through it to the folder's project. A chat's project is
 chosen before its first message and stays after that.
 
-On each device the folder chosen last is the workspace's current folder there,
-which its new chats use. A device's earlier folders stay in the workspace when
+On each device the folder chosen last is the project's current folder there,
+which its new chats use. A device's earlier folders stay in the project when
 its folder is changed, so their chats stay in it. Linking a directory that is
-already a folder in another workspace brings that workspace in, with all its
-devices, chats, notes, apps and scheduled tasks. The workspace that joined is
-kept, and a `workspace_joins` row points it at the one it joined. Nothing filed
+already a folder in another project brings that project in, with all its
+devices, chats, notes, apps and scheduled tasks. The project that joined is
+kept, and a `project_joins` row points it at the one it joined. Nothing filed
 in it is rewritten: its folders, notes, apps and tasks are read through the
 join, so a folder or note filed in it by a machine that has not yet synced the
 join lands in the target, and no edit of a folder can undo the join. On the
 devices the target already had, its current folders stay current until another
-is chosen. A join into a workspace removed meanwhile does not hold, and the
-workspace stays as it was, with everything in it. Unlinking a device takes its
-folders out into a workspace of their own with the same name, which records the
+is chosen. A join into a project removed meanwhile does not hold, and the
+project stays as it was, with everything in it. Unlinking a device takes its
+folders out into a project of their own with the same name, which records the
 folders it left behind. When two devices unlink each other at once, the
-workspace is left with no folders. A server that sees that, and sees every
-folder one unlink left behind in another split, joins the first workspace split
+project is left with no folders. A server that sees that, and sees every
+folder one unlink left behind in another split, joins the first project split
 from it back in, so its notes and apps keep a device; every server that does it
 writes the same. A server looks only after a whole pull, so one still receiving
-the folders never does it. Removing a workspace removes its folders; its chats,
-notes and apps stay, in no workspace.
+the folders never does it. Removing a project removes its folders; its chats,
+notes and apps stay, in no project.
 A folder's other directories are a row of their own, so editing them never
 undoes a move. A server makes its folders, and removes their directories, one at
 a time, so a directory is never linked again while it is being removed.
 
-A library from before workspaces had folders of its own in the sidebar. When it
-opens, each of them becomes a workspace with the folder's name, pin and place,
+A library from before projects had folders of its own in the sidebar. When it
+opens, each of them becomes a project with the folder's name, pin and place,
 whose only device is the folder's machine, and its notes, apps and scheduled
-tasks go with it. Each workspace takes its folder's id and stamp, so every
+tasks go with it. Each project takes its folder's id and stamp, so every
 library makes the same rows, whatever it had synced.
 
-The servers own all of this. `workspaces.list` gives each workspace its folders
+The servers own all of this. `projects.list` gives each project its folders
 in order (devices as they joined, each device's current folder first) and the
 device a new chat in it starts on now: the default while it is online, else the
 first online device, else the default. A UI draws that and reads it again when a
-machine comes online or goes away. A scheduled task names a workspace and a
-preferred device, and runs in the workspace's current folder on the device
+machine comes online or goes away. A scheduled task names a project and a
+preferred device, and runs in the project's current folder on the device
 that runs it.
 
 Devices go by what Settings → Devices sets as "Appears as", a setting that
 syncs, or else the machine's name.
 
-Notes and apps are filed under a workspace: they are in the library, not on a
+Notes and apps are filed under a project: they are in the library, not on a
 device.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
-settled, from every workspace. It is drawn from what the UI already reads
+settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling is
 a session's `settled_at`, synced like `read_at`: the newest item when it was
 settled. The session reads as settled until a newer item is shown, so new
@@ -608,7 +608,7 @@ These are documents in the library. Any machine can edit them at any time
 through its own server, online or not. Conflicts follow the rule above.
 
 An app is a live HTML document an agent builds. It has saved state, which is part
-of the app's document, and it can read from databases. A workspace in the
+of the app's document, and it can read from databases. A project in the
 sidebar lists the notes and apps filed in it, beside its chats.
 
 ## Databases
@@ -788,7 +788,7 @@ runs gets them, whatever its harness. Agents never connect to them directly.
 Each server has one scheduler. Scheduled tasks, timers and wake-ups are
 entries in `schedules`. A timer or wake-up belongs to its chat's machine, and
 only that machine's server writes and fires it. A scheduled task belongs to its
-workspace and runs only on the workspace's devices: its preferred device while
+project and runs only on the project's devices: its preferred device while
 that is online and one of them, else the first of them online, in the order
 they joined it. A new or edited entry counts its occurrences from when it was
 written, so every machine works out the same ones. Before running a task's
@@ -894,7 +894,7 @@ transfer.
   gives the transfer back, and an old host that lost the reply waits for the
   target's answer.
 - Each new host saves the chats under sessions of its own and carries over
-  what the person set on the old ones: title, Trash, workspace, pin and read
+  what the person set on the old ones: title, Trash, project, pin and read
   state. Deleting a bot chat deletes it in the bots runtime, so it never comes
   back.
 

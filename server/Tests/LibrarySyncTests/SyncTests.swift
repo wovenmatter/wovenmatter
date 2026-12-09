@@ -23,7 +23,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   Set(try await library.pull(after: 0, limit: 100_000).rows)
 }
 
-@Test func aWorkspaceLinksFoldersOnSeveralDevicesAndSplitsApart() async throws {
+@Test func aProjectLinksFoldersOnSeveralDevicesAndSplitsApart() async throws {
   let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")
   // A directory that is already a folder is that folder.
@@ -31,73 +31,73 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   let site = try await laptop.createFolder(name: "Site", path: "/site")
   try await sync(laptop, from: mac)
 
-  // Linking the laptop's folder brings its workspace into Work.
-  #expect(try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID).id == site.id)
-  var workspaces = try await laptop.workspaces(online: [laptop.machineID])
-  #expect(workspaces.map(\.name) == ["Work"] && workspaces[0].machineIDs == [mac.machineID, laptop.machineID])
+  // Linking the laptop's folder brings its project into Work.
+  #expect(try await laptop.createFolder(name: "Work", path: "/site", projectID: work.projectID).id == site.id)
+  var projects = try await laptop.projects(online: [laptop.machineID])
+  #expect(projects.map(\.name) == ["Work"] && projects[0].machineIDs == [mac.machineID, laptop.machineID])
   // New chats start on its first device while that is online, else on one that is.
-  #expect(workspaces[0].preferredMachineID == laptop.machineID)
-  #expect(try await laptop.workspaces(online: [mac.machineID])[0].preferredMachineID == mac.machineID)
+  #expect(projects[0].preferredMachineID == laptop.machineID)
+  #expect(try await laptop.projects(online: [mac.machineID])[0].preferredMachineID == mac.machineID)
 
   // A folder chosen later on a device is the one new chats use there; the earlier one stays.
-  let other = try await laptop.createFolder(name: "Work", path: "/other", workspaceID: work.workspaceID)
-  workspaces = try await laptop.workspaces()
-  #expect(workspaces[0].current(on: laptop.machineID)?.id == other.id && workspaces[0].folders.count == 3)
+  let other = try await laptop.createFolder(name: "Work", path: "/other", projectID: work.projectID)
+  projects = try await laptop.projects()
+  #expect(projects[0].current(on: laptop.machineID)?.id == other.id && projects[0].folders.count == 3)
 
-  try await laptop.unlinkDevice(laptop.machineID, from: work.workspaceID)
-  workspaces = try await laptop.workspaces()
-  #expect(workspaces.map(\.name) == ["Work", "Work"])
-  #expect(workspaces.map(\.machineIDs) == [[mac.machineID], [laptop.machineID]])
+  try await laptop.unlinkDevice(laptop.machineID, from: work.projectID)
+  projects = try await laptop.projects()
+  #expect(projects.map(\.name) == ["Work", "Work"])
+  #expect(projects.map(\.machineIDs) == [[mac.machineID], [laptop.machineID]])
 }
 
-@Test func aJoinedWorkspaceKeepsWhatReachesItLateOrOutOfOrder() async throws {
+@Test func aJoinedProjectKeepsWhatReachesItLateOrOutOfOrder() async throws {
   let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")
   let site = try await laptop.createFolder(name: "Site", path: "/site")
-  let note = try await mac.createArtifact(kind: .note, title: "Plan", workspaceID: site.workspaceID, body: nil)
+  let note = try await mac.createArtifact(kind: .note, title: "Plan", projectID: site.projectID, body: nil)
   try await sync(laptop, from: mac)
   try await sync(mac, from: laptop)
 
   // The laptop joins Site into Work, then edits the moved folder, so the mac receives
   // Site's change before the folder's; meanwhile the mac renames Site and edits a note
   // filed in it.
-  _ = try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID)
+  _ = try await laptop.createFolder(name: "Work", path: "/site", projectID: work.projectID)
   _ = try await laptop.setFolderReferences(site.id, ["/shared"])
-  try await mac.updateWorkspace(site.workspaceID, name: "Site 2")
+  try await mac.updateProject(site.projectID, name: "Site 2")
   _ = try await mac.updateArtifact(note.artifact.id, title: "Plan B")
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)
 
   for library in [mac, laptop] {
-    let workspaces = try await library.workspaces()
-    #expect(workspaces.map(\.id) == [work.workspaceID])
-    #expect(workspaces.first?.folders.map(\.id).sorted() == [work.id, site.id].sorted())
-    #expect(try await library.artifact(note.artifact.id).artifact.workspaceID == work.workspaceID)
+    let projects = try await library.projects()
+    #expect(projects.map(\.id) == [work.projectID])
+    #expect(projects.first?.folders.map(\.id).sorted() == [work.id, site.id].sorted())
+    #expect(try await library.artifact(note.artifact.id).artifact.projectID == work.projectID)
   }
 }
 
-@Test func devicesThatUnlinkEachOtherAtOnceLeaveTheWorkspaceWithOneOfThem() async throws {
+@Test func devicesThatUnlinkEachOtherAtOnceLeaveTheProjectWithOneOfThem() async throws {
   let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")
-  let note = try await mac.createArtifact(kind: .note, title: "Plan", workspaceID: work.workspaceID, body: nil)
+  let note = try await mac.createArtifact(kind: .note, title: "Plan", projectID: work.projectID, body: nil)
   try await sync(laptop, from: mac)
-  _ = try await laptop.createFolder(name: "Work", path: "/work", workspaceID: work.workspaceID)
+  _ = try await laptop.createFolder(name: "Work", path: "/work", projectID: work.projectID)
   try await sync(mac, from: laptop)
 
-  try await mac.unlinkDevice(laptop.machineID, from: work.workspaceID)
-  try await laptop.unlinkDevice(mac.machineID, from: work.workspaceID)
+  try await mac.unlinkDevice(laptop.machineID, from: work.projectID)
+  try await laptop.unlinkDevice(mac.machineID, from: work.projectID)
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)
-  for library in [mac, laptop] { try await library.settleWorkspaces() }
+  for library in [mac, laptop] { try await library.settleProjects() }
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)
 
   for library in [mac, laptop] {
-    let workspaces = try await library.workspaces()
-    #expect(workspaces.map(\.name) == ["Work", "Work"])
-    #expect(workspaces.map(\.machineIDs.count) == [1, 1])
-    #expect(workspaces.first { $0.id == work.workspaceID }?.machineIDs.count == 1)
-    #expect(try await library.artifact(note.artifact.id).artifact.workspaceID == work.workspaceID)
+    let projects = try await library.projects()
+    #expect(projects.map(\.name) == ["Work", "Work"])
+    #expect(projects.map(\.machineIDs.count) == [1, 1])
+    #expect(projects.first { $0.id == work.projectID }?.machineIDs.count == 1)
+    #expect(try await library.artifact(note.artifact.id).artifact.projectID == work.projectID)
   }
   #expect(try await contents(mac) == contents(laptop))
 }
@@ -106,42 +106,42 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   let mac = try await makeLibrary("mac")
   let work = try await mac.createFolder(name: "Work", path: "/work")
   func folder(_ id: String, on machine: String) async throws {
-    try await mac.put("folders", id: id, ["machine_id": .text(machine), "workspace_id": .text(work.workspaceID),
+    try await mac.put("folders", id: id, ["machine_id": .text(machine), "project_id": .text(work.projectID),
                                           "path": .text("/" + id)])
   }
   // Each unlink sees the one before: the pi leaves, the laptop joins, the mac leaves,
   // and then the laptop's folder goes.
   try await folder("pi-work", on: "pi")
-  try await mac.unlinkDevice("pi", from: work.workspaceID)
+  try await mac.unlinkDevice("pi", from: work.projectID)
   try await folder("laptop-work", on: "laptop")
-  try await mac.unlinkDevice(mac.machineID, from: work.workspaceID)
+  try await mac.unlinkDevice(mac.machineID, from: work.projectID)
   try await mac.deleteFolder("laptop-work")
-  try await mac.settleWorkspaces()
-  #expect(try await mac.workspaces().count == 3)
+  try await mac.settleProjects()
+  #expect(try await mac.projects().count == 3)
 }
 
-@Test func aWorkspaceJoinedIntoOneRemovedMeanwhileKeepsItsFoldersAndNotes() async throws {
+@Test func aProjectJoinedIntoOneRemovedMeanwhileKeepsItsFoldersAndNotes() async throws {
   let mac = try await makeLibrary("mac"), laptop = try await makeLibrary("laptop")
   let work = try await mac.createFolder(name: "Work", path: "/work")
   let site = try await laptop.createFolder(name: "Site", path: "/site")
-  let note = try await laptop.createArtifact(kind: .note, title: "Plan", workspaceID: site.workspaceID, body: nil)
+  let note = try await laptop.createArtifact(kind: .note, title: "Plan", projectID: site.projectID, body: nil)
   try await sync(laptop, from: mac)
   try await sync(mac, from: laptop)
 
-  _ = try await laptop.createFolder(name: "Work", path: "/site", workspaceID: work.workspaceID)
-  try await mac.deleteWorkspace(work.workspaceID)
+  _ = try await laptop.createFolder(name: "Work", path: "/site", projectID: work.projectID)
+  try await mac.deleteProject(work.projectID)
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)
 
   for library in [mac, laptop] {
-    let workspaces = try await library.workspaces()
-    #expect(workspaces.map(\.id) == [site.workspaceID])
-    #expect(workspaces.first?.folders.map(\.id) == [site.id])
-    #expect(try await library.artifact(note.artifact.id).artifact.workspaceID == site.workspaceID)
+    let projects = try await library.projects()
+    #expect(projects.map(\.id) == [site.projectID])
+    #expect(projects.first?.folders.map(\.id) == [site.id])
+    #expect(try await library.artifact(note.artifact.id).artifact.projectID == site.projectID)
   }
 }
 
-@Test func foldersFromBeforeWorkspacesBecomeWorkspacesOnTheirOwnDevice() async throws {
+@Test func foldersFromBeforeProjectsBecomeProjectsOnTheirOwnDevice() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-sync-\(UUID().uuidString)")
   let initial = try await makeLibrary("mac", folder: folder)
   let machineID = initial.machineID
@@ -166,14 +166,14 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   }
 
   let mac = try await makeLibrary("mac", folder: folder)
-  let workspaces = try await mac.workspaces()
-  #expect(workspaces.map(\.name) == ["Work"])
-  #expect(workspaces.first?.pinned == true)
-  #expect(workspaces.first?.machineIDs == [machineID])
-  #expect(workspaces.first?.folders.map(\.references) == [["/shared"]])
-  #expect(try await mac.artifact("n1").artifact.workspaceID == workspaces.first?.id)
+  let projects = try await mac.projects()
+  #expect(projects.map(\.name) == ["Work"])
+  #expect(projects.first?.pinned == true)
+  #expect(projects.first?.machineIDs == [machineID])
+  #expect(projects.first?.folders.map(\.references) == [["/shared"]])
+  #expect(try await mac.artifact("n1").artifact.projectID == projects.first?.id)
   let task = try #require(try await mac.schedule("t1"))
-  #expect(task.draft.workspaceID == workspaces.first?.id)
+  #expect(task.draft.projectID == projects.first?.id)
   #expect(task.draft.machineID == machineID)
   await mac.close()
 }
@@ -197,7 +197,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   #expect(try await contents(b) == expected)
   #expect(try await a.setting("theme")?.value == .string("light"))
   #expect(try await a.sessions().map(\.title) == ["From B"])
-  #expect(try await b.workspaces().map(\.name) == ["Work"])
+  #expect(try await b.projects().map(\.name) == ["Work"])
   #expect(Set(try await b.machines().map(\.id)) == [a.machineID, b.machineID, relay.machineID])
 }
 
@@ -262,7 +262,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   }
 }
 
-@Test func aRemovedMachinesWorkspaceNameIsUnsetEverywhere() async throws {
+@Test func aRemovedMachinesDeviceNameIsUnsetEverywhere() async throws {
   let a = try await makeLibrary("a"), b = try await makeLibrary("b"), c = try await makeLibrary("c")
   try await sync(a, from: c)
   try await b.setSetting(deviceNameSetting(c.machineID), to: .string("Studio"))

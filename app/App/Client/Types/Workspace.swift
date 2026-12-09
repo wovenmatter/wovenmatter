@@ -1,9 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// A workspace as the sidebar shows it: one name, with a folder on each of its devices.
+/// A project as the sidebar shows it: one name, with a folder on each of its devices.
 /// Its server works out which folder is current on each device and where a new chat starts.
-struct WorkspaceRecord: Identifiable, Hashable, Sendable {
+struct ProjectRecord: Identifiable, Hashable, Sendable {
     let id: String
     var name: String
     var isPinned: Bool
@@ -37,16 +37,16 @@ struct WorkspaceRecord: Identifiable, Hashable, Sendable {
     }
 
     /// Pinned ones and the others, each in sidebar order.
-    static func split(_ workspaces: [WorkspaceRecord]) -> (pinned: [WorkspaceRecord], unpinned: [WorkspaceRecord]) {
-        (workspaces.filter(\.isPinned), workspaces.filter { !$0.isPinned })
+    static func split(_ projects: [ProjectRecord]) -> (pinned: [ProjectRecord], unpinned: [ProjectRecord]) {
+        (projects.filter(\.isPinned), projects.filter { !$0.isPinned })
     }
 }
 
-/// A folder: a directory on one device, in one workspace.
+/// A folder: a directory on one device, in one project.
 struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     let id: String
-    let workspaceID: String
-    /// Its workspace's name.
+    let projectID: String
+    /// Its project's name.
     var name: String
     /// The machine that owns the folder and runs its sessions.
     let machineID: String
@@ -55,11 +55,11 @@ struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     var managedRoot: Bool
     /// Extra directories the folder's sessions may read.
     var referencePaths: [String]
-    /// New chats in its workspace use it on its machine.
+    /// New chats in its project use it on its machine.
     var isCurrent: Bool
 }
 
-enum WorkspaceMoveDirection: Sendable {
+enum ProjectMoveDirection: Sendable {
     case up
     case down
 }
@@ -111,7 +111,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String
-    var workspaceID: String?
+    var projectID: String?
     var title: String
     var kind: NoteArtifactKind
     /// Its place among the pinned notes or apps, lowest first; 0 when not pinned.
@@ -158,17 +158,17 @@ enum PinnedOrder {
 /// Everything the sidebar lists, across every machine.
 struct WorkspaceOverview: Equatable, Sendable {
     /// In sidebar order.
-    var workspaces: [WorkspaceRecord]
+    var projects: [ProjectRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
     /// Bot chats and Forum rooms on every machine, which show only in the
     /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 
-    static let empty = WorkspaceOverview(workspaces: [], conversations: [], notes: [])
+    static let empty = WorkspaceOverview(projects: [], conversations: [], notes: [])
 
-    /// Every workspace's folders.
-    var folders: [WorkspaceFolderRecord] { workspaces.flatMap(\.folders) }
+    /// Every project's folders.
+    var folders: [WorkspaceFolderRecord] { projects.flatMap(\.folders) }
 }
 
 struct WorkspaceTrashedConversation: Identifiable, Hashable, Sendable {
