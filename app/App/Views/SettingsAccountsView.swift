@@ -53,7 +53,7 @@ struct SettingsAccountsView: View {
             SettingsSection(title: "Web search", detail: "Pi Durable uses the selected provider.") {
                 SettingsConnectionsView(model: model, machineID: machineID, focus: .webSearch, embedded: true)
                 if agent.inherits {
-                    SettingsNote("This workspace follows the provider chosen for All workspaces. To choose here, turn off Use shared chat settings on its Pi Durable page.")
+                    SettingsNote("This device follows the provider chosen for All devices. To choose here, turn off Use shared chat settings on its Pi Durable page.")
                 }
             }
             SettingsSection(title: "Local model servers") {

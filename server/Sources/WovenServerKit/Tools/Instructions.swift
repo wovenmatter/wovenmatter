@@ -115,14 +115,14 @@ enum WovenInstructions {
 
   private static func about(preview: String, reports: String) -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
-    Woven keeps notes, apps (live HTML documents), databases, workspaces, every agent session, and the \
+    Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
     bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
     own file and shell tools for ordinary files.
 
     - Read before you write. `read_artifact` returns a `basedOn` stamp; pass it to `edit_artifact`. If someone \
     changed the artifact since you read it, your write still wins and their version is kept in its history; read \
     it again when that matters.
-    - Notes take plain text: `# ` headings, `- ` and `1. ` lists, one paragraph per line. Apps take a \
+    - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take a \
     whole HTML document.
     - To show a chart, table, diagram or anything interactive in the chat, call `render_html` with a \
     self-contained HTML document (it may load libraries, such as a charting or diagram library, over HTTPS). \
@@ -136,10 +136,12 @@ enum WovenInstructions {
     - A database belongs to one machine. Writes go to it and fail while it is offline; reads use the latest copy.
     - Sessions run on one machine. `start_session`, `send_to_session`, `configure_session` and `stop_session` \
     reach other machines' sessions too; use them only when the work needs another agent. `list_places` shows the \
-    machines, workspaces and runtimes, and `list_models` each runtime's models, thinking levels and permission \
+    machines, projects and runtimes, and `list_models` each runtime's models, thinking levels and permission \
     modes. The thinking level is what people and runtimes also call the reasoning or effort level: one setting. \
     When the person names a model, level or mode, choose it with `start_session` or change it with \
-    `configure_session`; otherwise leave it, and the session starts as a new chat would. \(reports)
+    `configure_session`; otherwise leave it, and the session starts as a new chat would. When the person is \
+    leaving this machine or wants the work elsewhere, move your own chat there with `move_session`, with what \
+    is left to do: its conversation comes along, and its code when it is in a git repository. \(reports)
     - `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
     machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
     of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \

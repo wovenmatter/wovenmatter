@@ -33,12 +33,15 @@ private enum InboxItem: Identifiable {
         }
     }
 
-    var isPinned: Bool {
+    /// Its place among those pinned in the Inbox; 0 when it is not.
+    var pinOrder: Int64 {
         switch self {
-        case .chat(let chat): chat.isPinned
-        case .bot(let chat): chat.isPinned
+        case .chat(let chat): chat.inboxPinOrder
+        case .bot(let chat): chat.inboxPinOrder
         }
     }
+
+    var isPinned: Bool { pinOrder != 0 }
 
     var isSettled: Bool {
         switch self {
@@ -49,10 +52,11 @@ private enum InboxItem: Identifiable {
 }
 
 /// Every chat, bot chat and Forum room the person has not settled, from every
-/// workspace, newest first, with pinned threads first. Below them, under Working,
-/// every thread with a turn running, those waiting on the person first. Settling
-/// one moves it to the Settled shelf at the bottom until something new comes. It
-/// opens in the workspace rail as a workspace does.
+/// project, newest first. Above them, under Pinned, are those pinned in the Inbox,
+/// which is apart from a chat's pin in its project, and below them, under Working,
+/// every other thread with a turn running, those waiting on the person first.
+/// Settling one unpins it and moves it to the Settled shelf at the bottom until
+/// something new comes. It opens in the content rail as a project does.
 struct SidebarInboxPage: View {
     let model: ApplicationModel
     let side: SidebarSide
@@ -61,6 +65,7 @@ struct SidebarInboxPage: View {
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
+    let projects: [ProjectRecord]
     let folders: [WorkspaceFolderRecord]
     let selection: SidebarSelection
     let selectedBotTarget: BotTarget?
@@ -71,10 +76,11 @@ struct SidebarInboxPage: View {
     @State private var kind = InboxKind.all
     @State private var query = ""
     @State private var machineID: String?
-    @State private var workspaceID: String?
+    @State private var projectID: String?
     @State private var botID: String?
     @State private var groupID: String?
     @State private var teamID: String?
+    @State private var pinnedOpen = true
     @State private var workingOpen = true
     @AppStorage("wovenmatter.layout.inbox-settled-open") private var settledOpen = false
     /// Settled rows shown before Show more.
@@ -84,16 +90,18 @@ struct SidebarInboxPage: View {
 
     var body: some View {
         let items = self.items
-        let working = items.filter { activity($0) == .blocked } + items.filter { activity($0) == .working }
-        let waiting = items.filter { activity($0) == nil && (!$0.isSettled || $0.isPinned) }
-        let attention = waiting.filter(\.isPinned) + waiting.filter { !$0.isPinned }
-        let settled = items.filter { activity($0) == nil && $0.isSettled && !$0.isPinned }
-        let order = attention + working
+        // In the order the person gave them, not by activity.
+        let pinned = items.filter(\.isPinned).sorted { PinnedOrder.precedes(($0.pinOrder, $0.sessionID), ($1.pinOrder, $1.sessionID)) }
+        let rest = items.filter { !$0.isPinned }
+        let working = rest.filter { activity($0) == .blocked } + rest.filter { activity($0) == .working }
+        let attention = rest.filter { activity($0) == nil && !$0.isSettled }
+        let settled = rest.filter { activity($0) == nil && $0.isSettled }
+        let order = pinned + attention + working
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
-                RailHeaderNewButton(help: "New chat", action: actions.onCreateConversation)
+                RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
                 filterMenu
             }
             // New's name shows over what follows.
@@ -106,6 +114,16 @@ struct SidebarInboxPage: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if order.isEmpty {
                         EmptyListRow(text: emptyText)
+                    }
+                    if !pinned.isEmpty {
+                        DisclosureHeading(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
+                        if pinnedOpen {
+                            let ids = pinned.map(\.sessionID)
+                            ForEach(pinned) { item in
+                                row(item, order: order, pinnedNeighbors: PinnedNeighbors(item.sessionID, in: ids))
+                            }
+                        }
+                        PinnedSeparator()
                     }
                     ForEach(attention) { item in row(item, order: order) }
                     if !working.isEmpty {
@@ -185,18 +203,18 @@ struct SidebarInboxPage: View {
 
     // MARK: Rows
 
-    /// Threads that pass the search and filter, newest first: unsettled, pinned and settled.
+    /// Threads that pass the search and filter, newest first: pinned, unsettled and settled.
     private var items: [InboxItem] {
         var items: [InboxItem] = []
-        let chosenFolders = model.workspace.workspace(id: workspaceID)?.folderIDs ?? []
-        // Each folder's workspace name.
-        let workspaceNames = Dictionary(folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let chosenFolders = model.workspace.project(id: projectID)?.folderIDs ?? []
+        // Each folder's project name.
+        let projectNames = Dictionary(folders.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
                 !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
-                    && (workspaceID == nil || chat.folderID.map(chosenFolders.contains) == true)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { workspaceNames[$0] })
+                    && (projectID == nil || chat.folderID.map(chosenFolders.contains) == true)
+                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
             }.map(InboxItem.chat)
         }
         if showsBots {
@@ -208,11 +226,11 @@ struct SidebarInboxPage: View {
         return items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
     }
 
-    /// A device or workspace choice narrows the list to chats, and a bot, group or
+    /// A device or project choice narrows the list to chats, and a bot, group or
     /// team choice to bots.
     private var showsChats: Bool { kind != .bots && !botFiltered }
     private var showsBots: Bool { kind != .chats && !chatFiltered }
-    private var chatFiltered: Bool { machineID != nil || workspaceID != nil }
+    private var chatFiltered: Bool { machineID != nil || projectID != nil }
     private var botFiltered: Bool { botID != nil || groupID != nil || teamID != nil }
 
     private func matches(_ fields: String?...) -> Bool {
@@ -227,32 +245,26 @@ struct SidebarInboxPage: View {
         }
     }
 
-    /// Settling takes a pinned thread out of Pinned too. Settling the open thread
-    /// opens the next one in the list, going round to the top.
+    /// Settling the open thread opens the next one in the list, going round to the top.
     private func settle(_ item: InboxItem, order: [InboxItem]) {
         if isSelected(item), let index = order.firstIndex(where: { $0.id == item.id }) {
             let rest = order[(index + 1)...] + order[..<index]
             if let next = rest.first { open(next) }
         }
-        if item.isPinned { setPinned(item, pinned: false) }
         model.workspace.setSettled(id: item.sessionID, settled: true)
     }
 
     private func inboxAction(_ item: InboxItem, order: [InboxItem]) -> InboxRowAction {
-        item.isSettled && !item.isPinned
+        item.isSettled
             ? .unsettle { model.workspace.setSettled(id: item.sessionID, settled: false) }
             : .settle { settle(item, order: order) }
     }
 
-    /// A chat's pin is in the library; a bot thread's is its runtime's, which the
-    /// library mirrors.
-    private func setPinned(_ item: InboxItem, pinned: Bool) {
-        switch item {
-        case .chat(let chat):
-            Task { try? await model.workspace.mutateConversation(id: chat.id, mutation: .setPinned(pinned)) }
-        case .bot(let chat):
-            Task { await bots.setPinned(chat, pinned: pinned) }
-        }
+    private func pin(_ item: InboxItem, neighbors: PinnedNeighbors?) -> RowPin {
+        RowPin(
+            isPinned: item.isPinned, neighbors: neighbors,
+            setPinned: { model.workspace.setInboxPinned(id: item.sessionID, pinned: $0) },
+            move: { model.workspace.moveInboxPin(id: item.sessionID, to: $0) })
     }
 
     private func open(_ item: InboxItem) {
@@ -263,7 +275,7 @@ struct SidebarInboxPage: View {
     }
 
     @ViewBuilder
-    private func row(_ item: InboxItem, order: [InboxItem]) -> some View {
+    private func row(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
         switch item {
         case .chat(let chat):
             let agent = agents.first { $0.id == chat.agentID }
@@ -281,6 +293,7 @@ struct SidebarInboxPage: View {
                     detailCardState: $conversationDetailCardState,
                     onConversationAction: actions.onConversationAction,
                     inboxAction: inboxAction(item, order: order),
+                    inboxPin: pin(item, neighbors: pinnedNeighbors),
                     onPress: { actions.onPrepareConversation($0 ? chat.id : nil) }
                 ) {
                     actions.onSelectConversation(chat.id)
@@ -291,8 +304,9 @@ struct SidebarInboxPage: View {
             BotChatRow(
                 chat: chat,
                 selected: isSelected(item),
+                isRunning: bots.isRunning(chat.target),
                 inboxAction: inboxAction(item, order: order),
-                onTogglePin: chat.canPin ? { setPinned(item, pinned: !chat.isPinned) } : nil
+                inboxPin: pin(item, neighbors: pinnedNeighbors)
             ) {
                 actions.onSelectBot(chat.target)
             }
@@ -313,12 +327,12 @@ struct SidebarInboxPage: View {
         return true
     }
 
-    /// What each filter can still choose, so none points at a device, workspace, bot, group
-    /// or team that is gone, or a workspace that joined another.
+    /// What each filter can still choose, so none points at a device, project, bot, group
+    /// or team that is gone, or a project that joined another.
     private var filterChoices: Set<String> {
         var choices = Set<String>()
         for machine in machines { choices.insert("machine:\(machine.id)") }
-        for workspace in model.workspaces { choices.insert("workspace:\(workspace.id)") }
+        for project in model.projects { choices.insert("project:\(project.id)") }
         choices.insert("bot:\(BotTarget.forumBotID)")
         for bot in bots.bots { choices.insert("bot:\(bot.id)") }
         for group in bots.groups { choices.insert("group:\(group.id)") }
@@ -328,7 +342,7 @@ struct SidebarInboxPage: View {
 
     private func dropRemovedFilters(_ choices: Set<String>) {
         if let machineID, !choices.contains("machine:\(machineID)") { self.machineID = nil }
-        if let workspaceID, !choices.contains("workspace:\(workspaceID)") { self.workspaceID = nil }
+        if let projectID, !choices.contains("project:\(projectID)") { self.projectID = nil }
         if let botID, !choices.contains("bot:\(botID)") { self.botID = nil }
         if let groupID, !choices.contains("group:\(groupID)") { self.groupID = nil }
         if let teamID, !choices.contains("team:\(teamID)") { self.teamID = nil }
@@ -343,24 +357,24 @@ struct SidebarInboxPage: View {
     private func clearFilters() {
         kind = .all
         machineID = nil
-        workspaceID = nil
+        projectID = nil
         botID = nil
         groupID = nil
         teamID = nil
     }
 
-    /// One filter button in the header's corner, as a workspace has, opening the
-    /// choices: what to show, then device and workspace for chats, bot, group and
+    /// One filter button in the header's corner, as a project has, opening the
+    /// choices: what to show, then device and project for chats, bot, group and
     /// team for bots.
     private var filterMenu: some View {
         RailFilterButton(isFiltering: isFiltering,
-                         help: "Filter by chats or bots, device, workspace, bot, group or team") {
+                         help: "Filter by chats or bots, device, project, bot, group or team") {
             filterChoicesList
         }
         .onChange(of: machineID) { _, machine in
-            // A workspace not on that device would hide everything.
-            if let machine, let workspaceID, model.workspace.workspace(id: workspaceID)?.machineIDs.contains(machine) != true {
-                self.workspaceID = nil
+            // A project not on that device would hide everything.
+            if let machine, let projectID, model.workspace.project(id: projectID)?.machineIDs.contains(machine) != true {
+                self.projectID = nil
             }
         }
     }
@@ -379,13 +393,13 @@ struct SidebarInboxPage: View {
                     chooseChats { machineID = machine.id }
                 }
             }
-            let shownWorkspaces = model.workspaces.filter { workspace in machineID.map(workspace.machineIDs.contains) ?? true }
-            if !shownWorkspaces.isEmpty {
-                RailFilterSection(title: "Workspace")
-                RailFilterChoice(title: "All workspaces", chosen: workspaceID == nil) { workspaceID = nil }
-                ForEach(shownWorkspaces) { workspace in
-                    RailFilterChoice(title: workspace.name, chosen: workspaceID == workspace.id) {
-                        chooseChats { workspaceID = workspace.id }
+            let shownProjects = model.projects.filter { project in machineID.map(project.machineIDs.contains) ?? true }
+            if !shownProjects.isEmpty {
+                RailFilterSection(title: "Project")
+                RailFilterChoice(title: "All projects", chosen: projectID == nil) { projectID = nil }
+                ForEach(shownProjects) { project in
+                    RailFilterChoice(title: project.name, chosen: projectID == project.id) {
+                        chooseChats { projectID = project.id }
                     }
                 }
             }
@@ -419,7 +433,7 @@ struct SidebarInboxPage: View {
     }
 
 
-    /// A device or workspace choice clears the bot choices, which would hide every chat.
+    /// A device or project choice clears the bot choices, which would hide every chat.
     private func chooseChats(_ choose: () -> Void) {
         choose()
         botID = nil
@@ -431,6 +445,6 @@ struct SidebarInboxPage: View {
     private func chooseBots(_ choose: () -> Void) {
         choose()
         machineID = nil
-        workspaceID = nil
+        projectID = nil
     }
 }

@@ -245,10 +245,14 @@ actor OpenCodeHost {
     if let tools {
       // Under the name `woven`, so scripts call `tools.woven.<tool>(…)` in
       // OpenCode's Code Mode, as Woven's instructions for it say.
-      let config: JSONValue = .object(["mcp": .object(["woven": .object([
-        "type": .string("local"), "command": .array(([tools.command] + tools.arguments).map(JSONValue.string)),
-        "environment": .object(tools.environment.mapValues(JSONValue.string)),
-      ])])])
+      // The MCP gateway's servers follow under their own names.
+      func local(_ command: String, _ arguments: [String], _ environment: [String: String]) -> JSONValue {
+        .object(["type": .string("local"), "command": .array(([command] + arguments).map(JSONValue.string)),
+                 "environment": .object(environment.mapValues(JSONValue.string))])
+      }
+      var servers: [String: JSONValue] = ["woven": local(tools.command, tools.arguments, tools.environment)]
+      for server in tools.servers { servers[server.name] = local(server.command, server.arguments, server.environment) }
+      let config: JSONValue = .object(["mcp": .object(servers)])
       environment["OPENCODE_CONFIG_CONTENT"] = String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
     }
     process.environment = environment

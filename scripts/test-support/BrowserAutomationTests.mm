@@ -117,6 +117,7 @@ int main(int argc, char **argv) {
     __block BOOL stopped = NO;
     @autoreleasepool { [runtime shutdownWithCompletion:^(BOOL complete) { Check(complete); stopped=YES; }]; }
     Until(^BOOL { return stopped; });
+    [runtime finishTermination];
     puts("Browser automation fixture: real CEF/Playwright snapshots, forms, uploads, downloads, screenshots, navigation, reconnect and shutdown passed.");
   }
 }

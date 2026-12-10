@@ -5,14 +5,14 @@ the agents of your other machines, each with its machine's name; a chat runs
 on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
-The composer shows the chat's workspace and, beside it, its device. Before the
-first message, the workspace selector lists **All workspaces** and every
-workspace. The device selector lists the workspace's devices, or every device
-in **All workspaces**; the chat keeps its harness where that is ready on the
-new device, and works in the workspace's folder there. **All workspaces** gives
+The composer shows the chat's project and, beside it, its device. Before the
+first message, the project selector lists **All projects** and every
+project. The device selector lists the project's devices, or every device
+in **All projects**; the chat keeps its harness where that is ready on the
+new device, and works in the project's folder there. **All projects** gives
 the chat its own empty working directory. The first message fixes the
-workspace, device and working directory; start a new chat for another one. See
-[Workspaces and storage](workspaces.md).
+project, device and working directory; start a new chat for another one. See
+[Projects and storage](projects.md).
 
 The first message names the chat. With **Generate titles** in **Settings →
 General → Conversation titles**, on by default, your Codex account on this Mac
@@ -110,10 +110,27 @@ it is online. When that machine is offline, the chat shows its saved messages
 and sending is off until it is back. Every finished message is saved in your
 library, so every machine can read the chat.
 
+To move a chat to another device or project, right-click it and choose
+**Move to**, then a device under a project, or under **No project**. It
+stays the same chat with all its messages. When the chat works in a git
+repository, its code comes along: its branch, commits you have not pushed,
+and uncommitted changes. If the project's folder there doesn't have the
+repository, Woven Matter asks whether to clone it there first; under **No
+project**, the clone goes where that device makes folders. Outside a git
+repository the chat just moves. The harness in the new place starts a new
+session of its own, given the conversation so far and told where the rest is
+saved, so its prompt cache starts over; the chat says where it moved.
+
+If the agent is working when you move the chat to another device of the same
+project, it stops and picks up where it left off on the new device. Moving
+it to another project asks whether to keep it going there or stop it. A
+chat that isn't working waits for your next message. You can also ask the
+agent to move the work elsewhere: it asks you to agree in the chat, then
+moves when its turn ends.
+
 If a harness no longer has the session behind a chat, the chat says so and
 offers **Continue**. Continuing keeps you in the same chat: the harness starts
-a new session of its own and reads what it needs of the conversation so far
-from your library.
+a new session of its own, given the conversation so far from your library.
 
 If the connection drops while you send, check the chat before sending again;
 the agent may have received the message.

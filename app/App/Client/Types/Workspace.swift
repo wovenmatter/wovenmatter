@@ -1,9 +1,9 @@
 import Foundation
 import WovenProtocol
 
-/// A workspace as the sidebar shows it: one name, with a folder on each of its devices.
+/// A project as the sidebar shows it: one name, with a folder on each of its devices.
 /// Its server works out which folder is current on each device and where a new chat starts.
-struct WorkspaceRecord: Identifiable, Hashable, Sendable {
+struct ProjectRecord: Identifiable, Hashable, Sendable {
     let id: String
     var name: String
     var isPinned: Bool
@@ -37,17 +37,16 @@ struct WorkspaceRecord: Identifiable, Hashable, Sendable {
     }
 
     /// Pinned ones and the others, each in sidebar order.
-    static func split(_ workspaces: [WorkspaceRecord]) -> (pinned: [WorkspaceRecord], unpinned: [WorkspaceRecord]) {
-        (workspaces.filter(\.isPinned), workspaces.filter { !$0.isPinned })
+    static func split(_ projects: [ProjectRecord]) -> (pinned: [ProjectRecord], unpinned: [ProjectRecord]) {
+        (projects.filter(\.isPinned), projects.filter { !$0.isPinned })
     }
 }
 
-/// A folder: a directory on one device, in one workspace.
+/// A folder: a directory on one device, in one project.
 struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     let id: String
-    let workspaceID: String
-    /// Its workspace's name.
-    var name: String
+    let projectID: String
+    var projectName: String
     /// The machine that owns the folder and runs its sessions.
     let machineID: String
     var rootPath: String?
@@ -55,11 +54,11 @@ struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     var managedRoot: Bool
     /// Extra directories the folder's sessions may read.
     var referencePaths: [String]
-    /// New chats in its workspace use it on its machine.
+    /// New chats in its project use it on its machine.
     var isCurrent: Bool
 }
 
-enum WorkspaceMoveDirection: Sendable {
+enum ProjectMoveDirection: Sendable {
     case up
     case down
 }
@@ -76,7 +75,7 @@ enum SessionActivity: Hashable, Sendable {
 /// A session as the sidebar lists it. The transcript lives in its `SessionStore`.
 struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     let id: String
-    /// The machine that owns the session for its whole life.
+    /// The machine that owns the session; it changes only when the chat moves.
     let machineID: String
     var agentID: String?
     var runtimeKind: AgentRuntimeKind?
@@ -90,10 +89,14 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?
-    var isPinned: Bool
+    /// Its place among the pinned chats of its project, lowest first; 0 when not pinned there.
+    var pinOrder: Int64
+    var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
     /// The person settled it in the Inbox, and nothing newer has come since.
     var isSettled: Bool = false
+    /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
+    var inboxPinOrder: Int64 = 0
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
@@ -109,10 +112,12 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
 /// through the documents store.
 struct WorkspaceNoteRecord: Identifiable, Hashable, Sendable {
     let id: String
-    var workspaceID: String?
+    var projectID: String?
     var title: String
     var kind: NoteArtifactKind
-    var isPinned: Bool
+    /// Its place among the pinned notes or apps, lowest first; 0 when not pinned.
+    var pinOrder: Int64
+    var isPinned: Bool { pinOrder != 0 }
     var createdAt: Date?
     var updatedAt: Date?
     /// One line the sidebar shows under the title: the start of a note's text.
@@ -128,20 +133,43 @@ extension NoteArtifactKind {
     var untitledTitle: String { "Untitled \(displayName.lowercased())" }
 }
 
+/// Pinned chats, notes and apps keep the order the person gives them: a new
+/// pin goes last, and one moves only when the person moves it.
+enum PinnedOrder {
+    /// Whether `a` shows before `b` among the pinned.
+    static func precedes(_ a: (order: Int64, id: String), _ b: (order: Int64, id: String)) -> Bool {
+        (a.order, a.id) < (b.order, b.id)
+    }
+
+    /// The new orders that put `id` in `neighborID`'s place among `pinned`
+    /// and number them all 1, 2, 3 in the order shown: only those that change.
+    static func moves(_ id: String, to neighborID: String,
+                      among pinned: [(order: Int64, id: String)]) -> [(id: String, order: Int64)] {
+        var ids = pinned.sorted(by: precedes).map(\.id)
+        guard let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: neighborID), from != to else { return [] }
+        ids.insert(ids.remove(at: from), at: to)
+        let current = Dictionary(pinned.map { ($0.id, $0.order) }, uniquingKeysWith: { first, _ in first })
+        return ids.enumerated().compactMap { index, id in
+            let order = Int64(index + 1)
+            return current[id] == order ? nil : (id, order)
+        }
+    }
+}
+
 /// Everything the sidebar lists, across every machine.
 struct WorkspaceOverview: Equatable, Sendable {
     /// In sidebar order.
-    var workspaces: [WorkspaceRecord]
+    var projects: [ProjectRecord]
     var conversations: [WorkspaceConversationRecord]
     var notes: [WorkspaceNoteRecord]
     /// Bot chats and Forum rooms on every machine, which show only in the
     /// bots' own surfaces and the Inbox.
     var botChats: [WorkspaceConversationRecord] = []
 
-    static let empty = WorkspaceOverview(workspaces: [], conversations: [], notes: [])
+    static let empty = WorkspaceOverview(projects: [], conversations: [], notes: [])
 
-    /// Every workspace's folders.
-    var folders: [WorkspaceFolderRecord] { workspaces.flatMap(\.folders) }
+    /// Every project's folders.
+    var folders: [WorkspaceFolderRecord] { projects.flatMap(\.folders) }
 }
 
 struct WorkspaceTrashedConversation: Identifiable, Hashable, Sendable {

@@ -134,26 +134,31 @@ public struct NoteRichTextBlock: Codable, Equatable, Identifiable, Sendable {
   public var style: NoteParagraphStyle
   public var runs: [NoteTextRun]
   public var list: NoteListFormatting?
+  /// A checklist item that is checked off; nil for anything else.
+  public var checked: Bool?
 
   public init(
     id: String = UUID().uuidString.lowercased(),
     style: NoteParagraphStyle = .paragraph,
     runs: [NoteTextRun] = [],
-    list: NoteListFormatting? = nil
+    list: NoteListFormatting? = nil,
+    checked: Bool? = nil
   ) {
     self.id = id
     self.style = style
     self.runs = runs
     self.list = list
+    self.checked = checked
   }
 
   public init(
     id: String = UUID().uuidString.lowercased(),
     style: NoteParagraphStyle = .paragraph,
     text: String,
-    list: NoteListFormatting? = nil
+    list: NoteListFormatting? = nil,
+    checked: Bool? = nil
   ) {
-    self.init(id: id, style: style, runs: text.isEmpty ? [] : [NoteTextRun(text: text)], list: list)
+    self.init(id: id, style: style, runs: text.isEmpty ? [] : [NoteTextRun(text: text)], list: list, checked: checked)
   }
 
   public var plainText: String { runs.map(\.text).joined() }
@@ -163,7 +168,8 @@ public struct NoteRichTextBlock: Codable, Equatable, Identifiable, Sendable {
     copy.runs = NoteTextRun.mergingAdjacent(runs.filter {
       !$0.text.isEmpty || $0.databaseLink != nil
     }.map { $0.normalized() })
-    if style != .numberedList && style != .bulletedList { copy.list = nil }
+    if style != .numberedList && style != .bulletedList && style != .checklist { copy.list = nil }
+    copy.checked = style == .checklist && checked == true ? true : nil
     return copy
   }
 }
@@ -222,6 +228,9 @@ public struct NoteTextList: Codable, Equatable, Hashable, Sendable {
     self.options = options
     self.startingItemNumber = startingItemNumber
   }
+
+  /// A checklist's marker: blank, since each item draws its own checkbox there.
+  public static let checklistMarkerFormat = " "
 }
 
 public struct NoteListTabStop: Codable, Equatable, Sendable {
@@ -244,6 +253,7 @@ public enum NoteParagraphStyle: String, Codable, CaseIterable, Sendable {
   case heading6
   case bulletedList
   case numberedList
+  case checklist
 }
 
 public struct NoteTextRun: Codable, Equatable, Sendable {

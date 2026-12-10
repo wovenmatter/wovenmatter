@@ -109,8 +109,8 @@ struct CloudConversation: View {
     @State private var endRepairs = 0
     @State private var libraryHighlightID: String?
     @State private var attachmentOpenError: String?
-    @State private var choosingWorkspace = false
-    @State private var workspaceSelectionError: String?
+    @State private var choosingProject = false
+    @State private var projectSelectionError: String?
     /// What the rows and the transcript's views ask this chat to do; one
     /// object for the view's life, its actions set again on every pass.
     @State private var rowActions = ConversationRowActions()
@@ -158,7 +158,7 @@ struct CloudConversation: View {
                                 title: agent.map { "New conversation with \(agentDisplayName($0))" } ?? "Choose a conversation",
                                 detail: agent == nil
                                     ? "Choose New chat to select an agent, or open an existing conversation."
-                                    : "Choose a conversation from All workspaces."
+                                    : "Choose a conversation from All projects."
                             )
                         } else if session?.hasLoaded != true {
                             // Its first view has not arrived: nothing yet, then the chat whole.
@@ -604,7 +604,7 @@ struct CloudConversation: View {
             sessionID: nil,
             supportsGoals: newChat.runtimeKind.map { WorkspaceGoal.supports($0) } ?? false,
             showsSessionControls: true,
-            showsPermissionControl: true,
+            showsPermissionControl: newChat.runtimeKind?.offersPermissions == true,
             // Its harness is asked on its machine for what it offers when that is not known yet.
             sessionMetadataLoading: newChatOptionsLoading == Self.optionsKey(newChat),
             sessionMetadata: newChat.settings,
@@ -626,17 +626,17 @@ struct CloudConversation: View {
             onDropFiles: onDropFiles,
             onCommandNavigation: onCommandNavigation,
             onSend: { sendFromComposer() },
-            workspaceLabel: newChat.workspaceName ?? "All workspaces",
-            workspaceChoices: newChat.workspaceChoices,
-            selectedWorkspaceID: newChat.workspaceID,
-            workspaceSelectionDisabled: sendInProgress,
+            projectLabel: newChat.projectName ?? "All projects",
+            projectChoices: newChat.projectChoices,
+            selectedProjectID: newChat.projectID,
+            projectSelectionDisabled: sendInProgress,
             deviceLabel: newChat.deviceName,
             devices: newChat.devices,
             selectedDeviceID: newChat.draft.machineID,
             deviceSelectionDisabled: sendInProgress || newChat.devices.count < 2,
             deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
-            onSelectWorkspace: newChat.onSelectWorkspace,
+            onSelectProject: newChat.onSelectProject,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
@@ -678,7 +678,7 @@ struct CloudConversation: View {
             sessionID: conversation?.id,
             supportsGoals: WorkspaceGoal.supports(runtimeKind),
             showsSessionControls: hasRuntime,
-            showsPermissionControl: hasRuntime,
+            showsPermissionControl: hasRuntime && runtimeKind?.offersPermissions == true,
             sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
             sessionMetadata: hasRuntime ? settings : nil,
             harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),
@@ -707,32 +707,32 @@ struct CloudConversation: View {
                 guard !isReadOnly, session.isRunning else { return nil }
                 return { Task { await session.stop() } }
             },
-            workspaceLabel: conversation.map { current in
-                model.workspaceName(ofFolder: current.folderID) ?? "All workspaces"
-            } ?? starting.map { _ in model.workspaceName(ofFolder: startingFolderID) ?? "All workspaces" },
-            // The workspaces with a folder on the chat's device.
-            workspaceChoices: conversation.map { current in
-                model.workspaces.filter { $0.machineIDs.contains(current.machineID) }
-                    .map { ComposerWorkspace(id: $0.id, name: $0.name) }
+            projectLabel: conversation.map { current in
+                model.projectName(ofFolder: current.folderID) ?? "All projects"
+            } ?? starting.map { _ in model.projectName(ofFolder: startingFolderID) ?? "All projects" },
+            // The projects with a folder on the chat's device.
+            projectChoices: conversation.map { current in
+                model.projects.filter { $0.machineIDs.contains(current.machineID) }
+                    .map { ComposerProject(id: $0.id, name: $0.name) }
             } ?? [],
-            selectedWorkspaceID: model.workspace.folder(id: conversation?.folderID)?.workspaceID,
-            workspaceSelectionHelp: "Choose a workspace on this device",
+            selectedProjectID: model.workspace.folder(id: conversation?.folderID)?.projectID,
+            projectSelectionHelp: "Choose a project on this device",
             // This Mac's server moves it, once its library holds the chat.
-            workspaceSelectionDisabled: isReadOnly || choosingWorkspace || sendInProgress || session?.hasUserMessage != false
+            projectSelectionDisabled: isReadOnly || choosingProject || sendInProgress || session?.hasUserMessage != false
                 || arriving,
             // Its device is fixed once it is started.
             deviceLabel: deviceLabel,
             selectedDeviceID: conversation?.machineID ?? startingAgent?.machineID,
-            onSelectWorkspace: { workspaceID in
-                guard let session, let conversation, !isReadOnly, !choosingWorkspace else { return }
+            onSelectProject: { projectID in
+                guard let session, let conversation, !isReadOnly, !choosingProject else { return }
                 // Its folder on the chat's device.
-                let folderID = model.workspace.workspace(id: workspaceID)?.current(on: conversation.machineID)?.id
-                choosingWorkspace = true
-                workspaceSelectionError = nil
+                let folderID = model.workspace.project(id: projectID)?.current(on: conversation.machineID)?.id
+                choosingProject = true
+                projectSelectionError = nil
                 Task {
                     do { try await session.chooseFolder(folderID) }
-                    catch { workspaceSelectionError = error.localizedDescription }
-                    choosingWorkspace = false
+                    catch { projectSelectionError = error.localizedDescription }
+                    choosingProject = false
                 }
             },
             // Its harness is fixed: the others on its machine show dimmed.
@@ -741,11 +741,11 @@ struct CloudConversation: View {
             } ?? []
         )
         .disabled(conversation?.isArchived == true)
-        .alert("Workspace could not be changed", isPresented: Binding(
-            get: { workspaceSelectionError != nil },
-            set: { if !$0 { workspaceSelectionError = nil } }
-        )) { Button("OK") { workspaceSelectionError = nil } } message: {
-            Text(workspaceSelectionError ?? "")
+        .alert("Project could not be changed", isPresented: Binding(
+            get: { projectSelectionError != nil },
+            set: { if !$0 { projectSelectionError = nil } }
+        )) { Button("OK") { projectSelectionError = nil } } message: {
+            Text(projectSelectionError ?? "")
         }
     }
 
@@ -998,7 +998,7 @@ struct CloudConversation: View {
         rowBand.reset(for: conversationID)
         // What the last chat's choices came to belongs to it, not to this one.
         if attachmentOpenError != nil { attachmentOpenError = nil }
-        if workspaceSelectionError != nil { workspaceSelectionError = nil }
+        if projectSelectionError != nil { projectSelectionError = nil }
     }
 
     /// The folder the session works in, when it has one.

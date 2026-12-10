@@ -130,7 +130,8 @@ public struct StartSession: Request {
 }
 
 /// Changes a session's title, folder, archived or pinned flag, or whether the
-/// person has read it. Fields left nil stay.
+/// person has read it. Fields left nil stay. Pinning puts it after the other
+/// pinned ones; `pinOrder` moves it among them.
 public struct UpdateSession: Request {
   public static let method = "sessions.update"
   public typealias Reply = Session
@@ -138,23 +139,32 @@ public struct UpdateSession: Request {
   public var title: String?
   public var archived: Bool?
   public var pinned: Bool?
+  public var pinOrder: Int64?
   /// True marks everything in it read; false marks it unread again.
   public var read: Bool?
   /// True settles it until something newer comes; false brings it back.
   public var settled: Bool?
+  /// Pins or unpins it in the Inbox alone. Pinning un-settles it, and settling unpins it.
+  public var inboxPinned: Bool?
+  /// Moves it among those pinned in the Inbox.
+  public var inboxPinOrder: Int64?
   public var folderID: String?
   /// Takes the session out of its folder; wins over `folderID`.
   public var removeFromFolder: Bool?
   /// The groups of Woven tools it may use from now on.
   public var tools: Set<ToolGroup>?
-  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, read: Bool? = nil,
-              settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
+  public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, pinOrder: Int64? = nil,
+              read: Bool? = nil, settled: Bool? = nil, inboxPinned: Bool? = nil, inboxPinOrder: Int64? = nil,
+              folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
     self.sessionID = sessionID
     self.title = title
     self.archived = archived
     self.pinned = pinned
+    self.pinOrder = pinOrder
     self.read = read
     self.settled = settled
+    self.inboxPinned = inboxPinned
+    self.inboxPinOrder = inboxPinOrder
     self.folderID = folderID
     self.removeFromFolder = removeFromFolder
     self.tools = tools
@@ -327,78 +337,190 @@ public struct ContinueSession: Request {
   public init(sessionID: String) { self.sessionID = sessionID }
 }
 
-// MARK: Workspaces and folders
+/// Moves a chat to a device, into its project's folder there or into no
+/// project, sent to the server of the machine that owns it. It stays the
+/// same chat, with its transcript and choices; when anything was said in it,
+/// the runtime there goes on in a new native session, whose first turn is
+/// told where the conversation so far is saved, and the chat says it moved.
+/// When it works in a git repository, its git work comes along into the copy
+/// of that repository there; without one there, it is refused with
+/// `cloneNeeded` unless `clone` says to clone the repository there first. A
+/// running turn stops for the move; within the chat's project its agent
+/// goes on there, and into another project it does as `keepGoing` says,
+/// refused with `keepGoingNeeded` until it is given. Both questions come
+/// before anything of the move happens.
+public struct MoveSession: Request {
+  public static let method = "session.move"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var machineID: String
+  /// Nil moves it out of any project.
+  public var folderID: String?
+  public var clone: Bool
+  public var keepGoing: Bool?
+  public init(sessionID: String, machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil) {
+    self.sessionID = sessionID
+    self.machineID = machineID
+    self.folderID = folderID
+    self.clone = clone
+    self.keepGoing = keepGoing
+  }
+}
 
-/// Every workspace, with its folders and where a new chat in it starts now.
-public struct ListWorkspaces: Request {
-  public static let method = "workspaces.list"
-  public typealias Reply = [Workspace]
+/// From the server that owns a chat to the server of the machine it would move
+/// to, before anything of the move happens: whether that machine can take a
+/// chat of `runtime` into `folderID`, or into no project. `repository` names
+/// the git repository it works in (`CarriedCode.repository`); without a copy of
+/// it there, it is refused with `cloneNeeded` unless `clone` says to clone it.
+public struct CheckTakeSession: Request {
+  public static let method = "session.checkTake"
+  public typealias Reply = Done
+  public var runtime: RuntimeKind
+  public var folderID: String?
+  public var repository: String?
+  public var clone: Bool
+  public init(runtime: RuntimeKind, folderID: String?, repository: String?, clone: Bool) {
+    self.runtime = runtime
+    self.folderID = folderID
+    self.repository = repository
+    self.clone = clone
+  }
+}
+
+/// From the server that owns a chat to the server of the machine it moves
+/// to: that machine takes it, once its library holds every item up to
+/// `lastSequence`, and owns it from then on. `code` is the git work that
+/// comes along, cloning its repository there first when `clone` says so;
+/// `continuation`, when set, starts a turn there at once.
+public struct TakeSession: Request {
+  public static let method = "session.take"
+  public typealias Reply = Session
+  public var sessionID: String
+  public var folderID: String?
+  public var lastSequence: Int
+  public var code: CarriedCode?
+  public var clone: Bool
+  public var continuation: String?
+  public init(sessionID: String, folderID: String?, lastSequence: Int, code: CarriedCode? = nil, clone: Bool = false,
+              continuation: String? = nil) {
+    self.sessionID = sessionID
+    self.folderID = folderID
+    self.lastSequence = lastSequence
+    self.code = code
+    self.clone = clone
+    self.continuation = continuation
+  }
+}
+
+/// The git work a moving chat takes along: the commit it is on, its branch,
+/// and its uncommitted changes, as commits in a git bundle in the content
+/// store of the machine it leaves.
+public struct CarriedCode: Codable, Sendable, Hashable {
+  /// The repository, as its remote's address names it, else its first commit.
+  public var repository: String
+  /// That remote's address, to clone the repository from; nil without one.
+  public var remote: String?
+  /// The name of the repository's directory, for a clone of it.
+  public var name: String
+  /// Where the chat worked, relative to the repository's top; empty at the top.
+  public var path: String
+  public var branch: String?
+  /// The commit checked out.
+  public var tip: String
+  /// A commit on `tip` holding the working tree as it was, with untracked
+  /// files; `tip` itself when nothing was changed.
+  public var snapshot: String
+  /// A commit on `tip` holding what was staged, when that differs from `tip`.
+  public var staged: String?
+  /// The bundle's digest; nil when every commit is on the repository's remotes.
+  public var bundle: String?
+
+  public init(repository: String, remote: String?, name: String, path: String, branch: String?, tip: String,
+              snapshot: String, staged: String?, bundle: String?) {
+    self.repository = repository
+    self.remote = remote
+    self.name = name
+    self.path = path
+    self.branch = branch
+    self.tip = tip
+    self.snapshot = snapshot
+    self.staged = staged
+    self.bundle = bundle
+  }
+}
+
+// MARK: Projects and folders
+
+/// Every project, with its folders and where a new chat in it starts now.
+public struct ListProjects: Request {
+  public static let method = "projects.list"
+  public typealias Reply = [Project]
   public init() {}
 }
 
-/// Changes a workspace's name, pin, place in the sidebar or default device. Fields left
+/// Changes a project's name, pin, place in the sidebar or default device. Fields left
 /// nil stay; `defaultMachineID` empty goes back to its first device.
-public struct UpdateWorkspace: Request {
-  public static let method = "workspaces.update"
-  public typealias Reply = Workspace
-  public var workspaceID: String
+public struct UpdateProject: Request {
+  public static let method = "projects.update"
+  public typealias Reply = Project
+  public var projectID: String
   public var name: String?
   public var pinned: Bool?
   public var defaultMachineID: String?
-  public init(workspaceID: String, name: String? = nil, pinned: Bool? = nil, defaultMachineID: String? = nil) {
-    self.workspaceID = workspaceID
+  public init(projectID: String, name: String? = nil, pinned: Bool? = nil, defaultMachineID: String? = nil) {
+    self.projectID = projectID
     self.name = name
     self.pinned = pinned
     self.defaultMachineID = defaultMachineID
   }
 }
 
-/// Puts the workspaces in this order in the sidebar.
-public struct OrderWorkspaces: Request {
-  public static let method = "workspaces.order"
+/// Puts the projects in this order in the sidebar.
+public struct OrderProjects: Request {
+  public static let method = "projects.order"
   public typealias Reply = Done
-  public var workspaceIDs: [String]
-  public init(workspaceIDs: [String]) { self.workspaceIDs = workspaceIDs }
+  public var projectIDs: [String]
+  public init(projectIDs: [String]) { self.projectIDs = projectIDs }
 }
 
-/// Takes a device's folders out of a workspace. They become a workspace of their own, of
-/// the same name, with their chats. A workspace's only device stays.
-public struct UnlinkWorkspaceDevice: Request {
-  public static let method = "workspaces.unlink"
-  public typealias Reply = Workspace
-  public var workspaceID: String
+/// Takes a device's folders out of a project. They become a project of their own, of
+/// the same name, with their chats. A project's only device stays.
+public struct UnlinkProjectDevice: Request {
+  public static let method = "projects.unlink"
+  public typealias Reply = Project
+  public var projectID: String
   public var machineID: String
-  public init(workspaceID: String, machineID: String) {
-    self.workspaceID = workspaceID
+  public init(projectID: String, machineID: String) {
+    self.projectID = projectID
     self.machineID = machineID
   }
 }
 
-/// Removes a workspace and its folders from every library. Its chats, notes and apps stay,
-/// in no workspace. A directory a server made is deleted only by `DeleteFolder` on its
+/// Removes a project and its folders from every library. Its chats, notes and apps stay,
+/// in no project. A directory a server made is deleted only by `DeleteFolder` on its
 /// machine first.
-public struct DeleteWorkspace: Request {
-  public static let method = "workspaces.delete"
+public struct DeleteProject: Request {
+  public static let method = "projects.delete"
   public typealias Reply = Done
-  public var workspaceID: String
-  public init(workspaceID: String) { self.workspaceID = workspaceID }
+  public var projectID: String
+  public init(projectID: String) { self.projectID = projectID }
 }
 
 /// Makes a folder on the machine of the server asked, for an existing directory there or,
-/// with `path` nil, a new blank directory it makes, named `name`. With `workspaceID` it
-/// joins that workspace as the current folder on this machine; a directory already a
-/// folder here is chosen again, and its workspace, if another, joins this one with all its
-/// devices. Without, it is the first folder of a new workspace named `name`.
+/// with `path` nil, a new blank directory it makes, named `name`. With `projectID` it
+/// joins that project as the current folder on this machine; a directory already a
+/// folder here is chosen again, and its project, if another, joins this one with all its
+/// devices. Without, it is the first folder of a new project named `name`.
 public struct CreateFolder: Request {
   public static let method = "folders.create"
   public typealias Reply = Folder
   public var name: String
   public var path: String?
-  public var workspaceID: String?
-  public init(name: String, path: String? = nil, workspaceID: String? = nil) {
+  public var projectID: String?
+  public init(name: String, path: String? = nil, projectID: String? = nil) {
     self.name = name
     self.path = path
-    self.workspaceID = workspaceID
+    self.projectID = projectID
   }
 }
 
@@ -422,12 +544,12 @@ public struct DeleteFolder: Request {
   public typealias Reply = Done
   public var folderID: String
   public var deleteDirectory: Bool
-  /// When given, the folder is deleted only while it is still in this workspace.
-  public var workspaceID: String?
-  public init(folderID: String, deleteDirectory: Bool = false, workspaceID: String? = nil) {
+  /// When given, the folder is deleted only while it is still in this project.
+  public var projectID: String?
+  public init(folderID: String, deleteDirectory: Bool = false, projectID: String? = nil) {
     self.folderID = folderID
     self.deleteDirectory = deleteDirectory
-    self.workspaceID = workspaceID
+    self.projectID = projectID
   }
 }
 

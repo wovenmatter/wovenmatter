@@ -69,13 +69,13 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   let laptop = try #require(places.structuredContent?["machines"]?.array?.first { $0["id"]?.string == b.server.machineID },
                             "\(text(places))")
   #expect(laptop["online"] == .bool(true) && laptop["runtimes"] == .array([.string(StandInRuntime.kind.rawValue)]), "\(text(places))")
-  let repo = places.structuredContent?["workspaces"]?.array?.first { $0["id"]?.string == folder.workspaceID }
+  let repo = places.structuredContent?["projects"]?.array?.first { $0["id"]?.string == folder.projectID }
   #expect(repo?["name"]?.string == "Repo" && repo?["startsOn"]?.string == b.server.machineID
           && repo?["folders"]?.array?.first?["path"]?.string == folder.path, "\(text(places))")
 
   let started = await tools.call("start_session", arguments: .object([
     "runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Map"), "message": .string("Map the repo."),
-    "workspaceID": .string(folder.workspaceID)]), caller: bot)
+    "projectID": .string(folder.projectID)]), caller: bot)
   #expect(!started.isError, "\(text(started))")
   let sessionID = try #require(started.structuredContent?["sessionID"]?.string)
   #expect(started.structuredContent?["machineID"]?.string == b.server.machineID)
@@ -91,7 +91,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   #expect(map?["title"]?.string == "Map" && map?["runtime"]?.string == StandInRuntime.kind.rawValue
           && map?["machine"]?.string == "Laptop" && map?["state"]?.string == "running", "\(text(listed))")
   // The Laptop says what its runtimes offer, and changes the session it runs.
-  let models = await tools.call("list_models", arguments: .object(["workspaceID": .string(folder.workspaceID)]), caller: bot)
+  let models = await tools.call("list_models", arguments: .object(["projectID": .string(folder.projectID)]), caller: bot)
   let offered = models.structuredContent?["runtimes"]?.array?.first { $0["runtime"]?.string == StandInRuntime.kind.rawValue }
   #expect(models.structuredContent?["machine"]?.string == "Laptop"
           && offered?["models"]?.array?.compactMap { $0["id"]?.string } == ["stand-in"], "\(text(models))")

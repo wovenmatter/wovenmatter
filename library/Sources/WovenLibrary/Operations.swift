@@ -162,8 +162,12 @@ extension Library {
   /// groups; nil leaves a
   /// field. `read` true marks every item so far read, false marks it unread.
   /// `settled` true settles it until a newer item, false brings it back.
+  /// Pinning puts it after the pinned ones; `pinOrder` moves it among them.
+  /// `inboxPinned` and `inboxPinOrder` do the same in the Inbox, apart from
+  /// `pinned`: settling unpins it there, and pinning it there un-settles it.
   public func updateSession(_ id: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil,
-                            read: Bool? = nil, settled: Bool? = nil, folderID: String?? = nil, goal: String?? = nil,
+                            pinOrder: Int64? = nil, read: Bool? = nil, settled: Bool? = nil, inboxPinned: Bool? = nil,
+                            inboxPinOrder: Int64? = nil, folderID: String?? = nil, goal: String?? = nil,
                             tools: Set<ToolGroup>? = nil) async throws -> Session {
     var values: [String: SQLValue] = [:]
     if let tools {
@@ -171,7 +175,8 @@ extension Library {
     }
     if let title { values["title"] = .text(title) }
     if let archived { values["archived"] = .integer(archived ? 1 : 0) }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
+    if pinned == false { values["pinned"] = .integer(0) }
+    if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
     if let folderID { values["folder_id"] = folderID.map(SQLValue.text) ?? .null }
     if let goal { values["goal"] = goal.map(SQLValue.text) ?? .null }
     let fixed = values
@@ -180,6 +185,15 @@ extension Library {
         throw LibraryError(.notFound, "No session \(id).")
       }
       var changes = fixed
+      if pinned == true, !row.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
+      if settled == true || inboxPinned == false {
+        changes["inbox_pinned"] = .integer(0)
+      } else if inboxPinned == true {
+        changes["settled_at"] = .integer(0)
+        if !row.bool("inbox_pinned") { changes["inbox_pinned"] = .integer(Self.newPinOrder()) }
+      } else if let inboxPinOrder, inboxPinOrder > 0, row.bool("inbox_pinned") {
+        changes["inbox_pinned"] = .integer(inboxPinOrder)
+      }
       if read != nil || settled != nil {
         // Up to the newest item, by the owner's clock that stamped it.
         let newest = try writer.db.query(
@@ -561,15 +575,21 @@ extension Library {
     /// one was lost.
     public var handle: String
     public var gone: Bool
-    /// The chat continued after its native session was lost, and the new
-    /// one has not yet been told where the conversation so far is saved.
+    /// The chat continued after its native session was lost or the chat
+    /// moved, and the new one has not yet been told where the conversation
+    /// so far is saved.
     public var continued: Bool
+    /// It continued because the chat moved to another folder or machine:
+    /// what the new one is told of the move, such as whether its code came
+    /// along; nil otherwise.
+    public var moved: String?
   }
 
   public func nativeSession(for sessionID: String) async throws -> NativeSession? {
     try await read { db in
-      try db.query("SELECT handle, gone, continued FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
-        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"))
+      try db.query("SELECT handle, gone, continued, moved FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
+        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"),
+                      moved: ($0.text("moved") ?? "").isEmpty ? nil : $0.text("moved"))
       }
     }
   }
@@ -646,8 +666,68 @@ extension Library {
                                           [.text(sessionID)]).first else { return }
       let handle = row.text("handle") ?? ""
       if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
-      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, updated_at = ? WHERE session_id = ?",
+      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
+    }
+  }
+
+  /// This machine takes a session into one of its folders, or none, to work
+  /// in `directory`, and owns it from this write on. Its runtime here opens
+  /// a new native session for it; when something was said in it, that one
+  /// is told where the conversation so far is saved, and that the chat
+  /// moved, with `note`, what it is told of the move (`NativeSession.continued`,
+  /// `moved`). A native session it had here before is kept among its earlier ones.
+  public func moveSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", id), !row.bool("deleted") else {
+        throw LibraryError(.notFound, "No session \(id).")
+      }
+      let changes: [String: SQLValue] = [
+        "machine_id": .text(machineID), "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
+      ].filter { row[$0.key] != $0.value }
+      if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+      let said = try !writer.db.query("SELECT id FROM session_items WHERE session_id = ? AND deleted = 0 LIMIT 1",
+                                      [.text(id)]).isEmpty ? 1 : 0
+      if let native = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(id)]).first,
+         let handle = native.text("handle"), !handle.isEmpty {
+        try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
+      }
+      try writer.db.run("""
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, updated_at)
+          VALUES (?, ?, '', 0, ?, ?, 0, ?)
+        ON CONFLICT(session_id) DO UPDATE SET handle = '', gone = 0, continued = excluded.continued,
+          moved = excluded.moved, turn_running = 0, updated_at = excluded.updated_at
+        """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
+              .integer(Writer.now())])
+    }
+    guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
+    return session
+  }
+
+  /// The machine a session moved to has taken it: this library says so at
+  /// once, so this machine stops serving it and sends callers there, and
+  /// hands that machine the session's timers and wake-ups, which fire where
+  /// it runs. Its native session here stays recorded, so its usage stays
+  /// filed under it.
+  public func sessionMoved(_ moved: Session) async throws {
+    let machineID = machineID
+    try await write { writer in
+      guard let row = try writer.row("sessions", moved.id), !row.bool("deleted") else { return }
+      let schedules = try writer.db.query("""
+        SELECT id FROM schedules WHERE deleted = 0 AND machine_id = ? AND session_id = ? AND kind IN ('timer', 'wakeUp')
+        """, [.text(machineID), .text(moved.id)])
+      for schedule in schedules {
+        guard let id = schedule.text("id") else { continue }
+        _ = try writer.put("schedules", id: id, ["machine_id": .text(moved.machineID)])
+      }
+      let changes: [String: SQLValue] = [
+        "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
+        "directory": .text(moved.directory),
+      ].filter { row[$0.key] != $0.value }
+      if !changes.isEmpty { try writer.put("sessions", id: moved.id, changes) }
+      try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
+                        [.integer(Writer.now()), .text(moved.id)])
     }
   }
 
@@ -663,7 +743,7 @@ extension Library {
   /// conversation so far is saved.
   public func pointedToSavedConversation(_ sessionID: String) async throws {
     try await write { writer in
-      try writer.db.run("UPDATE native_sessions SET continued = 0, updated_at = ? WHERE session_id = ?",
+      try writer.db.run("UPDATE native_sessions SET continued = 0, moved = '', updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(sessionID)])
     }
   }
@@ -671,6 +751,10 @@ extension Library {
   // MARK: Mapping
 
   static func now() -> Date { Date(timeIntervalSince1970: Double(Writer.now()) / 1000) }
+
+  /// The `pinned` value of a session or artifact pinned now: higher than
+  /// every earlier pin, so it goes after them.
+  static func newPinOrder() -> Int64 { Writer.now() }
   /// Milliseconds since 1970, held to the years a library can mean, so a
   /// time read from anywhere never overflows.
   static func millis(_ date: Date) -> Int64 {
@@ -692,9 +776,10 @@ extension Library {
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
                    thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
-                   pinned: row.bool("pinned"), goal: row.text("goal"), createdAt: row.date("created_at"),
+                   pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
   }

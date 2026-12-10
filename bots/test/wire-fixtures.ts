@@ -267,7 +267,7 @@ const accounts = {
 const runtimeStatus = {
   environment: "mac-vm",
   bots: 3,
-  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.04", node: "26.14.0", playwright: "1.65.2", staleBots: 1, outdatedBots: 2 },
+  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.10", node: "26.15.0", playwright: "1.65.2", staleBots: 1, outdatedBots: 2 },
 } satisfies RuntimeStatus;
 
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;

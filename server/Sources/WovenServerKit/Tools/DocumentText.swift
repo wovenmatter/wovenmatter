@@ -5,18 +5,24 @@ import WovenProtocol
 enum DocumentText {
   // MARK: Notes
 
-  /// A note from plain text: `# ` to `###### ` headings, `- ` or `* `
-  /// bullets, `1. ` numbered items, and a paragraph per other line.
+  /// A note from plain text: `# ` to `###### ` headings, `- [ ] ` and
+  /// `- [x] ` checklist items, `- ` or `* ` bullets, `1. ` numbered items,
+  /// and a paragraph per other line.
   static func note(_ text: String) -> NoteDocument {
     var blocks: [NoteBlock] = []
     for raw in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
       var line = String(raw)
       var style = NoteParagraphStyle.paragraph
+      var checked: Bool?
       if let hashes = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"),
          line[hashes] == " ", line.distance(from: line.startIndex, to: hashes) <= 6 {
         let level = line.distance(from: line.startIndex, to: hashes)
         style = [.heading1, .heading2, .heading3, .heading4, .heading5, .heading6][level - 1]
         line = String(line[line.index(after: hashes)...])
+      } else if let box = ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "].first(where: line.hasPrefix) {
+        style = .checklist
+        if box.contains("x") || box.contains("X") { checked = true }
+        line = String(line.dropFirst(box.count))
       } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
         style = .bulletedList
         line = String(line.dropFirst(2))
@@ -32,7 +38,7 @@ enum DocumentText {
         list = NoteListFormatting(levels: [shared], headIndent: current.headIndent,
                                   firstLineHeadIndent: current.firstLineHeadIndent)
       }
-      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: list)))
+      blocks.append(.richText(NoteRichTextBlock(style: style, text: line, list: list, checked: checked)))
     }
     return NoteDocument(kind: .note, blocks: blocks)
   }
@@ -44,6 +50,8 @@ enum DocumentText {
       NoteListFormatting(levels: [NoteTextList(markerFormat: "{disc}")], headIndent: 22, firstLineHeadIndent: 6)
     case .numberedList:
       NoteListFormatting(levels: [NoteTextList(markerFormat: "{decimal}.")], headIndent: 28, firstLineHeadIndent: 6)
+    case .checklist:
+      NoteListFormatting(levels: [NoteTextList(markerFormat: NoteTextList.checklistMarkerFormat)], headIndent: 22, firstLineHeadIndent: 6)
     default: nil
     }
   }
@@ -64,6 +72,7 @@ enum DocumentText {
         case .heading5: return "##### " + text
         case .heading6: return "###### " + text
         case .bulletedList: return "- " + text
+        case .checklist: return (paragraph.checked == true ? "- [x] " : "- [ ] ") + text
         case .numberedList:
           number += 1
           return "\(number). " + text

@@ -20,6 +20,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
     }
     static let clearDataKey = "wovenmatter.browser.clear-on-launch"
+    static let darkModeKey = "wovenmatter.browser.dark-mode"
 
     func openNote(_ id: String) {
         do { try tabs.open(.note(id)) } catch { notice = error.localizedDescription }
@@ -149,6 +150,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         // Chromium may reach for the Keychain; it must never prompt. The
         // bridge refuses to start until this process-wide policy is set.
         SecKeychainSetUserInteractionAllowed(false)
+        WMBrowserRuntime.shared().darkMode = UserDefaults.standard.bool(forKey: Self.darkModeKey)
         try WMBrowserRuntime.shared().start(withProfilePath: nil)
     }
 

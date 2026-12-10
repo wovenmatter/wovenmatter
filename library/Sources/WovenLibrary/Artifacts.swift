@@ -11,8 +11,8 @@ extension Library {
 
   public func artifacts(includeTrashed: Bool = false) async throws -> [Artifact] {
     try await read { db in
-      let map = try WorkspaceMap(db)
-      return try db.query("SELECT id, kind, title, workspace_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
+      let map = try ProjectMap(db)
+      return try db.query("SELECT id, kind, title, project_id, pinned, trashed, created_at, stamp, preview FROM artifacts " +
                           "WHERE deleted = 0\(includeTrashed ? "" : " AND trashed = 0") ORDER BY stamp DESC, id")
         .map { Self.artifact($0, map) }
     }
@@ -23,16 +23,16 @@ extension Library {
       guard let row = try db.query("SELECT * FROM artifacts WHERE id = ? AND deleted = 0", [.text(id)]).first else {
         throw LibraryError(.notFound, "No artifact \(id).")
       }
-      return ArtifactDocument(artifact: Self.artifact(row, try WorkspaceMap(db)), body: row.text("body") ?? "")
+      return ArtifactDocument(artifact: Self.artifact(row, try ProjectMap(db)), body: row.text("body") ?? "")
     }
   }
 
   public func createArtifact(id: String = UUID().uuidString.lowercased(), kind: NoteArtifactKind, title: String,
-                             workspaceID: String?, body: String?) async throws -> ArtifactDocument {
+                             projectID: String?, body: String?) async throws -> ArtifactDocument {
     let body = try body ?? NoteDocument(kind: kind).encoded()
     _ = try await write { writer in
       try writer.put("artifacts", id: id, [
-        "kind": .text(kind.rawValue), "title": .text(title), "workspace_id": workspaceID.map(SQLValue.text) ?? .null,
+        "kind": .text(kind.rawValue), "title": .text(title), "project_id": projectID.map(SQLValue.text) ?? .null,
         "body": .text(body), "preview": .text(Self.preview(body)), "created_at": .integer(Writer.now()),
       ])
     }
@@ -72,17 +72,21 @@ extension Library {
   }
 
   /// Renames, moves, pins, trashes or restores. Nil leaves a field;
-  /// `workspaceID` of `.some(nil)` takes it out of its workspace.
-  public func updateArtifact(_ id: String, title: String? = nil, workspaceID: String?? = nil, pinned: Bool? = nil,
-                             trashed: Bool? = nil) async throws -> Artifact {
+  /// `projectID` of `.some(nil)` takes it out of its project. Pinning puts
+  /// it after the pinned ones; `pinOrder` moves it among them.
+  public func updateArtifact(_ id: String, title: String? = nil, projectID: String?? = nil, pinned: Bool? = nil,
+                             pinOrder: Int64? = nil, trashed: Bool? = nil) async throws -> Artifact {
     var values: [String: SQLValue] = [:]
     if let title { values["title"] = .text(title) }
-    if let workspaceID { values["workspace_id"] = workspaceID.map(SQLValue.text) ?? .null }
-    if let pinned { values["pinned"] = .integer(pinned ? 1 : 0) }
+    if let projectID { values["project_id"] = projectID.map(SQLValue.text) ?? .null }
+    if pinned == false { values["pinned"] = .integer(0) }
+    if let pinOrder, pinOrder > 0 { values["pinned"] = .integer(pinOrder) }
     if let trashed { values["trashed"] = .integer(trashed ? 1 : 0) }
-    let changes = values
+    let fixed = values
     try await write { writer in
       let current = try Self.liveArtifact(writer, id)
+      var changes = fixed
+      if pinned == true, !current.bool("pinned"), pinOrder == nil { changes["pinned"] = .integer(Self.newPinOrder()) }
       if !changes.allSatisfy({ current[$0.key] == $0.value }) { try writer.put("artifacts", id: id, changes) }
     }
     return try await artifact(id).artifact
@@ -175,7 +179,7 @@ extension Library {
 
   /// An artifact with nothing in it yet, as one is just after it is created.
   private static func isBlank(_ row: Row) -> Bool {
-    let document = NoteDocument.decode(row.text("body") ?? "")
+    guard let document = try? NoteDocument.editableDocument(from: row.text("body") ?? "") else { return false }
     return document.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && document.html.isEmpty
   }
 
@@ -192,12 +196,13 @@ extension Library {
     }
   }
 
-  /// An artifact from its row, filed in the workspace its workspace stands for now.
-  private static func artifact(_ row: Row, _ map: WorkspaceMap) -> Artifact {
+  /// An artifact from its row, its project ID resolved through any joins.
+  private static func artifact(_ row: Row, _ map: ProjectMap) -> Artifact {
     let stamp = row.text("stamp") ?? ""
     let updated = Stamp(text: stamp)?.time ?? row.integer("created_at") ?? 0
     return Artifact(id: row.text("id") ?? "", kind: NoteArtifactKind(rawValue: row.text("kind") ?? "") ?? .note,
-                    title: row.text("title") ?? "", workspaceID: row.text("workspace_id").flatMap(map.live), pinned: row.bool("pinned"),
+                    title: row.text("title") ?? "", projectID: row.text("project_id").flatMap(map.live),
+                    pinOrder: row.integer("pinned") ?? 0,
                     trashed: row.bool("trashed"), createdAt: row.date("created_at"),
                     updatedAt: Date(timeIntervalSince1970: Double(updated) / 1000), stamp: stamp,
                     preview: row.text("preview") ?? "")

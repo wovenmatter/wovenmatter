@@ -87,6 +87,7 @@ final class UpdatesStore {
             state.appUpdateAvailable = Self.isBehind(machine.appVersion, latest: target)
             if machine.isThisMachine {
                 state.updatingApp = DesktopUpdater.shared.isInstalling || DesktopUpdater.shared.hasStagedUpdate
+                    || DesktopUpdater.shared.isAssembling
             } else if machine.platform == .linux {
                 state.appWaitsForThisMac = state.appUpdateAvailable && !Self.isBehind(machine.appVersion, latest: thisVersion)
                 state.updatingApp = store.isBusy(machine.id)

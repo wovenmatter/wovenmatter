@@ -439,15 +439,17 @@ struct WovenSearchField: View {
     let prompt: String
     /// A smaller field for dense filter columns.
     var compact = false
+    var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         HStack(spacing: compact ? 6 : 8) {
             LucideIcon(glyph: .searchControl, size: compact ? 12 : 14)
                 .foregroundStyle(sidebarForeground ?? WovenPalette.mutedForeground)
-            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
+            let field = TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
                 .textFieldStyle(.plain)
                 .font(compact ? .system(size: 12) : WovenControlMetrics.inputFont)
                 .foregroundStyle(WovenPalette.foreground)
+            if let focus { field.focused(focus) } else { field }
             if !text.isEmpty {
                 Button("Clear") { text = "" }
                     .buttonStyle(.plain)

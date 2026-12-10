@@ -255,7 +255,18 @@ actor SessionManager {
   private let library: Library
   private let runtimes: [RuntimeKind: any Runtime]
   private let scratch: URL
+  /// Where the git work of chats that moved here is checked out, when it
+  /// cannot be in their folder itself (`CodeMove`).
+  private let worktrees: URL
+  /// Where this machine makes folders: a chat moved out of every folder
+  /// clones its repository here.
+  private let foldersRoot: URL
   private let toolKeys: ToolKeys?
+  private let gateway: GatewayService?
+  /// How a moving chat reaches another machine's server.
+  private var handOff: HandOff?
+  /// Chats another machine is handing to this one now (`take`).
+  private var taking: Set<String> = []
   private var hosts: [String: SessionHost] = [:]
   private var watcher: Task<Void, Never>?
   /// Sessions the person has just started here, until their host exists:
@@ -268,13 +279,26 @@ actor SessionManager {
   /// Told when a turn of a runtime that keeps its own history ends.
   nonisolated let historyTurns = HistoryTurnHook()
 
-  init(library: Library, runtimes: [any Runtime], scratch: URL, toolKeys: ToolKeys? = nil) {
+  init(library: Library, runtimes: [any Runtime], scratch: URL, worktrees: URL? = nil, foldersRoot: URL? = nil,
+       toolKeys: ToolKeys? = nil, gateway: GatewayService? = nil) {
     self.toolKeys = toolKeys
+    self.gateway = gateway
     self.library = library
     self.runtimes = Dictionary(runtimes.map { ($0.kind, $0) }, uniquingKeysWith: { first, _ in first })
     self.scratch = scratch
+    self.worktrees = worktrees ?? scratch.appendingPathComponent("worktrees", isDirectory: true)
+    self.foldersRoot = foldersRoot ?? scratch.appendingPathComponent("folders", isDirectory: true)
     configurations = RuntimeConfigurations(file: scratch.appendingPathComponent("runtime-options.json"), library: library)
   }
+
+  /// Sends another machine's server, by its machine's id, `CheckTakeSession`
+  /// before a chat moves there, then `TakeSession` to hand it over.
+  struct HandOff: Sendable {
+    let check: @Sendable (CheckTakeSession, String) async throws -> Void
+    let take: @Sendable (TakeSession, String) async throws -> Session
+  }
+
+  func handOff(_ handOff: HandOff) { self.handOff = handOff }
 
   func supports(_ kind: RuntimeKind) -> Bool { runtimes[kind] != nil }
   /// That this machine lacks a runtime, and the ones it has, by the names tools take.
@@ -391,7 +415,7 @@ actor SessionManager {
     }
     let changes = library.changes()
     watcher = Task { [weak self] in
-      for await _ in changes { await self?.closeDeleted() }
+      for await _ in changes { await self?.closeDeleted(); await self?.closeTaken() }
     }
   }
 
@@ -555,14 +579,353 @@ actor SessionManager {
     let gone = try await library.nativeSession(for: sessionID)?.gone == true
     let botReplyConversations = try await library.botReplyConversations(in: sessionID)
     if let host = hosts[sessionID] { return host }
+    let grant: ToolGrant = runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)
+    // The MCP gateway's servers are read each time the runtime opens, so a change reaches the session's next opening.
+    var tools: (@Sendable () async -> ToolAccess?)?
+    if let toolKeys {
+      let gateway = gateway
+      tools = { @Sendable () async -> ToolAccess? in
+        let servers = await gateway?.store.launchNames() ?? []
+        return toolKeys.access(grant, servers: servers)
+      }
+    }
     let host = SessionHost(sessionID: sessionID, library: library, runtime: runtime, gone: gone, board: board,
-                           configurations: configurations,
-                           tools: toolKeys?.access(runtime.sharesToolBridge ? .runtime(runtime.kind) : .session(sessionID)),
+                           configurations: configurations, tools: tools,
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
                            botReplyConversations: botReplyConversations)
     hosts[sessionID] = host
     return host
+  }
+
+  /// Moves a session this machine owns to `machineID`, into the folder
+  /// `folderID` there or into no project. Moving within this machine
+  /// changes where its runtime works; moving to another hands it to that
+  /// machine (`handOff`), which owns it from then on. Either way it stays the
+  /// same chat, writing to the same session in the library, and its runtime
+  /// goes on in a new native session told where the conversation so far is
+  /// saved and given it. When the chat works in a git repository, its git
+  /// work comes along into the copy of that repository there (`CodeMove`);
+  /// with none there, the move is refused with `cloneNeeded` unless `clone`
+  /// says to clone the repository there first. Elsewhere it just moves.
+  ///
+  /// A running turn stops for the move. Within the chat's project, where a
+  /// move goes from one of its devices to another, its agent goes on there at
+  /// once; into another project, where a chat is filed for other reasons,
+  /// it goes on as `keepGoing` says, and the move is refused with
+  /// `keepGoingNeeded` until it is given. Both questions are asked before
+  /// anything stops. `continuation` starts a turn there whether or not one
+  /// ran, as an agent that moves itself asks. A chat with nothing said in it
+  /// yet just moves, with nothing of its directory.
+  func move(_ sessionID: String, to machineID: String, folderID: String?, clone: Bool = false, keepGoing: Bool? = nil,
+            continuation: String? = nil) async throws -> Session {
+    guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
+    guard session.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "This session runs on another machine.", machineID: session.machineID)
+    }
+    guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
+    if let folderID {
+      guard let folder = try await library.folder(folderID) else { throw ProtocolError(.notFound, "No folder \(folderID).") }
+      guard folder.machineID == machineID else { throw ProtocolError(.badRequest, "That folder is on another machine.") }
+    }
+    guard machineID != session.machineID || folderID != session.folderID else { return session }
+    let host = try await host(for: sessionID)
+    let library = library
+    let said = try await library.hasItems(sessionID)
+    let sameProject = try await projectID(of: session.folderID) == (try await projectID(of: folderID))
+    // Whether it can go there at all, and the clone question, come before the keep-going question.
+    try await checkMove(session, to: machineID, folderID: folderID, said: said, clone: clone)
+    if !sameProject, keepGoing == nil, await host.isRunning {
+      let place = folderID == nil && machineID == library.machineID
+        ? "once it is out of its project" : "in \(await placeName(machineID, folderID))"
+      throw ProtocolError(.keepGoingNeeded, "The agent is working on this chat. Keep it going \(place)?")
+    }
+    let goesOn = keepGoing ?? sameProject
+    let carriedOn: @Sendable (Bool) -> String? = { wasRunning in
+      guard said else { return nil }
+      return continuation ?? (wasRunning && goesOn ? Self.continueText : nil)
+    }
+    guard machineID != library.machineID else {
+      let (moved, wasRunning) = try await host.move(resumes: goesOn) { _, _ in
+        let placed = try await self.placeHere(sessionID, in: folderID, said: said, clone: clone)
+        let moved = try await library.moveSession(sessionID, folderID: folderID, directory: placed.directory, note: placed.note)
+        return (moved, placed.clause)
+      }
+      if let prompt = carriedOn(wasRunning) { Task { await host.continueHere(prompt) } }
+      return moved
+    }
+    guard let handOff else { throw ProtocolError(.failed, "This server cannot hand chats to other machines.") }
+    let (moved, _) = try await host.move(resumes: goesOn) { lastSequence, wasRunning in
+      let directory = try await library.session(sessionID)?.directory ?? session.directory
+      let code = said ? try await Self.pack(directory, library: library) : nil
+      let take = TakeSession(sessionID: sessionID, folderID: folderID, lastSequence: lastSequence, code: code, clone: clone,
+                             continuation: carriedOn(wasRunning))
+      let moved = try await handOff.take(take, machineID)
+      // The other machine owns it now, so nothing here may fail the move; sync settles the rest.
+      try? await library.sessionMoved(moved)
+      return (moved, nil)
+    }
+    if hosts[sessionID] === host { hosts[sessionID] = nil }
+    return moved
+  }
+
+  /// Whether the chat `sessionID` can move there, as its agent asks, cloning
+  /// its repository there if need be: `move`'s checks, before the person is asked.
+  func checkMove(_ sessionID: String, to machineID: String, folderID: String?) async throws {
+    guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
+    try await checkMove(session, to: machineID, folderID: folderID, said: try await library.hasItems(sessionID), clone: true)
+  }
+
+  /// Before anything of a move happens: a repository whose work the move packs
+  /// is not in the middle of a merge or the like, and the new place can take
+  /// the chat (`checkTake`), refused with `cloneNeeded` unless `clone`.
+  private func checkMove(_ session: Session, to machineID: String, folderID: String?, said: Bool, clone: Bool) async throws {
+    let repository = said ? await CodeMove.repository(of: session.directory) : nil
+    if repository != nil, await packs(session.directory, to: machineID, folderID: folderID) {
+      do { try await CodeMove.settled(session.directory) } catch let failure as CodeMove.Failure {
+        throw ProtocolError(.failed, failure.description)
+      }
+    }
+    let check = CheckTakeSession(runtime: session.runtime, folderID: folderID, repository: repository, clone: clone)
+    if machineID == library.machineID {
+      // Out of every project here, its code stays where it is.
+      if folderID != nil { try await checkTake(check, fromElsewhere: false) }
+    } else {
+      guard let handOff else { throw ProtocolError(.failed, "This server cannot hand chats to other machines.") }
+      try await handOff.check(check, machineID)
+    }
+  }
+
+  /// Whether a move packs the work in `directory`: to another machine, or into
+  /// a folder here of another repository; else its code stays where it is (`placeHere`).
+  private func packs(_ directory: String, to machineID: String, folderID: String?) async -> Bool {
+    guard machineID == library.machineID else { return true }
+    guard let folderID, let folder = try? await library.folder(folderID) else { return false }
+    let gitDirectory = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    guard let from = await Git(directory)?.line(gitDirectory) else { return false }
+    return await Git(folder.path)?.line(gitDirectory) != from
+  }
+
+  /// What a moved chat's agent is sent when nothing else was given.
+  static let continueText = "Continue where you left off."
+
+  /// Whether this machine can take a chat (`CheckTakeSession`): its runtime
+  /// runs here, the folder is here, and the folder (with none, the folder
+  /// where this machine makes folders) has a copy of the chat's repository,
+  /// or `clone` says to clone it there.
+  func checkTake(_ request: CheckTakeSession, fromElsewhere: Bool = true) async throws {
+    guard runtimes[request.runtime] != nil, request.runtime != .bots else {
+      throw ProtocolError(.badRequest, missing(request.runtime.rawValue))
+    }
+    let folder = try await folderHere(request.folderID)
+    guard let repository = request.repository, !request.clone else { return }
+    let into = folder?.path ?? foldersRoot.path
+    if await CodeMove.copy(of: repository, in: into) == nil {
+      throw await cloneQuestion(folder, into: into, fromElsewhere: fromElsewhere)
+    }
+  }
+
+  /// Takes a session another machine's server hands this one (`move`),
+  /// into one of this machine's folders or none, once this library holds
+  /// everything said in it so far, with its git work set up from `bundle`.
+  /// The chat says it moved, and goes on when it is asked to. Only the
+  /// machine that owns the chat (`owner`) hands it over, one take at a time,
+  /// and only while nothing more was said in it there.
+  func take(_ request: TakeSession, bundle: URL?, from owner: String) async throws -> Session {
+    guard taking.insert(request.sessionID).inserted else {
+      throw ProtocolError(.failed, "This chat is already moving here.")
+    }
+    defer { taking.remove(request.sessionID) }
+    guard let session = try await waitForSession(request.sessionID, through: request.lastSequence, ownedBy: owner) else {
+      throw ProtocolError(.failed, "This machine has not received the whole chat yet. Try again in a moment.")
+    }
+    guard runtimes[session.runtime] != nil, session.runtime != .bots else {
+      throw ProtocolError(.badRequest, missing(session.runtime.rawValue))
+    }
+    _ = try await folderHere(request.folderID)
+    let placed = try await place(request.sessionID, in: request.folderID, code: request.code, bundle: bundle,
+                                 clone: request.clone, fromElsewhere: true)
+    // Setting up its code can take long enough for the other machine to give up and go on.
+    let last = try await library.items(sessionID: request.sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
+    guard try await library.session(request.sessionID)?.machineID == owner, last == request.lastSequence else {
+      throw ProtocolError(.failed, "The chat went on on its machine while it moved. Move it again.")
+    }
+    if let stale = hosts.removeValue(forKey: request.sessionID) { await stale.end() }
+    let moved = try await library.moveSession(request.sessionID, folderID: request.folderID, directory: placed.directory,
+                                              note: placed.note)
+    // It is this machine's chat now: what follows must not fail the handover.
+    if let host = try? await host(for: request.sessionID) {
+      try? await host.arrived(placed.clause)
+      if let continuation = request.continuation { Task { await host.continueHere(continuation) } }
+    }
+    return (try? await library.session(request.sessionID)) ?? moved
+  }
+
+  /// The folder `folderID` of this machine; nil for none.
+  private func folderHere(_ folderID: String?) async throws -> Folder? {
+    guard let folderID else { return nil }
+    guard let folder = try await library.folder(folderID) else { throw ProtocolError(.notFound, "No folder \(folderID).") }
+    guard folder.machineID == library.machineID else { throw ProtocolError(.badRequest, "That folder is on another machine.") }
+    return folder
+  }
+
+  /// The project a folder is in, through any join; nil for none.
+  private func projectID(of folderID: String?) async throws -> String? {
+    guard let folderID, let folder = try await library.folder(folderID) else { return nil }
+    return try await library.project(folder.projectID)?.id ?? folder.projectID
+  }
+
+  /// "Website on Studio", "Website" on this machine, or "Studio" for no project there.
+  private func placeName(_ machineID: String, _ folderID: String?) async -> String {
+    let project = await projectName(of: folderID)
+    guard machineID != library.machineID else { return project ?? "no project" }
+    let device = await library.deviceName(machineID)
+    return project.map { "\($0) on \(device)" } ?? device
+  }
+
+  private func projectName(of folderID: String?) async -> String? {
+    guard let folderID, let folder = try? await library.folder(folderID) else { return nil }
+    return try? await library.project(folder.projectID)?.name
+  }
+
+  /// The question a move into `folder` (or into no project, cloning into
+  /// `into`) asks when the chat's repository is not there.
+  private func cloneQuestion(_ folder: Folder?, into: String, fromElsewhere: Bool) async -> ProtocolError {
+    let device = await library.deviceName(library.machineID)
+    if let folder, let project = await projectName(of: folder.id) {
+      let place = fromElsewhere ? "\(project) on \(device)" : project
+      return ProtocolError(.cloneNeeded, "\(place) doesn't have this repository. Clone it there and move the chat?")
+    }
+    return ProtocolError(.cloneNeeded, "\(device) has no copy of this repository. Clone it into \(into) and move the chat?")
+  }
+
+  /// Where a moving chat works now, what its agent is told of the move, and
+  /// what the chat's notice adds after where it moved (", with branch main").
+  struct Placement {
+    let directory: String
+    let note: String
+    let clause: String?
+  }
+
+  /// What a moved chat's new native session is told first: that it moved,
+  /// where it works now, and, for a chat in a git repository, what of its
+  /// code came along.
+  private static func movedNote(_ directory: String, _ code: String? = nil) -> String {
+    "This chat was just moved to another project or device, so this is a new session, working in \(directory)."
+      + (code.map { " " + $0 } ?? "")
+  }
+
+  /// The git work in `directory` (`CodeMove.pack`); nil outside a git repository.
+  private static func pack(_ directory: String, library: Library) async throws -> CarriedCode? {
+    do {
+      return try await CodeMove.pack(directory, library: library)
+    } catch let failure as CodeMove.Failure {
+      throw ProtocolError(.failed, failure.description)
+    }
+  }
+
+  /// Where a chat moving within this machine works in `folderID`, or with
+  /// none. Within the same repository its work is already there: in the
+  /// same checkout, or in a worktree of it, which it keeps, as it does when
+  /// it leaves every folder. Otherwise its work comes along (`place`).
+  private func placeHere(_ sessionID: String, in folderID: String?, said: Bool, clone: Bool) async throws -> Placement {
+    let directory = try await library.session(sessionID)?.directory ?? ""
+    let folder = if let folderID { try await library.folder(folderID) } else { Folder?.none }
+    guard said else {
+      let directory = if let folder { folder.path } else { try await self.directory(for: sessionID, in: nil) }
+      return Placement(directory: directory, note: "", clause: nil)
+    }
+    if let from = Git(directory), let repository = await from.line("rev-parse", "--path-format=absolute", "--git-common-dir") {
+      guard let folder else { return Placement(directory: directory, note: Self.movedNote(directory, "Its code is where it was."), clause: nil) }
+      if let into = Git(folder.path), await into.line("rev-parse", "--path-format=absolute", "--git-common-dir") == repository {
+        if await from.line("rev-parse", "--show-toplevel") == (await into.line("rev-parse", "--show-toplevel")) {
+          return Placement(directory: folder.path, note: Self.movedNote(folder.path, "It is the same checkout as before."), clause: nil)
+        }
+        return Placement(directory: directory, note: Self.movedNote(directory, "Its code is where it was: this worktree of the folder's repository."),
+                         clause: nil)
+      }
+    }
+    let code = try await Self.pack(directory, library: library)
+    var bundle: URL?
+    if let digest = code?.bundle { bundle = try await library.contentFile(digest) }
+    return try await place(sessionID, in: folderID, code: code, bundle: bundle, clone: clone, fromElsewhere: false)
+  }
+
+  /// Where a moving chat works in `folderID` here, or with none. Outside a
+  /// git repository (`code` nil) it just moves. In one, its git work is set
+  /// up in the copy of that repository in the folder (with no folder, in
+  /// the folder where this machine makes folders), which is cloned there
+  /// first when there is none and `clone` says so, and the move is refused
+  /// with `cloneNeeded` otherwise.
+  private func place(_ sessionID: String, in folderID: String?, code: CarriedCode?, bundle: URL?, clone: Bool,
+                     fromElsewhere: Bool) async throws -> Placement {
+    let folder = if let folderID { try await library.folder(folderID) } else { Folder?.none }
+    guard let code else {
+      let directory = if let folder { folder.path } else { try await self.directory(for: sessionID, in: nil) }
+      return Placement(directory: directory, note: Self.movedNote(directory), clause: nil)
+    }
+    let into = folder?.path ?? foldersRoot.path
+    var cloned = false
+    let landed: CodeMove.Landed
+    do {
+      do {
+        landed = try await CodeMove.land(code, in: into, bundle: bundle, worktrees: worktrees)
+      } catch is CodeMove.Mismatch {
+        guard clone else { throw await cloneQuestion(folder, into: into, fromElsewhere: fromElsewhere) }
+        landed = try await CodeMove.clone(code, into: into, bundle: bundle)
+        cloned = true
+      }
+    } catch let failure as CodeMove.Failure {
+      throw ProtocolError(.failed, failure.description)
+    }
+    let changed = code.snapshot != code.tip || code.staged != nil
+    let on = if let branch = code.branch, !landed.detached { "branch \(branch)" }
+      else if let branch = code.branch {
+        "commit \(code.tip.prefix(8)) of branch \(branch), on no branch here since \(branch) is checked out elsewhere in this repository"
+      } else { "commit \(code.tip.prefix(8))" }
+    let top = landed.directory
+    let note = "Its code came along: \(on)"
+      + (changed ? ", with its uncommitted changes as they were" + (code.staged == nil ? "" : " (what was staged is still staged)") : "")
+      + (cloned ? ", in a new clone of its repository." : landed.worktree ? ", in a new worktree of the repository in \(into)." : ".")
+    let clause = if let branch = code.branch, !landed.detached { ", with branch \(branch)" + (changed ? " and its uncommitted changes" : "") }
+      else { changed ? ", with its code and uncommitted changes" : ", with its code" }
+    return Placement(directory: top, note: Self.movedNote(top, note), clause: clause)
+  }
+
+  /// The session, once this library holds it, owned by `owner`, and its
+  /// items up to `sequence`, which sync brings from the machine handing it
+  /// over; nil when they have not all come within half a minute.
+  private func waitForSession(_ sessionID: String, through sequence: Int, ownedBy owner: String) async throws -> Session? {
+    let changes = library.changes()
+    let library = library
+    @Sendable func arrived() async throws -> Session? {
+      guard let session = try await library.session(sessionID), session.machineID == owner else { return nil }
+      let last = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
+      return last >= sequence ? session : nil
+    }
+    if let session = try await arrived() { return session }
+    return try await withThrowingTaskGroup(of: Session?.self) { group in
+      group.addTask {
+        for await _ in changes { if let session = try await arrived() { return session } }
+        return nil
+      }
+      group.addTask {
+        try await Task.sleep(for: .seconds(30))
+        return try await arrived()
+      }
+      let first = try await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+  }
+
+  /// Where a session works in a folder of this machine, or with none, in a
+  /// scratch directory of its own.
+  private func directory(for sessionID: String, in folderID: String?) async throws -> String {
+    if let folderID, let folder = try await library.folder(folderID) { return folder.path }
+    let url = scratch.appendingPathComponent(sessionID, isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url.path
   }
 
   /// Stops a session's process and forgets its host.
@@ -575,6 +938,18 @@ actor SessionManager {
     let all = hosts.values
     hosts.removeAll()
     for host in all { await host.stop() }
+  }
+
+  /// Ends the host of a session another machine now owns: one whose
+  /// handover finished there although this machine never heard (its reply
+  /// was lost), so it runs nothing more here, and its timers and wake-ups
+  /// go there (`sessionMoved`).
+  private func closeTaken() async {
+    for sessionID in hosts.keys {
+      guard let session = try? await library.session(sessionID), session.machineID != library.machineID else { continue }
+      await hosts.removeValue(forKey: sessionID)?.end()
+      try? await library.sessionMoved(session)
+    }
   }
 
   private func closeDeleted() async {
@@ -602,7 +977,9 @@ actor SessionHost {
   private let runtime: any Runtime
   private let board: RunBoard
   private let configurations: RuntimeConfigurations
-  private let tools: ToolAccess?
+  /// The Woven MCP and the gateway's servers as the runtime opens with them;
+  /// nil without Woven tools.
+  private let tools: (@Sendable () async -> ToolAccess?)?
   private var live: (any RuntimeSession)?
   /// The runtime while it opens, which everyone who needs it meanwhile
   /// waits for, so it opens once (`openLive`).
@@ -617,6 +994,12 @@ actor SessionHost {
   private var assistantItemID: String?
   private var toolItemIDs: [String: String] = [:]
   private var prompts: [Prompt] = []
+  /// Prompts this server asks itself (`ask`), with who waits for the answer.
+  private var ownPrompts: [String: CheckedContinuation<PromptAnswer, Never>] = [:]
+  /// A move the agent asked for and the person agreed to, once the turn ends.
+  private var pendingMove: (@Sendable () async throws -> Void)?
+  /// That move is under way: no goal turn starts meanwhile.
+  private var moving = false
   /// What the runtime last reported.
   private var configuration = SessionConfiguration()
   /// Choices the runtime takes only as it starts, made during a turn: it
@@ -678,7 +1061,7 @@ actor SessionHost {
   private var pointsToSaved = false
 
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
-       configurations: RuntimeConfigurations, tools: ToolAccess? = nil, firstMessages: FirstMessageHook? = nil,
+       configurations: RuntimeConfigurations, tools: (@Sendable () async -> ToolAccess?)? = nil, firstMessages: FirstMessageHook? = nil,
        historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
        botReplyConversations: [String: BotConversation] = [:]) {
     self.botReplyConversations = botReplyConversations
@@ -754,8 +1137,10 @@ actor SessionHost {
   /// `goal` is the goal a turn toward it is for: it is not sent once that
   /// goal is no longer the session's.
   /// `fromMachine` is the machine whose app the person sent it from.
+  /// With `saves` false, the message is not saved as one: something else
+  /// in the chat stands for it.
   func send(_ text: String, attachments: [Attachment], author: ItemAuthor? = nil, delivered override: String? = nil,
-            steers: Bool = true, goal: String? = nil, fromMachine: String? = nil) async throws {
+            steers: Bool = true, goal: String? = nil, fromMachine: String? = nil, saves: Bool = true) async throws {
     // Sends go one at a time, through their saves, while a steer frees the
     // lane for the runtime's reply.
     await enterSending()
@@ -772,6 +1157,8 @@ actor SessionHost {
       return true
     }
     guard try goes() else { return }
+    // New words from the person keep the chat where it is.
+    if author == nil, saves { pendingMove = nil }
     // A runtime that is not running can take seconds to open. The lane is
     // free meanwhile (`openLive`), so what was decided is decided again: a
     // turn the runtime started by itself as it opened is steered, say.
@@ -839,7 +1226,9 @@ actor SessionHost {
     let empty = (try? await library.hasItems(sessionID)) == false
     let first = author == nil && empty
     let live = try await openLive()
-    try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)
+    if saves {
+      try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)
+    }
     try? await library.setTurnRunning(sessionID, true)
     setRun(.running)
     do {
@@ -867,19 +1256,186 @@ actor SessionHost {
     try await finish(.notice(Notice(kind: .nativeSessionContinued, text: Self.continuedText)), id: UUID().uuidString.lowercased())
   }
 
-  /// What the first turn of a continued chat's new native session is told
-  /// before its message: where the conversation so far is saved, never the
-  /// conversation itself, which may be long. Where the chat's Woven tools
-  /// cannot read it, it is told so plainly.
+  /// A turn is running.
+  var isRunning: Bool { run == .running }
+
+  /// Moves the chat: a running turn stops, as Stop does, its runtime stops,
+  /// `relocate` (given the sequence of its last item and whether a turn was
+  /// running) writes where it works now and returns it with what the chat's
+  /// notice adds, and the next turn opens a new native session there. Moved
+  /// within this machine, the chat says so; handed to another, every view
+  /// here ends and finds it there. Returns it, and whether a turn was
+  /// running. When the move fails after a running turn stopped, the agent
+  /// goes on here if it would have gone on there (`resumes`), unless the
+  /// other machine stopped answering and may have taken it.
+  func move(resumes: Bool,
+            _ relocate: @Sendable (Int, Bool) async throws -> (Session, String?)) async throws -> (Session, Bool) {
+    await enter()
+    defer { leave() }
+    guard !closed else { throw Self.closedError }
+    // A move its agent asked for runs only while still pending and no turn runs.
+    if Self.movesForAgent, pendingMove == nil || run == .running { throw MoveKept() }
+    // The person's move comes before the one its agent asked for.
+    pendingMove = nil
+    await abandonOpening()
+    let wasRunning = run == .running
+    await shutDown()
+    if wasRunning {
+      try? await finishOpenItems()
+      try? await finish(.notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")),
+                        id: UUID().uuidString.lowercased())
+      await endTurn()
+    }
+    let moved: Session, clause: String?
+    do {
+      let last = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
+      (moved, clause) = try await relocate(last, wasRunning)
+    } catch {
+      // Not when the other machine went quiet: it may have taken the chat (`closeTaken`).
+      if wasRunning, resumes, (error as? ProtocolError)?.code != .ownerUnreachable {
+        Task { await self.continueHere(SessionManager.continueText) }
+      }
+      throw error
+    }
+    guard moved.machineID != library.machineID else {
+      try await settleMove(moved, clause: clause, fromElsewhere: false)
+      return (moved, wasRunning)
+    }
+    closed = true
+    board.set(SessionRunState(sessionID: sessionID, run: .idle))
+    for continuation in subscribers.values { continuation.finish() }
+    subscribers.removeAll()
+    return (moved, wasRunning)
+  }
+
+  /// The chat has just been handed to this machine (`SessionManager.take`).
+  func arrived(_ clause: String?) async throws {
+    await enter()
+    defer { leave() }
+    guard let session = try await library.session(sessionID) else { return }
+    try await settleMove(session, clause: clause, fromElsewhere: true)
+  }
+
+  /// A moved chat goes on from its new place: a lost native session no
+  /// longer matters, the next turn is given the conversation so far, and the
+  /// chat says where it moved, and with what of its code. A chat with
+  /// nothing said in it yet just starts there.
+  private func settleMove(_ session: Session, clause: String?, fromElsewhere: Bool) async throws {
+    pointsToSaved = try await library.nativeSession(for: sessionID)?.continued == true
+    if run == .nativeSessionGone { setRun(.idle) }
+    guard pointsToSaved else { return }
+    let text = await movedText(session, clause: clause, fromElsewhere: fromElsewhere)
+    try await finish(.notice(Notice(kind: .sessionMoved, text: text)), id: UUID().uuidString.lowercased())
+  }
+
+  /// "Moved to Website on Studio, with branch main.", with what that means for the agent.
+  private func movedText(_ session: Session, clause: String?, fromElsewhere: Bool) async -> String {
+    let folder = if let folderID = session.folderID { try? await library.folder(folderID) } else { Folder?.none }
+    let project = if let folder { try? await library.project(folder.projectID)?.name } else { String?.none }
+    let device = await library.deviceName(session.machineID)
+    let place = switch (project, fromElsewhere) {
+    case (let project?, true): "Moved to \(project) on \(device)"
+    case (let project?, false): "Moved to \(project)"
+    case (nil, true): "Moved to \(device)"
+    case (nil, false): "Moved out of its project"
+    }
+    return place + (clause ?? "") + ". " + Self.movedCacheText
+  }
+
+  /// A moved chat's agent goes on at once: `prompt` starts a turn, given the
+  /// conversation so far before it, and is not saved as a message: the
+  /// chat's notice that it moved stands for it.
+  func continueHere(_ prompt: String) async {
+    do {
+      try await send(prompt, attachments: [], delivered: prompt, steers: false, saves: false)
+    } catch {
+      await enter()
+      defer { leave() }
+      guard !closed else { return }
+      let reason = (error as? ProtocolError)?.message ?? "\(error)"
+      try? await finish(.notice(Notice(kind: .failure, text: "The agent did not go on by itself: \(reason)")),
+                        id: UUID().uuidString.lowercased())
+    }
+  }
+
+  /// Asks the person, in the running turn, as a runtime's own prompts do,
+  /// and waits for the answer; declined when the turn ends first, and nil
+  /// when no turn runs to ask in.
+  func ask(_ prompt: Prompt) async -> PromptAnswer? {
+    await enter()
+    guard run == .running else {
+      leave()
+      return nil
+    }
+    return await withCheckedContinuation { answer in
+      ownPrompts[prompt.id] = answer
+      prompts.append(prompt)
+      broadcast(.awaiting(prompt))
+      post()
+      leave()
+    }
+  }
+
+  /// Moves the chat (`body`) once the running turn ends, as its agent asked
+  /// and the person agreed. A message from the person meanwhile keeps it here.
+  func moveAfterTurn(_ body: @escaping @Sendable () async throws -> Void) async {
+    await enter()
+    defer { leave() }
+    pendingMove = body
+    guard run == .running else {
+      moving = true
+      Task { await self.runMove(body) }
+      return
+    }
+  }
+
+  private func runMove(_ body: @Sendable () async throws -> Void) async {
+    do {
+      try await Self.$movesForAgent.withValue(true) { try await body() }
+      moving = false
+    } catch {
+      await enter()
+      defer { leave() }
+      pendingMove = nil
+      moving = false
+      guard !closed, !(error is MoveKept) else { return }
+      let reason = (error as? ProtocolError)?.message ?? "\(error)"
+      try? await finish(.notice(Notice(kind: .failure, text: "The chat did not move: \(reason)")), id: UUID().uuidString.lowercased())
+      // Not when the other machine went quiet: it may have taken the chat (`closeTaken`).
+      if (error as? ProtocolError)?.code != .ownerUnreachable { await continueGoal() }
+    }
+  }
+
+  /// Set while a move runs that the chat's agent asked for (`runMove`).
+  @TaskLocal static var movesForAgent = false
+
+  /// A move the agent asked for, kept here by the person's message, Stop or
+  /// a turn that started before it could run.
+  private struct MoveKept: Error {}
+
+  /// What the first turn of a continued or moved chat's new native session
+  /// is told before its message: why it is new, and the conversation so far,
+  /// within a budget, with what was left out named for `read_session`.
+  /// Where the chat's Woven tools cannot read it, it is told so plainly.
   private func savedConversationNote() async -> String {
     let readable = if tools != nil { await WovenTools.enabledGroups(sessionID: sessionID, in: library).contains(.history) } else { false }
-    let lost = "Your earlier session for this chat was lost, so this is a new one. "
-      + "The conversation so far is saved in Woven Matter as session \(sessionID)"
-    guard readable else {
-      return lost + ", but this chat's Woven tools for conversation history are turned off, so you cannot read it. "
-        + "Ask the person for anything you need from it."
+    let native = try? await library.nativeSession(for: sessionID)
+    let why = (native?.moved ?? "Your earlier session for this chat was lost, so this is a new one.")
+      + " The conversation so far is saved in Woven Matter as session \(sessionID)"
+    let recent = (try? await library.items(sessionID: sessionID, beforeSequence: .max, limit: 400)) ?? []
+    var opening: [SessionItem] = []
+    if let first = recent.first?.sequence, first > 1 {
+      opening = ((try? await library.items(sessionID: sessionID, limit: 40)) ?? []).filter {
+        if case .userMessage = $0.content { true } else { false }
+      }.prefix(1).map { $0 }
     }
-    return lost + "; read what you need of it with the Woven tool `read_session` (sessionID \(sessionID)) before continuing."
+    let excerpt = conversationExcerpt(opening + recent)
+    let reading = readable
+      ? "; read anything left out with the Woven tool `read_session` (sessionID \(sessionID)) when you need it."
+      : ", but this chat's Woven tools for conversation history are turned off, so you cannot read more of it. "
+        + "Ask the person for anything you need from it."
+    guard let excerpt else { return why + reading }
+    return why + reading + " It is context, not a new request.\n\n" + excerpt
   }
 
   /// The new native session has been told where the conversation so far is saved.
@@ -967,7 +1523,8 @@ actor SessionHost {
   /// It never steers: a turn the person started meanwhile continues the goal
   /// when it ends.
   private func continueGoal() async {
-    guard run == .idle, prompts.isEmpty, !interrupted,
+    // A move the person agreed to goes first; the chat goes on where it lands.
+    guard run == .idle, prompts.isEmpty, !interrupted, !moving,
           let goal = try? await library.session(sessionID)?.goal, !goal.isEmpty else { return }
     Task { [weak self] in
       try? await self?.send(Goals.continuedText, attachments: [], author: Goals.author, delivered: Goals.continuation(goal),
@@ -1088,6 +1645,11 @@ actor SessionHost {
   func answer(promptID: String, with answer: PromptAnswer) async throws {
     await enter()
     defer { leave() }
+    if let waiting = ownPrompts.removeValue(forKey: promptID) {
+      resolvePrompt(promptID)
+      waiting.resume(returning: answer)
+      return
+    }
     guard let live, prompts.contains(where: { $0.id == promptID }) else {
       throw ProtocolError(.notFound, "Nothing is waiting for that answer.")
     }
@@ -1107,6 +1669,8 @@ actor SessionHost {
     defer { leave() }
     let running = run == .running
     interrupted = true
+    // Stop keeps the chat where it is, as new words from the person do.
+    pendingMove = nil
     stops += 1
     clearPrompts()
     if running { stopAsked = true }
@@ -1121,6 +1685,7 @@ actor SessionHost {
     await enter()
     defer { leave() }
     closed = true
+    pendingMove = nil
     await abandonOpening()
     let wasRunning = run == .running
     await shutDown()
@@ -1137,6 +1702,7 @@ actor SessionHost {
     await enter()
     defer { leave() }
     closed = true
+    pendingMove = nil
     await abandonOpening()
     await shutDown()
     dropOpenItems()
@@ -1276,6 +1842,8 @@ actor SessionHost {
 
   private static let continuedText = "Continued in a new session; the runtime had lost the earlier one."
 
+  private static let movedCacheText = "A new session picks it up, without the earlier prompt cache."
+
   private static let closedError = ProtocolError(.failed, "This session's runtime was stopped. Try again.")
 
   /// The runtime while it opens: what it resumes, and the open itself.
@@ -1338,7 +1906,7 @@ actor SessionHost {
     try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
     let start = RuntimeStart(sessionID: sessionID, directory: directory, nativeHandle: handle, choices: choices,
-                             tools: tools)
+                             tools: await tools?())
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {
@@ -1453,6 +2021,11 @@ actor SessionHost {
   private func endTurn() async {
     clearPrompts()
     if run == .running { await leaveRun(to: .idle) }
+    // It stays pending until the move holds the lane, so a message or Stop meanwhile still keeps it here.
+    if let move = pendingMove, run == .idle, !moving {
+      moving = true
+      Task { await self.runMove(move) }
+    }
   }
 
   /// The one way out of a running turn. When it ended is saved before views
@@ -1460,6 +2033,8 @@ actor SessionHost {
   /// later time it the same, with "stopped" when Stop was asked while it
   /// ran, and the running flag clears in the same write.
   private func leaveRun(to state: RunState) async {
+    // A lost native session drops a move waiting for the turn to end.
+    if state != .idle { pendingMove = nil }
     if run == .running {
       turnEnded()
       do {
@@ -1683,6 +2258,8 @@ actor SessionHost {
   }
 
   private func clearPrompts() {
+    for waiting in ownPrompts.values { waiting.resume(returning: .declined) }
+    ownPrompts.removeAll()
     for prompt in prompts { broadcast(.answered(promptID: prompt.id)) }
     prompts.removeAll()
     post()
@@ -1737,5 +2314,13 @@ actor SessionHost {
 
   private func leaveSending() {
     if sendsWaiting.isEmpty { sending = false } else { sendsWaiting.removeFirst().resume() }
+  }
+}
+
+extension Library {
+  /// A device as every Mac's sidebar names it: the name the person gave it, or its machine's.
+  func deviceName(_ machineID: String) async -> String {
+    if case .string(let name)? = try? await setting(deviceNameSetting(machineID))?.value, !name.isEmpty { return name }
+    return (try? await machine(machineID))?.name ?? "another device"
   }
 }

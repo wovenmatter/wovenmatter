@@ -4,8 +4,8 @@ import WovenProtocol
 
 /// This machine's one scheduler. Timers and wake-ups are rows of `schedules` that
 /// belong to this machine; it alone fires them. A scheduled task belongs to its
-/// workspace and runs on its preferred device while that is online, else on the first
-/// of the workspace's devices that is, in the order they joined it.
+/// project and runs on its preferred device while that is online, else on the first
+/// of the project's devices that is, in the order they joined it.
 ///
 /// - When an entry next fires is kept in `schedule_state`, worked out from
 ///   the entry each time the entry changes: its first occurrence after the
@@ -170,15 +170,15 @@ actor Scheduler {
     return poked ? 0 : soonest
   }
 
-  /// The devices that may run a task, first the one that should: its workspace's
+  /// The devices that may run a task, first the one that should: its project's
   /// devices in the order they joined it, its preferred device first while that is one
-  /// of them. A task in no workspace, or one since removed, runs on its preferred device.
+  /// of them. A task in no project, or one since removed, runs on its preferred device.
   private func devices(of entry: ScheduleEntry) async -> [String] {
     let preferred = entry.draft.machineID
-    guard let id = entry.draft.workspaceID, let workspace = try? await library.workspace(id), !workspace.machineIDs.isEmpty else {
+    guard let id = entry.draft.projectID, let project = try? await library.project(id), !project.machineIDs.isEmpty else {
       return [preferred]
     }
-    let members = workspace.machineIDs
+    let members = project.machineIDs
     return members.contains(preferred) ? [preferred] + members.filter { $0 != preferred } : members
   }
 
@@ -223,11 +223,11 @@ actor Scheduler {
     case .task:
       let author = ItemAuthor(botID: nil, name: draft.title, source: .scheduledTask)
       // The session this machine's runs continue: the one it last ran in here, else the one chosen for the task.
-      var workspaceID: String?
-      if let id = draft.workspaceID { workspaceID = try await library.workspace(id)?.id }
+      var projectID: String?
+      if let id = draft.projectID { projectID = try await library.project(id)?.id }
       if !draft.newSessionEachRun, let sessionID = ownSession ?? draft.sessionID,
          let session = try await library.session(sessionID), session.machineID == here, session.runtime == draft.runtime,
-         try await Self.workspace(of: session, library: library) == workspaceID {
+         try await Self.project(of: session, library: library) == projectID {
         do {
           try await sessions.host(for: sessionID).send(draft.prompt, attachments: [], author: author, delivered: draft.prompt,
                                                        steers: false)
@@ -237,9 +237,9 @@ actor Scheduler {
         }
       }
       guard let runtime = draft.runtime else { throw ProtocolError(.badRequest, "This task has no runtime.") }
-      // The folder chosen last in the task's workspace on this machine.
+      // The folder chosen last in the task's project on this machine.
       var folderID: String?
-      if let workspaceID { folderID = try await library.currentFolder(of: workspaceID, on: here)?.id }
+      if let projectID { folderID = try await library.currentFolder(of: projectID, on: here)?.id }
       var directory = draft.directory
       var isDirectory: ObjCBool = false
       if let path = directory, !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -255,12 +255,12 @@ actor Scheduler {
     }
   }
 
-  /// The workspace a session's folder is in now, if any.
-  private static func workspace(of session: Session, library: Library) async throws -> String? {
-    guard let folderID = session.folderID, let folder = try await library.folder(folderID), !folder.workspaceID.isEmpty else {
+  /// The project a session's folder is in now, if any.
+  private static func project(of session: Session, library: Library) async throws -> String? {
+    guard let folderID = session.folderID, let folder = try await library.folder(folderID), !folder.projectID.isEmpty else {
       return nil
     }
-    return folder.workspaceID
+    return folder.projectID
   }
 
   /// What the runtime is told when a timer or wake-up reaches it.
@@ -301,9 +301,9 @@ enum ScheduleBook {
     switch draft.kind {
     case .task:
       guard !draft.title.isEmpty, !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "A task needs a title and a prompt.") }
-      if let workspaceID = draft.workspaceID {
-        guard let workspace = try await library.workspace(workspaceID) else { throw ProtocolError(.notFound, "No workspace \(workspaceID).") }
-        if draft.machineID.isEmpty { draft.machineID = workspace.defaultMachineID ?? workspace.machineIDs.first ?? here }
+      if let projectID = draft.projectID {
+        guard let project = try await library.project(projectID) else { throw ProtocolError(.notFound, "No project \(projectID).") }
+        if draft.machineID.isEmpty { draft.machineID = project.defaultMachineID ?? project.machineIDs.first ?? here }
       }
       if draft.machineID.isEmpty { draft.machineID = here }
       guard try await library.machines().contains(where: { $0.id == draft.machineID }) else {
@@ -325,7 +325,7 @@ enum ScheduleBook {
         draft.directory = nil
       }
     case .timer, .wakeUp:
-      draft.workspaceID = nil
+      draft.projectID = nil
       guard !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "Say what the session should be told.") }
       guard let sessionID = draft.sessionID, let session = try await library.session(sessionID) else {
         throw ProtocolError(.notFound, "A timer or wake-up needs the session it is for.")

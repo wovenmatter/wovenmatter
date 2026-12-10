@@ -105,7 +105,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var archived: Bool
   /// When it was last moved to Trash.
   public var archivedAt: Date?
-  public var pinned: Bool
+  /// Its place among the pinned, lowest first; 0 when it is not pinned.
+  public var pinOrder: Int64
+  public var pinned: Bool { pinOrder != 0 }
   /// The goal the session works against until it is met or cleared.
   public var goal: String?
   public var createdAt: Date
@@ -121,13 +123,17 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
   public var settled: Bool
+  /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
+  /// pinned there. Apart from `pinOrder`, its pin in its project.
+  public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
-              archived: Bool, pinned: Bool = false, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
+              archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
+              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil) {
     self.id = id
     self.machineID = machineID
@@ -140,13 +146,14 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.permission = permission
     self.archived = archived
     self.archivedAt = archivedAt
-    self.pinned = pinned
+    self.pinOrder = pinOrder
     self.goal = goal
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
     self.unread = unread
     self.settled = settled
+    self.inboxPinOrder = inboxPinOrder
     self.tools = tools
   }
 }
@@ -588,6 +595,9 @@ public struct Notice: Codable, Sendable, Hashable {
     /// The person continued the chat after its native session was lost; a
     /// new one takes over from here.
     public static let nativeSessionContinued = Kind(rawValue: "nativeSessionContinued")
+    /// The chat moved to another folder or machine; a new native session
+    /// takes over there.
+    public static let sessionMoved = Kind(rawValue: "sessionMoved")
     /// A turn failed.
     public static let failure = Kind(rawValue: "failure")
     /// The server stopped while a turn was running; its reply may be cut short.
@@ -1136,26 +1146,26 @@ public enum SessionEvent: Codable, Sendable, Hashable {
   }
 }
 
-/// A directory on one machine, which owns it, in one workspace.
+/// A directory on one machine, which owns it, in one project.
 public struct Folder: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String
-  public var workspaceID: String
+  public var projectID: String
   public var path: String
   /// The server made the directory (rather than the person linking one), so
   /// deleting the folder may delete the directory too.
   public var managed: Bool
   /// Other directories on the machine its agents may use.
   public var references: [String]
-  /// The folder new chats in its workspace use on its machine.
+  /// The folder new chats in its project use on its machine.
   public var current: Bool
   public var createdAt: Date
 
-  public init(id: String, machineID: String, workspaceID: String, path: String, managed: Bool = false,
+  public init(id: String, machineID: String, projectID: String, path: String, managed: Bool = false,
               references: [String] = [], current: Bool = true, createdAt: Date) {
     self.id = id
     self.machineID = machineID
-    self.workspaceID = workspaceID
+    self.projectID = projectID
     self.path = path
     self.managed = managed
     self.references = references
@@ -1164,9 +1174,9 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
   }
 }
 
-/// A workspace: one name in the sidebar, linked to a folder on each of its devices. Its
+/// A project: one name in the sidebar, linked to a folder on each of its devices. Its
 /// notes and apps are in the library, whichever devices it has.
-public struct Workspace: Codable, Sendable, Hashable, Identifiable {
+public struct Project: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var name: String
   public var pinned: Bool

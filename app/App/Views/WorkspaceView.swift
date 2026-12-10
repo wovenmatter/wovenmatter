@@ -111,6 +111,8 @@ struct WorkspaceView: View {
     /// One for the window's life.
     @State private var windowActions = WorkspaceWindowActions()
     @State private var conversationToRename: WorkspaceConversationRecord?
+    /// A move waiting for the person's answer to the server's question.
+    @State private var moveQuestion: ConversationMove?
     @State private var noteToRename: WorkspaceNoteRecord?
     @State private var showsWorkspaceTrash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -139,7 +141,7 @@ struct WorkspaceView: View {
     @State private var preparedConversationID: String?
     private var assets: WorkspaceAssetSession { model.workspaceAssets }
     private var selectedNoteID: String? { assets.tabs.selectedNoteID }
-    @State private var selectedWorkspaceID: String?
+    @State private var selectedProjectID: String?
     @State private var sidebarNavigation = SidebarNavigationState()
     @State private var destination = WindowDestination.workspace
     /// The one rail revealed while the window is too narrow for the requested rails.
@@ -261,25 +263,25 @@ struct WorkspaceView: View {
         // `new-chat` does what New chat does.
         .debugRequest("new-chat") { createConversation() }
         // `bot:ID` opens a bot's chat (`bot:forum` the Forum); `bots-settings` Settings > Bots;
-        // `bots` the bot list in the sidebar; `workspace:ID` a workspace (`workspace:` All workspaces).
+        // `bots` the bot list in the sidebar; `project:ID` a project (`project:` All projects).
         .debugCommand("bot:") { selectBot(BotTarget(machineID: model.bots.hostMachineID ?? "", botID: $0)) }
         .debugRequest("bots-settings") { openBotSettings() }
         .debugRequest("bots") { showPage(.bots) }
         .debugRequest("inbox") { showPage(.inbox) }
         .debugRequest("navigation") { showSidebarNavigation() }
-        // The workspace with the most chats, and its newest chat.
-        .debugRequest("workspace") {
+        // The project with the most chats, and its newest chat.
+        .debugRequest("project") {
             let chats = overview?.conversations ?? []
-            guard let workspace = model.workspaces.max(by: { lhs, rhs in
+            guard let project = model.projects.max(by: { lhs, rhs in
                 chats.filter { $0.folderID.map(lhs.folderIDs.contains) ?? false }.count
                     < chats.filter { $0.folderID.map(rhs.folderIDs.contains) ?? false }.count
             }) else { return }
-            selectWorkspace(workspace.id)
-            if let chat = chats.first(where: { $0.folderID.map(workspace.folderIDs.contains) ?? false }) {
+            selectProject(project.id)
+            if let chat = chats.first(where: { $0.folderID.map(project.folderIDs.contains) ?? false }) {
                 selectConversation(chat.id)
             }
         }
-        .debugCommand("workspace:") { selectWorkspace($0.isEmpty ? nil : $0) }
+        .debugCommand("project:") { selectProject($0.isEmpty ? nil : $0) }
         // `settings-page:NAME` opens a Settings page, as `--settings-page` does at launch.
         .debugCommand("settings-page:") { model.navigation.pendingConnectionsScope = $0 }
         .onChange(of: model.navigation.pendingConnectionsScope) { _, scope in
@@ -317,6 +319,16 @@ struct WorkspaceView: View {
                 .alert("Pi Durable switched models", isPresented: Binding(get: { model.sessions.defaultAgentFallbackNotice != nil }, set: { if !$0 { model.sessions.defaultAgentFallbackNotice = nil } })) {
                     Button("OK") { model.sessions.defaultAgentFallbackNotice = nil }
                 } message: { Text(model.sessions.defaultAgentFallbackNotice ?? "") }
+                .alert(moveQuestion?.question ?? "", isPresented: Binding(get: { moveQuestion != nil }, set: { if !$0 { moveQuestion = nil } }),
+                       presenting: moveQuestion) { pending in
+                    if pending.asksToClone {
+                        Button("Clone and Move") { moveConversation(pending.answering(clone: true)) }
+                    } else {
+                        Button("Move and Keep Going") { moveConversation(pending.answering(keepGoing: true)) }
+                        Button("Move and Stop") { moveConversation(pending.answering(keepGoing: false)) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
             }
         }
         .environment(\.wovenTheme, theme)
@@ -373,8 +385,8 @@ struct WorkspaceView: View {
         .onChange(of: workspaceNoteIDs) { oldIDs, ids in
             reconcileNotes(oldIDs: oldIDs, ids: ids)
         }
-        .onChange(of: model.workspace.workspaceList) { old, list in
-            followSelectedWorkspace(from: old, to: list)
+        .onChange(of: model.workspace.projectList) { old, list in
+            followSelectedProject(from: old, to: list)
         }
         .onChange(of: selectedConversationID) { _, conversationID in
             if let conversationID {
@@ -567,12 +579,12 @@ struct WorkspaceView: View {
             adaptiveExpanded: adaptiveExpanded,
             agents: allAgents,
             machines: model.machines.machines,
-            workspaces: model.workspaces,
+            projects: model.projects,
             conversations: listedConversations,
             notes: listedNotes,
             apps: listedApps,
             runningConversationIDs: model.workspace.runningConversationIDs,
-            selectedWorkspaceID: selectedWorkspaceID,
+            selectedProjectID: selectedProjectID,
             selection: sidebarSelection,
             selectedNoteID: selectedNoteID,
             bots: model.bots,
@@ -586,26 +598,25 @@ struct WorkspaceView: View {
                 onUtility: openUtility,
                 onNewBrowserTab: openNewBrowserTab,
                 onOpenUpdates: { model.navigation.pendingConnectionsScope = "updates" },
-                onSelectWorkspace: selectWorkspace,
+                onSelectProject: selectProject,
                 onSelectConversation: selectConversation,
                 onPrepareConversation: prepareConversation,
                 onSelectNote: selectNote,
                 onCreateAgent: {
                     openUtility(.settings)
                 },
-                onCreateConversation: createConversation,
-                onCreateNote: { createNote(workspaceID: $0) },
-                onCreateApp: { createNote(kind: .html, workspaceID: $0) },
-                onCreateWorkspace: createWorkspace,
+                onCreateNote: { createNote(projectID: $0) },
+                onCreateApp: { createNote(kind: .html, projectID: $0) },
+                onCreateProject: createProject,
                 onLinkDevice: linkDevice,
                 onUnlinkDevice: unlinkDevice,
                 onSetDefaultDevice: setDefaultDevice,
-                onRenameWorkspace: renameWorkspace,
-                onSetWorkspacePinned: setWorkspacePinned,
-                onMoveWorkspace: moveWorkspace,
-                onDeleteWorkspace: deleteWorkspace,
+                onRenameProject: renameProject,
+                onSetProjectPinned: setProjectPinned,
+                onMoveProject: moveProject,
+                onDeleteProject: deleteProject,
                 onSetFolderReferencePaths: setFolderReferencePaths,
-                onCreateChatInWorkspace: createChatInWorkspace,
+                onCreateChatInProject: createChatInProject,
                 onShowTrash: { showsWorkspaceTrash = true },
                 onConversationAction: handleConversationAction,
                 onNoteAction: handleNoteAction,
@@ -871,20 +882,20 @@ struct WorkspaceView: View {
         return .handled
     }
 
-    private func selectWorkspace(_ id: String?) {
-        selectedWorkspaceID = id
-        showPage(.workspace)
+    private func selectProject(_ id: String?) {
+        selectedProjectID = id
+        showPage(.project)
     }
 
-    /// A selected workspace that joined another follows its folders there; one removed is
+    /// A selected project that joined another follows its folders there; one removed is
     /// let go. One not listed yet, just made on another device, stays selected.
-    private func followSelectedWorkspace(from old: [WorkspaceRecord], to list: [WorkspaceRecord]) {
-        guard let id = selectedWorkspaceID, !list.contains(where: { $0.id == id }),
+    private func followSelectedProject(from old: [ProjectRecord], to list: [ProjectRecord]) {
+        guard let id = selectedProjectID, !list.contains(where: { $0.id == id }),
               let previous = old.first(where: { $0.id == id }) else { return }
-        selectedWorkspaceID = list.first { !previous.folderIDs.isDisjoint(with: $0.folderIDs) }?.id
+        selectedProjectID = list.first { !previous.folderIDs.isDisjoint(with: $0.folderIDs) }?.id
     }
 
-    /// Opens the Inbox, the bots, notes or apps where a workspace's chats open.
+    /// Opens the Inbox, the bots, notes or apps where a project's chats open.
     private func showPage(_ content: SidebarWorkspaceContent) {
         sidebarNavigation.show(content)
         showWorkspacePage()
@@ -892,7 +903,7 @@ struct WorkspaceView: View {
 
     private func showWorkspacePage() {
         destination = .workspace
-        // Only one rail fits a compact window; show the workspace page.
+        // Only one rail fits a compact window; show the content-rail page.
         if sidebarStyle == .split, compactRail == .left {
             compactRail = .right
         }
@@ -957,8 +968,8 @@ struct WorkspaceView: View {
         compactWorkspacePane = .note
     }
 
-    /// A new note or app, in a workspace or in none.
-    private func createNote(kind: NoteArtifactKind = .note, workspaceID: String? = nil) {
+    /// A new note or app, in a project or in none.
+    private func createNote(kind: NoteArtifactKind = .note, projectID: String? = nil) {
         guard assets.tabs.noteIDs.count < WorkspaceAssetTabs.maximumNotes else {
             showNotice(WorkspaceAssetTabs.Capacity.notes.localizedDescription)
             return
@@ -966,7 +977,7 @@ struct WorkspaceView: View {
         model.workspace.clearNoteMutationError()
         Task {
             guard let noteID = await model.workspace.createNote(
-                workspaceID: workspaceID,
+                projectID: projectID,
                 kind: kind
             ) else {
                 showNotice(model.workspace.noteMutationError ?? "The note could not be created.")
@@ -977,115 +988,115 @@ struct WorkspaceView: View {
         }
     }
 
-    private func createWorkspace(name: String, machineID: String, externalRoot: URL?) {
-        model.workspace.clearWorkspaceMutationError()
+    private func createProject(name: String, machineID: String, externalRoot: URL?) {
+        model.workspace.clearProjectMutationError()
         Task {
             guard let folder = await model.workspace.createFolder(name: name, machineID: machineID, externalRoot: externalRoot) else {
-                showNotice(model.workspace.workspaceMutationError ?? "The workspace could not be created.")
+                showNotice(model.workspace.projectMutationError ?? "The project could not be created.")
                 return
             }
-            selectWorkspace(folder.workspaceID)
+            selectProject(folder.projectID)
         }
     }
 
-    private func renameWorkspace(id: String, name: String) {
-        updateWorkspace(id, name: name, failure: "The workspace could not be renamed.")
+    private func renameProject(id: String, name: String) {
+        updateProject(id, name: name, failure: "The project could not be renamed.")
     }
 
-    private var selectedWorkspace: WorkspaceRecord? {
-        model.workspace.workspace(id: selectedWorkspaceID)
+    private var selectedProject: ProjectRecord? {
+        model.workspace.project(id: selectedProjectID)
     }
 
-    /// Links a folder on `machineID` to the workspace: a new directory, or an existing one.
-    /// A directory already in another workspace brings that workspace in with every device
-    /// it has. A device already linked keeps its earlier folder's chats in the workspace,
+    /// Links a folder on `machineID` to the project: a new directory, or an existing one.
+    /// A directory already in another project brings that project in with every device
+    /// it has. A device already linked keeps its earlier folder's chats in the project,
     /// and its new chats use this one.
-    private func linkDevice(_ workspace: WorkspaceRecord, machineID: String, name: String, externalRoot: URL?) {
-        model.workspace.clearWorkspaceMutationError()
+    private func linkDevice(_ project: ProjectRecord, machineID: String, name: String, externalRoot: URL?) {
+        model.workspace.clearProjectMutationError()
         Task {
             guard await model.workspace.createFolder(name: name, machineID: machineID, externalRoot: externalRoot,
-                                                     workspaceID: workspace.id) != nil else {
-                showNotice(model.workspace.workspaceMutationError ?? "The folder could not be linked.")
+                                                     projectID: project.id) != nil else {
+                showNotice(model.workspace.projectMutationError ?? "The folder could not be linked.")
                 return
             }
         }
     }
 
-    private func unlinkDevice(_ workspace: WorkspaceRecord, machineID: String) {
-        model.workspace.clearWorkspaceMutationError()
+    private func unlinkDevice(_ project: ProjectRecord, machineID: String) {
+        model.workspace.clearProjectMutationError()
         Task {
-            guard await model.workspace.unlinkDevice(machineID, from: workspace.id) else {
-                showNotice(model.workspace.workspaceMutationError ?? "The device could not be unlinked.")
+            guard await model.workspace.unlinkDevice(machineID, from: project.id) else {
+                showNotice(model.workspace.projectMutationError ?? "The device could not be unlinked.")
                 return
             }
         }
     }
 
-    private func setDefaultDevice(_ workspace: WorkspaceRecord, machineID: String) {
-        updateWorkspace(workspace.id, defaultMachineID: machineID, failure: "The default device could not be saved.")
+    private func setDefaultDevice(_ project: ProjectRecord, machineID: String) {
+        updateProject(project.id, defaultMachineID: machineID, failure: "The default device could not be saved.")
     }
 
-    private func setWorkspacePinned(id: String, isPinned: Bool) {
-        updateWorkspace(id, isPinned: isPinned, failure: "The workspace could not be updated.")
+    private func setProjectPinned(id: String, isPinned: Bool) {
+        updateProject(id, isPinned: isPinned, failure: "The project could not be updated.")
     }
 
-    private func updateWorkspace(_ id: String, name: String? = nil, isPinned: Bool? = nil, defaultMachineID: String? = nil,
+    private func updateProject(_ id: String, name: String? = nil, isPinned: Bool? = nil, defaultMachineID: String? = nil,
                                  failure: String) {
-        model.workspace.clearWorkspaceMutationError()
+        model.workspace.clearProjectMutationError()
         Task {
-            guard await model.workspace.updateWorkspace(id: id, name: name, isPinned: isPinned,
+            guard await model.workspace.updateProject(id: id, name: name, isPinned: isPinned,
                                                         defaultMachineID: defaultMachineID) else {
-                showNotice(model.workspace.workspaceMutationError ?? failure)
+                showNotice(model.workspace.projectMutationError ?? failure)
                 return
             }
         }
     }
 
-    /// Swaps the workspace with its neighbour among the pinned or other workspaces.
-    private func moveWorkspace(id: String, direction: WorkspaceMoveDirection) {
-        model.workspace.clearWorkspaceMutationError()
-        let ordered = WorkspaceRecord.split(model.workspaces)
-        guard let workspace = model.workspace.workspace(id: id) else { return }
-        var group = workspace.isPinned ? ordered.pinned : ordered.unpinned
+    /// Swaps the project with its neighbour among the pinned or other projects.
+    private func moveProject(id: String, direction: ProjectMoveDirection) {
+        model.workspace.clearProjectMutationError()
+        let ordered = ProjectRecord.split(model.projects)
+        guard let project = model.workspace.project(id: id) else { return }
+        var group = project.isPinned ? ordered.pinned : ordered.unpinned
         guard let index = group.firstIndex(where: { $0.id == id }) else { return }
         let target = direction == .up ? index - 1 : index + 1
         guard group.indices.contains(target) else { return }
         group.swapAt(index, target)
-        let shown = workspace.isPinned ? group + ordered.unpinned : ordered.pinned + group
+        let shown = project.isPinned ? group + ordered.unpinned : ordered.pinned + group
         Task {
-            guard await model.workspace.setWorkspaceOrder(shown) else {
-                showNotice(model.workspace.workspaceMutationError ?? "The workspace could not be moved.")
+            guard await model.workspace.setProjectOrder(shown) else {
+                showNotice(model.workspace.projectMutationError ?? "The project could not be moved.")
                 return
             }
         }
     }
 
-    /// Removes the workspace from every device; `deleteDirectories` also deletes the
+    /// Removes the project from every device; `deleteDirectories` also deletes the
     /// directories Woven made for it.
-    private func deleteWorkspace(id: String, deleteDirectories: Bool) {
-        model.workspace.clearWorkspaceMutationError()
+    private func deleteProject(id: String, deleteDirectories: Bool) {
+        model.workspace.clearProjectMutationError()
         Task {
-            guard await model.workspace.deleteWorkspace(id: id, deleteDirectories: deleteDirectories) else {
-                showNotice(model.workspace.workspaceMutationError ?? "The workspace could not be removed.")
+            guard await model.workspace.deleteProject(id: id, deleteDirectories: deleteDirectories) else {
+                showNotice(model.workspace.projectMutationError ?? "The project could not be removed.")
                 return
             }
-            if selectedWorkspaceID == id { selectWorkspace(nil) }
+            if selectedProjectID == id { selectProject(nil) }
         }
     }
 
     private func setFolderReferencePaths(id: String, paths: [String]) {
-        model.workspace.clearWorkspaceMutationError()
+        model.workspace.clearProjectMutationError()
         Task {
             guard await model.workspace.setFolderReferencePaths(id: id, paths: paths) else {
-                showNotice(model.workspace.workspaceMutationError ?? "The reference locations could not be updated.")
+                showNotice(model.workspace.projectMutationError ?? "The reference locations could not be updated.")
                 return
             }
         }
     }
 
-    private func createChatInWorkspace(_ id: String?) {
-        selectWorkspace(id)
-        openNewChat(folderID: model.workspace.workspace(id: id)?.preferredFolder?.id)
+    /// A new chat in a project or in none. The sidebar stays where it is.
+    private func createChatInProject(_ id: String?) {
+        openNewChat(folderID: model.workspace.project(id: id)?.preferredFolder?.id)
     }
 
     private func handleConversationAction(_ conversation: WorkspaceConversationRecord, action: ConversationMenuAction) {
@@ -1099,6 +1110,8 @@ struct WorkspaceView: View {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .setPinned(pinned))
+                case .movePin(let neighborID):
+                    try await model.workspace.mutateConversation(id: conversation.id, mutation: .movePin(neighborID))
                 case .moveToTrash:
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .moveToTrash)
                     for panel in chatPanels.panels where panel.conversationID == conversation.id {
@@ -1111,7 +1124,27 @@ struct WorkspaceView: View {
                     if try await ConversationExport.save(url: url, title: conversation.title, format: format) {
                         showNotice("Chat exported.")
                     }
+                case .move(let machineID, let folderID):
+                    moveConversation(ConversationMove(conversationID: conversation.id, machineID: machineID, folderID: folderID))
                 }
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Moves a chat, asking the person when its server asks: whether to clone the chat's
+    /// repository there, or whether its working agent keeps going after a move to another
+    /// project.
+    private func moveConversation(_ move: ConversationMove) {
+        Task {
+            do {
+                let moved = try await model.workspace.moveConversation(
+                    id: move.conversationID, to: move.machineID, folderID: move.folderID, clone: move.clone,
+                    keepGoing: move.keepGoing)
+                model.sessions.conversationState(for: move.conversationID)?.moved(to: moved.machineID)
+            } catch let error as ProtocolError where error.code == .cloneNeeded || error.code == .keepGoingNeeded {
+                moveQuestion = move.asking(error.message, toClone: error.code == .cloneNeeded)
             } catch {
                 showNotice(error.localizedDescription)
             }
@@ -1129,8 +1162,10 @@ struct WorkspaceView: View {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateNote(id: note.id, mutation: .setPinned(pinned))
-                case .moveToWorkspace(let workspaceID):
-                    try await model.workspace.mutateNote(id: note.id, mutation: .moveToWorkspace(workspaceID))
+                case .movePin(let neighborID):
+                    try await model.workspace.mutateNote(id: note.id, mutation: .movePin(neighborID))
+                case .moveToProject(let projectID):
+                    try await model.workspace.mutateNote(id: note.id, mutation: .moveToProject(projectID))
                 case .moveToTrash:
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToTrash)
                     assets.close(.note(note.id))
@@ -1154,10 +1189,10 @@ struct WorkspaceView: View {
         chatPanels.presentAsset()
     }
 
-    /// New chat: the active panel shows its new chat, in the workspace the
+    /// New chat: the active panel shows its new chat, in the project the
     /// sidebar shows.
     private func createConversation() {
-        openNewChat(folderID: selectedWorkspace?.preferredFolder?.id)
+        openNewChat(folderID: selectedProject?.preferredFolder?.id)
     }
 
     /// Shows the active panel's new chat, moved to `folderID` (on its
@@ -1182,11 +1217,11 @@ struct WorkspaceView: View {
                                   lastAnywhere: NewChatHarnessMemory.last(on: nil))
     }
 
-    /// A panel's new chat: the one it has, else one in the workspace the sidebar shows.
-    /// One whose folder was removed moves to no workspace.
+    /// A panel's new chat: the one it has, else one in the project the sidebar shows.
+    /// One whose folder was removed moves to no project.
     private func newChatDraft(in panelID: ChatPanelID) -> NewChatDraft {
         guard var draft = newChatDrafts[panelID] else {
-            return NewChatDraft(folder: selectedWorkspace?.preferredFolder,
+            return NewChatDraft(folder: selectedProject?.preferredFolder,
                                 thisMachineID: thisMachineID, harness: { harness(on: $0) })
         }
         if model.workspace.workspaceOverview != nil, draft.folderID != nil, model.workspace.folder(id: draft.folderID) == nil {
@@ -1212,9 +1247,9 @@ struct WorkspaceView: View {
             harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
             settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
             harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime, locked: false),
-            workspaceID: model.workspace.folder(id: draft.folderID)?.workspaceID,
-            workspaceName: model.workspaceName(ofFolder: draft.folderID),
-            workspaceChoices: model.workspaces.map { ComposerWorkspace(id: $0.id, name: $0.name) },
+            projectID: model.workspace.folder(id: draft.folderID)?.projectID,
+            projectName: model.projectName(ofFolder: draft.folderID),
+            projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
             deviceName: model.machines.machine(id: draft.machineID).map { model.settings.deviceName(of: $0) },
             devices: newChatDevices(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
@@ -1224,15 +1259,15 @@ struct WorkspaceView: View {
                     draft.tools = groups
                 }
             },
-            onSelectWorkspace: { workspaceID in
+            onSelectProject: { projectID in
                 updateNewChat(in: panelID) {
-                    $0.move(to: model.workspace.workspace(id: workspaceID)?.preferredFolder, thisMachineID: thisMachineID,
+                    $0.move(to: model.workspace.project(id: projectID)?.preferredFolder, thisMachineID: thisMachineID,
                             harness: harness)
                 }
             },
             onSelectDevice: { machineID in
                 updateNewChat(in: panelID) { draft in
-                    let folder = model.workspace.workspace(containing: draft.folderID)?.current(on: machineID)
+                    let folder = model.workspace.project(containing: draft.folderID)?.current(on: machineID)
                     draft.move(to: folder, on: machineID, harness: harness)
                 }
             },
@@ -1247,10 +1282,10 @@ struct WorkspaceView: View {
         )
     }
 
-    /// The devices a new chat can run on: its workspace's (every device's in All
-    /// workspaces), each available while it is online.
+    /// The devices a new chat can run on: its project's (every device's in All
+    /// projects), each available while it is online.
     private func newChatDevices(_ draft: NewChatDraft) -> [ComposerDevice] {
-        let ids = model.workspace.workspace(containing: draft.folderID)?.machineIDs ?? model.machines.machines.map(\.id)
+        let ids = model.workspace.project(containing: draft.folderID)?.machineIDs ?? model.machines.machines.map(\.id)
         return ids.compactMap { id in
             model.machines.machine(id: id).map {
                 ComposerDevice(id: id, name: model.settings.deviceName(of: $0), available: $0.isOnline)
@@ -1948,5 +1983,31 @@ struct ChatPanelGrid<Content: View>: View {
             .fill(theme.palette.border)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// A move of a chat, with the person's answers to its server's questions so far, and
+/// the question waiting for an answer.
+private struct ConversationMove {
+    let conversationID: String
+    let machineID: String
+    let folderID: String?
+    var clone = false
+    var keepGoing: Bool?
+    var question = ""
+    var asksToClone = false
+
+    func asking(_ question: String, toClone: Bool) -> ConversationMove {
+        var move = self
+        move.question = question
+        move.asksToClone = toClone
+        return move
+    }
+
+    func answering(clone: Bool? = nil, keepGoing: Bool? = nil) -> ConversationMove {
+        var move = self
+        if let clone { move.clone = clone }
+        if let keepGoing { move.keepGoing = keepGoing }
+        return move
     }
 }

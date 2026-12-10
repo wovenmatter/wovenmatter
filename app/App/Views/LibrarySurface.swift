@@ -51,7 +51,7 @@ struct LibrarySurface: View {
             WovenSearchField(text: $library.query.search, prompt: "Search Library")
             HStack(spacing: 16) {
                 senderFilter
-                workspaceFilter
+                projectFilter
                 agentFilter
                 kindFilter
                 timeFilter
@@ -87,10 +87,10 @@ struct LibrarySurface: View {
         }
     }
 
-    /// The workspaces with items, then No workspace and Bots.
-    private var workspaceFilter: some View {
-        filter(workspaceLabel, active: !query.places.isEmpty, help: "Workspace") {
-            choice("All workspaces", on: query.places.isEmpty) { library.query.places = [] }
+    /// The projects with items, then No project and Bots.
+    private var projectFilter: some View {
+        filter(projectLabel, active: !query.places.isEmpty, help: "Project") {
+            choice("All projects", on: query.places.isEmpty) { library.query.places = [] }
             Divider()
             ForEach(places, id: \.self) { place in
                 Toggle(library.placeName(place), isOn: toggle(\.places, place))
@@ -164,15 +164,15 @@ struct LibrarySurface: View {
     }
 
     /// One place, or a count.
-    private var workspaceLabel: String {
-        label(query.places, all: "All workspaces", plural: "places", name: library.placeName)
+    private var projectLabel: String {
+        label(query.places, all: "All projects", plural: "places", name: library.placeName)
     }
 
     /// Places with items, and any chosen that no longer have them, so a filter can always be
-    /// turned off: workspaces by name, then No workspace, then Bots.
+    /// turned off: projects by name, then No project, then Bots.
     private var places: [LibraryPlace] {
         (library.places + query.places.filter { !library.places.contains($0) }).sorted { first, second in
-            func rank(_ place: LibraryPlace) -> Int { place.workspaceID == nil ? 2 : place.workspaceID == "" ? 1 : 0 }
+            func rank(_ place: LibraryPlace) -> Int { place.projectID == nil ? 2 : place.projectID == "" ? 1 : 0 }
             if rank(first) != rank(second) { return rank(first) < rank(second) }
             return library.placeName(first).localizedStandardCompare(library.placeName(second)) == .orderedAscending
         }

@@ -147,7 +147,7 @@ struct ScheduledTaskSheet: View {
             LabeledContent("Model", value: draft.model ?? "Agent default")
             LabeledContent("Thinking level", value: draft.thinking ?? "Agent default")
             LabeledContent("Access", value: draft.permission ?? "Agent default")
-            LabeledContent("Workspace", value: draft.workspaceID.map { model.workspace.workspace(id: $0)?.name ?? "Unavailable workspace" } ?? "All workspaces")
+            LabeledContent("Project", value: draft.projectID.map { model.workspace.project(id: $0)?.name ?? "Unavailable project" } ?? "All projects")
             LabeledContent("Preferred device", value: ScheduledTaskFields.machineName(draft.machineID, in: model))
             if let directory = draft.directory { LabeledContent("Directory", value: directory).textSelection(.enabled) }
             if draft.recurrence != nil {

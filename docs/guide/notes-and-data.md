@@ -6,8 +6,8 @@ without an agent, or open one beside a chat and work on it together.
 
 ## Notes
 
-Choose **New note** at the top of the sidebar, or open a workspace, choose
-**Notes**, then **New**. A note is rich writing: headings, lists, tables and links. A workspace's
+Choose **New note** at the top of the sidebar, or open a project, choose
+**Notes**, then **New**. A note is rich writing: headings, lists, tables and links. A project's
 **Notes** list, beside its **Chats** and **Apps**, shows the notes filed in it.
 
 ## Apps
@@ -22,6 +22,13 @@ chat. Closing a tab keeps the saved item.
 
 Agents work with notes and apps through the Woven tools: they can find, read,
 create and edit both. You see their changes in the editor.
+
+## Find
+
+Press **⌘F** in a note to find text in it. Every match is highlighted and the
+count shows which one you are on. Press **Return** or **⌘G** for the next match
+and **Shift-Return** or **Shift-⌘G** for the previous one. **Esc** closes Find
+and leaves the match selected.
 
 ## Version history
 
@@ -42,7 +49,7 @@ sidebar and apps are on the **Apps** page.
 - An image or file is one attached to a message.
 
 Search, and narrow the stream with the menus under it: **Sender** (Sent by me,
-Sent to me), **Workspace** (one or more workspaces, No workspace, or Bots), **Agent type** (Bots for your bots'
+Sent to me), **Project** (one or more projects, No project, or Bots), **Agent type** (Bots for your bots'
 chats and the Forum), **Type** (Links, Images, Files) and **Time span**. The menus combine, and
 **Clear filters** resets them. Sort with **Newest first** or **Oldest first**.
 The stream shows 25 items at a time; move between pages with the arrows under

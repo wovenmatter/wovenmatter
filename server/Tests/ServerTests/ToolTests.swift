@@ -236,7 +236,8 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
 }
 
 @Test func aNoteWrittenAsTextKeepsEachRunOfItemsInOneList() {
-  let document = DocumentText.note("Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+  let text = "Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve\n- [ ] Plate\n- [x] Wash"
+  let document = DocumentText.note(text)
   let lists = document.blocks.map { block -> String? in
     guard case .richText(let text) = block else { return nil }
     return text.list?.levels.first?.id
@@ -246,5 +247,11 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   #expect(lists[4] != nil && lists[4] == lists[5] && lists[4] != lists[3])
   #expect(lists[6] == nil)
   #expect(lists[7] != nil && lists[7] != lists[1])
-  #expect(DocumentText.text(of: document) == "Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+  #expect(lists[8] != nil && lists[8] == lists[9] && lists[8] != lists[7])
+  let checked = document.blocks.map { block -> Bool? in
+    guard case .richText(let text) = block else { return nil }
+    return text.checked
+  }
+  #expect(checked[8] == nil && checked[9] == true)
+  #expect(DocumentText.text(of: document) == text)
 }

@@ -165,47 +165,50 @@ public enum Schema {
       // The newest item when the person settled it, by its `created_at`; a
       // newer item brings it back. 0 when it is not settled.
       .integer("settled_at", 0),
+      // Its place among those pinned in the Inbox, apart from `pinned`, which is
+      // its pin in its project. Settling clears it.
+      .integer("inbox_pinned", 0),
       .text("goal"),
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // A workspace: one name in the sidebar, linked to a folder on each of its devices.
-    Table("workspaces", .newestWins, [
+    // A project: one name in the sidebar, linked to a folder on each of its devices.
+    Table("projects", .newestWins, [
       .text("name", ""),
       .integer("pinned", 0),
       // Order in the sidebar, lowest first.
       .integer("position", 0),
       // The device new chats start on while it is online; null for its first.
       .text("default_machine_id"),
-      // The workspace a device was unlinked from to make this one, and the folders
+      // The project a device was unlinked from to make this one, and the folders
       // the unlink left there, as a JSON array of ids.
       .text("split_from"),
       .text("split_kept", "[]"),
       .integer("created_at", 0),
     ]),
-    // A workspace that joined another; `id` is its id. It is no longer shown, and its
+    // A project that joined another; `id` is its id. It is no longer shown, and its
     // folders, notes and apps, even those filed in it by a machine that has not synced
-    // the join, are read as in `target`, the workspace it joined, until that is removed.
-    // A row of its own, so no edit of the workspace or its folders can undo it.
-    Table("workspace_joins", .newestWins, [
+    // the join, are read as in `target`, the project it joined, until that is removed.
+    // A row of its own, so no edit of the project or its folders can undo it.
+    Table("project_joins", .newestWins, [
       .text("target", ""),
       .integer("joined_at", 0),
     ]),
-    // A folder: a directory on one machine, in one workspace.
+    // A folder: a directory on one machine, in one project.
     Table("folders", .newestWins, [
       .text("machine_id", ""),
-      .text("workspace_id", ""),
+      .text("project_id", ""),
       .text("path", ""),
       // The server made the directory, so deleting the folder may delete it.
       .integer("managed", 0),
-      // When it joined its workspace; the workspace's devices go in that order.
+      // When it joined its project; the project's devices go in that order.
       .integer("linked_at", 0),
       // When it was chosen for new chats on its machine; the newest of a
-      // workspace's folders there is its current one. 0 when never chosen.
+      // project's folders there is its current one. 0 when never chosen.
       .integer("chosen_at", 0),
       .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines"), Parent(column: "workspace_id", table: "workspaces")]),
+    ], parents: [Parent(column: "machine_id", table: "machines"), Parent(column: "project_id", table: "projects")]),
     // The other directories on a folder's machine its agents may use; `id` is the
     // folder's. A row of its own, so editing them never undoes a move of the folder.
     Table("folder_references", .newestWins, [
@@ -219,8 +222,8 @@ public enum Schema {
     ], naturalKey: []),
     // Scheduled tasks, timers and wake-ups. A timer or wake-up belongs to its
     // session's machine, which alone writes and fires it. A task belongs to its
-    // workspace: any machine may write it, and it runs on its preferred device while
-    // that is online, else on the workspace's first online device. What a machine
+    // project: any machine may write it, and it runs on its preferred device while
+    // that is online, else on the project's first online device. What a machine
     // has worked out about firing is local (`schedule_state`); a task's runs are
     // `schedule_runs`.
     Table("schedules", .newestWins, [
@@ -233,8 +236,8 @@ public enum Schema {
       .text("prompt", ""),
       .text("session_id"),
       .integer("new_session", 0),
-      // A task's workspace, whose current folder on the running device its session uses.
-      .text("workspace_id"),
+      // A task's project, whose current folder on the running device its session uses.
+      .text("project_id"),
       // The device a task runs on while it is online.
       .text("preferred_machine_id"),
       .text("runtime"),
@@ -314,7 +317,7 @@ public enum Schema {
     Table("artifacts", .newestWinsKeepLoser(history: "artifact_versions"), [
       .text("kind", ""),
       .text("title", ""),
-      .text("workspace_id"),
+      .text("project_id"),
       // The document, including an app's saved state.
       .text("body", ""),
       // One line under the title, taken from the document when it is written.
@@ -416,12 +419,16 @@ public enum Schema {
       // next one opened is new, and its first turn is told where the
       // conversation so far is saved.
       .integer("continued", 0),
+      // It was continued because the chat moved to another folder or
+      // machine, which its first turn is told.
+      .text("moved", ""),
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
-    // Native sessions a session had before its current one (one the runtime
-    // lost, before the chat continued), so their usage stays filed under it.
+    // Native sessions a session had before the chat continued in a new one
+    // (the runtime lost them, or the chat moved), so their usage stays
+    // filed under it.
     Table("earlier_native_sessions", .local, [
       .text("session_id", ""),
       .text("runtime", ""),
@@ -541,8 +548,8 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Removes only what `convertEarlier` and
-  /// `convertFolders` find.
+  /// missing columns and indexes. Changes only what `convertEarlier`,
+  /// `convertFolders` and `convertPagesAndSheets` find.
   static func apply(to connection: Connection) throws {
     try convertEarlier(connection)
     for table in tables {
@@ -562,6 +569,7 @@ public enum Schema {
       }
     }
     try convertFolders(connection)
+    try convertPagesAndSheets(connection)
   }
 
   /// Columns earlier releases kept that are gone now, each found by its
@@ -573,12 +581,12 @@ public enum Schema {
     }
   }
 
-  /// Earlier releases had no workspaces: each machine's folders were in the sidebar
+  /// Earlier releases had no projects: each machine's folders were in the sidebar
   /// themselves, with their own name, pin and place, and notes and scheduled tasks
-  /// named a folder. Each folder becomes a workspace of its own with the folder's id,
+  /// named a folder. Each folder becomes a project of its own with the folder's id,
   /// stamp and counter, so every library makes the same rows from the same folder,
   /// whatever it had synced, and later writes sync over them as usual. Notes and apps
-  /// go to their folder's workspace, and a scheduled task to its folder's workspace,
+  /// go to their folder's project, and a scheduled task to its folder's project,
   /// preferring the machine it ran on. Every row it writes is given a new `changed`,
   /// so each other machine pulls them again past its cursor, and none shares a
   /// counter that a page could end between.
@@ -590,17 +598,17 @@ public enum Schema {
     try connection.execute("BEGIN IMMEDIATE")
     do {
       try connection.execute("""
-        INSERT OR IGNORE INTO workspaces (id, stamp, changed, deleted, name, pinned, position, created_at)
+        INSERT OR IGNORE INTO projects (id, stamp, changed, deleted, name, pinned, position, created_at)
         SELECT id, stamp, changed, deleted,
           CASE deleted WHEN 0 THEN COALESCE(name, '') ELSE '' END,
           CASE deleted WHEN 0 THEN COALESCE(pinned, 0) ELSE 0 END,
           CASE deleted WHEN 0 THEN COALESCE(position, 0) ELSE 0 END,
           CASE deleted WHEN 0 THEN COALESCE(created_at, 0) ELSE 0 END
-        FROM folders WHERE workspace_id = ''
+        FROM folders WHERE project_id = ''
         """)
       try connection.execute("""
-        UPDATE folders SET workspace_id = id, linked_at = created_at, chosen_at = created_at
-        WHERE workspace_id = '' AND deleted = 0
+        UPDATE folders SET project_id = id, linked_at = created_at, chosen_at = created_at
+        WHERE project_id = '' AND deleted = 0
         """)
       // Every live folder gets its row, even with none, so a list cleared on one machine
       // wins over one another machine still had.
@@ -613,20 +621,20 @@ public enum Schema {
       }
       var moved: [(table: String, id: String)] = []
       if try has("artifacts", "folder_id") {
-        let filter = "workspace_id IS NULL AND folder_id IS NOT NULL"
+        let filter = "project_id IS NULL AND folder_id IS NOT NULL"
         moved += try connection.query("SELECT id FROM artifacts WHERE \(filter)").compactMap { $0.text("id") }.map { ("artifacts", $0) }
-        try connection.execute("UPDATE artifacts SET workspace_id = folder_id WHERE \(filter)")
+        try connection.execute("UPDATE artifacts SET project_id = folder_id WHERE \(filter)")
       }
       if try has("schedules", "folder_id") {
         // The folder's id, whether or not this library holds the folder: every library writes the same.
         let filter = "kind = 'task' AND deleted = 0"
         moved += try connection.query("SELECT id FROM schedules WHERE \(filter)").compactMap { $0.text("id") }.map { ("schedules", $0) }
         try connection.execute("""
-          UPDATE schedules SET workspace_id = folder_id, preferred_machine_id = machine_id, machine_id = '' WHERE \(filter)
+          UPDATE schedules SET project_id = folder_id, preferred_machine_id = machine_id, machine_id = '' WHERE \(filter)
           """)
       }
       var touched: [(table: String, id: String)] = []
-      for table in ["workspaces", "folders", "folder_references"] {
+      for table in ["projects", "folders", "folder_references"] {
         touched += try connection.query("SELECT id FROM \(table) ORDER BY changed, id").compactMap { $0.text("id") }.map { (table, $0) }
       }
       if var counter = try connection.query("SELECT changed FROM this_machine").first?.integer("changed") {

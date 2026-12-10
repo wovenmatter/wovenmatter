@@ -44,6 +44,7 @@ private enum CrossLinkedPage: Hashable {
 private enum SettingsRoute: Equatable {
     case landing
     case general
+    case browser
     case updates
     case permissions
     case accounts(String)
@@ -51,6 +52,9 @@ private enum SettingsRoute: Equatable {
     case agents
     case piDurable(String, HarnessSettingsOrigin)
     case harness(AgentRuntimeKind, String?, HarnessSettingsOrigin)
+    /// Woven MCP and the MCP gateway.
+    case mcp
+    case mcpGateway
     case wovenMCP
     /// A bot's own Woven MCP page.
     case wovenMCPBot(String)
@@ -72,6 +76,7 @@ struct SettingsView: View {
     /// Where each cross-linked page was opened from; Back returns there.
     @State private var origins: [CrossLinkedPage: SettingsRoute] = [:]
     @State private var macAccess = MacAccessSetupModel.shared
+    @State private var gateway = MCPGatewayModel()
     private var updates: UpdatesStore { model.updates }
 
     private var theme: WovenTheme {
@@ -94,6 +99,8 @@ struct SettingsView: View {
                     onOpenCodex: { route = harnessRoute(.codex, machineID: nil, origin: .general) },
                     onOpenUpdates: { open(.updates, .updates, from: .general) }
                 )
+            case .browser:
+                SettingsBrowserView(reservesRailControlSpace: reservesRailControlSpace, onBack: { route = .landing })
             case .updates:
                 SettingsUpdatesView(
                     model: model,
@@ -146,6 +153,22 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(origin),
                     onBack: { route = origin.route }
+                )
+            case .mcp:
+                SettingsMCPView(
+                    model: model,
+                    gateway: gateway,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .landing },
+                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .mcp) },
+                    onOpenGateway: { route = .mcpGateway }
+                )
+            case .mcpGateway:
+                SettingsMCPGatewayView(
+                    model: model,
+                    gateway: gateway,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .mcp }
                 )
             case .wovenMCP:
                 SettingsWovenMCPView(
@@ -272,7 +295,9 @@ struct SettingsView: View {
         case "updates": if route != .updates { open(.updates, .updates, from: .landing) }
         #if DEBUG
         case "agents": route = .agents
-        case "woven-mcp": route = .wovenMCP
+        case "woven-mcp": open(.wovenMCP, .wovenMCP, from: .mcp)
+        case "mcp": route = .mcp
+        case "mcp-gateway": route = .mcpGateway
         case "opencode": route = harnessRoute(.opencode, machineID: nil, origin: .agents)
         case "codex": route = harnessRoute(.codex, machineID: nil, origin: .agents)
         case "claude-code": route = harnessRoute(.claudeCode, machineID: nil, origin: .agents)
@@ -310,6 +335,7 @@ struct SettingsView: View {
         switch route {
         case .landing: "Settings"
         case .general: "General"
+        case .browser: "Browser"
         case .updates: "Updates"
         case .permissions: "Permissions & Access"
         case .accounts: "Subscriptions & API Keys"
@@ -317,6 +343,8 @@ struct SettingsView: View {
         case .agents: "Agents"
         case .piDurable: "Pi Durable"
         case .harness(let kind, _, _): kind.displayName
+        case .mcp: "MCP"
+        case .mcpGateway: "MCP Gateway"
         case .wovenMCP: "Woven MCP"
         case .wovenMCPBot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
         case .devices(let id): id.flatMap { model.machines.machine(id: $0)?.name } ?? "Devices"
@@ -409,10 +437,16 @@ struct SettingsView: View {
                     action: { open(.bots, .bots, from: .landing) }
                 )
                 SettingsDestinationRow(
-                    title: "Woven MCP",
-                    detail: "Agent tools, connected apps, bots, and outside access.",
+                    title: "Browser",
+                    detail: "Where links open, and dark mode.",
+                    icon: { LucideIcon(glyph: .globe, size: 15) },
+                    action: { route = .browser }
+                )
+                SettingsDestinationRow(
+                    title: "MCP",
+                    detail: "Woven MCP, and MCP servers for every agent.",
                     icon: { LucideIcon(glyph: .plug, size: 15) },
-                    action: { open(.wovenMCP, .wovenMCP, from: .landing) }
+                    action: { route = .mcp }
                 )
                 SettingsDestinationRow(
                     title: "Devices",
@@ -559,7 +593,7 @@ private struct SettingsHarnessView: View {
                 SettingsAgentLogoSection(style: CodexLogoStyle.self, settings: model.settings)
             }
             if showsMachinePicker {
-                SettingsWorkspacePicker(title: "Applies to", scope: $scope, machines: machines)
+                SettingsDevicePicker(title: "Applies to", scope: $scope, machines: machines)
             }
             SettingsHarnessAccounts(model: model, runtimeKind: runtimeKind, scope: scope)
             SettingsAgentDefaultsSection(model: model, runtime: runtimeKind, scope: scope, managesSharing: true)

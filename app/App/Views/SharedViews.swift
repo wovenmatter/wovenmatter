@@ -78,7 +78,7 @@ struct RevealRailButton: View {
             .frame(width: width, height: height)
         }
         .buttonStyle(WovenIconButtonStyle())
-        .help(side == .left ? "Show agents" : "Show workspace")
+        .help("Show sidebar")
     }
 }
 
@@ -171,9 +171,9 @@ extension View {
     }
 }
 
-struct WorkspaceNamePopover: View {
+struct ProjectNamePopover: View {
     let title: String
-    var placeholder = "Workspace name"
+    var placeholder = "Project name"
     let actionTitle: String
     @Binding var name: String
     /// An empty name may be committed, to go back to a default.
@@ -216,7 +216,7 @@ struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
-    @State private var workspaceHoverTask: Task<Void, Never>?
+    @State private var projectHoverTask: Task<Void, Never>?
     @State private var readAheadTask: Task<Void, Never>?
     let icon: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
@@ -246,8 +246,8 @@ struct RailRow: View {
     var onManageReferences: (() -> Void)? = nil
     var destructiveMenuTitle: String? = nil
     var onDelete: (() -> Void)? = nil
-    var workspaceDetails: WorkspaceHoverDetails? = nil
-    var presentedWorkspaceID: Binding<String?> = .constant(nil)
+    var projectDetails: ProjectHoverDetails? = nil
+    var presentedProjectID: Binding<String?> = .constant(nil)
     /// The row is pressed (true), before it is let go and acts, or let go (false).
     var onPress: ((Bool) -> Void)? = nil
     let action: () -> Void
@@ -263,7 +263,7 @@ struct RailRow: View {
             reduceMotion: reduceMotion
         )
         Button {
-            dismissWorkspaceDetails()
+            dismissProjectDetails()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -309,7 +309,7 @@ struct RailRow: View {
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityValue(workspaceDetails?.accessibilityValue ?? "")
+        .accessibilityValue(projectDetails?.accessibilityValue ?? "")
         .onChange(of: hovered) { _, isHovered in
             readAheadTask?.cancel()
             readAheadTask = nil
@@ -317,30 +317,30 @@ struct RailRow: View {
                 // So the chat shows the moment it is chosen.
                 readAheadTask = Task { @MainActor in await appModel?.sessions.readAheadAfterHover(conversationID) }
             }
-            workspaceHoverTask?.cancel()
-            if isHovered, let workspaceDetails {
-                workspaceHoverTask = Task { @MainActor in
+            projectHoverTask?.cancel()
+            if isHovered, let projectDetails {
+                projectHoverTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedWorkspaceID.wrappedValue = workspaceDetails.id
+                    presentedProjectID.wrappedValue = projectDetails.id
                 }
             } else {
-                dismissWorkspaceDetails()
+                dismissProjectDetails()
             }
         }
         .background {
-            if let workspaceDetails {
+            if let projectDetails {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedWorkspaceID.wrappedValue == workspaceDetails.id },
-                    set: { if !$0 { dismissWorkspaceDetails() } }
+                    get: { presentedProjectID.wrappedValue == projectDetails.id },
+                    set: { if !$0 { dismissProjectDetails() } }
                 )) {
-                    WorkspaceHoverCard(details: workspaceDetails)
+                    ProjectHoverCard(details: projectDetails)
                 }
             }
         }
         .onDisappear {
             readAheadTask?.cancel()
-            dismissWorkspaceDetails()
+            dismissProjectDetails()
         }
         .contextMenu {
             if hasContextMenu {
@@ -384,11 +384,11 @@ struct RailRow: View {
             }
         }
     }
-    private func dismissWorkspaceDetails() {
-        workspaceHoverTask?.cancel()
-        workspaceHoverTask = nil
-        if let workspaceDetails, presentedWorkspaceID.wrappedValue == workspaceDetails.id {
-            presentedWorkspaceID.wrappedValue = nil
+    private func dismissProjectDetails() {
+        projectHoverTask?.cancel()
+        projectHoverTask = nil
+        if let projectDetails, presentedProjectID.wrappedValue == projectDetails.id {
+            presentedProjectID.wrappedValue = nil
         }
     }
 }
@@ -416,6 +416,19 @@ struct DisclosureHeading: View {
     }
 }
 
+/// The line under a list's pinned rows.
+struct PinnedSeparator: View {
+    @Environment(\.wovenTheme) private var theme
+
+    var body: some View {
+        Rectangle()
+            .fill(theme.palette.border)
+            .frame(height: 1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+    }
+}
+
 struct EmptyListRow: View {
     let text: String
 
@@ -440,6 +453,9 @@ struct ConversationRow: View {
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
     var inboxAction: InboxRowAction? = nil
+    /// The chat's pin in the Inbox, in the Inbox.
+    var inboxPin: RowPin? = nil
+    var pinnedNeighbors: PinnedNeighbors? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
     let action: () -> Void
@@ -516,6 +532,8 @@ struct ConversationRow: View {
             conversation: conversation,
             isRunning: isRunning,
             inboxAction: inboxAction,
+            inboxPin: inboxPin,
+            pinnedNeighbors: pinnedNeighbors,
             onAction: onConversationAction
         ))
         .onDisappear {
@@ -635,13 +653,15 @@ struct ConversationRowLabel: View {
 
 /// A bot's main channel or own thread, the Forum or a Forum thread, listed like a chat.
 struct BotChatRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     let chat: BotChatSummary
     let selected: Bool
+    let isRunning: Bool
     /// Settle or Un-settle, from a button that replaces the time on hover.
     var inboxAction: InboxRowAction? = nil
-    /// Pins or unpins it.
-    var onTogglePin: (() -> Void)? = nil
+    /// Its pin in the Inbox.
+    let inboxPin: RowPin
     let action: () -> Void
 
     var body: some View {
@@ -661,7 +681,7 @@ struct BotChatRow: View {
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
-                activity: .inactive,
+                activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
                 showsSettle: hovered && inboxAction != nil
             )
         }
@@ -671,8 +691,11 @@ struct BotChatRow: View {
         }
         .contextMenu {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
-            if let onTogglePin { Button(chat.isPinned ? "Unpin" : "Pin", action: onTogglePin) }
+            PinMenuButtons(isPinned: inboxPin.isPinned, neighbors: inboxPin.neighbors,
+                           onSetPinned: inboxPin.setPinned, onMove: inboxPin.move)
         }
+        .id(RowMenuIdentity(id: chat.id, title: title, isPinned: inboxPin.isPinned, actionsRestricted: false,
+                            settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
@@ -722,7 +745,7 @@ struct InboxRowActionButton: View {
     }
 }
 
-/// Hover pop-out for a workspace chat row.
+/// Hover pop-out for a chat row.
 struct ConversationHoverCard: View {
     let presentation: ConversationRowPresentation
 
@@ -736,7 +759,7 @@ struct ConversationHoverCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 7) {
-                hoverRow(icon: .folder, text: meta.workspaceLabel)
+                hoverRow(icon: .folder, text: meta.projectLabel)
                 if let agent = presentation.agent, agent.runtimeKind == .opencode {
                     hoverRow(icon: .bot, text: agentDisplayName(agent))
                 }
@@ -805,10 +828,11 @@ struct NoteRow: View {
     @State private var hovered = false
     let presentation: NoteRowPresentation
     let selected: Bool
-    /// The workspaces Move to workspace offers.
-    var workspaceChoices: [WorkspaceRecord] = []
-    var workspaceID: String? = nil
-    var onMoveToWorkspace: ((String?) -> Void)? = nil
+    /// The projects Move to project offers.
+    var projectChoices: [ProjectRecord] = []
+    var projectID: String? = nil
+    var onMoveToProject: ((String?) -> Void)? = nil
+    var pinnedNeighbors: PinnedNeighbors? = nil
     let onNoteAction: (WorkspaceNoteRecord, NoteMenuAction) -> Void
     let action: () -> Void
 
@@ -842,15 +866,16 @@ struct NoteRow: View {
             .padding(.horizontal, 12)
             .frame(height: 54)
             .background(
-                selected ? theme.palette.themeStrong : hovered ? theme.palette.themeSoft : .clear,
+                selected ? theme.palette.themeStrong : hovered ? theme.palette.themeWhisper : .clear,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
-        .modifier(NoteContextMenu(note: note, workspaceChoices: workspaceChoices, workspaceID: workspaceID,
-                                  onMoveToWorkspace: onMoveToWorkspace, onAction: onNoteAction))
+        .modifier(NoteContextMenu(note: note, projectChoices: projectChoices, projectID: projectID,
+                                  onMoveToProject: onMoveToProject, pinnedNeighbors: pinnedNeighbors,
+                                  onAction: onNoteAction))
     }
 }
 
@@ -1029,17 +1054,21 @@ func shortTime(_ date: Date?) -> String {
     return date.formatted(.dateTime.month(.abbreviated).day())
 }
 
-/// The chats in a workspace, as its hover card counts them.
-struct WorkspaceContentCounts: Equatable {
+/// The chats, notes and apps in a project: its row shows the total, its hover card each kind it has.
+struct ProjectContentCounts: Equatable {
     var chats = 0
-    var total: Int { chats }
+    var notes = 0
+    var apps = 0
+    var total: Int { chats + notes + apps }
     var summary: String {
-        "\(chats) \(chats == 1 ? "chat" : "chats")"
+        let kinds = [(chats, "chat"), (notes, "note"), (apps, "app")].filter { $0.0 > 0 }
+        guard !kinds.isEmpty else { return "0 items" }
+        return kinds.map { count, noun in "\(count) \(noun)\(count == 1 ? "" : "s")" }.joined(separator: ", ")
     }
 }
 
-struct WorkspaceHoverDetails {
-    /// One device the workspace has a folder on, and that folder's directory.
+struct ProjectHoverDetails {
+    /// One device the project has a folder on, and that folder's directory.
     struct Device: Hashable {
         let name: String
         let rootPath: String?
@@ -1050,21 +1079,21 @@ struct WorkspaceHoverDetails {
     let id: String
     let name: String
     let devices: [Device]
-    let counts: WorkspaceContentCounts
+    let counts: ProjectContentCounts
 
     @MainActor
-    init(workspace: WorkspaceRecord, machines: [Machine], settings: SettingsStore, counts: WorkspaceContentCounts) {
-        id = workspace.id
-        name = workspace.name
+    init(project: ProjectRecord, machines: [Machine], settings: SettingsStore, counts: ProjectContentCounts) {
+        id = project.id
+        name = project.name
         self.counts = counts
-        let multiple = workspace.machineIDs.count > 1
-        devices = workspace.machineIDs.map { machineID in
-            let directory = workspace.current(on: machineID)
+        let multiple = project.machineIDs.count > 1
+        devices = project.machineIDs.map { machineID in
+            let directory = project.current(on: machineID)
             return Device(
                 name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
                 rootPath: directory?.rootPath,
                 referencePaths: directory?.referencePaths ?? [],
-                isDefault: multiple && workspace.defaultMachine == machineID
+                isDefault: multiple && project.defaultMachine == machineID
             )
         }
     }
@@ -1077,8 +1106,8 @@ struct WorkspaceHoverDetails {
     }
 }
 
-struct WorkspaceHoverCard: View {
-    let details: WorkspaceHoverDetails
+struct ProjectHoverCard: View {
+    let details: ProjectHoverDetails
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

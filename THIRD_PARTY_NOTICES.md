@@ -76,6 +76,23 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+## Fonts
+
+Notes offer Inter, Geist, Instrument Serif and Cal Sans, which the app bundles
+from [Google Fonts](https://github.com/google/fonts) unchanged. Each is
+licensed under the SIL Open Font License 1.1. The source commit and per-file
+hashes are recorded in `docs/assets/font-provenance.json`; the copyright
+notices and the full license are in `app/App/Fonts/FONT_LICENSES.txt`, bundled
+as `FONT_LICENSES.txt`.
+
+- [Inter](https://github.com/rsms/inter): Copyright 2020 The Inter Project Authors
+- [Geist](https://github.com/vercel/geist-font): Copyright 2024 The Geist Project Authors
+- [Instrument Serif](https://github.com/Instrument/instrument-serif): Copyright 2022 The Instrument Serif Project Authors
+- [Cal Sans](https://github.com/calcom/sans): Copyright 2021 The Cal Sans Project Authors
+
+General Sans and Satoshi are offered only where the Mac already has them
+installed; their license does not allow an app to include them.
+
 ## Inspiration
 
 Woven Matter takes inspiration from [T3 Code](https://github.com/pingdotgg/t3code)

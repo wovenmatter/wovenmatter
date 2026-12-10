@@ -185,7 +185,7 @@ struct SettingsDevicesView: View {
     }
 
     @ViewBuilder private var machineList: some View {
-        SettingsSection(title: "This Mac", detail: "Add it to workspaces from the sidebar.") {
+        SettingsSection(title: "This Mac", detail: "Add it to projects from the sidebar.") {
             if let thisMachine = model.thisMachine {
                 SettingsDestinationRow(
                     title: thisMachine.name,

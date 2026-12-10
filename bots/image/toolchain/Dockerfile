@@ -5,7 +5,7 @@
 # /opt/woven-toolchain link, so a Node or Playwright update repoints the link in an ordinary
 # update and keeps the bot's container. Built on the same Ubuntu release as ../Dockerfile; that
 # image carries Chromium's system libraries.
-FROM ubuntu:26.04
+FROM ubuntu:26.10
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl xz-utils libatomic1 \
@@ -13,11 +13,11 @@ RUN apt-get update \
 
 # Node from the official archive, checksum-verified. It links libatomic, which ../Dockerfile
 # installs too.
-ARG NODE_VERSION=26.14.0
+ARG NODE_VERSION=26.15.0
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
-      amd64) arch=x64; sum=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c ;; \
-      arm64) arch=arm64; sum=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7 ;; \
+      amd64) arch=x64; sum=a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0 ;; \
+      arm64) arch=arm64; sum=7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67 ;; \
       *) echo "unsupported architecture" >&2; exit 1 ;; \
     esac; \
     mkdir -p /opt/woven-toolchain/node /opt/woven-toolchain/bin; \

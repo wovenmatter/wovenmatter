@@ -84,20 +84,47 @@ export async function refreshCatalogs({ runtime, credentials }) {
   return before !== JSON.stringify(ids.map(id => runtime.getModels(id).map(model => model.id)));
 }
 
+// A context window in tokens, or undefined when `value` is not a usable one.
+export function contextWindowOf(value) {
+  return Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1 ? value : undefined;
+}
+
+// What Pi Durable plans for when neither the server nor the person gives a model's context
+// window. OpenAI's /models gives only ids, and the SDK needs a number to compact by, so this
+// stays as small as the windows local servers commonly start with.
+export const unknownContextWindow = 16384;
+
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
 // a provider `local-server-<uuid>` whose API key comes with the other credentials.
+// `contextWindows` gives a window per model id: the one the person set, else the one
+// the server's catalog reported.
 export function registerLocalServers(runtime, servers = []) {
   for (const server of Array.isArray(servers) ? servers : []) {
     if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
+    const windows = server.contextWindows && typeof server.contextWindows === 'object' ? server.contextWindows : {};
     runtime.registerProvider(server.id, {
       name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true,
       models: server.models.map(id => ({ id, name: id, reasoning: false, input: ['text'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 16384, maxTokens: 4096 })),
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 })),
     });
   }
 }
 
-// Checks a model server: its catalog, then a tiny unsaved Responses turn.
+// The context window a model server's catalog entry reports: the smallest of the windows it
+// says it serves, so none is overstated. vLLM and SGLang give `max_model_len`; Magnitude and
+// OpenRouter-style catalogs `context_length`, and OpenRouter the serving provider's own in
+// `top_provider`; others `context_window`; llama.cpp a slot's window in `meta.n_ctx`.
+// llama.cpp's `meta.n_ctx_train` is the length a model was trained on, not what the server
+// serves, so it is not read.
+export function reportedContextWindow(entry) {
+  const windows = [entry?.max_model_len, entry?.context_length, entry?.context_window, entry?.top_provider?.context_length, entry?.meta?.n_ctx]
+    .map(contextWindowOf).filter(Boolean);
+  return windows.length ? Math.min(...windows) : undefined;
+}
+
+// Checks a model server: its catalog, with the context window of each model that reports
+// one, then a tiny unsaved Responses turn.
 export async function probeLocalServer(address, key) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
@@ -119,13 +146,19 @@ export async function probeLocalServer(address, key) {
     try { return await response.json(); } catch { throw new Error('The server did not return an OpenAI-compatible JSON response.'); }
   }
   const listed = await request('/models');
-  const models = Array.isArray(listed?.data) ? [...new Set(listed.data.map(model => model?.id).filter(id => typeof id === 'string' && id && id.length <= 256))] : [];
+  const entries = Array.isArray(listed?.data) ? listed.data.filter(model => typeof model?.id === 'string' && model.id && model.id.length <= 256) : [];
+  const models = [...new Set(entries.map(model => model.id))];
   if (!models.length || models.length > 1000) throw new Error('The server did not return a usable model catalog. Load a model and reconnect.');
+  const contextWindows = {};
+  for (const entry of entries) {
+    const window = reportedContextWindow(entry);
+    if (window && !Object.hasOwn(contextWindows, entry.id)) contextWindows[entry.id] = window;
+  }
   const reply = await request('/responses', { model: models[0], input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');
   }
-  return { url: base, models };
+  return { url: base, models, contextWindows };
 }
 
 export const modelReference = model => `${model.provider}/${model.id}`;

@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-// The one adapter interface. Codex, Claude Code, Grok Build, OpenCode, Pi
-// Durable and bots each implement it and are treated alike.
+// The one adapter interface. Codex, Claude Code, Grok Build, Antigravity,
+// OpenCode, Pi Durable and bots each implement it and are treated alike.
 
 /// The model, thinking level and permission mode a session asks for, by the
 /// runtime's own identifiers. Nil leaves one as it is.

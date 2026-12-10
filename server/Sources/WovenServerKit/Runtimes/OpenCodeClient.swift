@@ -142,6 +142,9 @@ struct OpenCodeSSEParser: Sendable {
 
   static func decode(_ data: Data) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: data) }
 
+  /// Bytes held for an event not finished yet.
+  var buffered: Int { line.count + data.count }
+
   /// Takes more bytes and returns the events they complete. A frame that is
   /// not JSON is skipped.
   mutating func append(_ bytes: Data) -> [JSONValue] {

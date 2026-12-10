@@ -75,6 +75,8 @@ actor BotsHost {
   private(set) var resources = BotsResources.defaults
   /// The setting `bots.wovenTools` as last read: when it changes, the runtime asks for each bot's tools again.
   private var wovenTools: BotsWovenTools?
+  /// The MCP gateway's setting as last read.
+  private var gatewaySetting: JSONValue?
   private(set) var status = BotsStatus(hostMachineID: nil, state: .off)
   private var watcher: Task<Void, Never>?
   var supervisor: Task<Void, Never>?
@@ -134,6 +136,20 @@ actor BotsHost {
   }
   var toolsForTests: WovenTools? { interface.tools.current }
 
+  /// The MCP gateway's servers, offered to every bot when this machine is
+  /// their host. A server whose tools change has the bots ask again.
+  func offerGateway(_ gateway: GatewayService) {
+    interface.gateway.attach(GatewayBots(gateway: gateway) { [weak self] in
+      Task { await self?.refreshTools() }
+    })
+  }
+
+  /// Has the runtime ask for each bot's tools again.
+  private func refreshTools() {
+    guard connection != nil else { return }
+    _ = try? send(.object(["type": .string("tools.refresh")]), .ignored)
+  }
+
   // MARK: Lifetime
 
   func start() {
@@ -165,8 +181,15 @@ actor BotsHost {
       .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
     // One that cannot be read now is compared at the next change.
     let newTools = try? await library.botsWovenTools()
+    let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
     guard !Task.isCancelled else { return }
     setting = newSetting
+    // The gateway's servers or sign-ins changed, the first set up included:
+    // the bots ask for their tools again.
+    if newGateway != gatewaySetting {
+      gatewaySetting = newGateway
+      refreshTools()
+    }
     if let newTools, newTools != wovenTools {
       let changed = wovenTools != nil
       wovenTools = newTools
@@ -245,6 +268,8 @@ actor BotsHost {
       await supervisor.value
       self.supervisor = nil
     }
+    // Command servers started for the bots stop with them.
+    await interface.gateway.current?.closeAll()
     if !keepEngine { await releaseEngine() }
   }
 
@@ -690,9 +715,9 @@ func registerBots(_ router: inout Router, bots: BotsHost, library: Library, sess
     let isBotChat = try await library.session(request.sessionID)?.runtime == .bots
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: isBotChat ? nil : request.title, archived: request.archived,
-                                           pinned: request.pinned, read: request.read, settled: request.settled,
-                                           folderID: folder,
-                                           tools: request.tools)
+                                           pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
+                                           settled: request.settled, inboxPinned: request.inboxPinned,
+                                           inboxPinOrder: request.inboxPinOrder, folderID: folder, tools: request.tools)
   }
   // A bot chat is deleted in the runtime first, so it is gone at the source
   // and the bots never save it again (on this host or the next). Replaces

@@ -216,6 +216,20 @@ class AutomationObserver;
 }
 @end
 
+// What pages see as the preferred color scheme. Alloy-style browsers ignore
+// the request context's Chrome color scheme, so each tab emulates it. The
+// emulation lasts for the tab, across navigations and processes.
+static void ApplyColorScheme(CefRefPtr<CefBrowser> browser, BOOL dark) {
+  auto feature = CefDictionaryValue::Create();
+  feature->SetString("name", "prefers-color-scheme");
+  feature->SetString("value", dark ? "dark" : "light");
+  auto features = CefListValue::Create();
+  features->SetDictionary(0, feature);
+  auto params = CefDictionaryValue::Create();
+  params->SetList("features", features);
+  browser->GetHost()->ExecuteDevToolsMethod(0, "Emulation.setEmulatedMedia", params);
+}
+
 // Loads a page's pending address in a later CEF task: CEF defers a load asked
 // for inside OnAfterCreated to a task that could otherwise run after, and
 // replace, a newer address.
@@ -339,6 +353,7 @@ class BrowserClient final : public CefClient,
     // while its first address is still to load.
     if (page.pendingURL && !page.closing) page.firstLoadQueued = YES;
     page->browser_ = browser;
+    ApplyColorScheme(browser, page.runtime.darkMode);
     NSView *native = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
     native.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     native.frame = page.view.bounds;
@@ -888,6 +903,12 @@ static NSString *const CredentialPromptFailure =
   if (_stopping) { [self finishShutdownIfReady]; return; }
   for (WMBrowserPage *page in _pages.allObjects) [page createBrowser];
 }
+- (void)setDarkMode:(BOOL)darkMode {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  if (_darkMode == darkMode) return;
+  _darkMode = darkMode;
+  for (WMBrowserPage *page in _pages) if (page->browser_) ApplyColorScheme(page->browser_, darkMode);
+}
 - (void)failStart:(NSString *)message {
   _starting = NO;
   for (WMBrowserPage *page in _pages.allObjects) [page failToStart:message];
@@ -971,7 +992,7 @@ static NSString *const CredentialPromptFailure =
 }
 - (void)finishShutdownIfReady {
   if (!_stopping || _pages.count || !_running) return;
-  // Never call CefShutdown inside a CEF callback or CefDoMessageLoopWork.
+  // Answer outside any CEF callback or CefDoMessageLoopWork.
   CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
     if (!self.stopping || !self.running || self.pages.count) return;
     if (self.pumping) {
@@ -982,21 +1003,27 @@ static NSString *const CredentialPromptFailure =
       [NSRunLoop.mainRunLoop addTimer:retry forMode:NSRunLoopCommonModes];
       return;
     }
-    if (self.shutdownRequested) {
-      [self.pumpTimer invalidate]; self.pumpTimer = nil;
-      self.running = NO;
-      CefShutdown();
-      self->app_ = nullptr;
-      self->loader_.reset();
-      if (self.temporaryProfileRoot) {
-        [NSFileManager.defaultManager removeItemAtPath:self.temporaryProfileRoot error:nil];
-        self.temporaryProfileRoot = nil;
-      }
-    }
     void (^completion)(BOOL) = self.shutdownCompletion;
     self.shutdownCompletion = nil;
     if (completion) completion(YES);
   });
   CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+// AppKit still runs the run loop after a quit is approved, to finish saving
+// window state. Chromium's delayed calls there read what CefShutdown frees, so
+// CEF stays alive until that is over.
+- (void)finishTermination {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  // Never call CefShutdown inside CefDoMessageLoopWork or with a browser open.
+  if (!_running || !_shutdownRequested || _pages.count || _pumping) return;
+  [_pumpTimer invalidate]; _pumpTimer = nil;
+  _running = NO;
+  CefShutdown();
+  app_ = nullptr;
+  loader_.reset();
+  if (_temporaryProfileRoot) {
+    [NSFileManager.defaultManager removeItemAtPath:_temporaryProfileRoot error:nil];
+    self.temporaryProfileRoot = nil;
+  }
 }
 @end

@@ -12,9 +12,9 @@ final class LibraryItemsStore {
     var query = LibraryQuery()
     /// The items that match the last query.
     private(set) var items: [WorkspaceLibraryItem] = []
-    /// Every place, workspace and runtime with items, for the filters.
+    /// Every place, project and runtime with items, for the filters.
     private(set) var places: [LibraryPlace] = []
-    private(set) var workspaces: [LibraryWorkspace] = []
+    private(set) var projects: [LibraryProject] = []
     private(set) var runtimes: [RuntimeKind] = []
     /// The page shown, from 0, and whether another follows it.
     var page = 0
@@ -42,7 +42,7 @@ final class LibraryItemsStore {
         self.server = server
     }
 
-    /// Chats or workspaces changed in the library.
+    /// Chats or projects changed in the library.
     func libraryChanged() { revision += 1 }
 
     /// Items on one page, so a long history is read and drawn a page at a time.
@@ -74,7 +74,7 @@ final class LibraryItemsStore {
                 page -= 1
                 return
             }
-            workspaces = read.workspaces
+            projects = read.projects
             items = read.items.map(workspaceItem)
             hasNextPage = read.more
             places = read.places
@@ -92,7 +92,7 @@ final class LibraryItemsStore {
         guard let server, server.isConnected else { return }
         do {
             let page = try await server.call(ListLibraryItems(kinds: [.image], limit: 500))
-            workspaces = page.workspaces
+            projects = page.projects
             var seen = Set<String>()
             images = page.items.filter { seen.insert($0.attachment?.digest ?? $0.id).inserted }.map(workspaceItem)
         } catch {
@@ -177,11 +177,11 @@ final class LibraryItemsStore {
 
     // MARK: Names
 
-    /// A place's name in the filters: a workspace, No workspace or Bots.
+    /// A place's name in the filters: a project, No project or Bots.
     func placeName(_ place: LibraryPlace) -> String {
-        guard let workspaceID = place.workspaceID else { return "Bots" }
-        if workspaceID.isEmpty { return "No workspace" }
-        return workspaces.first { $0.id == workspaceID }?.name ?? "Workspace"
+        guard let projectID = place.projectID else { return "Bots" }
+        if projectID.isEmpty { return "No project" }
+        return projects.first { $0.id == projectID }?.name ?? "Project"
     }
 
     private func workspaceItem(_ item: WovenProtocol.LibraryItem) -> WorkspaceLibraryItem {
@@ -189,7 +189,7 @@ final class LibraryItemsStore {
         if item.runtime == .bots {
             place = item.bot?.kind == .forum || item.bot?.kind == .forumThread ? "The Forum" : "Bots"
         } else {
-            place = item.workspaceID.flatMap { id in workspaces.first { $0.id == id }?.name } ?? "No workspace"
+            place = item.projectID.flatMap { id in projects.first { $0.id == id }?.name } ?? "No project"
         }
         return WorkspaceLibraryItem(item: item, placeName: place)
     }

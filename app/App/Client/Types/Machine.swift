@@ -116,6 +116,16 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// Whether its chats offer a permission selector. Pi Durable has no
+    /// permission modes, Antigravity runs only in Full access, and OpenCode's
+    /// are its agents (Build, Plan).
+    var offersPermissions: Bool {
+        switch self {
+        case .codex, .claudeCode, .grokBuild: true
+        case .defaultAgent, .antigravity, .opencode: false
+        }
+    }
+
     /// The harness's native Full access mode: the default for every new chat.
     var fullAccessPermission: String? {
         switch self {

@@ -132,9 +132,11 @@ public final class WovenServer: Sendable {
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
     let toolKeys = ToolKeys(socketPath: try SocketFolder.path("tools.sock", for: options.dataFolder))
+    let gateway = GatewayService(library: library, secrets: secrets)
     let sessions = SessionManager(library: library, runtimes: options.runtimes,
                                   scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true),
-                                  toolKeys: toolKeys)
+                                  worktrees: options.dataFolder.appendingPathComponent("worktrees", isDirectory: true),
+                                  foldersRoot: options.foldersRoot, toolKeys: toolKeys, gateway: gateway)
     await sessions.start()
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
@@ -145,13 +147,31 @@ public final class WovenServer: Sendable {
                               claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
                               woke: { await peers.newRound() })
     await sessions.settle(on: { await peers.firstRoundDone })
+    // A chat moving to another machine is handed to that machine's server.
+    @Sendable func callPeer<R: Request>(_ request: R, on machineID: String, timeout: Duration) async throws -> R.Reply {
+      let name = await library.deviceName(machineID)
+      let unreachable = ProtocolError(.ownerUnreachable, "\(name) is not reachable, so the chat cannot move there now.",
+                                      machineID: machineID)
+      guard let client = await peers.client(for: machineID) else { throw unreachable }
+      do {
+        return try await client.call(request, timeout: timeout)
+      } catch let error as ProtocolError {
+        throw error
+      } catch {
+        throw unreachable
+      }
+    }
+    await sessions.handOff(SessionManager.HandOff(
+      check: { check, machineID in _ = try await callPeer(check, on: machineID, timeout: .seconds(30)) },
+      // Setting up its code there can take a while: cloning its repository, say.
+      take: { take, machineID in try await callPeer(take, on: machineID, timeout: .seconds(3600)) }))
     if options.learnsRuntimeOptions { Task { await sessions.learnAll() } }
     let tailnetListener = options.tailnetPort.map {
       TailnetListener(tailnet: options.tailnet, port: $0, interval: options.tailnetLookInterval)
     }
     var routes = makeRouter(library: library, sessions: sessions, peers: peers, appVersion: options.appVersion,
                             libraryShape: options.libraryShape, fixedAddress: options.listen?.host, tailnetListener: tailnetListener)
-    registerWorkspaces(&routes, library: library, peers: peers, root: options.foldersRoot)
+    registerProjects(&routes, library: library, peers: peers, root: options.foldersRoot)
     registerRuntimes(&routes, sessions: sessions, secrets: secrets)
     registerStorage(&routes, dataFolder: options.dataFolder)
     registerLocalModelServers(&routes, sessions: sessions, secrets: secrets)
@@ -172,8 +192,10 @@ public final class WovenServer: Sendable {
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
     registerTools(&routes, tools: tools)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
+    registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
-    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools)
+    await bots.offerGateway(gateway)
+    let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
     try endpoint.start()
     #if os(macOS)
     let install: LinuxInstall? = LinuxInstall(bundle: LinuxInstall.standardBundle, instance: options.instance,
@@ -485,8 +507,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
-                                           pinned: request.pinned, read: request.read, settled: request.settled,
-                                           folderID: folder)
+                                           pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
+                                           settled: request.settled, inboxPinned: request.inboxPinned,
+                                           inboxPinOrder: request.inboxPinOrder, folderID: folder)
   }
   router.on(DeleteSession.self) { request, _ in
     await sessions.close(request.sessionID)
@@ -539,6 +562,32 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     try await sessions.host(for: request.sessionID).continueSession()
     return Done()
   }
+  router.on(MoveSession.self) { request, _ in
+    try await sessions.move(request.sessionID, to: request.machineID, folderID: request.folderID, clone: request.clone,
+                            keepGoing: request.keepGoing)
+  }
+  router.on(CheckTakeSession.self) { request, caller in
+    guard caller.hello.role == .server else {
+      throw ProtocolError(.badRequest, "Only the server that owns a chat asks whether another machine can take it.")
+    }
+    try await sessions.checkTake(request)
+    return Done()
+  }
+  router.on(TakeSession.self) { request, caller in
+    guard caller.hello.role == .server else {
+      throw ProtocolError(.badRequest, "Only the server that owns a chat hands it to another machine.")
+    }
+    // The chat's code comes from the content store of the machine it leaves.
+    var bundle: URL?
+    if let digest = request.code?.bundle {
+      if try await library.contentFile(digest) == nil { _ = await peers.fetchContent(digest) }
+      guard let file = try await library.contentFile(digest) else {
+        throw ProtocolError(.failed, "The chat's code did not arrive here. Try again.")
+      }
+      bundle = file
+    }
+    return try await sessions.take(request, bundle: bundle, from: caller.hello.machine.id)
+  }
 
   router.on(ListSettings.self) { _, _ in
     try await library.settings()
@@ -551,6 +600,10 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // What runtimes were last used with and offer is written by the servers they ran on.
     guard !request.key.hasPrefix(RuntimeChoices.lastUsedPrefix), !request.key.hasPrefix(RuntimeOptions.settingPrefix) else {
       throw ProtocolError(.badRequest, "Servers keep \(request.key) from what their runtimes do.")
+    }
+    // The gateway's servers are saved with their secrets, through its own requests.
+    guard request.key != GatewayStore.settingKey else {
+      throw ProtocolError(.badRequest, "MCP gateway servers are changed in Settings → MCP → MCP Gateway.")
     }
     return try await library.setSetting(request.key, to: request.value)
   }

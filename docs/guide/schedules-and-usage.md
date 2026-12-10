@@ -9,9 +9,9 @@ chat at a set time with a message the agent left for itself. Ask an agent to
 set any of these up with the Woven tools; agents can also list, change and
 delete them.
 
-A scheduled task belongs to a workspace and has a preferred device. It runs
-there while that device is online, and otherwise on another of the workspace's
-devices, in the workspace's folder on that device. A timer or wake-up runs on
+A scheduled task belongs to a project and has a preferred device. It runs
+there while that device is online, and otherwise on another of the project's
+devices, in the project's folder on that device. A timer or wake-up runs on
 its chat's device. A Linux machine keeps running entries while your Macs are
 off. On a Mac, entries run while its Woven server is running.
 

@@ -5,7 +5,7 @@ when an intentional design change is accepted.
 
 - **macOS menu bar:** keep File, Edit, Appearance, Window, and Help after the app
   menu. File contains New Chat, New Note, New Browser Tab, Start/Stop Dictation,
-  and Refresh. Route creation through the selected workspace's existing
+  and Refresh. Route creation through the selected project's existing
   flows. Preserve native Undo/Redo and clipboard commands in Edit; keep theme and
   sidebar layout in Appearance. Do not add a separate View or Workspace menu.
   Keep Window for native close, minimize, zoom, layout, and window-switching
@@ -33,27 +33,30 @@ when an intentional design change is accepted.
   auto mode under the harness's own name (Codex Approve for me, Claude Code and
   Grok Build Auto). List Full access first; it is the default everywhere. Never
   offer an ask-for-approval mode.
-  Permission buttons use the fullest label that fits, then explicit shorter
-  labels, then an icon. Never ellipsize these labels or collapse distinct modes
+  From left to right the selectors are model, thinking level, permissions, then
+  Tools. Only Codex, Claude Code and Grok Build have a permission selector.
+  Permission buttons have a shield icon and use the fullest label that fits,
+  then explicit shorter labels, then the icon alone. Never ellipsize these
+  labels or collapse distinct modes
   such as Auto and Auto Accept into the same text. Popouts retain full labels
   and descriptions. On iPhone, keep the composer controls on one compact row:
   add, model name, thinking level, permission key, tools icon, and send. Keep
   permission and tool labels inside their popouts so the model and thinking
   selection stay visible. Keep the dictation microphone beside the text entry
   area above this row. A chat's composer draws its model, thinking level,
-  permission, Tools and workspace controls in its first frame, with the values
+  permission, Tools and project controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
   A new chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings,
-  and, once the chat has started, the others dimmed. Its workspace picker
-  lists All workspaces, then every workspace in the sidebar's order; a chat
+  and, once the chat has started, the others dimmed. Its project picker
+  lists All projects, then every project in the sidebar's order; a chat
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
   quiet action above the input. Use regular-weight secondary text, allow wrapping,
-  and open Pi Durable settings in the relevant workspace scope.
+  and open Pi Durable settings in the relevant device scope.
 - **Components:** reuse the shared cards, selectors, search fields, and button
   styles in `WovenStyle.swift` and `DesktopDesign.swift`, and the page/row
   patterns in
@@ -62,14 +65,14 @@ when an intentional design change is accepted.
 - **Mobile Quick Chat:** name the device conversation feature **Quick Chat**,
   with **Powered by Pi Durable** in its setup explanation. Mac/Linux agents retain
   their harness names. On the mobile home page and in the New Chat menu Quick
-  Chat comes first and the workspaces follow it, each once under its own name.
+  Chat comes first and the devices follow it, each once under its own name.
   A message sent to a Mac or Linux session shows at once with quiet caption
   progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
   Mac and Linux devices that are reachable now; Settings → Devices keeps
   every saved device with its connection state. Each device's page, this Mac's
   included, shows its status, then **Appears as**: its name in every Mac's sidebar
   and composer, which leaves the machine's name as it is. Never add an "Unavailable
-  device" group: chats whose device is not listed stay in All workspaces.
+  device" group: chats whose device is not listed stay in All projects.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
   connecting a provider is the user's choice to use it.
@@ -98,8 +101,9 @@ when an intentional design change is accepted.
   Antigravity, and OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, Woven MCP, Devices, Apple
-  Devices, Background Server, Dictation, then Analytics and Privacy. Subscriptions & API Keys, Permissions &
+  Subscriptions & API Keys, GitHub, Agents, Bots, Browser, MCP, Devices, Apple
+  Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
+  two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
 - **Updates:** the one home for versions and updates.
   - **The top row:** "This Mac · Woven Matter X" ("Woven Matter development
@@ -132,8 +136,11 @@ when an intentional design change is accepted.
   show only a "Versions don't match" link here.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
-  there. Then Appearance, Conversation titles, and Open Links. Open Links defaults
-  to the in-app browser. Other settings live on the page for what they affect.
+  there. Then Appearance and Conversation titles. Other settings live on the page
+  for what they affect.
+- **Browser:** Open Links, then Appearance with one Dark mode switch. Open Links
+  defaults to the in-app browser. Dark mode defaults off and tells every tab's
+  pages, including frames, to prefer dark colors; it does not restyle pages.
   Summary rows whose value would be unclear before opening (Agent icons) show a
   one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
@@ -143,9 +150,9 @@ when an intentional design change is accepted.
   one switch, which applies to the library. Change the page and the policy
   together.
 - **Bots:** a Bots row with the bot icon sits in the navigation rail's top actions,
-  below Inbox and above the Workspaces heading. It opens the bot list where a workspace's
-  contents open, in its place, and changes the main area as opening a workspace does;
-  opening a workspace replaces the bot list again. The row is selected while the list is
+  below Inbox and above the Projects heading. It opens the bot list where a project's
+  contents open, in its place, and changes the main area as opening a project does;
+  opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
   Set up bots row. A bot's row shows only its name and
@@ -254,8 +261,13 @@ when an intentional design change is accepted.
   share one line. Unavailable data is never shown as zero usage or a full allowance.
 - **Tool defaults:** settings say Woven MCP and show effective defaults,
   rather than an off-looking inheritance switch. Composer controls retain Tools.
-  **Settings → Woven MCP** holds tool defaults, connected apps, bots, and outside
+  **Settings → MCP → Woven MCP** holds tool defaults, connected apps, bots, and outside
   agents; agent pages show one Woven MCP summary row for their own defaults.
+  **Settings → MCP → MCP Gateway** holds one "Give agents these servers" switch,
+  the servers (each row its name, address, and one status or action: Sign in,
+  Signed in, Add key, Not reachable, Ready or Off, with Edit, Turn off, Sign out
+  and Remove in its menu), Add server, which opens the form in place, and "Found
+  in your agents" with an Add on each.
   Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
   row with the same group switches as the tools for new chats, and one summary
   link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
@@ -308,17 +320,17 @@ when an intentional design change is accepted.
   key/token values or infer names that a harness does not expose.
 - **Pi Durable updates:** use the same compact Software row as other harnesses:
   embedded SDK versions on one summary line, installed status, and one Check for
-  updates / Update action per workspace. Update all outdated components in one staged activation. Shared scope
+  updates / Update action per device. Update all outdated components in one staged activation. Shared scope
   lists local and remote installations; an individual scope shows that installation.
-  Keep progress and errors with their workspace and preserve operation state when
+  Keep progress and errors with their device and preserve operation state when
   a remote row is collapsed.
 - **Settings disclosures:** use `SettingsDisclosureGroupStyle` throughout settings
   editors so the chevron, label, and remaining header width all toggle expansion.
   `SettingsPage` supplies this by default; standalone settings sheets apply it
   explicitly. Keep this behavior for new sections, including nested Executor controls.
   The style propagates to nested provider, credential, account, and Executor
-  defaults disclosures, workspace overrides, local model servers, fallback models,
-  and workspace synchronization.
+  defaults disclosures, device overrides, local model servers, fallback models,
+  and device synchronization.
   OpenAI, Anthropic, and Grok show their subscription first, with API keys folded
   under a Use an API key disclosure that opens when a key is saved.
   Each subscription shows one account with Reconnect/Remove, without
@@ -341,7 +353,7 @@ when an intentional design change is accepted.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
-  workspaces, New workspace, Add device…, Pinned chats, Bot
+  projects, New project, Add device…, Pinned chats, Bot
   settings…, Out of usage). Names keep their capitals: the Forum, Trash, and anything the user names (a bot's name). Empty-list rows (No pinned chats,
   No recent items) end without a period; full sentences keep theirs. Docs and
   other screens that name a sidebar label use its exact capitalization.
@@ -351,21 +363,20 @@ when an intentional design change is accepted.
     Matter. Say machine when the text is about the thing itself: adding or
     removing it, updating, restarting, storage, the tailnet, sync, usage per
     machine.
-  - **Device:** a machine as the person works with it: what a workspace has a
+  - **Device:** a machine as the person works with it: what a project has a
     folder on, what a chat runs on, and Settings → Devices. Add device picks and inspects
     a machine, then sets Woven Matter up on it. iPhones and iPads are **Apple
     devices** (Settings → Apple Devices).
-  - **Workspace:** one name in the sidebar, with a folder on each of its devices
-    and one device its default. Never a machine or the app's window.
-  - **Folder:** a directory on one device, in one workspace. Change folder… picks
+  - **Project:** one name in the sidebar, with a folder on each of its devices
+    and one device its default.
+  - **Folder:** a directory on one device, in one project. Change folder… picks
     another directory for a device.
   - **Host:** only the machine the bots run on, "the bots' host". Never a machine
     in general, and never a verb: a machine runs agents.
   - **Library:** the database that holds everything and syncs across machines.
-    Never a workspace.
   - **A bot's files:** what a bot keeps in its container. Never its workspace.
-  - Keep "This Mac" where the text is about the Mac itself, and All workspaces as
-    the choice of no workspace.
+  - Keep "This Mac" where the text is about the Mac itself, and All projects as
+    the choice of no project.
 - **Devices:** Settings → Devices lists This Mac as a status row and the other devices
   as rows that open their detail. Forms for adding
   a device open from Add device. Another device shows status with a Manage
@@ -374,70 +385,77 @@ when an intentional design change is accepted.
   owners and stopped Dev connections from the active inventory.
 - **Machines:** every machine on your tailnet that runs the Woven server reaches all
   the others; do not add per-machine permissions or execution-sharing switches.
-- **Workspace sidebar:** one Workspaces heading, collapsing like Recents, holds the
-  All workspaces row, New workspace, every workspace, then Trash, all at
-  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned workspaces lead the list without a
-  separate Pinned section. Do not list agents in the sidebar. New workspace asks for a
-  device first, then creates a directory there or links an existing one. A workspace's
+- **Project sidebar:** one Projects heading, collapsing like Recents, holds the
+  All projects row, New project, every project, then Trash, all at
+  one level and row height apart, with no extra space before Trash. There are no device sections. Pinned projects lead the list without a
+  separate Pinned section. Do not list agents in the sidebar. New project asks for a
+  device first, then creates a directory there or links an existing one. A project's
   menu has Pin, Move up, Move down, Rename, Export content, Devices… and Remove
-  workspace…. Its page shows its devices under its chat count; clicking them, or
+  project…. Its page shows its devices under its chat count; clicking them, or
   Devices…, lists each device with its folder, marks the default, and offers
   Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
-  chat in a workspace starts on its default device while that is online, else on its
-  first online device; the composer shows the device beside the workspace, and before
-  the first message it can be changed to another of the workspace's devices. Recents
+  chat in a project starts on its default device while that is online, else on its
+  first online device; the composer shows the device beside the project, and before
+  the first message it can be changed to another of the project's devices. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
-  Unassigned section: chats in no workspace appear in All workspaces and still have an
-  execution owner. Workspace hover cards match chat previews and show the chat count
-  and each device with its root directory and additional reference directories.
+  Unassigned section: chats in no project appear in All projects and still have an
+  execution owner. The number on a project's row counts its chats, notes and apps.
+  Project hover cards match chat previews and show how many of each it has, and
+  each device with its root directory and additional reference directories.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
-  with no count, level with a workspace-rail page's title and in its font (13-point
-  semibold). Beside the button that hides the sidebar, New chat and then New note start a
-  chat or a note in All workspaces, in no workspace; they are the same button as a page's New.
+  with no count, level with a content-rail page's title and in its font (13-point
+  semibold). Beside the button that hides the sidebar, New chat and then New note look
+  like a page's New and open a menu: No project, a separator, then the projects in the
+  Projects section's order. The chat or note starts in the one chosen, and the sidebar
+  stays where it is.
   These New buttons show their names in a small label under them soon after the pointer
-  rests on them. The header and the top actions, Workspaces and Recents
+  rests on them. The header and the top actions, Projects and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
   center of the next heading. Inbox's hover starts as far below the logo as the
-  Workspaces heading starts below Bots' hover (13 points). Both rails' headers share one
+  Projects heading starts below Bots' hover (13 points). Both rails' headers share one
   layout: 32-point buttons 16 points from the top and 12 from the side, 4 points apart,
   8 points between a button or the logo and the title, and the titles' first lines level.
-  The logo sits on the rows' icon line. On a workspace-rail page, what follows the header
+  The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the workspace rail, as
-  a workspace does; opening an item from them opens it in the workspace. The pages that fill the window sit along the bottom of the
+  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
+  a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
   Settings, Library, Scheduled tasks, Databases, Usage, then a globe that opens a new browser
   tab and, only while an update is available, an update button that opens Settings → Updates.
   The icon bar is only on the navigation
-  rail, never on a workspace, the Inbox or another workspace-rail page.
-- **Workspace rail pages:** a workspace (or All workspaces) and the Inbox share one shape:
+  rail, never on a project, the Inbox or another content-rail page.
+- **Content rail pages:** a project (or All projects) and the Inbox share one shape:
   the header's title and count, then **New** and the filter in its corner, then the
   search field, then the list, in every layout; with a back button, Hide sidebar follows
-  them in the corner. A workspace's page has a Chats / Notes / Apps switch, its
+  them in the corner. A project's page has a Chats / Notes / Apps switch, its
   choices as tall as a sidebar row and the whole as tall as the search field, above the
   search field, 8 points apart; the count, the search, the list and New (a new chat, note or app in
-  that workspace, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All workspaces lists
+  that project, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All projects lists
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
-- **Inbox:** opens in the workspace rail as a workspace does. Its header reads **Inbox** and
-  the number of chats in it. At the top, with no heading, are the threads to settle: every
+- **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
+  the number of chats in it; its New chat opens the navigation rail's project menu. Threads pinned in the Inbox lead
+  the list under a Pinned heading with a line below, as in a project, and stay there
+  while they work. Pin in a row's menu in the Inbox pins it there alone, and a pin in a
+  project does not show in the Inbox. Next, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
-  every workspace that is not settled and not working, pinned first, then newest first,
-  with the rows chats use. Below them, **Working** lists every thread with a turn running,
+  every project that is not pinned, settled or working, newest first,
+  with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
   marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
   default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
   new in a settled thread brings it back. Settling the open thread opens the next one, and
-  settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
-  bots, chats or bots; Device and Workspace for chats; Bot (the Forum among them), Group
+  settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
+  new in it, does not pin it again. The filter opens a popover of check rows: chats and
+  bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
 - **Sidebar layouts:** Single, Split and Adaptive, Single by default. Single and
-  Adaptive keep the one sidebar on the left; the workspace back arrow points left.
+  Adaptive keep the one sidebar on the left; the back arrow points left.
 - **Switches:** settings pages use `SettingsSwitchToggleStyle`, with the switch on the right edge of its row like every other control. Elsewhere, use `CompactSwitchToggleStyle` for boolean controls and multi-select toggles. It supplies compact native switches in a 28 × 16-point control frame before their labels on the left, in the shared forest-green action color and is the default at the app root. iPhone Tools popouts keep native switches at 65% scale inside 44 × 44-point touch frames, with labels on the left and padding around the scroll content. Markdown task-list markers remain document content.
 - **Interaction:** keep controls compact, selection fills restrained, and focus
   styling quiet. Popover and sheet text inputs use `quietTextInput()`
@@ -469,10 +487,14 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
-- **Notes and apps:** a workspace's Notes and Apps
-  switch lists the notes and apps filed in it, and New there creates one in that workspace
-  at once. Right-click a note or app for Move to workspace. Notes and apps are in the
-  library, not on a device, so a workspace holds them whichever devices it has. Apps are
+  ⌘F opens a Find row under a note's header: the compact search field, the
+  "2 of 5" count, previous and next, and close. Matches are drawn behind the
+  text and never saved into it; the current one is stronger than the rest.
+  Find adds no header button.
+- **Notes and apps:** a project's Notes and Apps
+  switch lists the notes and apps filed in it, and New there creates one in that project
+  at once. Right-click a note or app for Move to project. Notes and apps are in the
+  library, not on a device, so a project holds them whichever devices it has. Apps are
   interactive apps your agent builds, usually on live data; data connections are
   optional.
   Never call notes or apps assets or artifacts in the interface; the pane of tabs
@@ -485,11 +507,11 @@ when an intentional design change is accepted.
   message box of its own.
 - **Library:** one stream of the links, images and files exchanged with agents,
   with no collection switch. Under the title and **Search Library**, one row of
-  filter menus in one style: Sender, Workspace, Agent type, Type (Links, Images,
+  filter menus in one style: Sender, Project, Agent type, Type (Links, Images,
   Files) and Time span; the order menu sits at the title's right. Each menu
-  starts with its All choice ("All workspaces", "All types", "All time"), then
-  a separator, then the choices. Workspace lists the workspaces with items by
-  name, then No workspace, then Bots. Each menu's label is
+  starts with its All choice ("All projects", "All types", "All time"), then
+  a separator, then the choices. Project lists the projects with items by
+  name, then No project, then Bots. Each menu's label is
   plain 12-point medium text saying what it shows ("All types", "Images",
   "Research", "2 places"), in the primary color while it narrows the list,
   and each choice in effect has a native checkmark. Choose to add a choice; a
