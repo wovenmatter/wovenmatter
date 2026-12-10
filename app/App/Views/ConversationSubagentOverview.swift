@@ -18,7 +18,7 @@ struct ConversationSubagentOverview: View {
             Button { shown.toggle() } label: {
                 HStack(spacing: ConversationMetrics.labelGap) {
                     LucideIcon(glyph: .gitBranch, size: 12)
-                    Text(Self.summary(children))
+                    Text(summary(children))
                         .lineLimit(1)
                     LucideIcon(glyph: .chevronDown, size: 10)
                 }
@@ -52,7 +52,7 @@ struct ConversationSubagentOverview: View {
                 }
                 .frame(maxHeight: 360)
                 Divider().opacity(0.35)
-                Text(Self.summary(children))
+                Text(summary(children))
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.mutedForeground)
                     .padding(.horizontal, ConversationMetrics.entryGap)
@@ -107,15 +107,15 @@ struct ConversationSubagentOverview: View {
         .help("Open \(chat.title)")
     }
 
-    /// "2 working · 1 waiting · 1 failed · 1 done · 5 subagents"; a count of
-    /// none is left out, and a stopped one counts as done.
-    static func summary(_ chats: [WorkspaceConversationRecord]) -> String {
-        let working = chats.filter { $0.activity == .working }.count
-        let waiting = chats.filter { $0.activity == .blocked }.count
-        let failed = chats.filter { chat in
-            if case .failed = chat.activity { true } else { chat.activity == .idle && chat.subagent?.outcome == .failed }
-        }.count
-        let done = chats.count - working - waiting - failed
+    /// "2 working · 1 waiting · 1 failed · 1 done · 5 subagents", by each
+    /// one's `SubagentStatus`; a count of none is left out, and a stopped one
+    /// counts as done.
+    private func summary(_ chats: [WorkspaceConversationRecord]) -> String {
+        let statuses = chats.map { SubagentSummary($0.id, in: model).status }
+        let working = statuses.filter { $0 == .working }.count
+        let waiting = statuses.filter { $0?.waits == true }.count
+        let failed = statuses.filter { $0 == .failed }.count
+        let done = statuses.filter { $0 == .done || $0 == .stopped }.count
         var parts: [String] = []
         if working > 0 { parts.append("\(working) working") }
         if waiting > 0 { parts.append("\(waiting) waiting") }

@@ -537,7 +537,9 @@ person can open, answer, change and stop.
   end it has saved is past what its parent's transcript says it reported
   (`through`). A turn stopped for a move after which its agent goes on where
   the chat moved (its `turnEnded` says "moved") ends, as far as its parent
-  goes, with the turn that goes on there, or with a failure to go on. Each server derives this from the synced library alone, for the
+  goes, with the turn that goes on there, a failure to go on, or its parent's
+  stop; a server that starts with a subagent of its own whose move went no
+  further says it did not go on. Each server derives this from the synced library alone, for the
   chats it owns, when the library changes, when a turn of the parent ends, and
   when it starts: there is no outbox and no channel of its own. The parent's
   owner sends what is due in one message, the results inline within 16,000
@@ -557,7 +559,7 @@ person can open, answer, change and stop.
   and nothing once that turn has ended. A report that could not be sent is
   tried again after 30 seconds, then after twice as long each time; after
   four tries the chat says, once, that it did not go, and something new to
-  report tries again. One saved but lost says so in the chat.
+  report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the
@@ -572,8 +574,9 @@ person can open, answer, change and stop.
   included, each on its owner, as the synced library shows them working (or,
   on the stopping machine, a turn it runs); each
   says it stopped with its parent, and owes no report for that turn. An idle
-  subagent whose own subagents still work for it counts as working: it says
-  so too, and what it said before is not reported as its result. A subagent
+  subagent whose own subagents still work for it, or whose turn stopped for
+  a move that is to go on, counts as working: it says so too, and what it
+  said before is not reported as its result. A subagent
   whose newest turn was stopped is done as far as its parent goes, and what
   its own subagents report waits for its next turn. A subagent being started
   as Stop comes is not stopped. The parent's next message that is not a
@@ -593,8 +596,9 @@ person can open, answer, change and stop.
   its owner's run state while a turn runs, else Done, Failed or Stopped by
   how its newest turn ended), how long its turns have run, and its newest
   message; clicking opens it, and hovering offers Stop. How its newest turn
-  ended and how long its turns ran are read from its synced transcript with
-  its session (`Session.subagent`), never stored. Reports show as compact
+  ended, whether it is still working on what it was asked, and how long its
+  turns ran are read from its synced transcript with its session in lists
+  (`Session.subagent`), never stored. Reports show as compact
   rows that open the subagent; the subagent's chat opens with a rule naming
   its parent. Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their tree, three levels

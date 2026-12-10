@@ -1255,8 +1255,8 @@ actor SessionHost {
   /// With `saves` false, the message is not saved as one: something else
   /// in the chat stands for it. `record` is saved in its place, in the same
   /// step (a subagent's report). `isReport`: it is subagents' report, refused
-  /// as busy while a question or approval waits, and once the chat's newest
-  /// turn was stopped.
+  /// as busy while a question or approval waits, in Trash, and once the
+  /// chat's newest turn was stopped.
   /// `switching`: the harness the person picked for this message, which the
   /// chat switches to first (`switchHarness`), only between turns: while a
   /// turn runs or waits for an answer it is refused as busy.
@@ -1286,6 +1286,8 @@ actor SessionHost {
       return true
     }
     guard try goes() else { return }
+    // Nor does a report go to a chat in Trash, decided in the lane, as it goes.
+    if isReport, try await library.session(sessionID)?.archived != false { throw ProtocolError(.busy, "It is in Trash.") }
     var files: [TurnAttachment] = []
     for attachment in attachments {
       guard let file = try await library.contentFile(attachment.digest) else {

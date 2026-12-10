@@ -483,7 +483,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
 
   router.on(ListSessions.self) { request, _ in
-    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids)
+    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids,
+                               standing: true)
   }
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)

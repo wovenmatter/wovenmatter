@@ -37,6 +37,10 @@ private final class Crew: Runtime {
   /// What each session's turns were sent or steered, by session.
   let heard = Mutex<[String: [String]]>([:])
   let failsOpen = Mutex(false)
+  /// When each try to open a session came.
+  let opens = Mutex<[ContinuousClock.Instant]>([])
+  /// Steers waiting at a gate, by session.
+  let gated = Mutex<[String: Int]>([:])
 
   init(_ kind: String, steers: Bool = false, modes: [SessionOption] = Crew.modes, ranks: [String: Int] = Crew.ranks,
        opensWith: String = "full") {
@@ -48,6 +52,7 @@ private final class Crew: Runtime {
   }
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    opens.withLock { $0.append(.now) }
     if failsOpen.withLock({ $0 }) { throw RuntimeError.failed("It will not open.") }
     return CrewSession(sessionID: start.sessionID, runtime: self, permission: start.choices.permission ?? opensWith)
   }
@@ -131,6 +136,7 @@ private final class CrewSession: RuntimeSession {
 
   func steer(_ input: Turn) async throws -> Bool {
     if let word = gate.withLock({ $0 }) {
+      runtime.gated.withLock { $0[sessionID, default: 0] += 1 }
       while !(await runtime.holds.isReleased(word)) { try? await Task.sleep(for: .milliseconds(10)) }
     }
     guard running.withLock({ $0 }) else { return false }
@@ -368,7 +374,8 @@ func aReportWaitsForANonSteeringParentsTurnAndJoinsASteeringOne() async throws {
   #expect(try await eventually { steering.heard(other.id).count == 2 })
   #expect(steering.heard(other.id)[1].contains("Steered result"))
   #expect(machine.isRunning(other.id))
-  #expect(try await machine.reports(other.id).count == 1)
+  // Saved once the runtime took it.
+  #expect(try await eventually { try await machine.reports(other.id).count == 1 })
   await steering.release("other")
 }
 
@@ -611,26 +618,35 @@ func aParentInTrashIsNotWokenUntilItComesBack() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func aReportThatCannotGoIsTriedLessOftenThenSaidOnce() async throws {
+func aReportThatCannotGoIsTriedLessOftenThenSaidOnceUntilTheParentGoesOn() async throws {
   let stuck = Crew("crewF"), crew = Crew("crewA")
   let machine = try await Node.start([stuck, crew])
   defer { machine.server.stopLater() }
   await (try await machine.tools.subagents).setRetryDelay(.milliseconds(100))
-  let lead = try await machine.chat(stuck, "Lead")
   stuck.failsOpen.withLock { $0 = true }
+  let lead = try await machine.chat(stuck, "Lead")
   _ = try await machine.start(crew, from: lead.id, title: "First", message: "reply:First result")
-  // Tried after 100, 200 and 400 ms; then the chat says it did not go, once.
+  // Not the open a new chat may begin by itself.
+  let since = ContinuousClock.now
+  // Tried four times, 100, 200 and 400 ms apart; then the chat says it did not go, once.
   #expect(try await eventually { try await !machine.notices(lead.id, .failure).isEmpty })
   try await Task.sleep(for: .seconds(1))
   let said = try await machine.notices(lead.id, .failure)
   #expect(said.count == 1 && said[0].text.hasPrefix("The subagents' report could not be delivered"), "\(said)")
   #expect(try await machine.reports(lead.id).isEmpty)
+  let tries = stuck.opens.withLock { $0 }.filter { $0 > since }
+  #expect(tries.count == 4, "\(tries)")
+  if tries.count == 4 {
+    for (gap, least) in zip(zip(tries, tries.dropFirst()).map { $1 - $0 }, [100, 200, 400]) {
+      #expect(gap >= .milliseconds(least), "\(gap)")
+    }
+  }
 
-  // Something new to report tries again, with everything due.
+  // Once a turn of the parent ends, as when the person chats on, it is tried again.
   stuck.failsOpen.withLock { $0 = false }
-  _ = try await machine.start(crew, from: lead.id, title: "Second", message: "reply:Second result")
-  #expect(try await eventually { stuck.heard(lead.id).count == 1 })
-  #expect(stuck.heard(lead.id)[0].contains("First result") && stuck.heard(lead.id)[0].contains("Second result"))
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "reply:Hi"))
+  #expect(try await eventually { stuck.heard(lead.id).count == 2 })
+  #expect(stuck.heard(lead.id)[1].contains("First result"), "\(stuck.heard(lead.id))")
   #expect(try await machine.notices(lead.id, .failure).count == 1)
 }
 
@@ -681,6 +697,78 @@ func aMoveThatCouldNotGoOnEndsTheTurnItStopped() async throws {
   _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .failure, text: "The agent did not go on by itself: no.")))
   #expect(try await library.subagents(of: lead.id).first?.due == true)
   #expect(try await library.finishedTurn(of: child.id)?.outcome == .failed)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aMoveThatWentNoFurtherIsEndedByStopOrARestart() async throws {
+  let crew = Crew("crewA")
+  var machine = try await Node.start([crew])
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead"))
+  #expect(try await eventually { machine.isRunning(lead.id) })
+  let stopped = try await machine.start(crew, from: lead.id, title: "Stopped", message: "reply:One")
+  let lost = try await machine.start(crew, from: lead.id, title: "Lost", message: "reply:Two")
+  #expect(try await eventually {
+    let first = try await machine.server.library.finishedTurn(of: lost), second = try await machine.server.library.finishedTurn(of: stopped)
+    return first != nil && second != nil
+  })
+  // Each asked again, and stopped for a move that was to go on, which went no further.
+  let library = machine.server.library, parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  for id in [stopped, lost] {
+    _ = try await library.appendItem(sessionID: id, content: .userMessage(text: "Again"), author: parent)
+    _ = try await library.appendItem(sessionID: id, content: .notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")))
+    _ = try await library.appendItem(sessionID: id, content: .notice(Notice(kind: .turnEnded, text: "moved")))
+  }
+  #expect(try await library.subagents(of: lead.id).allSatisfy { $0.working && !$0.due })
+  // The parent's stop ends one: it is not working, and owes nothing.
+  let stop = try await machine.call("stop_session", as: lead.id, ["sessionID": .string(stopped)])
+  #expect(!stop.isError, "\(text(stop))")
+  #expect(try await library.subagents(of: lead.id).first { $0.session.id == stopped }.map { !$0.working && !$0.owes } == true)
+  #expect(try await library.subagentsLeftMidMove() == [lost])
+
+  // A restart says the other's move went no further, which ends its turn as failed.
+  let folder = machine.folder
+  await machine.server.stop()
+  machine = try await Node.start([crew], folder: folder)
+  defer { machine.server.stopLater() }
+  #expect(try await eventually { try await !machine.notices(lost, .failure).isEmpty })
+  #expect(try await machine.server.library.finishedTurn(of: lost)?.outcome == .failed)
+  #expect(try await eventually { try await machine.reports(lead.id).contains { $0.subagents?.contains { $0.sessionID == lost && $0.outcome == .failed } == true } })
+  #expect(try await machine.server.library.subagentsLeftMidMove().isEmpty)
+}
+
+@Test
+func aSubagentsStandingCountsItsTurnsAndTheOneUnderWay() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
+  let library = try await Library.open(folder: folder, machineName: "Mac")
+  let lead = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Lead")
+  let child = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Child", parentID: lead.id,
+                                              wakesParent: true)
+  let start = Date(timeIntervalSince1970: 1_000_000)
+  func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+  let parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  func standing() async throws -> SubagentStanding? {
+    try await library.sessions(ids: [child.id], standing: true).first?.subagent
+  }
+  // A turn of 10 s, cut off by its server: two ends in a row count once.
+  _ = try await library.appendItem(sessionID: child.id, content: .userMessage(text: "Go"), author: parent, createdAt: at(0))
+  _ = try await library.appendItem(sessionID: child.id, content: .assistantMessage(text: "Half"), createdAt: at(5))
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .interrupted, text: "Cut off.")), createdAt: at(10))
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .turnEnded, text: "")), createdAt: at(11))
+  var now = try #require(try await standing())
+  #expect(now.worked == 10 && now.since == nil && !now.working && now.outcome == .interrupted, "\(now)")
+  // A second turn under way since 100 s.
+  _ = try await library.appendItem(sessionID: child.id, content: .userMessage(text: "Again"), author: parent, createdAt: at(100))
+  now = try #require(try await standing())
+  #expect(now.worked == 10 && now.since == at(100) && now.working && now.outcome == nil, "\(now)")
+  // It ends at 130 s.
+  _ = try await library.appendItem(sessionID: child.id, content: .assistantMessage(text: "Done"), createdAt: at(120))
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .turnEnded, text: "")), createdAt: at(130))
+  now = try #require(try await standing())
+  #expect(now.worked == 40 && now.since == nil && !now.working && now.outcome == .finished, "\(now)")
+  // Only lists read it, and only for subagents.
+  #expect(try await library.session(child.id)?.subagent == nil)
+  #expect(try await library.sessions(ids: [lead.id], standing: true).first?.subagent == nil)
 }
 
 // MARK: Permission ceiling
@@ -865,7 +953,7 @@ func aReportCannotStartATurnAfterStopEndedTheOneItCameToSteer() async throws {
   #expect(try await eventually { machine.isRunning(lead.id) })
   _ = try await machine.start(steering, from: lead.id, title: "Child", message: "reply:Child result")
   // The report comes to steer the running turn; Stop ends that turn before the runtime answers.
-  try await settle()
+  #expect(try await eventually { steering.gated.withLock { $0[lead.id] } == 1 })
   _ = try await machine.client.call(InterruptTurn(sessionID: lead.id))
   #expect(try await eventually { !machine.isRunning(lead.id) })
   await steering.release("gate")

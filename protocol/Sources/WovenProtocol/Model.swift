@@ -135,7 +135,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.
   public var wakesParent: Bool
-  /// Where it stands, for a subagent: read from its transcript with it.
+  /// Where it stands, for a subagent, in a list (`ListSessions`): read from
+  /// its transcript with it.
   public var subagent: SubagentStanding?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,

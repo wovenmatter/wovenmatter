@@ -164,6 +164,7 @@ actor Subagents {
       preamble: { [weak self] id in await self?.preamble(for: id) },
       holdsGoal: { [weak self] id in await self?.holdsGoal(id) ?? false },
       stopped: { [weak self] id in await self?.cascade(from: id) }))
+    await finishMovesLeft()
     let changes = library.changes()
     watchers.append(Task { [weak self] in
       await self?.deliverAll()
@@ -177,6 +178,16 @@ actor Subagents {
       watchers.append(Task { [weak self] in
         for await _ in statuses { await self?.tellAgain() }
       })
+    }
+  }
+
+  /// A subagent here whose turn stopped for a move that was to go on, with
+  /// nothing since, lost that move as this server stopped: it says so, which
+  /// ends the turn for its parent.
+  private func finishMovesLeft() async {
+    for id in (try? await library.subagentsLeftMidMove()) ?? [] {
+      try? await sessions.host(for: id).record(Notice(kind: .failure, text:
+        "The agent did not go on by itself: the move stopped before it could."))
     }
   }
 
@@ -292,8 +303,11 @@ actor Subagents {
       retries[parentID] = nil
       return
     }
-    // The same report waits for its next try, or was given up on; another goes at once.
-    let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" } + questions.map { "\($0.0.id)?\($0.1.id)" }
+    // The same report waits for its next try, or was given up on until a
+    // turn of the parent ends; another goes at once.
+    let parentEnd = (try? await library.finishedTurn(of: parentID))?.end ?? 0
+    let report = ["parent@\(parentEnd)"] + finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" }
+      + questions.map { "\($0.0.id)?\($0.1.id)" }
     if let retry = retries[parentID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
     var entries: [Entry] = []
     for progress in finished { entries.append(await Self.entry(progress, library)) }
@@ -315,7 +329,8 @@ actor Subagents {
   /// prompt's answer, tries again. Saved but not taken by the runtime: the
   /// chat says so, as the report stays delivered. Otherwise it is tried again
   /// later, each wait twice the one before, and after `retryLimit` tries
-  /// the chat says it did not go, once; a change in what is due tries again.
+  /// the chat says it did not go, once; a change in what is due, or a turn
+  /// of the parent that ends, tries again.
   private func failed(_ parentID: String, _ report: [String], _ finished: [SubagentProgress], _ error: any Error) async {
     if (error as? ProtocolError)?.code == .busy { return }
     let now = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
@@ -678,8 +693,9 @@ actor Subagents {
   }
 
   /// Saves why, then stops its running turn, so that turn never looks owed
-  /// to the parent. One idle while its own subagents work for it is working
-  /// too: it says why, so what it said before is not reported as its result.
+  /// to the parent. One idle while its own subagents work for it, or whose
+  /// turn stopped for a move that is to go on, is working too: it says why,
+  /// so what it said before is not reported as its result.
   /// Returns whether a turn was running, or nil when it was not working.
   private func stop(_ child: Session, saying text: String) async -> Bool? {
     let notice = Notice(kind: .stoppedByParent, text: text)
@@ -687,7 +703,8 @@ actor Subagents {
       return running
     }
     guard let parentID = child.parentID,
-          ((try? await library.subagents(of: parentID)) ?? []).first(where: { $0.session.id == child.id })?.waitingOnSubagents == true,
+          let progress = ((try? await library.subagents(of: parentID)) ?? []).first(where: { $0.session.id == child.id }),
+          !progress.settled || progress.waitingOnSubagents,
           let host = try? await sessions.host(for: child.id) else { return nil }
     return try? await host.stopForParent(notice, idleToo: true)
   }

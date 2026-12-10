@@ -1,9 +1,11 @@
 import SwiftUI
 import WovenProtocol
 
-/// Where a subagent stands, as its card, the overview and its parent's row
-/// show it: its owner's run state while a turn runs, else how its newest turn
-/// ended, as its synced transcript shows (`Session.subagent`).
+/// Where a subagent stands, as its card and the overview show it: its
+/// owner's run state while a turn runs, else as its synced transcript shows
+/// (`Session.subagent`), as `read_session` tells its parent: working while
+/// it is not done (its own subagents work for it, or it goes on where it
+/// moved), else how its newest turn ended.
 enum SubagentStatus: Equatable {
     case working, approval, input, done, failed, stopped
 
@@ -15,6 +17,10 @@ enum SubagentStatus: Equatable {
         case .failed: self = .failed
         case .idle:
             guard reachable else { return nil }
+            if chat.subagent?.working == true {
+                self = .working
+                return
+            }
             switch chat.subagent?.outcome {
             case .finished?: self = .done
             case .failed?: self = .failed

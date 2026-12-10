@@ -69,15 +69,19 @@ extension Library {
       let rows = try Self.progress(of: children.map(\.id), parent: parentID, db)
       return try children.enumerated().map { index, child in
         let row = rows[index]
-        // A subagent whose own subagents still owe it a report is not done
-        // with what it was asked, unless its newest turn was stopped: Stop
-        // ends it, and what they report waits for its next turn.
-        let waiting = try Self.progress(of: Self.children(of: child.id, waking: true, db), parent: child.id, db)
-          .contains { $0.owes } && !(row.settled && Self.finishedTurn(of: child.id, db)?.outcome == .stopped)
         return SubagentProgress(session: child, lastAsk: row.lastAsk, lastEnd: row.lastEnd, settled: row.settled,
-                                stoppedByParent: row.stoppedByParent, reported: row.reported, waitingOnSubagents: waiting)
+                                stoppedByParent: row.stoppedByParent, reported: row.reported,
+                                waitingOnSubagents: try Self.waitsOnSubagents(child.id, settled: row.settled, db))
       }
     }
+  }
+
+  /// A subagent whose own subagents still owe it a report is not done with
+  /// what it was asked, unless its newest turn was stopped: Stop ends it, and
+  /// what they report waits for its next turn.
+  private static func waitsOnSubagents(_ sessionID: String, settled: Bool, _ db: Connection) throws -> Bool {
+    try progress(of: children(of: sessionID, waking: true, db), parent: sessionID, db).contains { $0.owes }
+      && !(settled && finishedTurn(of: sessionID, db)?.outcome == .stopped)
   }
 
   /// What starts or makes up a turn: anything but a notice, and a report
@@ -87,16 +91,18 @@ extension Library {
   /// stopped while it ran, which is all a crash leaves.
   private static let turnEnd = "(kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted'))"
 
-  /// What `settled` reads of a session, given its id four times: its newest
+  /// What `settled` reads of a session, given its id five times: its newest
   /// turn end and turn item, its newest end for a move after which its agent
-  /// goes on, and its newest failure.
+  /// goes on, its newest failure, and its parent's newest stop of it.
   private static let settledColumns = """
     (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnEnd)) AS last_end,
     (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnItem)) AS last_work,
     (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
       AND json_extract(body, '$.notice.kind') = 'turnEnded' AND json_extract(body, '$.notice.text') = 'moved') AS moved,
     (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
-      AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.failure.rawValue)') AS failed
+      AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.failure.rawValue)') AS failed,
+    (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
+      AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.stoppedByParent.rawValue)') AS parent_stop
     """
 
   private static func children(of parentID: String, waking: Bool, _ db: Connection) throws -> [String] {
@@ -130,13 +136,11 @@ extension Library {
         SELECT
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
             AND json_extract(author, '$.sessionID') = ? AND json_extract(author, '$.source') IS NULL) AS last_ask,
-          \(settledColumns),
-          (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
-            AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.stoppedByParent.rawValue)') AS stopped
+          \(settledColumns)
         """, [id, parent, id, id, id, id, id]).first
       let lastEnd = row?.integer("last_end").map(Int.init)
       return Row(lastAsk: row?.integer("last_ask").map(Int.init), lastEnd: lastEnd, settled: Self.settled(row),
-                 stoppedByParent: row?.integer("stopped").map(Int.init), reported: reported[child])
+                 stoppedByParent: row?.integer("parent_stop").map(Int.init), reported: reported[child])
     }
   }
 
@@ -183,20 +187,46 @@ extension Library {
   }
 
   private static func isSettled(_ sessionID: String, _ db: Connection) throws -> Bool {
+    settled(try settledRow(sessionID, db))
+  }
+
+  private static func settledRow(_ sessionID: String, _ db: Connection) throws -> WovenLibrary.Row? {
     let id = SQLValue.text(sessionID)
-    return settled(try db.query("SELECT \(settledColumns)", [id, id, id, id]).first)
+    return try db.query("SELECT \(settledColumns)", [id, id, id, id, id]).first
   }
 
   /// Its newest turn has ended and none has started since: only notices
   /// follow its newest end. A turn stopped for a move after which its agent
-  /// goes on ends with the turn that goes on, or with a failure to go on.
+  /// goes on ends with the turn that goes on, a failure to go on, or its
+  /// parent's stop.
   private static func settled(_ row: WovenLibrary.Row?) -> Bool {
     guard let lastEnd = row?.integer("last_end"), (row?.integer("last_work") ?? 0) < lastEnd else { return false }
-    if let moved = row?.integer("moved"), moved == lastEnd, (row?.integer("failed") ?? 0) < moved { return false }
-    return true
+    return !movesOn(row)
   }
 
-  /// A subagent with where it stands (`Session.subagent`); another session as it is.
+  /// Its newest turn end is a move's after which its agent goes on, and
+  /// nothing has ended that since.
+  private static func movesOn(_ row: WovenLibrary.Row?) -> Bool {
+    guard let moved = row?.integer("moved"), moved == row?.integer("last_end") else { return false }
+    return (row?.integer("failed") ?? 0) < moved && (row?.integer("parent_stop") ?? 0) < moved
+  }
+
+  /// This machine's subagents whose turn stopped for a move after which
+  /// their agent goes on, with nothing since: the move went no further.
+  public func subagentsLeftMidMove() async throws -> [String] {
+    let machineID = machineID
+    return try await read { db in
+      try db.query("SELECT id FROM sessions WHERE machine_id = ? AND parent_id IS NOT NULL AND deleted = 0", [.text(machineID)])
+        .compactMap { $0.text("id") }
+        .filter { id in
+          let row = try Self.settledRow(id, db)
+          return Self.movesOn(row) && (row?.integer("last_work") ?? 0) < (row?.integer("last_end") ?? 0)
+        }
+    }
+  }
+
+  /// A subagent with where it stands (`Session.subagent`), as `read_session`
+  /// tells its parent; another session as it is.
   static func standing(_ session: Session, _ db: Connection) throws -> Session {
     guard session.parentID != nil else { return session }
     var session = session
@@ -219,8 +249,11 @@ extension Library {
     let running = row?.integer("last_ends") == 0
     let since = running ? row?.integer("last_start") : nil
     let worked = (row?.integer("ended") ?? 0) - (row?.integer("started") ?? 0) + (since ?? 0)
-    session.subagent = SubagentStanding(outcome: try finishedTurn(of: session.id, db)?.outcome, worked: Double(max(0, worked)) / 1000,
-                                        since: since.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+    let settled = settled(try settledRow(session.id, db))
+    session.subagent = SubagentStanding(
+      outcome: try finishedTurn(of: session.id, db)?.outcome, worked: Double(max(0, worked)) / 1000,
+      since: since.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+      working: try !settled || waitsOnSubagents(session.id, settled: settled, db))
     return session
   }
 

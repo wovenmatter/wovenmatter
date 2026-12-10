@@ -46,19 +46,23 @@ public struct SubagentMark: Codable, Sendable, Hashable {
 }
 
 /// Where a subagent stands as its synced transcript shows it, read with its
-/// session (`Session.subagent`), never stored.
+/// session for lists (`Session.subagent`), never stored.
 public struct SubagentStanding: Codable, Sendable, Hashable {
-  /// How its newest finished turn ended; nil before one has.
+  /// How its newest turn ended; nil while one is under way, or before one has ended.
   public var outcome: SubagentMark.Outcome?
   /// How long its finished turns ran, together, in seconds.
   public var worked: Double
   /// When the turn under way started, while its transcript shows one.
   public var since: Date?
+  /// It is not done with what it was asked: its turn has not ended (or
+  /// goes on where it moved), or its own subagents still work for it.
+  public var working: Bool
 
-  public init(outcome: SubagentMark.Outcome? = nil, worked: Double = 0, since: Date? = nil) {
+  public init(outcome: SubagentMark.Outcome? = nil, worked: Double = 0, since: Date? = nil, working: Bool = false) {
     self.outcome = outcome
     self.worked = worked
     self.since = since
+    self.working = working
   }
 }
 

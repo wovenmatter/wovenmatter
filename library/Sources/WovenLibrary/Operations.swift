@@ -118,13 +118,14 @@ extension Library {
   public func session(_ id: String) async throws -> Session? {
     try await read { db in
       try db.query(Self.sessionSelect + " WHERE s.id = ? AND s.deleted = 0", [.text(id)]).first.map(Self.session)
-        .map { try Self.standing($0, db) }
     }
   }
 
   /// Sessions, most recently active first (`Session.lastActivityAt`). With
-  /// `ids`, only those, archived or not.
-  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil) async throws -> [Session] {
+  /// `ids`, only those, archived or not. `standing` reads where each
+  /// subagent stands too (`Session.subagent`), as lists show it.
+  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil,
+                       standing: Bool = false) async throws -> [Session] {
     let list = try ids.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
     return try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
@@ -139,7 +140,9 @@ extension Library {
       } else if !includeArchived {
         sql += " AND s.archived = 0"
       }
-      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { try Self.standing(Self.session($0), db) }
+      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { row in
+        standing ? try Self.standing(Self.session(row), db) : Self.session(row)
+      }
     }
   }
 
