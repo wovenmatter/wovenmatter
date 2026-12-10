@@ -3,6 +3,9 @@ import type { HostCall } from "./host/channel.ts";
 /** Longer than the server allows a title (`Titles.limit`, 90 seconds), so the server gives up first. */
 const TITLE_TIMEOUT_MS = 120_000;
 
+/** As much of the first message as the server needs to title it. */
+const MAX_TEXT = 4000;
+
 export class TitleError extends Error {
   override name = "TitleError";
 }
@@ -23,7 +26,7 @@ export class TitleGenerator {
   async generate(firstPrompt: string, signal?: AbortSignal): Promise<string> {
     const aborted = new TitleError("title request aborted");
     if (signal?.aborted) throw aborted;
-    const asked = this.#call("title", { text: firstPrompt.trim() }, { timeoutMs: TITLE_TIMEOUT_MS });
+    const asked = this.#call("title", { text: firstPrompt.trim().slice(0, MAX_TEXT) }, { timeoutMs: TITLE_TIMEOUT_MS });
     let stop: (() => void) | undefined;
     const stopped = new Promise<never>((_resolve, reject) => {
       stop = () => reject(aborted);

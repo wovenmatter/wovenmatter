@@ -352,6 +352,7 @@ export async function startRuntime(
       },
     });
     manager = opened;
+    host.onConnected(() => void opened.retitleThreads().catch((error) => log(`thread titles: ${String(error)}`)));
     mirror = new LibraryMirror({ manager: opened, forum: forumStore, host, log, ...options.mirror });
     for (const record of await opened.list()) mirror.attach(await opened.get(record.id));
     const extraction = settings.current.extraction;

@@ -346,8 +346,6 @@ class Connection {
         return { bot: bot(await manager.rename(request.botId, request.name)) };
       case "bots.setTeam":
         return { bot: bot(await manager.setTeam(request.botId, request.managerId ?? undefined)) };
-      case "bots.replaceManager":
-        return { bot: bot(await manager.replaceManager(request.managerId, request.newManagerId)) };
       case "bots.setOrchestrator": {
         const orchestrator = await manager.setOrchestrator(request.botId ?? undefined);
         return { bot: orchestrator ? bot(orchestrator) : null };

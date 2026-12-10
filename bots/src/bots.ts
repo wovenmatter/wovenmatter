@@ -38,8 +38,6 @@ export type RecoveryReport = {
   readonly missingThreads: readonly number[];
   /** Conversations with live runs or queued input at open; scheduling resumed them. */
   readonly resumedConversations: readonly number[];
-  /** Untitled threads with a first message whose title generation was restarted. */
-  readonly retitledThreads: readonly number[];
 };
 
 export class NotFoundError extends Error {
@@ -1006,17 +1004,25 @@ export class BotManager {
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
     harness.resume();
-    const retitledThreads: number[] = [];
-    if (this.titles) {
+    return { ...threads, resumedConversations: [...resumed] };
+  }
+
+  /**
+   * Title the open bots' untitled threads that have a first message: those whose title request a
+   * restart or a lost server connection cut off. Titles come from the server, so this runs on each
+   * connection to it.
+   */
+  async retitleThreads(): Promise<void> {
+    if (!this.titles || this.#closed) return;
+    for (const opening of this.#bots.values()) {
+      const bot = await opening.catch(() => undefined);
+      if (!bot) continue;
       for (const thread of await this.registry.listThreads(bot.id)) {
-        if (thread.title || threads.missingThreads.includes(thread.conversationId)) continue;
-        const first = await bot.firstUserText(thread.conversationId);
-        if (!first) continue;
-        this.titles.request(bot.id, thread.conversationId, first);
-        retitledThreads.push(thread.conversationId);
+        if (thread.title) continue;
+        const first = await bot.firstUserText(thread.conversationId).catch(() => undefined);
+        if (first) this.titles.request(bot.id, thread.conversationId, first);
       }
     }
-    return { ...threads, resumedConversations: [...resumed], retitledThreads };
   }
 
   /**

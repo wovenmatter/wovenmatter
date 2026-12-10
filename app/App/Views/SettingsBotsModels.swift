@@ -104,6 +104,8 @@ final class BotProfileEditor {
 
     /// Saves what changed, after any save before it.
     func save() {
+        // A saved profile keeps its name while the field is empty.
+        if !isNew, draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.name = saved.name }
         let draft = draft
         guard !isNew, draft.canSave, draft != saved else { return }
         saved = draft
@@ -192,6 +194,9 @@ struct SettingsBotsProfileView: View {
             SettingsRow(title: "Name") {
                 TextField("Name", text: $editor.draft.name, prompt: Text("Name this profile"))
                     .labelsHidden().wovenInput().frame(width: 220).accessibilityLabel("Name")
+                    .onChange(of: editor.draft.name) { _, name in
+                        if name.count > 80 { editor.draft.name = String(name.prefix(80)) }
+                    }
             }
             SettingsRow(title: "Main model") {
                 HStack(spacing: 8) {

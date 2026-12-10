@@ -307,7 +307,6 @@ const replies = {
   "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "the engine is unavailable" } },
   "bots.rename": { bot },
   "bots.setTeam": { bot },
-  "bots.replaceManager": { bot },
   "bots.setOrchestrator": { bot: null },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },

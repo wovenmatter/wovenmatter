@@ -81,12 +81,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     botId,
     managerId: botId.nullable(),
   }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("bots.replaceManager"),
-    managerId: botId,
-    newManagerId: botId,
-  }),
   // The optional orchestrator (at most one, above every team). null clears it.
   z.strictObject({
     id: requestId,
@@ -686,7 +680,6 @@ export type Replies = {
   };
   "bots.rename": { bot: BotSummary };
   "bots.setTeam": { bot: BotSummary };
-  "bots.replaceManager": { bot: BotSummary };
   "bots.setOrchestrator": { bot: BotSummary | null };
   "onboarding.status": OnboardingStatus;
   "onboarding.setMainModel": { profile: ProfileSummary };

@@ -497,8 +497,10 @@ struct PiBotProfileDraft: Equatable, Sendable {
     }
     var reasoning = "high"
     var fallbacks: [Fallback] = []
-    var memoryModel = ""
-    var memoryReasoning = "medium"
+    /// Memory on the main model runs at the default reasoning, which the editor does not show.
+    var memoryModel = "" { didSet { if memoryModel.isEmpty { memoryReasoning = Self.memoryReasoning } } }
+    var memoryReasoning = Self.memoryReasoning
+    static let memoryReasoning = "medium"
     var guidance = ""
     var pool: [PoolEntry] = []
 
