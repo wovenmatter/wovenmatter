@@ -162,6 +162,75 @@ describe("bots' Claude subscription", () => {
     expect(JSON.stringify(seen?.frames)).not.toContain("mcp__");
   });
 
+  it("repeats the conversation up to the last request's cache breakpoint, and counts the reply's real output", async () => {
+    const sent: { prompt: string; ttl: string | undefined; frames: string }[] = [];
+    const query: ClaudeSdkQuery = ({ prompt, options }) =>
+      (async function* () {
+        const frames: unknown[] = [];
+        for await (const frame of prompt) {
+          frames.push(frame.message);
+          if (frame.shouldQuery === false) yield { type: "result", subtype: "success", num_turns: 0 };
+        }
+        sent.push({
+          prompt: (options.systemPrompt as { prompt: string }).prompt,
+          ttl: (options.env as Record<string, string>).CLAUDE_CODE_PROMPT_CACHE_TTL,
+          frames: JSON.stringify(frames),
+        });
+        // Claude Code repeats the reply's opening usage on its assistant frames; the close has the output.
+        const usage = { input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 40 };
+        const partial = (event: object) => ({ type: "stream_event", parent_tool_use_id: null, event });
+        yield partial({ type: "message_start", message: { id: "msg_1", usage } });
+        yield {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: { id: "msg_1", usage, content: [{ type: "tool_use", id: "toolu_1", name: "read", input: {} }] },
+        };
+        yield partial({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 57 } });
+        yield { type: "result", subtype: "error_max_turns", is_error: true };
+      })();
+    const { provider } = claudeAgentProvider({ directory: join(dir.path, "claude"), query });
+    const model = { id: "opus", api: "claude-agent-sdk", provider: "claude-subscription" } as never;
+    const messages: unknown[] = [
+      {
+        role: "system",
+        content: "You are Scout.",
+        sections: { memory: "<memory>\nnothing yet\n</memory>" },
+        toolsAdded: [{ name: "read", description: "read", parameters: { type: "object", properties: {} } }],
+        timestamp: 0,
+      },
+      { role: "user", content: "hi", timestamp: 0 },
+    ];
+    const step = () => provider.stream(model, { messages: [...messages] } as never, { apiKey: NATIVE_KEY } as never).result();
+    const reply = await step();
+    expect(reply.usage).toMatchObject({ input: 3, output: 57, cacheRead: 40 });
+    messages.push(
+      reply,
+      { role: "toolResult", toolCallId: "toolu_1", toolName: "read", content: [{ type: "text", text: "a" }], isError: false, timestamp: 0 },
+      // New memory arrives as a later system message. In the prompt, it would change the head of the request.
+      { role: "system", content: "", sections: { memory: "<memory>\nlikes tea\n</memory>" }, timestamp: 0 },
+    );
+    const answer = await step();
+    messages.push({ ...answer, content: [{ type: "text", text: "Noted." }] }, { role: "user", content: "thanks", timestamp: 0 });
+    await step();
+    const [first, second, third] = sent as [(typeof sent)[number], (typeof sent)[number], (typeof sent)[number]];
+    const mark = ',"cache_control":{"type":"ephemeral","ttl":"1h"}';
+    const end = '{"type":"text","text":"<system-reminder>End of tool results.</system-reminder>"';
+    expect(first.ttl).toBe("1h");
+    // A first message has no reply before it to mark.
+    expect(first.frames).not.toContain(mark);
+    expect(second.frames.split(mark)).toHaveLength(2);
+    // The breakpoint is right after the tool results, which lead their turn.
+    expect(second.frames).toContain(`"is_error":false},${end}${mark}},{"type":"text","text":"<system-reminder>`);
+    expect(second.frames).toContain("likes tea");
+    // The next request repeats everything up to it.
+    const until = (frames: string) => frames.slice(0, frames.indexOf(mark));
+    expect(third.frames.startsWith(until(second.frames))).toBe(true);
+    // Before a user's message, it is on the reply.
+    expect(third.frames.split(mark)).toHaveLength(2);
+    expect(third.frames).toContain(`"type":"text","text":"Noted."${mark}}`);
+    expect(second.prompt).toBe(first.prompt);
+  });
+
   it("refuses a tool list too large for Claude Code's environment, with a clear error", () => {
     const model = { id: "opus", api: "claude-agent-sdk", provider: "claude-subscription" } as never;
     const tool = (name: string, size: number) => ({ name, description: "x".repeat(size), parameters: { type: "object", properties: {} } });

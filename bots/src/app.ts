@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createBotHarnessOptions } from "./agent.ts";
 import { BotManager } from "./bots.ts";
+import { CLAUDE_SUBSCRIPTION_PROVIDER } from "./claude/provider.ts";
 import {
   type ModelRef,
   normalizeProfiles,
@@ -173,7 +175,10 @@ export async function startRuntime(
     const live = options.models
       ? undefined
       : createBotModels(credentials, {
-          claude: { directory: config.paths.claude },
+          claude: {
+            directory: config.paths.claude,
+            contextWindow: (id) => settings.current.contextWindows[`${CLAUDE_SUBSCRIPTION_PROVIDER}/${id}`],
+          },
           catalog: {
             store: new FileModelsStore(join(config.paths.dataDir, "provider-models")),
             ...(options.catalog ?? {}),
@@ -261,6 +266,7 @@ export async function startRuntime(
       log,
     });
     const room = forum;
+    const images = await createNodePiImages();
     const opened = await BotManager.open({
       db,
       createFirstBot: true,
@@ -309,7 +315,9 @@ export async function startRuntime(
           platform,
           web: { credentials, provider: searchProvider },
           compaction: settings.current.compaction,
+          contextWindows: settings.current.contextWindows,
           ...(env ? { env } : {}),
+          images,
           onReport: (error) => log(`bot ${bot.id}: ${String(error)}`),
           onLimit: (conversationId, model, limit) =>
             self.reportLimit(bot.id, conversationId, model, limit),

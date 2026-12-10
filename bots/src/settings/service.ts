@@ -23,6 +23,10 @@ export type SettingsOptions = {
   readonly refreshModels?: () => Promise<void>;
 };
 
+/** The context windows a model can run with, when there is a choice (`claude/window.ts`). */
+const windowsOf = (model: object): readonly number[] =>
+  (model as { contextWindows?: readonly number[] }).contextWindows ?? [];
+
 /**
  * Backs the Bots settings the runtime still owns (model catalog, title model) and read-only
  * connection status. Sign-ins and keys belong to Woven settings; nothing here writes a secret.
@@ -102,12 +106,14 @@ export class SettingsService {
       }
       const ref = `${model.provider}/${model.id}`;
       const facts = modelFacts(ref, model);
+      const contextWindows = windowsOf(model);
       const limit = this.#options.modelLimit?.(ref);
       entry.models.push({
         id: model.id,
         name: model.name,
         reasoning: model.reasoning,
         contextWindow: model.contextWindow,
+        ...(contextWindows.length ? { contextWindows: [...contextWindows] } : {}),
         ...(facts.maxTokens ? { maxTokens: facts.maxTokens } : {}),
         ...(facts.input ? { input: [...facts.input] } : {}),
         ...(facts.unsupportedReasoning ? { unsupportedReasoning: [...facts.unsupportedReasoning] } : {}),
@@ -130,6 +136,18 @@ export class SettingsService {
       models: newestFirst(provider.models),
     }));
     return { providers, roles: this.roles(), reasoningLevels: [...REASONING] };
+  }
+
+  async setContextWindow(ref: string, contextWindow: number): Promise<void> {
+    const { provider, modelId } = parseModelRef(ref);
+    const model = this.#options.models.getModel(provider, modelId);
+    if (!model || !windowsOf(model).includes(contextWindow)) {
+      throw new SettingsError(`${ref} has no context window of ${contextWindow} tokens`);
+    }
+    await this.#options.store.update((current) => ({
+      ...current,
+      contextWindows: { ...current.contextWindows, [ref]: contextWindow },
+    }));
   }
 
   roles(): Roles {

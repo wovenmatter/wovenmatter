@@ -16,7 +16,8 @@ import {
   type HookApi,
   section,
 } from "@earendil-works/pi-durable";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCompactionRegistry, NativeCompaction } from "./compaction/context.ts";
 import {
   type ModelRef,
@@ -47,11 +48,25 @@ import { wovenToolsSlot } from "./woven-tools.ts";
 
 export type CompactionConfig = RawSettings["compaction"];
 
+/**
+ * Claude Code refuses a request within 23,000 tokens of a model's whole window, before Pi Durable's
+ * usual reserve would have it compacted.
+ */
+const WHOLE_WINDOW = 1_000_000;
+const WHOLE_WINDOW_RESERVE = 33_000;
+
 /** `[compaction]` as Pi Durable's harness-wide policy with per-model overrides. */
-export function compactionSettings(config: CompactionConfig | undefined): CompactionSettings {
+export function compactionSettings(
+  config: CompactionConfig | undefined,
+  contextWindows: RawSettings["contextWindows"] = {},
+): CompactionSettings {
   if (!config) return { backgroundTokens: 0 };
-  const overrides = Object.fromEntries(
-    Object.entries(config.models).map(([ref, value]) => [
+  const whole = Object.entries(contextWindows)
+    .filter(([, window]) => window >= WHOLE_WINDOW)
+    .map(([ref]) => [ref, { reserveTokens: Math.max(config.reserve_tokens, WHOLE_WINDOW_RESERVE) }] as const);
+  const overrides = Object.fromEntries([
+    ...whole,
+    ...Object.entries(config.models).map(([ref, value]) => [
       ref,
       {
         ...(value.enabled !== undefined ? { enabled: value.enabled } : {}),
@@ -63,8 +78,8 @@ export function compactionSettings(config: CompactionConfig | undefined): Compac
           ? { backgroundTokens: value.background_tokens }
           : {}),
       },
-    ]),
-  );
+    ] as const),
+  ]);
   return {
     enabled: config.enabled,
     reserveTokens: config.reserve_tokens,
@@ -95,12 +110,15 @@ export type BotAgentOptions = {
   /** `web_search` and `fetch_url` (the app always passes it); omitted: no web tools. */
   readonly web?: WebToolsOptions;
   readonly env?: BotEnvironmentAdapter;
+  /** Fits the images tools return to what the model takes: one it refuses would fail every later request. */
+  readonly images?: ImageProcessor;
   /** The bot's Woven tools, when the server allows them (`woven-tools.ts`); returns what stops them. */
   readonly wovenTools?: (install: (extension: Extension) => void) => () => void;
   /** The MCP gateway's tools, which every bot gets (`gateway-tools.ts`); returns what stops them. */
   readonly gatewayTools?: (install: (extension: Extension) => void) => () => void;
   readonly onReport?: (error: unknown, info: unknown) => void;
   readonly compaction?: CompactionConfig;
+  readonly contextWindows?: RawSettings["contextWindows"];
   /** Saves a model call made outside the conversation's entries (compaction), for that conversation. */
   readonly recordUsage?: (conversationId: number, purpose: string, usage: ModelCallUsage) => void;
   /** Fetch for provider requests (native compaction and generation); tests inject a fake. */
@@ -318,8 +336,9 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
   const woven = options.wovenTools ? wovenToolsSlot : undefined;
   const gateway = options.gatewayTools ? gatewayToolsSlot : undefined;
   const web = options.web ? webTools(options.web) : undefined;
+  const coding = options.images ? createCodingTools({ images: options.images }) : CodingTools;
   // What a subagent keeps: coding tools (with a container) and web tools; nothing bot-specific.
-  const childTools = [...(options.env ? [CodingTools] : []), ...(web ? [web] : [])].flatMap(
+  const childTools = [...(options.env ? [coding] : []), ...(web ? [web] : [])].flatMap(
     (installed) => (installed.tools ?? []).map((tool) => tool.name),
   );
   const subagent = subagentExtension({
@@ -342,7 +361,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
   const extensions = [
     identity,
     extension,
-    ...(options.env ? [CodingTools] : []),
+    ...(options.env ? [coding] : []),
     ...(container ? [container] : []),
     ...(tools ? [tools] : []),
     ...(forum ? [forum] : []),
@@ -351,6 +370,8 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
     // Subagents keep the web tools: research is typical delegated work.
     ...(web ? [web] : []),
     subagent,
+    // Last: it fits what every tool above returns.
+    ...(options.images ? [createFitImagesExtension(options.images)] : []),
   ];
   const registry = createCompactionRegistry();
   for (const installed of extensions) registry.install(installed);
@@ -364,7 +385,7 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       documentRetentionMs: 0,
       // Woven's durable-session settings: SSE transport, no hidden retries, no background compaction.
       stream: { transport: "sse", maxRetries: 0 },
-      compaction: compactionSettings(options.compaction),
+      compaction: compactionSettings(options.compaction, options.contextWindows),
     },
     attach: (harness) => {
       native.harness.attach(harness);
