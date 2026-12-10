@@ -19,7 +19,6 @@ export function testConfig(dataDir: string, socket: string): RuntimeConfig {
 export function testSettings(main = "faux/faux-1", extra: Record<string, unknown> = {}) {
   return SettingsStore.memory({
     profiles: { default: { name: "Default", main } },
-    titles: { model: main },
     ...extra,
   });
 }

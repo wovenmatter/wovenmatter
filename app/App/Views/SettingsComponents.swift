@@ -102,6 +102,8 @@ struct SettingsDestinationRow<Icon: View>: View {
     @Environment(\.wovenTheme) private var theme
     let title: String
     let detail: String?
+    /// A plain trailing value, such as a count.
+    let value: String?
     let status: String?
     let statusTone: SettingsStatusTone
     @ViewBuilder var icon: Icon
@@ -111,6 +113,7 @@ struct SettingsDestinationRow<Icon: View>: View {
     init(
         title: String,
         detail: String? = nil,
+        value: String? = nil,
         status: String? = nil,
         statusTone: SettingsStatusTone = .neutral,
         @ViewBuilder icon: () -> Icon,
@@ -118,6 +121,7 @@ struct SettingsDestinationRow<Icon: View>: View {
     ) {
         self.title = title
         self.detail = detail
+        self.value = value
         self.status = status
         self.statusTone = statusTone
         self.icon = icon()
@@ -127,9 +131,11 @@ struct SettingsDestinationRow<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                icon
-                    .frame(width: 16, height: 16)
-                    .foregroundStyle(WovenPalette.mutedForeground)
+                if Icon.self != EmptyView.self {
+                    icon
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.settingsRow)
@@ -142,6 +148,9 @@ struct SettingsDestinationRow<Icon: View>: View {
                     }
                 }
                 Spacer(minLength: 12)
+                if let value {
+                    Text(value).font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
+                }
                 if let status { SettingsStatus(status, tone: statusTone) }
                 LucideIcon(glyph: .chevronDown, size: 12)
                     .rotationEffect(.degrees(-90))
@@ -162,6 +171,12 @@ struct SettingsDestinationRow<Icon: View>: View {
         .buttonStyle(.plain)
         .padding(.horizontal, -12)
         .onHover { isHovering = $0 }
+    }
+}
+
+extension SettingsDestinationRow where Icon == EmptyView {
+    init(title: String, value: String? = nil, action: @escaping () -> Void) {
+        self.init(title: title, value: value, icon: { EmptyView() }, action: action)
     }
 }
 

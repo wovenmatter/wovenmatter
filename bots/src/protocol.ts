@@ -236,12 +236,6 @@ export const requestSchema = z.discriminatedUnion("type", [
   // Read-only connection status: provider connections live in Woven settings.
   z.strictObject({ id: requestId, type: z.literal("settings.accounts") }),
   z.strictObject({ id: requestId, type: z.literal("models.catalog") }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("models.setRoles"),
-    titles: modelRefText.optional(),
-    titlesReasoning: z.string().max(16).optional(),
-  }),
   // A bot's container: state, idle status and restart list.
   z.strictObject({ id: requestId, type: z.literal("bots.environment"), botId }),
   // Recreate a bot's container from a clean image, keeping its storage.
@@ -649,9 +643,7 @@ export type ModelOption = {
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };
 export type ProviderModels = { id: string; name: string; access: ModelAccess; models: ModelOption[] };
-/** The title model ("" when unset: the default profile's main model) and its reasoning level. */
-export type Roles = { titles: string; titlesReasoning: string };
-export type ModelCatalog = { providers: ProviderModels[]; roles: Roles; reasoningLevels: string[] };
+export type ModelCatalog = { providers: ProviderModels[]; reasoningLevels: string[] };
 
 export type RuntimeStatus = {
   /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */
@@ -721,7 +713,6 @@ export type Replies = {
   "threads.list": { threads: ThreadSummary[] };
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
-  "models.setRoles": { roles: Roles; restartRequired: false };
   "bots.environment": { environment: EnvironmentSummary };
   "bots.rebuild": { rebuilt: true };
   "bots.stop": { stopped: true };
@@ -940,6 +931,11 @@ export type HostMethods = {
       structuredContent?: Record<string, unknown>;
     };
   };
+  /**
+   * A title for a thread that starts with `text`, as the server titles every chat (Settings →
+   * General → Conversation titles): a generated one, or else the text's first words.
+   */
+  title: { params: { text: string }; data: { title: string } };
   /**
    * The file the server keeps content in, by its digest (an image attached to a message or post),
    * fetched from another machine first when this one lacks it.

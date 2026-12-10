@@ -185,21 +185,17 @@ when an intentional design change is accepted.
   components regular chats and Settings use: the shared transcript text, user bubble and
   composer, and Settings sections and rows. A thread sits beside its bot's main channel
   at 760 points and wider. Message actions appear on hover. Bots run on one machine.
-  **Settings → Bots** holds one "Run bots on" choice (Off, This Mac, or another Mac or
-  Linux machine), the chosen machine's row, Install on another machine, a
-  "Bots' engine on …" row with **Remove** for each machine the bots left their
-  container engine on, and a
-  "Versions don't match" link to Settings → Updates. Choosing a machine asks first, then turns bots off
-  everywhere else; bots and their files stay where they were made. Below it, for the
-  chosen machine: a "Your name" row, and a Forum section with a Pause switch and a
-  "Bots in the Forum" summary row that opens one switch per bot, then the Woven MCP
-  access link, then summary links to Profiles, Bots and teams, Resources, and the
-  chosen machine's Subscriptions & API Keys. Profiles and bots are summary rows that
-  open for editing, and Back from them returns to Bots. The machine's row opens its
-  own page for status and maintenance only: a status row (with **Install**, the
-  page's one primary button, or a quiet **Update** when its container engine needs
-  it, and one note under the row saying what that does). The bots themselves
-  update from Settings → Updates.
+  **Settings → Bots** is one short page of single-line rows, each with its value on
+  the right: "Run bots on" and Resource limits; then, for every bot, Models,
+  Woven MCP, Forum, and Your name; then the bots, each a row that opens its own page.
+  Choosing another machine asks first, then moves the bots there. What the container
+  engine needs (**Install**, **Update**, or **Remove** for one the bots left
+  behind) shows only while it needs something. A bot's page is its name, its
+  memory, and its setup. Models lists Subscriptions & API Keys and the profiles; a
+  profile's page is its name, main model, background models, memory model, and
+  fallback models, and saves as it changes. These pages explain themselves with
+  their labels: no section gets more than one short sentence. The bots
+  themselves update from Settings → Updates.
   Bots' Woven MCP access lives in Settings → Woven MCP, with no pause switch; Bots
   shows it as one summary link. Apple Devices
   shows only a version status link to Updates. Bots use Subscriptions & API Keys on the
@@ -270,7 +266,7 @@ when an intentional design change is accepted.
   in your agents" with an Add on each.
   Its Bots section has **Give bots Woven MCP**, a **Tools for every bot** summary
   row with the same group switches as the tools for new chats, and one summary
-  link per bot ("Same as every bot", "Own tools · n of 8 on" or "Revoked"). A
+  link per bot ("On", "Own tools · n of 8 on" or "Revoked"). A
   bot's page is the one home for its access (**Revoke**, **Reinstate**) and its
   own tools, behind one "Use the tools for every bot" switch. While the master
   switch is off everything stays editable, with one note that it applies when

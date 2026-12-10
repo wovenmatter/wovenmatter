@@ -184,7 +184,7 @@ public final class WovenServer: Sendable {
     registerDatabases(&routes, databases: databases)
     registerGitHub(&routes, github: github)
     registerUsage(&routes, library: library, secrets: secrets)
-    let bots = BotsHost(library: library, secrets: secrets, peers: peers, dataFolder: options.dataFolder,
+    let bots = BotsHost(library: library, secrets: secrets, peers: peers, titles: titles, dataFolder: options.dataFolder,
                         instance: options.instance, hosting: options.botsHosting)
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)

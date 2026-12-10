@@ -310,16 +310,11 @@ extension PiBotModelCatalog {
                           inputTokensAbove: $0.inputTokensAbove)
                 })
                 return PiBotModelOption(id: model.id, name: model.name, reasoning: model.reasoning, contextWindow: model.contextWindow,
+                                        contextWindows: model.contextWindows ?? [], unsupportedReasoning: model.unsupportedReasoning ?? [],
                                         maxTokens: model.maxTokens, input: model.input ?? [], pricing: pricing,
                                         limit: model.limit.map { .init(label: $0.label, resetsAt: $0.resetsAt) })
             })
-        }, roles: PiBotRoles(catalog.roles), reasoningLevels: catalog.reasoningLevels)
-    }
-}
-
-extension PiBotRoles {
-    init(_ roles: BotsWire.Roles) {
-        self.init(titles: roles.titles, titlesReasoning: roles.titlesReasoning)
+        }, reasoningLevels: catalog.reasoningLevels)
     }
 }
 
@@ -353,7 +348,7 @@ extension PiBotProfileDraft {
             "guidance": .string(guidance),
         ]
         if !fallbackModels.isEmpty { fields["fallbacks"] = .array(fallbackModels.map(JSONValue.string)) }
-        fields["memoryModel"] = memoryModel.isEmpty || memoryModel == Self.activeMainModel ? JSONValue.null : JSONValue.string(memoryModel)
+        fields["memoryModel"] = memoryModel.isEmpty ? JSONValue.null : JSONValue.string(memoryModel)
         return .object(fields)
     }
 }

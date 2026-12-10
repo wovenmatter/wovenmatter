@@ -255,7 +255,6 @@ const catalog = {
       ],
     },
   ],
-  roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
 
@@ -334,7 +333,6 @@ const replies = {
   "threads.list": { threads: [thread] },
   "settings.accounts": accounts,
   "models.catalog": catalog,
-  "models.setRoles": { roles: catalog.roles, restartRequired: false },
   "bots.environment": { environment },
   "bots.rebuild": { rebuilt: true },
   "bots.stop": { stopped: true },

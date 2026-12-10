@@ -444,10 +444,6 @@ class Connection {
         return this.#settings().accounts();
       case "models.catalog":
         return this.#settings().modelCatalog();
-      case "models.setRoles": {
-        const { id: _id, type: _type, ...roles } = request;
-        return { roles: await this.#settings().setRoles(roles), restartRequired: false };
-      }
       case "bots.environment":
         return { environment: await this.#operations().environment(request.botId) };
       case "bots.rebuild":

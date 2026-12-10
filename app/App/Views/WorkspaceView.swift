@@ -858,7 +858,7 @@ struct WorkspaceView: View {
                 // Bots use the sign-ins of the machine they run on.
                 model.navigation.pendingConnectionsScope = target.machineID
             case .botProfiles:
-                model.navigation.pendingBotProfilesMachine = target.machineID
+                model.navigation.pendingBotModels = true
                 openBotSettings()
             }
             return .handled
@@ -1751,7 +1751,7 @@ struct WorkspaceSurface: View {
                     model.navigation.pendingConnectionsScope = target.machineID
                 }
                 actions.openProfiles = {
-                    model.navigation.pendingBotProfilesMachine = target.machineID
+                    model.navigation.pendingBotModels = true
                     onOpenBotSettings()
                 }
             }, navigate: navigatePanels) { inputs, actions in

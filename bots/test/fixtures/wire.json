@@ -386,10 +386,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -1288,10 +1284,6 @@
         ]
       }
     ],
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
     "reasoningLevels": [
       "minimal",
       "low",
@@ -1300,13 +1292,6 @@
       "xhigh",
       "max"
     ]
-  },
-  "reply.models.setRoles": {
-    "roles": {
-      "titles": "openai/gpt-6-mini",
-      "titlesReasoning": "high"
-    },
-    "restartRequired": false
   },
   "reply.bots.environment": {
     "environment": {

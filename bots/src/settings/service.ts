@@ -1,13 +1,13 @@
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
-import { isReasoning, parseModelRef, REASONING } from "../config.ts";
+import { parseModelRef, REASONING } from "../config.ts";
 import { LIMIT_LABELS, type LimitEntry } from "../limits.ts";
 import { newestFirst } from "../model-catalog.ts";
 import { modelAccess, modelFacts } from "../model-info.ts";
-import type { AccountStatus, AccountsSummary, ModelCatalog, ProviderModels, Roles } from "../protocol.ts";
+import type { AccountStatus, AccountsSummary, ModelCatalog, ProviderModels } from "../protocol.ts";
 import { ACCOUNTS, SEARCH_PROVIDERS, type SearchProviderId } from "./catalog.ts";
 import type { SettingsStore } from "./store.ts";
 
-export type { AccountStatus, ModelOption, ProviderModels, Roles } from "../protocol.ts";
+export type { AccountStatus, ModelOption, ProviderModels } from "../protocol.ts";
 
 export class SettingsError extends Error {}
 
@@ -24,7 +24,7 @@ export type SettingsOptions = {
 };
 
 /**
- * Backs the Bots settings the runtime still owns (model catalog, title model) and read-only
+ * Backs the Bots settings the runtime still owns (model catalog) and read-only
  * connection status. Sign-ins and keys belong to Woven settings; nothing here writes a secret.
  */
 export class SettingsService {
@@ -82,7 +82,7 @@ export class SettingsService {
     }
   }
 
-  /** Models of providers with a working connection, and the title model. */
+  /** Models of providers with a working connection. */
   async modelCatalog(): Promise<ModelCatalog> {
     const models = this.#options.models;
     await this.#options.refreshModels?.();
@@ -129,30 +129,6 @@ export class SettingsService {
       ...provider,
       models: newestFirst(provider.models),
     }));
-    return { providers, roles: this.roles(), reasoningLevels: [...REASONING] };
-  }
-
-  roles(): Roles {
-    const titles = this.#options.store.current.titles;
-    // "" when unset: threads are titled with the default profile's main model.
-    return { titles: titles.model ?? "", titlesReasoning: titles.reasoning };
-  }
-
-  async setRoles(roles: Partial<Roles>): Promise<Roles> {
-    if (roles.titles) this.checkModel(roles.titles);
-    if (
-      roles.titlesReasoning !== undefined &&
-      !isReasoning(roles.titlesReasoning)
-    ) {
-      throw new SettingsError(`unknown reasoning level "${roles.titlesReasoning}"`);
-    }
-    await this.#options.store.update((current) => ({
-      ...current,
-      titles: {
-        model: roles.titles === undefined ? current.titles.model : roles.titles || undefined,
-        reasoning: isReasoning(roles.titlesReasoning) ? roles.titlesReasoning : current.titles.reasoning,
-      },
-    }));
-    return this.roles();
+    return { providers, reasoningLevels: [...REASONING] };
   }
 }

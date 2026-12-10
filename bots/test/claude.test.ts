@@ -177,10 +177,13 @@ describe("bots' Claude subscription", () => {
   it("moves saved Anthropic model ids to Claude Code's model of the same family", async () => {
     const path = join(dir.path, "settings.json");
     const opened = async (model: string) => {
-      await writeFile(path, JSON.stringify({ titles: { model } }));
+      // A title model saved before the server titled threads is dropped.
+      await writeFile(path, JSON.stringify({ profiles: { default: { name: "Default", main: model } }, titles: { model } }));
       const settings = await SettingsStore.open(path);
-      expect(JSON.parse(await readFile(path, "utf8")).titles.model).toBe(settings.current.titles.model);
-      return settings.current.titles.model;
+      const saved = JSON.parse(await readFile(path, "utf8"));
+      expect(saved.titles).toBeUndefined();
+      expect(saved.profiles.default.main).toBe(settings.current.profiles.default?.main);
+      return settings.current.profiles.default?.main;
     };
     expect(await opened("claude-subscription/claude-haiku-4-5")).toBe("claude-subscription/haiku");
     expect(await opened("claude-subscription/claude-opus-5-5")).toBe("claude-subscription/opus");

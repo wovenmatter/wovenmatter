@@ -143,9 +143,9 @@ const modelRef = z
   .describe("provider/model-id");
 
 /**
- * Settings the runtime owns and edits live (Settings → Bots in the Woven UI): model profiles, the
- * thread-title model, memory extraction, compaction and bot-to-bot limits. Kept in
- * `<dataDir>/settings.json`; no secrets.
+ * Settings the runtime owns and edits live (Settings → Bots in the Woven UI): model profiles,
+ * memory extraction, compaction and bot-to-bot limits. Kept in `<dataDir>/settings.json`; no
+ * secrets.
  */
 export const settingsSchema = z.strictObject({
   defaultProfile: z.string().regex(PROFILE_ID).default("default"),
@@ -178,13 +178,6 @@ export const settingsSchema = z.strictObject({
         pool: [],
       },
     }),
-  titles: z
-    .strictObject({
-      // Unset: the default profile's main model titles threads.
-      model: modelRef.optional(),
-      reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
-    })
-    .prefault({}),
   extraction: z
     .strictObject({
       enabled: z.boolean().default(true),

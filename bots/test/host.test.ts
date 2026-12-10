@@ -52,6 +52,33 @@ describe("the host interface", () => {
     }
   });
 
+  it("titles a thread with the server's title, and leaves it untitled when the server has none", async () => {
+    app = await startTestRuntime(dir.path, { models: echoModels().models });
+    const server = await FakeServer.open(app.socket, {
+      title: ({ text }) => {
+        if (text === "No title") throw new Error("no title now");
+        return { title: `About: ${text}` };
+      },
+      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.bot": () => ({}),
+      "mirror.forum": () => ({}),
+    });
+    try {
+      const forum = app.forum;
+      const thread = async (text: string) => {
+        const { roomId } = await forum.createThread((await forum.postAsUser({ text: "a topic" })).id);
+        await forum.postAsUser({ roomId, text });
+        return roomId;
+      };
+      const untitled = await thread("No title");
+      const titled = await thread("Plan the move");
+      await vi.waitFor(async () => expect((await forum.store.room(titled))?.title).toBe("About: Plan the move"));
+      expect((await forum.store.room(untitled))?.title ?? "").toBe("");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("replies to the sending bot's thread by default and can explicitly choose its main chat", async () => {
     const { models, faux } = echoModels();
     app = await startTestRuntime(dir.path, { models });

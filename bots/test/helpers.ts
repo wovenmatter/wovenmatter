@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import { createBotHarnessOptions } from "../src/agent.ts";
 import { BotManager, type BotManagerOptions } from "../src/bots.ts";
-import { type ModelRef, normalizeProfiles, type Profile, parseModelRef } from "../src/config.ts";
+import { type ModelRef, normalizeProfiles, type Profile } from "../src/config.ts";
 import { parseSettings } from "../src/settings/store.ts";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import type { TitleGenerator } from "../src/titles.ts";
@@ -36,7 +36,6 @@ export function parseTestSettings(input: Record<string, unknown>) {
   return {
     ...settings,
     modelProfiles: normalizeProfiles(settings),
-    roles: { titles: settings.titles.model ? parseModelRef(settings.titles.model) : undefined },
   };
 }
 

@@ -348,6 +348,9 @@ struct PiBotModelOption: Equatable, Identifiable, Sendable {
     let name: String
     let reasoning: Bool
     let contextWindow: Double
+    /// The windows it can run with; empty when there is no choice.
+    let contextWindows: [Double]
+    let unsupportedReasoning: [String]
     let maxTokens: Double?
     let input: [String]
     let pricing: PiBotModelPricing?
@@ -362,14 +365,8 @@ struct PiBotProviderModels: Equatable, Identifiable, Sendable {
     let models: [PiBotModelOption]
 }
 
-struct PiBotRoles: Equatable, Sendable {
-    var titles: String
-    var titlesReasoning: String
-}
-
 struct PiBotModelCatalog: Equatable, Sendable {
     var providers: [PiBotProviderModels]
-    var roles: PiBotRoles
     var reasoningLevels: [String]
 
     func isKnown(_ ref: String) -> Bool { Self.find(providers, ref) != nil }
@@ -379,6 +376,11 @@ struct PiBotModelCatalog: Equatable, Sendable {
             if let model = provider.models.first(where: { "\(provider.id)/\($0.id)" == ref }) { return (provider, model) }
         }
         return nil
+    }
+
+    /// A model's name, or its id when no signed-in provider has it.
+    static func name(of ref: String, in providers: [PiBotProviderModels]) -> String {
+        find(providers, ref)?.model.name ?? ref.split(separator: "/", maxSplits: 1).last.map(String.init) ?? ref
     }
 }
 
@@ -395,6 +397,16 @@ enum PiBotModelFacts {
         if value >= 1_000_000, value.truncatingRemainder(dividingBy: 1_000_000) == 0 { return "\(Int(value / 1_000_000))M" }
         if value >= 1000 { return "\(Int((value / 1000).rounded()))k" }
         return "\(Int(value))"
+    }
+
+    /// How much a model takes in at once ("400k"); nil when its provider doesn't say.
+    static func context(_ model: PiBotModelOption) -> String? {
+        model.contextWindow > 0 ? tokens(model.contextWindow) : nil
+    }
+
+    /// A reasoning level's name on its own.
+    static func reasoning(_ level: String) -> String {
+        (level == "xhigh" ? "Extra high" : level.capitalized) + " reasoning"
     }
 
     private static func rates(_ rates: PiBotPriceRates) -> String {
@@ -473,11 +485,16 @@ struct PiBotProfileDraft: Equatable, Sendable {
     }
 
     static let maxFallbacks = 5
-    static let activeMainModel = "Use active main model"
 
     var id = ""
     var name = ""
-    var main = ""
+    /// The main model is no fallback or extra of its own.
+    var main = "" {
+        didSet {
+            fallbacks.removeAll { $0.model == main }
+            pool.removeAll { $0.model == main }
+        }
+    }
     var reasoning = "high"
     var fallbacks: [Fallback] = []
     var memoryModel = ""
@@ -497,14 +514,15 @@ struct PiBotProfileDraft: Equatable, Sendable {
 
     var fallbackModels: [String] { fallbacks.map(\.model).filter { !$0.isEmpty } }
     var poolModels: [String] { pool.map(\.model).filter { !$0.isEmpty } }
-    var fallbackProblem: String? {
-        if fallbackModels.contains(main) { return "A fallback can't be the main model." }
-        if Set(fallbackModels).count < fallbackModels.count { return "Each fallback can appear only once." }
-        return nil
-    }
-    func canSave(isNew: Bool) -> Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !main.isEmpty
-            && (!isNew || !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && fallbackProblem == nil
+    var canSave: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !main.isEmpty }
+
+    /// The id of a new profile: its name in lowercase letters, digits and hyphens, with a number
+    /// when another profile has it.
+    static func id(for name: String, among taken: [String]) -> String {
+        let words = name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let base = words.isEmpty ? "profile" : String(words.joined(separator: "-").prefix(36))
+        guard taken.contains(base) else { return base }
+        return (2...).lazy.map { "\(base)-\($0)" }.first { !taken.contains($0) } ?? base
     }
 }
 
@@ -557,7 +575,7 @@ struct PiBotModelStatusText: Equatable, Sendable {
         }
         if status.kind == .paused {
             lines.append(others.isEmpty
-                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Bots → Profiles."
+                ? "\(botName) is out of usage: this profile has no fallback. Add one under Settings → Bots → Models."
                 : "\(botName) is out of usage: every fallback is out too.")
         } else {
             lines.append("\(botName) is now using \(status.active ?? primaryModel) until then.")

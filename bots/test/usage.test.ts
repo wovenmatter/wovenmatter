@@ -1,40 +1,29 @@
 import { join } from "node:path";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { openSharedDatabase } from "../src/storage/database.ts";
 import { BotRegistry, USAGE_TABLE } from "../src/storage/registry.ts";
-import { TitleGenerator } from "../src/titles.ts";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import { claudeAgentProvider } from "../src/claude/provider.ts";
 import type { ClaudeSdkQuery } from "../src/claude/runtime.ts";
 import { CLAUDE_AGENT_API, codexCompact, compactNative } from "../src/compaction/native.ts";
 import { NATIVE_KEY } from "../src/host/credentials.ts";
-import { providerUsage, replyUsage } from "../src/usage.ts";
-import { echoModels, FAUX_MODEL, tempDir } from "./helpers.ts";
-import { startTestRuntime } from "./runtime.ts";
+import { providerUsage } from "../src/usage.ts";
+import { tempDir } from "./helpers.ts";
 
 describe("usage outside a conversation", () => {
-  it("saves a title call's usage once, with its conversation, and nothing for a call that used nothing", async () => {
+  it("saves a call's usage with its conversation, and nothing for a call that used nothing", async () => {
     const dir = await tempDir();
     const db = await openSharedDatabase(join(dir.path, "bots.sqlite"));
     try {
       const registry = new BotRegistry(db);
       await registry.createTables();
-      const faux = fauxProvider();
-      faux.setResponses([fauxAssistantMessage([fauxText("Moving day")])]);
-      const models = createModels();
-      models.setProvider(faux.provider);
-      const titles = new TitleGenerator({ models, model: FAUX_MODEL, reasoning: "low" });
-      const title = await titles.generate("Help me move house", undefined, (reply) => {
-        void registry.recordUsage("b1", 3, "title", { ...replyUsage(reply), input: 12, output: 3 });
-      });
-      expect(title).toBe("Moving day");
-      await registry.recordUsage("b1", 1, "memory", { provider: "p", model: "m", at: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
+      const usage = { provider: "p", model: "m", at: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+      await registry.recordUsage("b1", 3, "compaction", { ...usage, input: 12, output: 3 });
+      await registry.recordUsage("b1", 1, "memory", usage);
       const rows = await db.all<{ bot_id: string; conversation_id: number; purpose: string; provider: string; input: number }>(
         `SELECT bot_id, conversation_id, purpose, provider, input FROM ${USAGE_TABLE}`,
       );
-      expect(rows).toEqual([{ bot_id: "b1", conversation_id: 3, purpose: "title", provider: "faux", input: 12 }]);
+      expect(rows).toEqual([{ bot_id: "b1", conversation_id: 3, purpose: "compaction", provider: "p", input: 12 }]);
     } finally {
       await db.close();
       await dir.cleanup();
@@ -137,38 +126,6 @@ describe("usage outside a conversation", () => {
       expect(reply.stopReason).toBe("aborted");
       expect(reply.usage).toMatchObject({ input: 7, output: 2 });
     } finally {
-      await dir.cleanup();
-    }
-  });
-
-  it("waits for a Forum thread title's usage, as for every other call's, before the store closes", async () => {
-    const dir = await tempDir();
-    const recorded = new Set<BotRegistry>();
-    const drained = new Set<BotRegistry>();
-    const record = BotRegistry.prototype.recordUsage;
-    const saved = BotRegistry.prototype.usageSaved;
-    const recording = vi.spyOn(BotRegistry.prototype, "recordUsage").mockImplementation(function (this: BotRegistry, ...args) {
-      recorded.add(this);
-      return record.apply(this, args);
-    });
-    const draining = vi.spyOn(BotRegistry.prototype, "usageSaved").mockImplementation(function (this: BotRegistry) {
-      drained.add(this);
-      return saved.apply(this);
-    });
-    try {
-      const app = await startTestRuntime(dir.path, { models: echoModels().models });
-      const root = await app.forum.postAsUser({ text: "a topic" });
-      const thread = await app.forum.createThread(root.id);
-      await app.forum.postAsUser({ roomId: thread.roomId, text: "Plan the move" });
-      for (let tries = 0; !recorded.size; tries += 1) {
-        if (tries > 300) throw new Error("The thread was never titled");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      await app.close();
-      expect([...recorded].every((registry) => drained.has(registry))).toBe(true);
-    } finally {
-      recording.mockRestore();
-      draining.mockRestore();
       await dir.cleanup();
     }
   });

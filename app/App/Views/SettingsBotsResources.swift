@@ -1,49 +1,49 @@
 import SwiftUI
 
-/// Settings → Bots → the bots' machine → Resources: the memory pool, each bot's memory, and one
-/// disk cap. On a Mac they size the VM; on Linux, the engine's slice and disk image.
+/// Settings → Bots → Resources: the memory every bot shares, each bot's memory, and one disk
+/// cap. On a Mac they size the VM; on Linux, the engine's slice and disk image.
 struct SettingsBotsResourcesView: View {
     @Bindable var bots: BotsStore
-    let machineID: String
     var reservesRailControlSpace = false
-    var backTitle = "Bots"
     let onBack: () -> Void
     @State private var draft: BotResourceSettings?
     @State private var saving = false
     @State private var error: String?
 
-    private var machine: Machine? { bots.hostMachine.flatMap { $0.id == machineID ? $0 : nil } }
-
     var body: some View {
-        SettingsPage(title: "Resources", detail: machine.map { "How much of \($0.isThisMachine ? "this Mac" : $0.name)'s memory and disk your bots may use." },
-                     reservesRailControlSpace: reservesRailControlSpace, backTitle: backTitle, onBack: onBack) {
-            if machine != nil, let capacity = bots.capacity {
-                let settings = draft ?? bots.resources ?? BotResourcePolicy.defaults(for: capacity)
-                memorySection(settings, capacity)
-                diskSection(settings, capacity)
+        SettingsPage(title: "Resource limits", detail: bots.hostMachine.map { "How much of \($0.isThisMachine ? "this Mac" : $0.name) your bots may use." },
+                     reservesRailControlSpace: reservesRailControlSpace, backTitle: "Bots", onBack: onBack) {
+            if bots.hostMachine != nil, let capacity = bots.capacity {
+                let saved = bots.resources ?? BotResourcePolicy.defaults(for: capacity)
+                let settings = draft ?? saved
+                rows(settings, capacity)
                 SettingsSection {
                     ForEach(Array(BotResourcePolicy.warnings(settings, capacity).enumerated()), id: \.offset) { _, warning in
                         SettingsNote(BotResourcePolicy.text(warning))
                     }
                     HStack(spacing: 8) {
-                        Button(saving ? "Applying…" : "Apply") { apply(settings, capacity) }
-                            .buttonStyle(WovenPrimaryButtonStyle())
-                            .disabled(saving || draft == nil)
-                        Button("Restore defaults") { draft = BotResourcePolicy.defaults(for: capacity) }
-                            .buttonStyle(SettingsQuietButtonStyle())
+                        if settings != saved {
+                            Button(saving ? "Applying…" : "Apply") { apply(settings, capacity) }
+                                .buttonStyle(WovenPrimaryButtonStyle())
+                                .disabled(saving)
+                            Button("Cancel") { draft = nil }
+                        } else if saved != BotResourcePolicy.defaults(for: capacity) {
+                            Button("Restore defaults") { draft = BotResourcePolicy.defaults(for: capacity) }
+                        }
                     }
+                    .buttonStyle(SettingsQuietButtonStyle())
                     if let error { SettingsError(error) }
                 }
             } else {
-                SettingsEmpty(machine == nil ? "That machine isn't connected." : "Loading this machine's memory and disk…")
+                SettingsEmpty(bots.hostMachine == nil ? "That machine isn't connected." : "Loading this machine's memory and disk…")
             }
         }
         .task { await bots.refresh() }
     }
 
-    private func memorySection(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> some View {
-        SettingsSection(title: "Memory", detail: "This machine has \(BotResourcePolicy.format(capacity.memoryBytes)). Bots share one pool, and each bot has its own limit.") {
-            SettingsRow(title: "All bots") {
+    private func rows(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> some View {
+        SettingsSection {
+            SettingsRow(title: "Memory for all bots", detail: "\(BotResourcePolicy.format(capacity.memoryBytes)) on this machine") {
                 picker("Memory for all bots", selection: settings.poolBytes, choices: BotResourcePolicy.poolChoices(capacity)) { value in
                     var next = settings; next.poolBytes = value
                     // A bot can never have more than the pool.
@@ -51,18 +51,13 @@ struct SettingsBotsResourcesView: View {
                     draft = next
                 }
             }
-            SettingsRow(title: "Each bot") {
+            SettingsRow(title: "Memory for each bot", detail: "The most one bot may take") {
                 picker("Memory for each bot", selection: settings.perBotBytes,
                        choices: BotResourcePolicy.perBotChoices(pool: settings.poolBytes, capacity)) { value in
                     var next = settings; next.perBotBytes = value; draft = next
                 }
             }
-        }
-    }
-
-    private func diskSection(_ settings: BotResourceSettings, _ capacity: BotMachineCapacity) -> some View {
-        SettingsSection(title: "Disk", detail: "\(BotResourcePolicy.format(capacity.diskFreeBytes)) free of \(BotResourcePolicy.format(capacity.diskTotalBytes)). One cap covers every bot's files.") {
-            SettingsRow(title: "All bots") {
+            SettingsRow(title: "Disk for all bots", detail: "\(BotResourcePolicy.format(capacity.diskFreeBytes)) free on this machine") {
                 picker("Disk for all bots", selection: settings.diskBytes, choices: BotResourcePolicy.diskChoices(capacity)) { value in
                     var next = settings; next.diskBytes = value; draft = next
                 }
