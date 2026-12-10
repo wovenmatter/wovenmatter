@@ -30,7 +30,9 @@ import WovenProtocol
 /// events when it is to look like a turn running for a while.
 /// A turn whose text starts with "refuse " fails at once, having said and
 /// done nothing, as a runtime that does not take a turn does; one that
-/// starts with "hold " says nothing until it is stopped.
+/// starts with "hold " says nothing until it is stopped, taking messages
+/// steered into it meanwhile; one that starts with "quiet " ends at once
+/// having said nothing, as a turn whose model answers with nothing does.
 /// It takes any thinking level it is given, as it opens or later, and runs
 /// with it, so the choices a session runs with can be seen.
 /// Tests that need two harnesses give the second another `kind` ("standInB").
@@ -183,8 +185,15 @@ private final class StandInSession: RuntimeSession {
       emit.yield(.turnFinished(failure: "The stand-in did not take this turn."))
       return
     }
-    if text.hasPrefix("hold ") || text.contains("\nhold ") { return }
+    if text.hasPrefix("hold ") || text.contains("\nhold ") {
+      steered.withLock { $0 = [] }
+      return
+    }
     let number = store.nextTurn(nativeHandle)
+    if text.hasPrefix("quiet ") || text.contains("\nquiet ") {
+      emit.yield(.turnFinished(failure: nil))
+      return
+    }
     let gate = gate
     let script = text.hasPrefix("code woven ")
     // "mcp SERVER TOOL ARGS" calls a tool of an MCP gateway server through its bridge.

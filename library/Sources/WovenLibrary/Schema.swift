@@ -426,14 +426,24 @@ public enum Schema {
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
       // NULL while this native session is level with the chat: it was given
-      // or made every item. Else the highest item it has, and the next turn
-      // gives it what came after, other than notices: it is new to the chat
-      // (0), the chat went on with another harness, or a turn that was
-      // handing it what it missed failed before saying anything.
+      // or made every item. Else the highest item it has (0: none), and the
+      // next turn gives it what came after, other than notices: it is new
+      // (`fresh`), the chat went on with another harness, or a turn has not
+      // yet said anything. A turn sets it to the item before its message as
+      // it begins, its first output levels it, and so does an end that is
+      // not a failure or a stop; one that fails, is stopped, or never ends
+      // (the server stopped) leaves it there, so the next turn gives that
+      // message again.
       .integer("seen"),
+      // It has taken no part in the chat yet: a continued or moved chat's
+      // new one, or one of a harness the chat switched to, until it has every
+      // item before a turn's message. Losing it loses nothing, so it is
+      // replaced unasked, and its first turn is told why it is new.
+      .integer("fresh", 0),
       // The running turn hands it what it missed and has said nothing yet.
       // Still set at start with `turn_running`, whether it took that is not
-      // known, so the chat goes on in a new native session.
+      // known, so the chat goes on in a new native session. A turn that hands
+      // nothing over is given its message again instead (`seen`).
       .integer("handoff_pending", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),

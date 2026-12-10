@@ -1175,8 +1175,13 @@ final class SessionStore {
             // The newest run runs, and so does an earlier one whose item is
             // still in progress (a message sent while a tool works), until
             // that item finishes. Until it ends and says what it ran with,
-            // it runs with what the owner last reported.
-            let ran = harness.flatMap { reported?.stamp($0) }
+            // it runs with what the owner last reported, and before the owner
+            // has, with the chat's synced choices.
+            let conversation = workspace?.conversation(id: sessionID)
+            let ran = harness.map { harness in
+                shownSettings?.stamp(harness)
+                    ?? RuntimeStamp(runtime: harness, model: conversation?.model, thinking: conversation?.thinking)
+            }
             for index in liveRuns.union([last]) {
                 runs[index].status = .running
                 runs[index].completedAt = nil

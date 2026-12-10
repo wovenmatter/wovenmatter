@@ -234,13 +234,12 @@ extension Library {
   /// Saves a finished item of a session this machine owns, as the next in
   /// its sequence. Only the owning machine writes a session's items.
   /// `endingTurn` also clears the session's running turn in the same write,
-  /// so a turn's saved end and its flag are never apart. `unansweredAfter`,
-  /// with it, is where the chat stood before the message of a turn that said
-  /// nothing: a native session level with the chat is put back there, so the
-  /// next turn gives it that message again.
+  /// so a turn's saved end and its flag are never apart. `taken`, with it:
+  /// the turn ended neither failed nor stopped, so its native session took
+  /// its message and anything it was handed, said or not (`turnTaken`).
   public func appendItem(sessionID: String, id: String = UUID().uuidString.lowercased(),
                          content: ItemContent, author: ItemAuthor? = nil, createdAt: Date = Date(),
-                         endingTurn: Bool = false, unansweredAfter: Int? = nil) async throws -> SessionItem {
+                         endingTurn: Bool = false, taken: Bool = false) async throws -> SessionItem {
     let body = String(decoding: try Wire.encoder.encode(content), as: UTF8.self)
     let machineID = machineID
     // Stored to the millisecond, so the item announced equals the item read back.
@@ -255,10 +254,9 @@ extension Library {
       let sequence = try Self.putItem(id: id, sessionID: sessionID, content: content, body: body, author: author,
                                       createdAt: createdAt, writer)
       if endingTurn {
-        try writer.db.run("""
-          UPDATE native_sessions SET turn_running = 0, handoff_pending = 0, seen = COALESCE(seen, ?), updated_at = ?
-          WHERE session_id = ?
-          """, [unansweredAfter.map { SQLValue.integer(Int64($0)) } ?? .null, .integer(Writer.now()), .text(sessionID)])
+        try writer.db.run("UPDATE native_sessions SET turn_running = 0, handoff_pending = 0, updated_at = ? WHERE session_id = ?",
+                          [.integer(Writer.now()), .text(sessionID)])
+        if taken { try Self.level(sessionID, writer) }
       }
       return SessionItem(id: id, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: content,
                          author: author)
@@ -589,9 +587,11 @@ extension Library {
     /// what the new one is told of the move, such as whether its code came
     /// along; nil otherwise.
     public var moved: String?
-    /// The highest item of the session it has, when it lacks what came
-    /// after; nil while it is level with the chat (`native_sessions.seen`).
+    /// The highest item of the session it has (0: none), when it lacks what
+    /// came after; nil while it is level with the chat (`native_sessions.seen`).
     public var seen: Int?
+    /// It has taken no part in the chat yet (`native_sessions.fresh`).
+    public var fresh: Bool
     /// The running turn hands it what it missed and has said nothing yet.
     public var handoffPending: Bool
   }
@@ -602,7 +602,8 @@ extension Library {
         NativeSession(runtime: RuntimeKind(rawValue: $0.text("runtime") ?? ""), handle: $0.text("handle") ?? "",
                       gone: $0.bool("gone"), continued: $0.bool("continued"),
                       moved: ($0.text("moved") ?? "").isEmpty ? nil : $0.text("moved"),
-                      seen: $0.integer("seen").map(Int.init), handoffPending: $0.bool("handoff_pending"))
+                      seen: $0.integer("seen").map(Int.init), fresh: $0.bool("fresh"),
+                      handoffPending: $0.bool("handoff_pending"))
       }
     }
   }
@@ -649,26 +650,35 @@ extension Library {
   }
 
   /// A turn of this session starts, as its native session is given:
-  /// - `.missed`: what it missed, which stays pending until the turn says
-  ///   something (`turnTaken`);
-  /// - `.nothingMissed`: nothing, as it misses nothing worth saying, so it
-  ///   is level with the chat from here;
-  /// - `.asBefore`: nothing, and it stays as far behind as it was, as for a
-  ///   slash command, or a turn the runtime started by itself.
+  /// - `.missed`: what it missed, with its message, which stays pending
+  ///   until the turn takes it (`turnTaken`);
+  /// - `.message(after:)`: only its message, as it has every item up to
+  ///   `after` or misses nothing worth saying before it: it has those, and
+  ///   until the turn takes the message, nothing after (`seen`);
+  /// - `.asBefore`: something that leaves it as far behind as it was, as a
+  ///   slash command does, or a turn the runtime started by itself.
   public func beginTurn(_ sessionID: String, giving given: TurnStart) async throws {
     try await write { writer in
-      try writer.db.run("UPDATE native_sessions SET turn_running = 1, handoff_pending = ?, updated_at = ? WHERE session_id = ?",
-                        [.integer(given == .missed ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
-      if given == .nothingMissed { try Self.level(sessionID, writer) }
+      if case .message(let after) = given {
+        try writer.db.run("""
+          UPDATE native_sessions SET turn_running = 1, handoff_pending = 0, seen = ?, fresh = 0, continued = 0, moved = '',
+            updated_at = ? WHERE session_id = ?
+          """, [.integer(Int64(after)), .integer(Writer.now()), .text(sessionID)])
+      } else {
+        try writer.db.run("UPDATE native_sessions SET turn_running = 1, handoff_pending = ?, updated_at = ? WHERE session_id = ?",
+                          [.integer(given == .missed ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
+      }
     }
   }
 
-  public enum TurnStart: Sendable { case missed, nothingMissed, asBefore }
+  public enum TurnStart: Sendable, Equatable {
+    case missed, message(after: Int), asBefore
+  }
 
-  /// The running turn, which handed its native session what it missed, has
-  /// said something, so the native session took that: it is level with the
-  /// chat, all that comes next being its own, and one that was told where
-  /// the conversation so far is saved has been told.
+  /// The running turn has said something, so its native session took its
+  /// message and anything it was handed: it is level with the chat, all
+  /// that comes next being its own, and one that was told where the
+  /// conversation so far is saved has been told.
   public func turnTaken(_ sessionID: String) async throws {
     try await write { writer in
       try writer.db.run("UPDATE native_sessions SET handoff_pending = 0, updated_at = ? WHERE session_id = ?",
@@ -680,13 +690,16 @@ extension Library {
   /// The native session is level with the chat, and has been told whatever
   /// a continued chat's new one is told.
   static func level(_ sessionID: String, _ writer: Writer) throws {
-    try writer.db.run("UPDATE native_sessions SET seen = NULL, continued = 0, moved = '', updated_at = ? WHERE session_id = ?",
-                      [.integer(Writer.now()), .text(sessionID)])
+    try writer.db.run("""
+      UPDATE native_sessions SET seen = NULL, fresh = 0, continued = 0, moved = '', updated_at = ? WHERE session_id = ?
+      """, [.integer(Writer.now()), .text(sessionID)])
   }
 
   /// Sessions whose turn was still running when the server last stopped,
   /// and whether that turn was handing its native session what it missed
-  /// with nothing said yet.
+  /// with nothing said yet. One that was not and had said nothing left its
+  /// native session where it began (`seen`), so the next turn gives its
+  /// message again.
   public func sessionsStoppedMidTurn() async throws -> [(sessionID: String, handingOver: Bool)] {
     try await read { db in
       try db.query("SELECT session_id, handoff_pending FROM native_sessions WHERE turn_running = 1").compactMap { row in
@@ -706,7 +719,7 @@ extension Library {
       let handle = row.text("handle") ?? ""
       if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
       try writer.db.run("""
-        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, handoff_pending = 0,
+        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, fresh = 1, handoff_pending = 0,
           turn_running = 0, updated_at = ? WHERE session_id = ?
         """, [.integer(Writer.now()), .text(sessionID)])
     }
@@ -738,7 +751,7 @@ extension Library {
       let handle = row.text("handle") ?? ""
       if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
       try writer.db.run("""
-        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, handoff_pending = 0,
+        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, fresh = 1, handoff_pending = 0,
           updated_at = ? WHERE session_id = ?
         """, [.integer(Writer.now()), .text(sessionID)])
     }
@@ -770,11 +783,11 @@ extension Library {
       }
       try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
       try writer.db.run("""
-        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, handoff_pending,
-            updated_at)
-          VALUES (?, ?, '', 0, ?, ?, 0, 0, 0, ?)
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
+            handoff_pending, updated_at)
+          VALUES (?, ?, '', 0, ?, ?, 0, 0, 1, 0, ?)
         ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
-          moved = excluded.moved, turn_running = 0, seen = 0, handoff_pending = 0, updated_at = excluded.updated_at
+          moved = excluded.moved, turn_running = 0, seen = 0, fresh = 1, handoff_pending = 0, updated_at = excluded.updated_at
         """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
               .integer(Writer.now())])
     }
@@ -842,15 +855,16 @@ extension Library {
   }
 
   /// Switches a chat this machine owns to `runtime`, whose native session
-  /// `handle` has the session's items up to `seen` (0 for a new one), with
-  /// `choices`, and saves `notice`, which says so, all in one write.
+  /// `handle` has the session's items up to `seen` when it is the one the
+  /// chat left there, or none as a new one (nil), with `choices`, and saves
+  /// `notice`, which says so, all in one write.
   /// The native session it leaves is parked among its earlier ones, with
   /// the highest item it has and what it ran with, to be picked up when the
   /// chat switches back, unless the runtime had lost it; the one it had
   /// parked for `runtime` is the chat's again, or is set aside for a new
   /// one. A move's note not yet told goes on to a new native session.
   /// Returns the notice as saved.
-  public func switchRuntime(_ sessionID: String, to runtime: RuntimeKind, handle: String, seen: Int, choices: RuntimeChoices,
+  public func switchRuntime(_ sessionID: String, to runtime: RuntimeKind, handle: String, seen: Int?, choices: RuntimeChoices,
                             notice: Notice) async throws -> SessionItem {
     let body = String(decoding: try Wire.encoder.encode(ItemContent.notice(notice)), as: UTF8.self)
     let machineID = machineID
@@ -882,16 +896,16 @@ extension Library {
       }
       try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ? AND runtime = ?",
                         [id, .text(runtime.rawValue)])
-      let moved = seen == 0 ? current?.text("moved") ?? "" : ""
+      let moved = seen == nil ? current?.text("moved") ?? "" : ""
       try writer.db.run("""
-        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, handoff_pending,
-            updated_at)
-          VALUES (?, ?, ?, 0, ?, ?, 0, ?, 0, ?)
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, fresh,
+            handoff_pending, updated_at)
+          VALUES (?, ?, ?, 0, ?, ?, 0, ?, ?, 0, ?)
         ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = excluded.handle, gone = 0,
-          continued = excluded.continued, moved = excluded.moved, turn_running = 0, seen = excluded.seen, handoff_pending = 0,
-          updated_at = excluded.updated_at
-        """, [id, .text(runtime.rawValue), .text(handle), .integer(moved.isEmpty ? 0 : 1), .text(moved), .integer(Int64(seen)),
-              .integer(Writer.now())])
+          continued = excluded.continued, moved = excluded.moved, turn_running = 0, seen = excluded.seen, fresh = excluded.fresh,
+          handoff_pending = 0, updated_at = excluded.updated_at
+        """, [id, .text(runtime.rawValue), .text(handle), .integer(moved.isEmpty ? 0 : 1), .text(moved),
+              .integer(Int64(seen ?? 0)), .integer(seen == nil ? 1 : 0), .integer(Writer.now())])
       if !handle.isEmpty { try Self.publishSession(runtime: runtime, nativeSession: handle, writer) }
       let changes: [String: SQLValue] = [
         "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,

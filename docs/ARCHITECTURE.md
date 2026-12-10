@@ -546,12 +546,17 @@ new native session given the conversation so far (`full`), as a continued
 chat's does. Both are the one excerpt above; what was said since leaves out
 notices, and when nothing was, nothing is added. `native_sessions.seen` is
 empty while the native session has every item, else the highest item it
-has: what it missed is what came after. A turn that hands over sets
-`handoff_pending` in the same write as `turn_running`, and the first output
-of the turn clears it, which counts the handoff as taken. A turn that fails
-or is stopped before any output keeps what was missed for the next message;
-when its native session had every item, the write that ends the turn sets
-`seen` to the item before its message, so the next message gives it again.
+has (0: none): what it missed is what came after. `fresh` marks one that
+has taken no part in the chat yet (a continued or moved chat's, or a
+harness's the chat switched to), which is told why it is new and, lost, is
+replaced unasked. A turn that hands over sets `handoff_pending` in the same
+write as `turn_running`; any other message sets `seen` to the item before
+it there. The first output of the turn clears both, and so does a turn that
+ends neither failed nor stopped: either counts as taken. A turn that fails
+or is stopped before any output keeps what was missed, and its message, for
+the next message. So does one the server stopped in before any output,
+unless it was handing over: that chat goes on in a new native session,
+given the conversation so far.
 A slash command is judged by the new harness's commands, and a command turn
 hands nothing over; the next message does. Only the person's text is saved as
 their message. Images in what was missed are named, not attached. Turning
