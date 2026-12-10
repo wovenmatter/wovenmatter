@@ -384,11 +384,6 @@ final class WorkspaceStore {
         let server = try server(for: nil)
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateSession(sessionID: id, pinned: pinned))
-        case .movePin(let neighborID):
-            let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
-            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
-                _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order))
-            }
         case .rename(let title): _ = try await server.call(UpdateSession(sessionID: id, title: title))
         case .moveToTrash: _ = try await server.call(UpdateSession(sessionID: id, archived: true))
         case .restore: _ = try await server.call(UpdateSession(sessionID: id, archived: false))
@@ -425,6 +420,83 @@ final class WorkspaceStore {
         let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
         updateInInbox(moves.map { UpdateSession(sessionID: $0.id, inboxPinOrder: $0.order) }) { record, update in
             record.inboxPinOrder = update.inboxPinOrder ?? record.inboxPinOrder
+        }
+    }
+
+    /// Moves a pinned chat into the place of another pinned in its project, at once, then saves.
+    func moveConversationPin(id: String, to neighborID: String) {
+        let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        guard !moves.isEmpty, var overview = workspaceOverview else { return }
+        for move in moves {
+            if let index = overview.conversations.firstIndex(where: { $0.id == move.id }) { overview.conversations[index].pinOrder = move.order }
+        }
+        show(overview)
+        save { server in
+            for move in moves { _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order)) }
+        }
+    }
+
+    /// Moves a pinned note or app into the place of another pinned one, at once, then saves.
+    func moveNotePin(id: String, to neighborID: String) {
+        let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        guard !moves.isEmpty, var overview = workspaceOverview else { return }
+        for move in moves {
+            if let index = overview.notes.firstIndex(where: { $0.id == move.id }) { overview.notes[index].pinOrder = move.order }
+        }
+        Self.written(moves.map(\.id), in: &overview)
+        show(overview)
+        save { server in
+            for move in moves { _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order)) }
+        }
+    }
+
+    /// Shows a note or app in another project, or in none, before the move is saved.
+    func showNote(id: String, inProject projectID: String?) {
+        guard var overview = workspaceOverview, let index = overview.notes.firstIndex(where: { $0.id == id }) else { return }
+        overview.notes[index].projectID = projectID
+        Self.written([id], in: &overview)
+        show(overview)
+    }
+
+    /// Notes and apps list newest written first, and a save writes each of these in turn:
+    /// shown so before the server lists them, so nothing moves when it does.
+    private static func written(_ ids: [String], in overview: inout WorkspaceOverview) {
+        let now = Date()
+        var front: [WorkspaceNoteRecord] = []
+        for (offset, id) in ids.enumerated() {
+            guard let index = overview.notes.firstIndex(where: { $0.id == id }) else { continue }
+            var note = overview.notes.remove(at: index)
+            note.updatedAt = now.addingTimeInterval(Double(offset) / 1000)
+            front.insert(note, at: 0)
+        }
+        overview.notes.insert(contentsOf: front, at: 0)
+    }
+
+    /// Shows the projects in this order before it is saved.
+    func showProjectOrder(_ ids: [String]) {
+        guard var overview = workspaceOverview else { return }
+        let byID = Dictionary(overview.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        overview.projects = ids.compactMap { byID[$0] } + overview.projects.filter { !ids.contains($0.id) }
+        for index in overview.projects.indices { overview.projects[index].position = index }
+        show(overview)
+    }
+
+    /// Shows a change made here before the server has it. A read begun before it is
+    /// out of date, so its answer is not shown.
+    private func show(_ overview: WorkspaceOverview) {
+        refreshes += 1
+        shownFullRefresh = refreshes
+        workspaceOverview = overview
+    }
+
+    /// Saves through this Mac's server; a failed save reads everything again.
+    private func save(_ work: @escaping (ServerConnection) async throws -> Void) {
+        guard let local = try? server(for: nil) else { return }
+        Task {
+            do { try await work(local) } catch { projectMutationError = error.localizedDescription }
+            await refresh()
         }
     }
 
@@ -614,11 +686,6 @@ final class WorkspaceStore {
         defer { noteActionIDs.remove(id) }
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateArtifact(artifactID: id, pinned: pinned))
-        case .movePin(let neighborID):
-            let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
-            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
-                _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order))
-            }
         case .rename(let title): _ = try await server.call(UpdateArtifact(artifactID: id, title: title))
         case .moveToProject(let projectID):
             _ = try await server.call(UpdateArtifact(artifactID: id, projectID: projectID,
@@ -763,8 +830,6 @@ final class WorkspaceStore {
 
 enum WorkspaceConversationMutation: Sendable {
     case setPinned(Bool)
-    /// Into the place of the pinned chat with this id.
-    case movePin(String)
     case rename(String)
     case moveToTrash
     case restore
@@ -790,8 +855,6 @@ enum WorkspaceConversationExportFormat: String, Sendable {
 
 enum WorkspaceNoteMutation: Sendable {
     case setPinned(Bool)
-    /// Into the place of the pinned note or app with this id.
-    case movePin(String)
     case rename(String)
     case moveToProject(String?)
     case moveToTrash

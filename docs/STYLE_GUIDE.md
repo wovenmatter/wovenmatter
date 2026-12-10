@@ -406,6 +406,15 @@ when an intentional design change is accepted.
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
   each device with its root directory and additional reference directories.
+- **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
+  dragged there, and the drop makes that menu's move: projects, pinned chats, notes
+  and apps, Inbox pins, bot groups and bots reorder; chats, notes and apps drop onto a
+  project or All projects; bots drop onto a group heading or an existing team's manager. The
+  row lifts and follows the pointer; the rows part where it would land and it settles into
+  that place. Over a row to drop into, that row is highlighted and the lifted row shrinks
+  under the pointer. Let go anywhere else, or press Escape, and it goes back. Holding a drag
+  over a page's back button opens the projects. A move shows at once, before it is saved.
+  Only a row that can go somewhere lifts. Add no drag handles or hints.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a content-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, New chat and then New note look

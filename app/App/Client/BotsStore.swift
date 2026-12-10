@@ -278,6 +278,8 @@ final class BotsStore {
     private(set) var hasLoadedBots = false
     private(set) var bots: [PiBotSummary] = []
     private(set) var groups: [PiBotGroup] = []
+    /// Counts moves shown before they are saved: a read begun before one is out of date.
+    @ObservationIgnored private var listsShown = 0
     /// Each bot's threads, once loaded.
     private(set) var threadsByBot: [String: [PiBotThread]] = [:]
     private(set) var forum: PiBotForumState?
@@ -438,18 +440,21 @@ final class BotsStore {
     }
 
     private func loadBots() async {
+        let shown = listsShown
         await load { [self] in
             let list = try await call("bots.list", as: BotsWire.BotsList.self)
-            guard isConnected else { return }
+            // A move shown since this read began is newer than what it read.
+            guard isConnected, shown == listsShown else { return }
             bots = list.bots.map(PiBotSummary.init)
             hasLoadedBots = true
         }
     }
 
     private func loadGroups() async {
+        let shown = listsShown
         await load { [self] in
             let list = try await call("groups.list", as: BotsWire.GroupsList.self)
-            if isConnected { groups = list.groups.map(PiBotGroup.init) }
+            if isConnected, shown == listsShown { groups = list.groups.map(PiBotGroup.init) }
         }
     }
 
@@ -768,31 +773,87 @@ final class BotsStore {
         await loadBots()
     }
 
-    func moveGroup(id: String, by offset: Int) async {
-        var ids = groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id)
+    private var groupOrder: [String] { groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }.map(\.id) }
+
+    /// Moves at once, then saves; a failed save reads the groups again.
+    func moveGroup(id: String, by offset: Int) {
+        var ids = groupOrder
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
         ids.swapAt(index, index + offset)
-        await attempt { _ = try await call("groups.reorder", ["groupIds": .array(ids.map(JSONValue.string))]) }
-        await loadGroups()
+        reorderGroups(ids)
     }
 
-    /// Moves a bot one place up (-1) or down (1) in its list in the sidebar; the order is
-    /// stored for every bot, so Settings → Bots shows the same order.
-    func moveBot(id: String, by offset: Int) async {
-        await attempt {
-            do { try await reorder(moving: id, by: offset) } catch {
-                // A bot made or deleted elsewhere since the list was read: read it and try once more.
-                await loadBots()
-                try await reorder(moving: id, by: offset)
-            }
+    func canMoveGroup(id: String, to targetID: String, _ placement: DropPlacement) -> Bool {
+        groupOrder.moving(id, to: targetID, placement) != nil
+    }
+
+    /// Puts a dragged group on the other side of the one it was dropped on, at once.
+    func moveGroup(id: String, to targetID: String, _ placement: DropPlacement) {
+        guard let order = groupOrder.moving(id, to: targetID, placement) else { return }
+        reorderGroups(order)
+    }
+
+    private func reorderGroups(_ ids: [String]) {
+        groups = groups.map { group in
+            var group = group
+            group.position = ids.firstIndex(of: group.id) ?? group.position
+            return group
         }
-        await loadBots()
+        listsShown += 1
+        Task {
+            await attempt { _ = try await call("groups.reorder", ["groupIds": .array(ids.map(JSONValue.string))]) }
+            await loadGroups()
+        }
     }
 
-    private func reorder(moving id: String, by offset: Int) async throws {
+    /// Moves a bot one place up (-1) or down (1) in its list in the sidebar, at once; the
+    /// order is stored for every bot, so Settings → Bots shows the same order.
+    func moveBot(id: String, by offset: Int) {
         guard let ids = layout.order(moving: id, by: offset) else { return }
+        saveBots(order: ids)
+    }
+
+    /// Puts a dragged bot on the other side of the bot it was dropped on, at once. Dropped
+    /// beside a bot in another group, or outside any group, it moves to that list first.
+    func moveBot(id: String, to targetID: String, _ placement: DropPlacement) {
+        let group = layout.dropGroup(moving: id, beside: targetID)
+        if let group { showGroup(botID: id, groupID: group?.id) }
+        let ids = layout.order(moving: id, to: targetID, placement)
+        guard group != nil || ids != nil else { return }
+        saveBots(order: ids, group: group.map { ($0?.id, id) })
+    }
+
+    /// Shows the order, and the group change first, then saves them.
+    private func saveBots(order ids: [String]?, group: (groupID: String?, botID: String)? = nil) {
+        if let ids {
+            let byID = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            bots = ids.compactMap { byID[$0] } + bots.filter { !ids.contains($0.id) }
+        }
+        listsShown += 1
+        Task {
+            await attempt {
+                if let group {
+                    _ = try await call("bots.setGroup", ["botId": .string(group.botID), "groupId": group.groupID.map(JSONValue.string) ?? .null])
+                }
+                if let ids { try await reorder(ids) }
+            }
+            await loadBots()
+        }
+    }
+
+    private func reorder(_ ids: [String]) async throws {
         let list = try await call("bots.reorder", ["botIds": .array(ids.map(JSONValue.string))], as: BotsWire.BotsList.self)
         if isConnected { bots = list.bots.map(PiBotSummary.init) }
+    }
+
+    /// A team member is in its manager's group and moves with it.
+    private func showGroup(botID: String, groupID: String?) {
+        bots = bots.map { bot in
+            guard bot.id == botID || bot.managerId == botID else { return bot }
+            var bot = bot
+            bot.groupId = groupID
+            return bot
+        }
     }
 
     /// From the sidebar: puts a bot on `managerID`'s team, or off any team with nil.
@@ -801,9 +862,10 @@ final class BotsStore {
         await loadBots()
     }
 
-    func setGroup(botID: String, groupID: String?) async {
-        await attempt { _ = try await call("bots.setGroup", ["botId": .string(botID), "groupId": groupID.map(JSONValue.string) ?? .null]) }
-        await loadBots()
+    /// Moves at once, then saves.
+    func setGroup(botID: String, groupID: String?) {
+        showGroup(botID: botID, groupID: groupID)
+        saveBots(order: nil, group: (groupID, botID))
     }
 
     func setPinned(botID: String, conversationID: Int, pinned: Bool) async {

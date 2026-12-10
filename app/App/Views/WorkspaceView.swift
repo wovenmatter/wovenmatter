@@ -212,6 +212,7 @@ struct WorkspaceView: View {
 
     var body: some View {
         workspaceWithAttachments
+        .sidebarDragLayer()
         .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
             newNote: { createNote() },
@@ -1052,17 +1053,25 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Swaps the project with its neighbour among the pinned or other projects.
-    private func moveProject(id: String, direction: ProjectMoveDirection) {
+    /// Moves the project among the pinned or other projects.
+    private func moveProject(id: String, move: ProjectMove) {
         model.workspace.clearProjectMutationError()
         let ordered = ProjectRecord.split(model.projects)
         guard let project = model.workspace.project(id: id) else { return }
         var group = project.isPinned ? ordered.pinned : ordered.unpinned
-        guard let index = group.firstIndex(where: { $0.id == id }) else { return }
-        let target = direction == .up ? index - 1 : index + 1
-        guard group.indices.contains(target) else { return }
-        group.swapAt(index, target)
+        let ids = group.map(\.id)
+        guard let index = ids.firstIndex(of: id) else { return }
+        let order: [String]? = switch move {
+        case .up: index > 0 ? ids.moving(id, to: ids[index - 1], .before) : nil
+        case .down: index < ids.count - 1 ? ids.moving(id, to: ids[index + 1], .after) : nil
+        case .before(let target): ids.moving(id, to: target, .before)
+        case .after(let target): ids.moving(id, to: target, .after)
+        }
+        guard let order else { return }
+        group = order.compactMap { id in group.first { $0.id == id } }
         let shown = project.isPinned ? group + ordered.unpinned : ordered.pinned + group
+        // Shown in its new place at once; the save follows.
+        model.workspace.showProjectOrder(shown.map(\.id))
         Task {
             guard await model.workspace.setProjectOrder(shown) else {
                 showNotice(model.workspace.projectMutationError ?? "The project could not be moved.")
@@ -1104,14 +1113,17 @@ struct WorkspaceView: View {
             conversationToRename = conversation
             return
         }
+        if case .movePin(let neighborID) = action {
+            model.workspace.moveConversationPin(id: conversation.id, to: neighborID)
+            return
+        }
         Task {
             do {
                 switch action {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .setPinned(pinned))
-                case .movePin(let neighborID):
-                    try await model.workspace.mutateConversation(id: conversation.id, mutation: .movePin(neighborID))
+                case .movePin: break
                 case .moveToTrash:
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .moveToTrash)
                     for panel in chatPanels.panels where panel.conversationID == conversation.id {
@@ -1156,14 +1168,19 @@ struct WorkspaceView: View {
             noteToRename = note
             return
         }
+        if case .movePin(let neighborID) = action {
+            model.workspace.moveNotePin(id: note.id, to: neighborID)
+            return
+        }
+        // Shown in its new project at once; the save follows.
+        if case .moveToProject(let projectID) = action { model.workspace.showNote(id: note.id, inProject: projectID) }
         Task {
             do {
                 switch action {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateNote(id: note.id, mutation: .setPinned(pinned))
-                case .movePin(let neighborID):
-                    try await model.workspace.mutateNote(id: note.id, mutation: .movePin(neighborID))
+                case .movePin: break
                 case .moveToProject(let projectID):
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToProject(projectID))
                 case .moveToTrash:

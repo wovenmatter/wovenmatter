@@ -60,7 +60,7 @@ struct PiBotSummary: Equatable, Identifiable, Sendable {
     let manager: Bool
     let managerId: String?
     let orchestrator: Bool
-    let groupId: String?
+    var groupId: String?
     let profileId: String?
     let profileName: String?
     let defaultProfile: Bool
@@ -129,7 +129,7 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
 struct PiBotGroup: Equatable, Identifiable, Sendable {
     let id: String
     let name: String
-    let position: Int
+    var position: Int
 }
 
 /// Sidebar placement: the orchestrator, then every bot outside a group, then the groups
@@ -191,15 +191,8 @@ struct PiBotSidebarLayout: Equatable, Sendable {
     /// in its own list: among its team's members for a member, else among the bots and teams
     /// beside it, where a manager moves with its team. Nil when it is already at that end.
     func order(moving botID: String, by offset: Int) -> [String]? {
-        // Each list as blocks: a bot and the members shown under it.
-        var lists: [[[String]]] = ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
-            rows.reduce(into: [[String]]()) { blocks, row in
-                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
-            }
-        }
-        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
-              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
-              let m = lists[l][b].firstIndex(of: botID) else { return nil }
+        var lists = blockLists
+        guard let (l, b, m) = Self.locate(botID, in: lists) else { return nil }
         if m == 0 {
             guard lists[l].indices.contains(b + offset) else { return nil }
             lists[l].swapAt(b, b + offset)
@@ -209,6 +202,54 @@ struct PiBotSidebarLayout: Equatable, Sendable {
             lists[l][b].swapAt(m, m + offset)
         }
         return lists.flatMap { $0.flatMap { $0 } }
+    }
+
+    /// Every bot's id in the order shown after dropping `botID` before or after `targetID` in
+    /// the same list: a bot or team beside another, or a member beside a member of its team.
+    /// Nil when they are not in the same list, or nothing would change.
+    func order(moving botID: String, to targetID: String, _ placement: DropPlacement) -> [String]? {
+        var lists = blockLists
+        guard let (l, b, m) = Self.locate(botID, in: lists), let (tl, tb, tm) = Self.locate(targetID, in: lists),
+              l == tl else { return nil }
+        if m == 0, tm == 0 {
+            guard let blocks = lists[l].moving(lists[l][b], to: lists[l][tb], placement) else { return nil }
+            lists[l] = blocks
+        } else if m > 0, tm > 0, b == tb {
+            guard let members = Array(lists[l][b].dropFirst()).moving(botID, to: targetID, placement) else { return nil }
+            lists[l][b] = [lists[l][b][0]] + members
+        } else {
+            return nil
+        }
+        return lists.flatMap { $0.flatMap { $0 } }
+    }
+
+    /// The group to move `botID` into, or `.some(nil)` for no group, when it is dropped beside
+    /// `targetID` in another list. Nil within one list, for the orchestrator's list at the top,
+    /// and for a team member, which moves only with its manager.
+    func dropGroup(moving botID: String, beside targetID: String) -> PiBotGroup?? {
+        let lists = blockLists
+        guard let (l, _, m) = Self.locate(botID, in: lists), let (tl, _, tm) = Self.locate(targetID, in: lists),
+              l != tl, m == 0, tm == 0, l > 0, tl > 0,
+              rows.first(where: { $0.bot.id == botID })?.bot.managerId == nil else { return nil }
+        // Lists are the pinned top, the ungrouped bots, then each group.
+        return .some(tl == 1 ? nil : groups[tl - 2].group)
+    }
+
+    /// Each list as blocks: a bot and the members shown under it.
+    private var blockLists: [[[String]]] {
+        ([pinned, ungrouped] + groups.map(\.rows)).map { rows in
+            rows.reduce(into: [[String]]()) { blocks, row in
+                if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].append(row.bot.id) } else { blocks.append([row.bot.id]) }
+            }
+        }
+    }
+
+    /// The list, block and place in the block of `botID`.
+    private static func locate(_ botID: String, in lists: [[[String]]]) -> (Int, Int, Int)? {
+        guard let l = lists.firstIndex(where: { $0.contains { $0.contains(botID) } }),
+              let b = lists[l].firstIndex(where: { $0.contains(botID) }),
+              let m = lists[l][b].firstIndex(of: botID) else { return nil }
+        return (l, b, m)
     }
 }
 
