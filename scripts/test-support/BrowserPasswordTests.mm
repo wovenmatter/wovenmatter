@@ -115,6 +115,7 @@ int main(int argc, char **argv) {
       [runtime shutdownWithCompletion:^(BOOL complete) { Check(complete); stopped=YES; }];
     }
     Until(^BOOL { return stopped; });
+    [runtime finishTermination];
     puts(restarted ? "Browser password fixture: restart, manual account selection, origin/form/iframe isolation and dynamic forms passed." : "Browser password fixture: save, autofill and update passed.");
   }
 }

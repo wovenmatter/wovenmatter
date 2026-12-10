@@ -69,7 +69,11 @@ NS_ASSUME_NONNULL_BEGIN
 // and block new tabs until shutdown, or cancel the preparation after a failure.
 - (void)prepareForTerminationWithCompletion:(void (^)(BOOL completed))completion;
 - (void)cancelPreparedTermination;
-// Close and release all browsers before shutdown. Completion runs outside CEF.
+// Close and release all browsers for quit. Completion runs outside CEF, which
+// stays alive until finishTermination.
 - (void)shutdownWithCompletion:(void (^)(BOOL completed))completion;
+// Stop Chromium, from applicationWillTerminate: nothing may run the main run
+// loop afterwards. Does nothing unless every browser closed for quit.
+- (void)finishTermination;
 @end
 NS_ASSUME_NONNULL_END

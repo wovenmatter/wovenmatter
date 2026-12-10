@@ -992,7 +992,7 @@ static NSString *const CredentialPromptFailure =
 }
 - (void)finishShutdownIfReady {
   if (!_stopping || _pages.count || !_running) return;
-  // Never call CefShutdown inside a CEF callback or CefDoMessageLoopWork.
+  // Answer outside any CEF callback or CefDoMessageLoopWork.
   CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
     if (!self.stopping || !self.running || self.pages.count) return;
     if (self.pumping) {
@@ -1003,21 +1003,27 @@ static NSString *const CredentialPromptFailure =
       [NSRunLoop.mainRunLoop addTimer:retry forMode:NSRunLoopCommonModes];
       return;
     }
-    if (self.shutdownRequested) {
-      [self.pumpTimer invalidate]; self.pumpTimer = nil;
-      self.running = NO;
-      CefShutdown();
-      self->app_ = nullptr;
-      self->loader_.reset();
-      if (self.temporaryProfileRoot) {
-        [NSFileManager.defaultManager removeItemAtPath:self.temporaryProfileRoot error:nil];
-        self.temporaryProfileRoot = nil;
-      }
-    }
     void (^completion)(BOOL) = self.shutdownCompletion;
     self.shutdownCompletion = nil;
     if (completion) completion(YES);
   });
   CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+// AppKit still runs the run loop after a quit is approved, to finish saving
+// window state. Chromium's delayed calls there read what CefShutdown frees, so
+// CEF stays alive until that is over.
+- (void)finishTermination {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  // Never call CefShutdown inside CefDoMessageLoopWork or with a browser open.
+  if (!_running || !_shutdownRequested || _pages.count || _pumping) return;
+  [_pumpTimer invalidate]; _pumpTimer = nil;
+  _running = NO;
+  CefShutdown();
+  app_ = nullptr;
+  loader_.reset();
+  if (_temporaryProfileRoot) {
+    [NSFileManager.defaultManager removeItemAtPath:_temporaryProfileRoot error:nil];
+    self.temporaryProfileRoot = nil;
+  }
 }
 @end

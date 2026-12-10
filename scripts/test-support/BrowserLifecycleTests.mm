@@ -201,7 +201,7 @@ int main() {
     Check([unstartable createPage] == nil && initializations == 1);
 
     // Quit admitted inside CefInitialize answers only once it has returned,
-    // then shuts the started Chromium down once.
+    // then leaves the started Chromium running until termination finishes.
     WMBrowserRuntime *quitting = Runtime(NO);
     [quitting useLoadedFramework];
     Check([quitting startWithProfilePath:nil error:&error]);
@@ -217,7 +217,10 @@ int main() {
     DrainUntil(^BOOL { return quitAnswers == 1; });
     duringInitialize = nil; initializeSucceeds = false;
     Check(!answeredInside && quitPage.closed && initializations == 2);
-    Check(shutdowns == 1 && !quitting.running && !quitting.starting && quitting.pages.count == 0);
+    Check(shutdowns == 0 && quitting.running && !quitting.starting && quitting.pages.count == 0);
+    [quitting finishTermination];
+    [quitting finishTermination];
+    Check(shutdowns == 1 && !quitting.running);
     shutdowns = 0;
 
     WMBrowserRuntime *runtime = Runtime(YES);
@@ -255,19 +258,27 @@ int main() {
     retryPage.closing = NO;
     Check(cancelled && runtime.running && !runtime.stopping && shutdowns == 0);
 
-    // Retry, wait for OnBeforeClose, then perform final teardown exactly once.
+    // Retry, wait for OnBeforeClose, then perform final teardown exactly once:
+    // only after quit closed the browsers, and never inside the CEF pump.
     __block BOOL retried = NO;
     [runtime prepareForTerminationWithCompletion:^(BOOL allowed) { retried = allowed; }];
     Check(retryPage.closeRequests == 2);
     [runtime pageClosed:retryPage];
     DrainUntil(^BOOL { return retried; });
+    [runtime finishTermination];
+    Check(shutdowns == 0 && runtime.running); // Prepared, but not quitting.
     __block int finalAnswers = 0;
     runtime.pumping = YES;
     [runtime shutdownWithCompletion:^(BOOL allowed) { Check(allowed); ++finalAnswers; }];
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    [runtime finishTermination];
     Check(shutdowns == 0 && finalAnswers == 0);
     runtime.pumping = NO;
     DrainUntil(^BOOL { return finalAnswers == 1; });
+    // AppKit's run loop after an approved quit still has a live CEF.
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    Check(shutdowns == 0 && runtime.running && [runtime createPage] == nil);
+    [runtime finishTermination];
     Check(shutdowns == 1 && !runtime.running && runtime.pages.count == 0);
     [runtime shutdownWithCompletion:^(BOOL allowed) { Check(allowed); ++finalAnswers; }];
     Check(shutdowns == 1 && finalAnswers == 2);
@@ -291,7 +302,7 @@ int main() {
     Check(probe.requests == 2);
 
     // Cmd-Q inside CefInitialize reaches the app only after it has returned,
-    // once; that quit then shuts the started Chromium down once.
+    // once; that quit then closes its tab and shuts Chromium down once.
     shutdowns = 0;
     probe.requests = 0;
     __block int cmdQAnswers = 0;
@@ -314,7 +325,9 @@ int main() {
     DrainUntil(^BOOL { return cmdQAnswers == 1; });
     duringInitialize = nil; initializeSucceeds = false;
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, false);
-    Check(askedInside == 0 && probe.requests == 1 && shutdowns == 1 && !shared.running);
+    Check(askedInside == 0 && probe.requests == 1 && shutdowns == 0);
+    [shared finishTermination];
+    Check(shutdowns == 1 && !shared.running);
     std::puts("Browser lifecycle passed: retained owners, unload cancellation, restart recovery, duplicate requests, deferred shutdown and Cmd-Q outside the CEF pump. Tabs opened while Chromium starts, failed and abandoned starts, quit and Cmd-Q inside CefInitialize, the framework check reading only in-bounds signatures. No Chromium or Keychain access.");
   }
 }
