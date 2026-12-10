@@ -337,7 +337,8 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         textContainer?.widthTracksTextView = false
         delegate = self
         self.layoutManager?.delegate = self
-        linkTextAttributes = [.foregroundColor: WovenColors.success, .underlineStyle: 0]
+        // These replace AppKit's own, its pointer included: without one a link keeps the text's I-beam.
+        linkTextAttributes = [.foregroundColor: WovenColors.success, .underlineStyle: 0, .cursor: NSCursor.arrow]
         setAccessibilityLabel("Agent response")
     }
 

@@ -24,7 +24,8 @@ when an intentional design change is accepted.
   numeric displays.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
   Markdown links and SwiftUI external-link labels so they stand out against the
-  body text. The shared token supplies lighter green in Dark.
+  body text. The shared token supplies lighter green in Dark. Links in text
+  show the arrow pointer, not the text I-beam.
 - **Composer selectors:** use title-case popout headings, such as `Thinking Level`,
   without all-caps styling or expanded letter spacing. Keep saved-default actions
   out of the conversation selector popouts. Composer model buttons show only the
@@ -70,8 +71,8 @@ when an intentional design change is accepted.
   progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
   Mac and Linux devices that are reachable now; Settings → Devices keeps
   every saved device with its connection state. Each device's page, this Mac's
-  included, shows its status, then **Appears as**: its name in every Mac's sidebar
-  and composer, which leaves the machine's name as it is. Never add an "Unavailable
+  included, shows its status, then **Appears as**: its name everywhere, which
+  leaves the machine's own name as it is and goes back to it when emptied. Never add an "Unavailable
   device" group: chats whose device is not listed stay in All projects.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:

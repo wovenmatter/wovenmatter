@@ -2318,9 +2318,8 @@ actor SessionHost {
 }
 
 extension Library {
-  /// A device as every Mac's sidebar names it: the name the person gave it, or its machine's.
+  /// What a device goes by everywhere.
   func deviceName(_ machineID: String) async -> String {
-    if case .string(let name)? = try? await setting(deviceNameSetting(machineID))?.value, !name.isEmpty { return name }
-    return (try? await machine(machineID))?.name ?? "another device"
+    (try? await machine(machineID))?.name ?? "another device"
   }
 }

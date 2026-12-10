@@ -1089,7 +1089,7 @@ struct ProjectHoverDetails {
     let counts: ProjectContentCounts
 
     @MainActor
-    init(project: ProjectRecord, machines: [Machine], settings: SettingsStore, counts: ProjectContentCounts) {
+    init(project: ProjectRecord, machines: [Machine], counts: ProjectContentCounts) {
         id = project.id
         name = project.name
         self.counts = counts
@@ -1097,7 +1097,7 @@ struct ProjectHoverDetails {
         devices = project.machineIDs.map { machineID in
             let directory = project.current(on: machineID)
             return Device(
-                name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
+                name: machines.first { $0.id == machineID }?.name ?? "Removed device",
                 rootPath: directory?.rootPath,
                 referencePaths: directory?.referencePaths ?? [],
                 isDefault: multiple && project.defaultMachine == machineID

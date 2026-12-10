@@ -117,7 +117,7 @@ struct ConversationContextMenu: ViewModifier {
         let own = model.workspace.project(containing: conversation.folderID)
         func device(_ machine: Machine, folderID: String?, in projectID: String?) -> ConversationMoveTarget.Device {
             ConversationMoveTarget.Device(
-                machineID: machine.id, folderID: folderID, name: model.settings.deviceName(of: machine),
+                machineID: machine.id, folderID: folderID, name: machine.name,
                 isCurrent: machine.id == conversation.machineID && own?.id == projectID)
         }
         let (pinned, unpinned) = ProjectRecord.split(model.workspace.projectList)

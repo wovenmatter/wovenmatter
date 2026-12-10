@@ -25,8 +25,10 @@ struct Machine: Identifiable, Hashable, Sendable {
 
     /// Permanent identifier, created by the machine's server on first start.
     let id: String
-    /// Starts as the tailnet name; can be renamed, and the name syncs.
+    /// What it goes by everywhere: the name Settings → Devices gives it, or else its own.
     var name: String
+    /// Its own name, which starts as its tailnet name.
+    var ownName: String
     var platform: Platform
     var isThisMachine: Bool
     var connection: MachineConnectionState

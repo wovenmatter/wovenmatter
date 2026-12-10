@@ -573,7 +573,6 @@ struct SidebarNavigationPage: View {
         .popover(isPresented: $creatingProject, arrowEdge: .trailing) {
             NewProjectPopover(
                 workspace: model.workspace,
-                settings: model.settings,
                 machines: machines,
                 onCancel: { creatingProject = false },
                 onCreate: { name, machineID, externalRoot in
@@ -633,7 +632,7 @@ struct SidebarNavigationPage: View {
                 onManageReferences: { editingDevicesProjectID = project.id },
                 destructiveMenuTitle: "Remove project…",
                 onDelete: { deletingProject = project },
-                projectDetails: ProjectHoverDetails(project: project, machines: machines, settings: model.settings, counts: counts),
+                projectDetails: ProjectHoverDetails(project: project, machines: machines, counts: counts),
                 presentedProjectID: $presentedProjectID
             ) {
                 actions.onSelectProject(project.id)
@@ -672,7 +671,6 @@ struct SidebarNavigationPage: View {
             ProjectDevicesPopover(
                 project: project,
                 store: model.workspace,
-                settings: model.settings,
                 machines: machines,
                 onClose: { editingDevicesProjectID = nil },
                 onLink: { actions.onLinkDevice(project, $0, $1, $2) },
@@ -824,8 +822,6 @@ struct NewFolderPopover: View {
     let workspace: WorkspaceStore
     /// The device the directory is on.
     let machine: Machine?
-    /// The device's name.
-    let deviceName: String
     var title = "New project"
     var namePrompt = "Project name"
     let onCancel: () -> Void
@@ -836,12 +832,11 @@ struct NewFolderPopover: View {
     @State private var browsingMachine = false
     @FocusState private var nameFocused: Bool
 
-    init(workspace: WorkspaceStore, machine: Machine?, deviceName: String, title: String = "New project",
+    init(workspace: WorkspaceStore, machine: Machine?, title: String = "New project",
          name: String = "", namePrompt: String = "Project name", onCancel: @escaping () -> Void,
          onCreate: @escaping (String, String, URL?) -> Void) {
         self.workspace = workspace
         self.machine = machine
-        self.deviceName = deviceName
         self.title = title
         self.namePrompt = namePrompt
         self.onCancel = onCancel
@@ -869,7 +864,7 @@ struct NewFolderPopover: View {
         Group {
             if browsingMachine, let otherMachine {
                 MachineDirectoryBrowser(
-                    deviceName: deviceName,
+                    deviceName: otherMachine.name,
                     load: { try await workspace.directories(on: otherMachine.id, path: $0) },
                     initialPath: externalRoot?.path,
                     onChoose: { path in
@@ -893,7 +888,7 @@ struct NewFolderPopover: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.system(size: 14, weight: .semibold))
-            Text(deviceName)
+            Text(machine?.name ?? "")
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             if machine != nil {
@@ -1098,7 +1093,6 @@ struct SidebarProjectPage: View {
                         ProjectDevicesPopover(
                             project: project,
                             store: model.workspace,
-                            settings: model.settings,
                             machines: machines,
                             onClose: { editingDevices = false },
                             onLink: { actions.onLinkDevice(project, $0, $1, $2) },
@@ -1186,7 +1180,7 @@ struct SidebarProjectPage: View {
     }
 
     private func deviceNames(_ project: ProjectRecord) -> String {
-        project.machineIDs.compactMap { id in machines.first { $0.id == id }.map(model.settings.deviceName(of:)) }
+        project.machineIDs.compactMap { id in machines.first { $0.id == id }?.name }
             .joined(separator: ", ")
     }
 
