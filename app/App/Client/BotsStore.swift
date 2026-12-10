@@ -559,46 +559,80 @@ final class BotsStore {
     /// A bot's main channel or own thread, the Forum or a Forum thread has a reply the
     /// person has not seen.
     func isUnread(_ target: BotTarget) -> Bool {
-        let unread = unreadIndex
+        let unread = chatIndex
         if target.isForum { return target.conversationID.map { unread.threads[BotTarget.forumBotID]?.contains($0) == true } ?? unread.forum }
         return target.conversationID.map { unread.threads[target.botID]?.contains($0) == true } ?? unread.main.contains(target.botID)
     }
 
     /// One of the bot's own threads, or of the Forum's, has a reply the person has not seen.
     func isAnyThreadUnread(botID: String) -> Bool {
-        unreadIndex.threads[botID]?.isEmpty == false
+        chatIndex.threads[botID]?.isEmpty == false
     }
 
-    /// Which bot chats and Forum rooms have an unread reply, worked out again only when the
-    /// bot sessions or the saved chats change: the sidebar asks once per row.
-    private struct UnreadIndex {
+    /// The last message sent or received in a bot's main channel, or in the Forum, on one
+    /// line; with `includingThreads`, in any of its threads too.
+    func lastMessage(botID: String, includingThreads: Bool) -> LastMessage? {
+        let index = chatIndex
+        let main = index.lastMessages[botID]
+        guard includingThreads, let thread = index.lastThreadMessages[botID] else { return main }
+        guard let main else { return thread }
+        return thread.sortDate > main.sortDate ? thread : main
+    }
+
+    struct LastMessage: Equatable {
+        let text: String
+        let at: Date?
+
+        fileprivate var sortDate: Date { at ?? .distantPast }
+    }
+
+    /// Which bot chats and Forum rooms have an unread reply, and their last messages, worked
+    /// out again only when the bot sessions or the saved chats change: the sidebar asks once
+    /// per row.
+    private struct ChatIndex {
         var main: Set<String> = []
         /// Unread threads by bot, the Forum's under `BotTarget.forumBotID`.
         var threads: [String: Set<Int>] = [:]
         var forum = false
+        /// The last message in each bot's main channel, the Forum's under `BotTarget.forumBotID`.
+        var lastMessages: [String: LastMessage] = [:]
+        /// The newest last message among each bot's threads, or the Forum's.
+        var lastThreadMessages: [String: LastMessage] = [:]
     }
 
-    @ObservationIgnored private var unreadMemo: (chats: [WorkspaceConversationRecord], saved: [SavedBotChat], index: UnreadIndex)?
+    @ObservationIgnored private var chatMemo: (chats: [WorkspaceConversationRecord], saved: [SavedBotChat], index: ChatIndex)?
 
-    private var unreadIndex: UnreadIndex {
+    private var chatIndex: ChatIndex {
         let chats = workspace?.workspaceOverview?.botChats ?? []
         let saved = savedChats
-        if let memo = unreadMemo, memo.chats == chats, memo.saved == saved {
+        if let memo = chatMemo, memo.chats == chats, memo.saved == saved {
             // Equal but rebuilt: keep the new arrays, so the next check is a quick identity match.
-            unreadMemo = (chats, saved, memo.index)
+            chatMemo = (chats, saved, memo.index)
             return memo.index
         }
-        let unread = Set(chats.filter(\.unread).map(\.id))
-        var index = UnreadIndex()
-        for chat in saved where unread.contains(chat.session.id) {
-            switch chat.kind {
-            case .main: if let botID = chat.botID { index.main.insert(botID) }
-            case .thread: if let botID = chat.botID { index.threads[botID, default: []].insert(chat.conversationID) }
-            case .forum: index.forum = true
-            case .forumThread: index.threads[BotTarget.forumBotID, default: []].insert(chat.conversationID)
+        let records = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var index = ChatIndex()
+        for chat in saved {
+            guard let record = records[chat.session.id],
+                  let botID = chat.kind == .forum || chat.kind == .forumThread ? BotTarget.forumBotID : chat.botID else { continue }
+            let isThread = chat.kind == .thread || chat.kind == .forumThread
+            if record.unread {
+                switch chat.kind {
+                case .main: index.main.insert(botID)
+                case .forum: index.forum = true
+                case .thread, .forumThread: index.threads[botID, default: []].insert(chat.conversationID)
+                }
+            }
+            let text = ConversationMarkdownDocument.preview(record.lastMessagePreview ?? "", limit: 160)
+            guard !text.isEmpty else { continue }
+            let message = LastMessage(text: text, at: record.lastMessageAt)
+            if !isThread {
+                index.lastMessages[botID] = message
+            } else if message.sortDate >= index.lastThreadMessages[botID]?.sortDate ?? .distantPast {
+                index.lastThreadMessages[botID] = message
             }
         }
-        unreadMemo = (chats, saved, index)
+        chatMemo = (chats, saved, index)
         return index
     }
 

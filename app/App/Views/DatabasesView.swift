@@ -560,6 +560,6 @@ enum DatabaseFreshness {
         guard let updatedAt = database.updatedAt else {
             return database.offline ? "Offline · Last synced snapshot" : "Managed SQLite database"
         }
-        return "\(prefix)Data updated \(updatedAt.formatted(date: .abbreviated, time: .shortened))"
+        return "\(prefix)Data updated \(eventTime(updatedAt))"
     }
 }

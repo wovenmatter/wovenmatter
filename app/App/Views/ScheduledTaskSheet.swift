@@ -177,7 +177,7 @@ struct ScheduledTaskSheet: View {
             theme.palette.border.frame(height: 1).padding(.bottom, 5)
             Text("Created by \(author(entry.createdBy))")
             if let editedAt = entry.editedAt {
-                Text("Edited \(editedAt.formatted(date: .abbreviated, time: .shortened)) by \(author(entry.editedBy))")
+                Text("Edited \(eventTime(editedAt)) by \(author(entry.editedBy))")
             }
         }.font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground)
     }

@@ -162,7 +162,7 @@ struct BotSettingsBots: View {
     }
 
     private func deletedDate(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .shortened)
+        eventTime(date)
     }
 
     private func restore(_ bot: PiBotDeletedBot) {

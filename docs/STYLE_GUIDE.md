@@ -156,8 +156,11 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row shows only its name and
-  opens its main channel; a chevron reveals its threads, pinned first and then newest
+  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  message's time at the far right, then one line of that message under them. The last message
+  is the newest sent or received in its main channel or, while its threads are hidden, in any
+  of them. It
+  opens its main channel; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
@@ -168,7 +171,7 @@ when an intentional design change is accepted.
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
-  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
+  the bots, with the same row, chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while
@@ -419,8 +422,11 @@ when an intentional design change is accepted.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
-  has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
+  has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
+  inside; empty and status rows are at least a row tall. A row's time, like every time
+  something happened, is the time of day today and the weekday for the six days before; older
+  ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
+  the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
