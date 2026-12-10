@@ -739,6 +739,8 @@ struct NoteEditor: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = true
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
+        // A link shows the arrow pointer, as links in replies do.
+        textView.linkTextAttributes?[.cursor] = NSCursor.arrow
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
