@@ -4,7 +4,6 @@ import SwiftUI
 struct DeviceChooser: View {
     let title: String
     let machines: [Machine]
-    let name: (Machine) -> String
     let onCancel: () -> Void
     let onChoose: (Machine) -> Void
 
@@ -23,7 +22,7 @@ struct DeviceChooser: View {
                     Button { onChoose(machine) } label: {
                         HStack(spacing: 8) {
                             MachineConnectionIcon(platform: machine.platform, size: 14)
-                            Text(name(machine)).lineLimit(1)
+                            Text(machine.name).lineLimit(1)
                             Spacer(minLength: 8)
                             if !machine.isOnline {
                                 Text(machine.connection.displayName)
@@ -54,7 +53,6 @@ struct DeviceChooser: View {
 /// New project: choose a device, then make a directory there or link one.
 struct NewProjectPopover: View {
     let workspace: WorkspaceStore
-    let settings: SettingsStore
     let machines: [Machine]
     let onCancel: () -> Void
     let onCreate: (String, String, URL?) -> Void
@@ -65,7 +63,6 @@ struct NewProjectPopover: View {
             NewFolderPopover(
                 workspace: workspace,
                 machine: machine,
-                deviceName: settings.deviceName(of: machine),
                 onCancel: onCancel,
                 onCreate: onCreate
             )
@@ -73,7 +70,6 @@ struct NewProjectPopover: View {
             DeviceChooser(
                 title: "New project",
                 machines: machines,
-                name: settings.deviceName(of:),
                 onCancel: onCancel,
                 onChoose: { machine = $0 }
             )
@@ -86,7 +82,6 @@ struct NewProjectPopover: View {
 struct ProjectDevicesPopover: View {
     let project: ProjectRecord
     let store: WorkspaceStore
-    let settings: SettingsStore
     let machines: [Machine]
     let onClose: () -> Void
     /// A device, and a new directory's name or an existing directory there, to link to the project.
@@ -113,7 +108,6 @@ struct ProjectDevicesPopover: View {
             DeviceChooser(
                 title: "Add device",
                 machines: machines.filter { !project.machineIDs.contains($0.id) },
-                name: settings.deviceName(of:),
                 onCancel: { step = .list },
                 onChoose: { step = .link($0.id) }
             )
@@ -122,7 +116,6 @@ struct ProjectDevicesPopover: View {
             NewFolderPopover(
                 workspace: store,
                 machine: machine,
-                deviceName: machine.map(settings.deviceName(of:)) ?? "",
                 title: step == .link(machineID) ? "Add device" : "Change folder",
                 name: project.name,
                 namePrompt: "Folder name",
@@ -173,7 +166,7 @@ struct ProjectDevicesPopover: View {
             MachineConnectionIcon(platform: machine?.platform ?? .mac, size: 14)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(machine.map(settings.deviceName(of:)) ?? "Removed device").lineLimit(1)
+                    Text(machine?.name ?? "Removed device").lineLimit(1)
                     if isDefault, multiple {
                         Text("Default")
                             .font(.system(size: 11.5))
