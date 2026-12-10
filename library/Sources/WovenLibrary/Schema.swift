@@ -408,7 +408,8 @@ public enum Schema {
       .key("machine_id"),
       .integer("received", 0),
     ]),
-    // The runtime's own handle for each session this machine owns.
+    // The runtime's own handle for each session this machine owns: the
+    // native session of the harness the chat runs on now.
     Table("native_sessions", .local, [
       .key("session_id"),
       .text("runtime", ""),
@@ -424,15 +425,33 @@ public enum Schema {
       .text("moved", ""),
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
+      // NULL while this native session is level with the chat: it was given
+      // or made every item. Else the highest item it has, and the next turn
+      // gives it what came after, other than notices: it is new to the chat
+      // (0), the chat went on with another harness, or a turn that was
+      // handing it what it missed failed before saying anything.
+      .integer("seen"),
+      // The running turn hands it what it missed and has said nothing yet.
+      // Still set at start with `turn_running`, whether it took that is not
+      // known, so the chat goes on in a new native session.
+      .integer("handoff_pending", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
-    // Native sessions a session had before the chat continued in a new one
-    // (the runtime lost them, or the chat moved), so their usage stays
-    // filed under it.
+    // Native sessions a session had before: the one of each harness the
+    // chat switched away from, which it picks up again when it switches back
+    // (`resumable`, at most one per harness, with the highest item it had and
+    // what it ran with), and those the runtime lost, a move left behind or
+    // the chat took up again. All stay, so their usage stays filed under the
+    // session.
     Table("earlier_native_sessions", .local, [
       .text("session_id", ""),
       .text("runtime", ""),
       .text("handle", ""),
+      .integer("resumable", 0),
+      .integer("seen", 0),
+      .text("model", ""),
+      .text("thinking", ""),
+      .text("permission", ""),
     ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
     // for a bot's conversations, "forum" for the Forum. Kept by the library,

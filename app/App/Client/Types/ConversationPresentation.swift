@@ -57,6 +57,8 @@ struct WorkspaceMessageRecord: Identifiable, Hashable, Sendable {
     var senderAgent: String?
     /// The session items it shows: a run's reply joins the run's text items.
     var itemIDs: [String] = []
+    /// The notice a system message shows, for the rows drawn from its fields.
+    var notice: Notice?
 
     /// The item whose library entries its shown text carries: a reply's latest text.
     var libraryItemID: String { itemIDs.last ?? id }
@@ -85,6 +87,8 @@ struct WorkspaceRunRecord: Identifiable, Hashable, Sendable {
     var assistantMessageID: String?
     var startedAt: Date?
     var completedAt: Date?
+    /// The harness, model and thinking level it ran with.
+    var ran: RuntimeStamp?
 }
 
 // MARK: - Goals

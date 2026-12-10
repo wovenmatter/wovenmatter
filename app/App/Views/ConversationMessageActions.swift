@@ -1,8 +1,11 @@
 import AppKit
 import SwiftUI
+import WovenProtocol
 
 extension EnvironmentValues {
     @Entry var conversationMessageHovered = false
+    /// The harness and model the reply's turn ran with, which its action row names.
+    @Entry var conversationReplyRan: RuntimeStamp?
 }
 
 extension View {
@@ -30,6 +33,7 @@ struct ConversationMessageActions: View {
 
     private enum Action: Hashable { case copy, startThread }
     @Environment(\.conversationMessageHovered) private var hovering
+    @Environment(\.conversationReplyRan) private var ran
     @Environment(\.conversationCopyLead) private var copyLead
     @Environment(\.locale) private var locale
     @Environment(\.calendar) private var calendar
@@ -73,6 +77,12 @@ struct ConversationMessageActions: View {
                 .lineLimit(1)
                 .help(createdAt.formatted(fullFormat))
                 .accessibilityLabel(createdAt.formatted(fullFormat))
+            if let ran {
+                HarnessModelLabel(stamp: ran, size: 11)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .padding(.leading, ConversationMetrics.tight)
+            }
         }
         // Keep the action targets reachable by keyboard and VoiceOver.
         .opacity(hovering || focusedAction != nil ? 1 : 0.001)

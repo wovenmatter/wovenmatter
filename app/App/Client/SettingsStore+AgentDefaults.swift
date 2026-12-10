@@ -67,6 +67,11 @@ extension SettingsStore {
         sessionSettings(choices: choices, options: runtimeOptions[runtime])
     }
 
+    /// A chat's choices with the options `runtime` offers on `machineID`, as a new chat's are shown.
+    func sessionSettings(runtime: RuntimeKind, machineID: String, choices: RuntimeChoices) -> SessionSettings? {
+        sessionSettings(choices: choices, options: newChatOptions(runtime, on: machineID))
+    }
+
     private func sessionSettings(choices: RuntimeChoices, options: RuntimeOptions?) -> SessionSettings? {
         guard !choices.isEmpty || options != nil else { return nil }
         return SessionSettings(model: choices.model, thinking: choices.thinking, permission: choices.permission,

@@ -252,7 +252,7 @@ extension Library {
       let sequence = try Self.putItem(id: id, sessionID: sessionID, content: content, body: body, author: author,
                                       createdAt: createdAt, writer)
       if endingTurn {
-        try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
+        try writer.db.run("UPDATE native_sessions SET turn_running = 0, handoff_pending = 0, updated_at = ? WHERE session_id = ?",
                           [.integer(Writer.now()), .text(sessionID)])
       }
       return SessionItem(id: id, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: content,
@@ -571,8 +571,9 @@ extension Library {
   // MARK: Native sessions (this machine only)
 
   public struct NativeSession: Sendable, Equatable {
-    /// Empty while the chat waits for a new native session after its last
-    /// one was lost.
+    public var runtime: RuntimeKind
+    /// Empty while the chat waits for a new native session: its last one
+    /// was lost, it moved, or it switched to a harness it has not used.
     public var handle: String
     public var gone: Bool
     /// The chat continued after its native session was lost or the chat
@@ -583,13 +584,20 @@ extension Library {
     /// what the new one is told of the move, such as whether its code came
     /// along; nil otherwise.
     public var moved: String?
+    /// The highest item of the session it has, when it lacks what came
+    /// after; nil while it is level with the chat (`native_sessions.seen`).
+    public var seen: Int?
+    /// The running turn hands it what it missed and has said nothing yet.
+    public var handoffPending: Bool
   }
 
   public func nativeSession(for sessionID: String) async throws -> NativeSession? {
     try await read { db in
-      try db.query("SELECT handle, gone, continued, moved FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
-        NativeSession(handle: $0.text("handle") ?? "", gone: $0.bool("gone"), continued: $0.bool("continued"),
-                      moved: ($0.text("moved") ?? "").isEmpty ? nil : $0.text("moved"))
+      try db.query("SELECT * FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first.map {
+        NativeSession(runtime: RuntimeKind(rawValue: $0.text("runtime") ?? ""), handle: $0.text("handle") ?? "",
+                      gone: $0.bool("gone"), continued: $0.bool("continued"),
+                      moved: ($0.text("moved") ?? "").isEmpty ? nil : $0.text("moved"),
+                      seen: $0.integer("seen").map(Int.init), handoffPending: $0.bool("handoff_pending"))
       }
     }
   }
@@ -606,7 +614,8 @@ extension Library {
 
   /// Records the runtime's handle for a session. The usage hours of the
   /// harness session it names, and of one it named before, are published
-  /// again under the session they now belong to.
+  /// again under the session they now belong to. The first native session
+  /// a session records is level with it, which has nothing yet.
   public func setNativeSession(_ sessionID: String, runtime: RuntimeKind, handle: String) async throws {
     try await write { writer in
       let before = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?", [.text(sessionID)]).first
@@ -634,10 +643,67 @@ extension Library {
     }
   }
 
-  /// Sessions whose turn was still running when the server last stopped.
-  public func sessionsStoppedMidTurn() async throws -> [String] {
+  /// A turn of this session starts, as its native session is given:
+  /// - `.missed`: what it missed, which stays pending until the turn says
+  ///   something (`turnTaken`);
+  /// - `.nothingMissed`: nothing, as it misses nothing worth saying, so it
+  ///   is level with the chat from here;
+  /// - `.asBefore`: nothing, and it stays as far behind as it was, as for a
+  ///   slash command, or a turn the runtime started by itself.
+  public func beginTurn(_ sessionID: String, giving given: TurnStart) async throws {
+    try await write { writer in
+      try writer.db.run("UPDATE native_sessions SET turn_running = 1, handoff_pending = ?, updated_at = ? WHERE session_id = ?",
+                        [.integer(given == .missed ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
+      if given == .nothingMissed { try Self.level(sessionID, writer) }
+    }
+  }
+
+  public enum TurnStart: Sendable { case missed, nothingMissed, asBefore }
+
+  /// The running turn, which handed its native session what it missed, has
+  /// said something, so the native session took that: it is level with the
+  /// chat, all that comes next being its own, and one that was told where
+  /// the conversation so far is saved has been told.
+  public func turnTaken(_ sessionID: String) async throws {
+    try await write { writer in
+      try writer.db.run("UPDATE native_sessions SET handoff_pending = 0, updated_at = ? WHERE session_id = ?",
+                        [.integer(Writer.now()), .text(sessionID)])
+      try Self.level(sessionID, writer)
+    }
+  }
+
+  /// The native session is level with the chat, and has been told whatever
+  /// a continued chat's new one is told.
+  static func level(_ sessionID: String, _ writer: Writer) throws {
+    try writer.db.run("UPDATE native_sessions SET seen = NULL, continued = 0, moved = '', updated_at = ? WHERE session_id = ?",
+                      [.integer(Writer.now()), .text(sessionID)])
+  }
+
+  /// Sessions whose turn was still running when the server last stopped,
+  /// and whether that turn was handing its native session what it missed
+  /// with nothing said yet.
+  public func sessionsStoppedMidTurn() async throws -> [(sessionID: String, handingOver: Bool)] {
     try await read { db in
-      try db.query("SELECT session_id FROM native_sessions WHERE turn_running = 1").compactMap { $0.text("session_id") }
+      try db.query("SELECT session_id, handoff_pending FROM native_sessions WHERE turn_running = 1").compactMap { row in
+        row.text("session_id").map { ($0, row.bool("handoff_pending")) }
+      }
+    }
+  }
+
+  /// The server stopped while a turn handed the native session what it
+  /// missed, so whether it took that is not known: the chat goes on in a new
+  /// native session, given the conversation so far, as after a lost one.
+  /// The old one is kept among the earlier ones, not to be picked up again.
+  public func distrustNativeSession(_ sessionID: String) async throws {
+    try await write { writer in
+      guard let row = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?",
+                                          [.text(sessionID)]).first else { return }
+      let handle = row.text("handle") ?? ""
+      if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
+      try writer.db.run("""
+        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, handoff_pending = 0,
+          turn_running = 0, updated_at = ? WHERE session_id = ?
+        """, [.integer(Writer.now()), .text(sessionID)])
     }
   }
 
@@ -658,25 +724,29 @@ extension Library {
 
   /// The person continues a chat whose native session was lost: the lost
   /// one is kept among the session's earlier ones, so its usage stays filed
-  /// under it, and the next one the runtime opens is new and is told where
-  /// the conversation so far is saved (`NativeSession.continued`).
+  /// under it, and the next one the runtime opens is new and is given the
+  /// conversation so far (`NativeSession.continued`).
   public func continueNativeSession(_ sessionID: String) async throws {
     try await write { writer in
       guard let row = try writer.db.query("SELECT runtime, handle FROM native_sessions WHERE session_id = ?",
                                           [.text(sessionID)]).first else { return }
       let handle = row.text("handle") ?? ""
       if !handle.isEmpty { try Self.keepEarlierNativeSession(sessionID, runtime: row.text("runtime") ?? "", handle: handle, writer) }
-      try writer.db.run("UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', updated_at = ? WHERE session_id = ?",
-                        [.integer(Writer.now()), .text(sessionID)])
+      try writer.db.run("""
+        UPDATE native_sessions SET handle = '', gone = 0, continued = 1, moved = '', seen = 0, handoff_pending = 0,
+          updated_at = ? WHERE session_id = ?
+        """, [.integer(Writer.now()), .text(sessionID)])
     }
   }
 
   /// This machine takes a session into one of its folders, or none, to work
   /// in `directory`, and owns it from this write on. Its runtime here opens
   /// a new native session for it; when something was said in it, that one
-  /// is told where the conversation so far is saved, and that the chat
-  /// moved, with `note`, what it is told of the move (`NativeSession.continued`,
-  /// `moved`). A native session it had here before is kept among its earlier ones.
+  /// is given the conversation so far and told that the chat moved, with
+  /// `note`, what it is told of the move (`NativeSession.continued`,
+  /// `moved`). A native session it had here before is kept among its
+  /// earlier ones, and none of those is picked up again: they work where
+  /// the chat was.
   public func moveSession(_ id: String, folderID: String?, directory: String, note: String) async throws -> Session {
     let machineID = machineID
     try await write { writer in
@@ -693,11 +763,13 @@ extension Library {
          let handle = native.text("handle"), !handle.isEmpty {
         try Self.keepEarlierNativeSession(id, runtime: native.text("runtime") ?? "", handle: handle, writer)
       }
+      try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(id)])
       try writer.db.run("""
-        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, updated_at)
-          VALUES (?, ?, '', 0, ?, ?, 0, ?)
-        ON CONFLICT(session_id) DO UPDATE SET handle = '', gone = 0, continued = excluded.continued,
-          moved = excluded.moved, turn_running = 0, updated_at = excluded.updated_at
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, handoff_pending,
+            updated_at)
+          VALUES (?, ?, '', 0, ?, ?, 0, 0, 0, ?)
+        ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = '', gone = 0, continued = excluded.continued,
+          moved = excluded.moved, turn_running = 0, seen = 0, handoff_pending = 0, updated_at = excluded.updated_at
         """, [.text(id), .text(row.text("runtime") ?? ""), .integer(Int64(said)), .text(said == 1 ? note : ""),
               .integer(Writer.now())])
     }
@@ -708,8 +780,8 @@ extension Library {
   /// The machine a session moved to has taken it: this library says so at
   /// once, so this machine stops serving it and sends callers there, and
   /// hands that machine the session's timers and wake-ups, which fire where
-  /// it runs. Its native session here stays recorded, so its usage stays
-  /// filed under it.
+  /// it runs. Its native sessions here stay recorded, so their usage stays
+  /// filed under it, and none is picked up again.
   public func sessionMoved(_ moved: Session) async throws {
     let machineID = machineID
     try await write { writer in
@@ -728,10 +800,12 @@ extension Library {
       if !changes.isEmpty { try writer.put("sessions", id: moved.id, changes) }
       try writer.db.run("UPDATE native_sessions SET turn_running = 0, updated_at = ? WHERE session_id = ?",
                         [.integer(Writer.now()), .text(moved.id)])
+      try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ?", [.text(moved.id)])
     }
   }
 
-  /// Keeps a native session the session had before among its earlier ones, once.
+  /// Keeps a native session the session had before among its earlier ones,
+  /// once: not to be picked up again, as one the runtime lost or a move left.
   private static func keepEarlierNativeSession(_ sessionID: String, runtime: String, handle: String, _ writer: Writer) throws {
     guard try writer.db.query("SELECT 1 AS kept FROM earlier_native_sessions WHERE runtime = ? AND handle = ? AND session_id = ?",
                               [.text(runtime), .text(handle), .text(sessionID)]).isEmpty else { return }
@@ -739,12 +813,90 @@ extension Library {
                       [.text(sessionID), .text(runtime), .text(handle)])
   }
 
-  /// The new native session of a continued chat has been told where the
-  /// conversation so far is saved.
-  public func pointedToSavedConversation(_ sessionID: String) async throws {
-    try await write { writer in
-      try writer.db.run("UPDATE native_sessions SET continued = 0, moved = '', updated_at = ? WHERE session_id = ?",
-                        [.integer(Writer.now()), .text(sessionID)])
+  /// The native session a chat left on a harness when it switched away
+  /// (`switchRuntime`), which it picks up again there: its handle, the
+  /// highest item it has, and what the chat ran with on it.
+  public struct ParkedNativeSession: Sendable, Equatable {
+    public var handle: String
+    public var seen: Int
+    public var choices: RuntimeChoices
+  }
+
+  /// The native session the chat would pick up again on `runtime`; nil when
+  /// it has none there to pick up.
+  public func parkedNativeSession(_ sessionID: String, runtime: RuntimeKind) async throws -> ParkedNativeSession? {
+    try await read { db in
+      try db.query("SELECT * FROM earlier_native_sessions WHERE session_id = ? AND runtime = ? AND resumable = 1 LIMIT 1",
+                   [.text(sessionID), .text(runtime.rawValue)]).first.map { row in
+        func named(_ column: String) -> String? { row.text(column).flatMap { $0.isEmpty ? nil : $0 } }
+        return ParkedNativeSession(handle: row.text("handle") ?? "", seen: Int(row.integer("seen") ?? 0),
+                                   choices: RuntimeChoices(model: named("model"), thinking: named("thinking"),
+                                                           permission: named("permission")))
+      }
+    }
+  }
+
+  /// Switches a chat this machine owns to `runtime`, whose native session
+  /// `handle` has the session's items up to `seen` (0 for a new one), with
+  /// `choices`, and saves `notice`, which says so, all in one write.
+  /// The native session it leaves is parked among its earlier ones, with
+  /// the highest item it has and what it ran with, to be picked up when the
+  /// chat switches back, unless the runtime had lost it; the one it had
+  /// parked for `runtime` is the chat's again, or is set aside for a new
+  /// one. A move's note not yet told goes on to a new native session.
+  /// Returns the notice as saved.
+  public func switchRuntime(_ sessionID: String, to runtime: RuntimeKind, handle: String, seen: Int, choices: RuntimeChoices,
+                            notice: Notice) async throws -> SessionItem {
+    let body = String(decoding: try Wire.encoder.encode(ItemContent.notice(notice)), as: UTF8.self)
+    let machineID = machineID
+    let createdAt = Date(timeIntervalSince1970: Double(Self.millis(Date())) / 1000)
+    let itemID = UUID().uuidString.lowercased()
+    return try await write { writer in
+      guard let session = try writer.row("sessions", sessionID), !session.bool("deleted") else {
+        throw LibraryError(.notFound, "No session \(sessionID).")
+      }
+      guard session.text("machine_id") == machineID else {
+        throw LibraryError(.notOwner(machineID: session.text("machine_id") ?? ""), "Another machine owns this session.")
+      }
+      let id = SQLValue.text(sessionID)
+      let current = try writer.db.query("SELECT * FROM native_sessions WHERE session_id = ?", [id]).first
+      if let current, let left = current.text("handle"), !left.isEmpty {
+        let leftRuntime = SQLValue.text(current.text("runtime") ?? "")
+        // One that is level with the chat has its last item.
+        let last = try writer.db.query("SELECT MAX(sequence) AS last FROM session_items WHERE session_id = ?", [id])
+          .first?.integer("last") ?? 0
+        try writer.db.run("DELETE FROM earlier_native_sessions WHERE session_id = ? AND runtime = ? AND handle = ?",
+                          [id, leftRuntime, .text(left)])
+        try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ? AND runtime = ?", [id, leftRuntime])
+        try writer.db.run("""
+          INSERT INTO earlier_native_sessions (session_id, runtime, handle, resumable, seen, model, thinking, permission)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          """, [id, leftRuntime, .text(left), .integer(current.bool("gone") ? 0 : 1), .integer(current.integer("seen") ?? last),
+                .text(session.text("model") ?? ""), .text(session.text("thinking") ?? ""),
+                .text(session.text("permission") ?? "")])
+      }
+      try writer.db.run("UPDATE earlier_native_sessions SET resumable = 0 WHERE session_id = ? AND runtime = ?",
+                        [id, .text(runtime.rawValue)])
+      let moved = seen == 0 ? current?.text("moved") ?? "" : ""
+      try writer.db.run("""
+        INSERT INTO native_sessions (session_id, runtime, handle, gone, continued, moved, turn_running, seen, handoff_pending,
+            updated_at)
+          VALUES (?, ?, ?, 0, ?, ?, 0, ?, 0, ?)
+        ON CONFLICT(session_id) DO UPDATE SET runtime = excluded.runtime, handle = excluded.handle, gone = 0,
+          continued = excluded.continued, moved = excluded.moved, turn_running = 0, seen = excluded.seen, handoff_pending = 0,
+          updated_at = excluded.updated_at
+        """, [id, .text(runtime.rawValue), .text(handle), .integer(moved.isEmpty ? 0 : 1), .text(moved), .integer(Int64(seen)),
+              .integer(Writer.now())])
+      if !handle.isEmpty { try Self.publishSession(runtime: runtime, nativeSession: handle, writer) }
+      let changes: [String: SQLValue] = [
+        "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
+        "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+      ].filter { session[$0.key] != $0.value }
+      if !changes.isEmpty { try writer.put("sessions", id: sessionID, changes) }
+      let sequence = try Self.putItem(id: itemID, sessionID: sessionID, content: .notice(notice), body: body, author: nil,
+                                      createdAt: createdAt, writer)
+      return SessionItem(id: itemID, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: .notice(notice),
+                         author: nil)
     }
   }
 

@@ -119,12 +119,21 @@ final class SessionStore {
     /// When this view first saw each turn the runtime started by itself,
     /// while its first item was in progress.
     @ObservationIgnored private var runStarts: [String: Date] = [:]
-    /// The session's runtime: from the owner's snapshot, else the workspace's
-    /// record of the chat while only saved items show.
-    @ObservationIgnored private var runtime: RuntimeKind?
-    private var runsClaudeCode: Bool {
-        (runtime ?? workspace?.conversation(id: sessionID)?.runtime) == .claudeCode
+    /// The session's runtime: from the owner's snapshot and its live
+    /// configuration, else the workspace's record of the chat while only
+    /// saved items show.
+    private var runtime: RuntimeKind?
+    private var runsClaudeCode: Bool { currentRuntime == .claudeCode }
+    /// The harness the chat runs on now: as its live view says while it
+    /// follows one, else as the workspace's record of it says, which a
+    /// switch made elsewhere reaches by sync.
+    var currentRuntime: RuntimeKind? {
+        let recorded = workspace?.conversation(id: sessionID)?.runtime
+        return isFollowing ? runtime ?? recorded : recorded ?? runtime
     }
+    /// Another harness picked in the model menu, which the next message
+    /// switches the chat to (`HarnessPick`).
+    var harnessPick: HarnessPick?
     /// Where the drawn part of each streaming reply or thinking trace ends, in UTF-8 bytes.
     @ObservationIgnored private var readyEnds: [String: Int] = [:]
     /// Each text item in progress: the reply that shows it, and that reply's text before it.
@@ -359,10 +368,35 @@ final class SessionStore {
         guard let workspace else { throw ClientError.notConnected }
         let attachments = try await workspace.attachments(input.attachments, on: owner)
         error = nil
+        // Only what the person picked goes with a switch: the owner fills in
+        // the rest from what the chat last ran with on that harness.
+        let pick = harnessPick
         // This Mac, so the turn's browser calls use its window.
         _ = try await owner.call(SendTurn(sessionID: sessionID, text: input.text, attachments: attachments,
                                             context: input.visibleWorkspace?.promptContext,
-                                            fromMachine: server?.remote?.machine.id))
+                                            fromMachine: server?.remote?.machine.id,
+                                            runtime: pick?.runtime, model: pick?.chosen.model,
+                                            thinking: pick?.chosen.thinking, permission: pick?.chosen.permission))
+        if harnessPick?.question == pick?.question { harnessPick = nil }
+    }
+
+    /// Asks the owner what the harness picked would run with, with what was
+    /// picked for it (`SwitchChoices`), for the composer to show; again
+    /// after a second while it cannot answer, until the pick changes.
+    func readPickedChoices() async {
+        while !Task.isCancelled, let pick = harnessPick {
+            if let owner, isOwnerReachable {
+                let request = SwitchChoices(sessionID: sessionID, runtime: pick.runtime, model: pick.chosen.model,
+                                            thinking: pick.chosen.thinking, permission: pick.chosen.permission)
+                if let choices = try? await owner.call(request) {
+                    if harnessPick?.question == pick.question {
+                        harnessPick?.answer = HarnessPick.Answer(chosen: pick.chosen, choices: choices)
+                    }
+                    return
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     func stop() async {
@@ -689,7 +723,7 @@ final class SessionStore {
         inProgress = snapshot.inProgress
         readyEnds = [:]
         prompts = snapshot.prompts
-        runtime = snapshot.session.runtime
+        apply(runtime: snapshot.session.runtime)
         if namedOwnerID == nil { ownerID = snapshot.session.machineID }
         if run != snapshot.run { run = snapshot.run }
         applyGoal(snapshot.session.goal)
@@ -913,6 +947,13 @@ final class SessionStore {
         if awaiting != awaitingOptions { awaitingOptions = awaiting }
         let settings = SessionSettings(configuration)
         if settings != reported { reported = settings }
+        if let runtime = configuration.runtime { apply(runtime: runtime) }
+    }
+
+    /// The chat runs on `runtime`: a pick of it is made.
+    private func apply(runtime: RuntimeKind) {
+        if runtime != self.runtime { self.runtime = runtime }
+        if harnessPick?.runtime == runtime { harnessPick = nil }
     }
 
     /// Rebuilds what the transcript draws: each user message starts a run, and
@@ -1091,6 +1132,7 @@ final class SessionStore {
                 if notice.kind == .turnEnded {
                     if let last = runs.indices.last {
                         extend(last, to: entry.date, live: false)
+                        runs[last].ran = notice.ran ?? runs[last].ran
                         // A stopped turn says so, unless it failed.
                         if notice.text == "stopped", runs[last].status != .failed { runs[last].status = .cancelled }
                     }
@@ -1109,7 +1151,8 @@ final class SessionStore {
                     // A stopped turn's work shows before the notice that says it stopped.
                     if notice.kind == .interrupted { closeRun() }
                     append(WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
-                                                  content: notice.text, status: .complete, createdAt: entry.date))
+                                                  content: notice.text, status: .complete, createdAt: entry.date,
+                                                  notice: notice))
                 }
             }
         }

@@ -47,10 +47,16 @@ when an intentional design change is accepted.
   permission, Tools and project controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
-  A new chat picks its harness in the model popout: below the models, a
+  A chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
-  one not ready dimmed with why ("Signed out") and opening its settings,
-  and, once the chat has started, the others dimmed. Its project picker
+  one not ready dimmed with why ("Signed out") and opening its settings.
+  In a chat that has started, picking another harness waits for Send: the
+  composer shows that harness and the choices its next message takes,
+  a "Context handoff pending" row above it names the change
+  ([logo] Model level → [logo] Model level) with a close button that keeps
+  the chat where it is, and Send stays disabled while a turn runs or a
+  question waits. A model or level picked on the chat's own harness applies
+  at once. Its project picker
   lists All projects, then every project in the sidebar's order; a chat
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
@@ -555,6 +561,16 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+- **Chat dividers:** what happened to a chat rather than in it is one
+  `ConversationSystemDivider`: a hairline across the column with a label in
+  its middle, one size below the reply in muted ink, and danger's ink when it
+  failed. A context handoff reads "Context handoff [logo] Model level →
+  [logo] Model level", with the notice's words in its tooltip; a model or
+  thinking change on the same harness shows only what changed ("Low →
+  Medium"). A harness and model are always one `HarnessModelLabel`: the
+  harness's logo, then the model and level, its tooltip "Harness · Model".
+  Each reply's hover action row ends with the label of what its turn ran
+  with.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

@@ -37,6 +37,17 @@ supports appear:
 Pi Durable and OpenCode always run in Full Access. Questions and sign-in steps
 still need your answer in every mode.
 
+To go on with another harness in the same chat, pick it in the model menu's
+row of harnesses, and its model and thinking level if you like. Nothing
+changes until you send your next message: **Context handoff pending** shows
+above the composer, and its close button keeps the chat where it is. Your
+message then goes to the other harness with the conversation so far, and a
+**Context handoff** line in the chat marks the change. Going back to a
+harness the chat used before picks up its own session there, given only what
+was said since. The switch waits for a running turn to end, and bots' chats
+stay with the bots. Switching away ends background commands the harness was
+running for the chat.
+
 ## Following the work
 
 While an agent works, its thinking, tool calls and messages appear in the chat

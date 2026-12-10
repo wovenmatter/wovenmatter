@@ -535,9 +535,24 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(SendTurn.self) { request, _ in
     let delivered = try deliveredText(request.text, context: request.context)
-    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments, delivered: delivered,
-                                                         fromMachine: request.fromMachine)
+    let host = try await sessions.host(for: request.sessionID)
+    let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    var switching: SessionManager.HarnessSwitch?
+    if let runtime = request.runtime, runtime != (await host.runtimeKind) {
+      switching = try await sessions.switching(request.sessionID, to: runtime, picked: chosen)
+    } else if !chosen.isEmpty {
+      // On the harness it runs on, the choices take as `ConfigureSession`'s do.
+      let shown = try await host.configure(chosen)
+      await host.chosenByPerson(chosen, as: shown)
+    }
+    try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine,
+                        switching: switching)
     return Done()
+  }
+  router.on(SwitchChoices.self) { request, _ in
+    try await sessions.switchChoices(request.sessionID, to: request.runtime,
+                                     picked: SessionChoices(model: request.model, thinking: request.thinking,
+                                                            permission: request.permission))
   }
   router.on(ConfigureSession.self) { request, _ in
     let host = try await sessions.host(for: request.sessionID)

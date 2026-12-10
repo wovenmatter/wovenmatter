@@ -1483,7 +1483,6 @@ struct ComposerHarnessRow: View {
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                 }
-                .disabled(harness.state == .locked)
                 .help(harness.state.isUnavailable ? help(harness) : "")
                 .accessibilityLabel(help(harness))
                 .accessibilityValue(harness.state == .selected ? "Selected" : "")
@@ -1495,7 +1494,6 @@ struct ComposerHarnessRow: View {
         switch state {
         case .selected, .available: 1
         case .unavailable: 0.5
-        case .locked: 0.35
         }
     }
 
