@@ -571,31 +571,33 @@ final class BotsStore {
 
     /// The last message sent or received in a bot's main channel, or in the Forum, on one
     /// line; with `includingThreads`, in any of its threads too.
-    func lastMessage(botID: String, includingThreads: Bool) -> String? {
+    func lastMessage(botID: String, includingThreads: Bool) -> LastMessage? {
         let index = chatIndex
         let main = index.lastMessages[botID]
-        guard includingThreads, let thread = index.lastThreadMessages[botID] else { return main?.text }
-        guard let main else { return thread.text }
-        return thread.at > main.at ? thread.text : main.text
+        guard includingThreads, let thread = index.lastThreadMessages[botID] else { return main }
+        guard let main else { return thread }
+        return thread.sortDate > main.sortDate ? thread : main
+    }
+
+    struct LastMessage: Equatable {
+        let text: String
+        let at: Date?
+
+        fileprivate var sortDate: Date { at ?? .distantPast }
     }
 
     /// Which bot chats and Forum rooms have an unread reply, and their last messages, worked
     /// out again only when the bot sessions or the saved chats change: the sidebar asks once
     /// per row.
     private struct ChatIndex {
-        struct Message {
-            let text: String
-            let at: Date
-        }
-
         var main: Set<String> = []
         /// Unread threads by bot, the Forum's under `BotTarget.forumBotID`.
         var threads: [String: Set<Int>] = [:]
         var forum = false
         /// The last message in each bot's main channel, the Forum's under `BotTarget.forumBotID`.
-        var lastMessages: [String: Message] = [:]
+        var lastMessages: [String: LastMessage] = [:]
         /// The newest last message among each bot's threads, or the Forum's.
-        var lastThreadMessages: [String: Message] = [:]
+        var lastThreadMessages: [String: LastMessage] = [:]
     }
 
     @ObservationIgnored private var chatMemo: (chats: [WorkspaceConversationRecord], saved: [SavedBotChat], index: ChatIndex)?
@@ -623,10 +625,10 @@ final class BotsStore {
             }
             let text = ConversationMarkdownDocument.preview(record.lastMessagePreview ?? "", limit: 160)
             guard !text.isEmpty else { continue }
-            let message = ChatIndex.Message(text: text, at: record.lastMessageAt ?? .distantPast)
+            let message = LastMessage(text: text, at: record.lastMessageAt)
             if !isThread {
                 index.lastMessages[botID] = message
-            } else if message.at >= index.lastThreadMessages[botID]?.at ?? .distantPast {
+            } else if message.sortDate >= index.lastThreadMessages[botID]?.sortDate ?? .distantPast {
                 index.lastThreadMessages[botID] = message
             }
         }

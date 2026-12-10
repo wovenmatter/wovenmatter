@@ -155,9 +155,10 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row is the size of a chat row: its icon and name, then one line
-  of the last message sent or received under them, in its main channel or, while its threads
-  are hidden, in any of them. It
+  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  message's time at the far right, then one line of that message under them. The last message
+  is the newest sent or received in its main channel or, while its threads are hidden, in any
+  of them. It
   opens its main channel; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows

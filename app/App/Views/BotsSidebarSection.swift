@@ -506,8 +506,8 @@ private struct BotListRow: View {
     let icon: LucideGlyph
     let name: String
     let hoverID: String
-    let lastMessage: String?
-    /// A word at the end of the name's line.
+    let lastMessage: BotsStore.LastMessage?
+    /// A word on the name's line, before the time.
     let status: String?
     let selected: Bool
     let isRunning: Bool
@@ -524,7 +524,7 @@ private struct BotListRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(name)
-            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0)" }]
+            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
                 .compactMap { $0 }.joined(separator: ". "))
             .overlay(alignment: .trailing) { chevron }
             .scrollAwareHover($hovered, token: hoverID)
@@ -546,9 +546,16 @@ private struct BotListRow: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
+                if let at = lastMessage?.at {
+                    Text(shortTime(at))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
             if let lastMessage {
-                Text(lastMessage)
+                Text(lastMessage.text)
                     .font(.system(size: 11.5))
                     .lineLimit(1)
             }
