@@ -178,6 +178,8 @@ export const settingsSchema = z.strictObject({
         pool: [],
       },
     }),
+  /** The context window chosen for a model that has a choice; without one, its first. */
+  contextWindows: z.record(modelRef, z.number().int().positive()).default({}),
   extraction: z
     .strictObject({
       enabled: z.boolean().default(true),

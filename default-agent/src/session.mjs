@@ -76,8 +76,8 @@ function promptContent(blocks = []) {
 // nothing else (its scripts call every other tool), and `off` leaves code mode out, its prompt section too.
 export const codeModes = ['on', 'only', 'off'];
 const codeModeOf = settings => codeModes.includes(settings?.codeMode) ? settings.codeMode : 'on';
-// The estimated tokens the `codemode` section may spend declaring tools: enough for every Woven tool and the
-// built-in ones, so a script never has to search for one.
+// The estimated tokens the `codemode` section may spend declaring the tools the model is not itself offered: enough
+// for every Woven tool and the built-in ones, so with code mode alone a script never has to search for one.
 export const codemodeInlineBudget = 24000;
 
 // How scripts reach the MCP tools, added to the prompt while code mode is selected.
@@ -87,8 +87,8 @@ function codemodeGuide(input, codemode, mcp) {
     ?? mcp.extensions.flatMap(extension => extension.tools ?? [])[0];
   if (!example) return undefined;
   return [
-    `Scripts call these tools as \`tools.<identifier>\`, exactly as the codemode section declares them, for example \`await tools.${example.name}({})\`; each keeps its normal permissions.`,
-    'Such a tool resolves to its value as the codemode section declares it: each Woven tool to a JSON object. Everything listed has its own id as `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`). Pass ids straight back as arguments. One that returned images (a screenshot from `preview_html`, `browser` or `computer`) has them as `images`: show one with `image(result.images[0])`. A tool rejects with its error text when it fails, and one rejected call fails a whole `Promise.all` unless each call is caught.',
+    `Scripts call these tools as \`tools.<identifier>\`, for example \`await tools.${example.name}({})\`; each keeps its normal permissions.`,
+    'Such a tool resolves to its value as the codemode section says: each Woven tool to a JSON object. Everything listed has its own id as `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`). Pass ids straight back as arguments. One that returned images (a screenshot from `preview_html`, `browser` or `computer`) has them as `images`: show one with `image(result.images[0])`. A tool rejects with its error text when it fails, and one rejected call fails a whole `Promise.all` unless each call is caught.',
     'A visual reply that `render_html` publishes from a script is shown in the chat as from a direct call.',
     'To show or check a large page, write it to an HTML file with your own tools and give `render_html` or `preview_html` its absolute `path` instead of `html`, rather than writing the page into the script.',
   ].join(' ');

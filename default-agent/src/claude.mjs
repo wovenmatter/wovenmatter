@@ -5,7 +5,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
-import { getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
+import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
+import { getSystemMessageText, renderSystemMessageUpdate } from '@earendil-works/pi-ai/utils/text';
+import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
 import { humanMessage } from './rpc.mjs';
 
 // The Claude subscription is the Claude Code sign-in on this machine, used
@@ -21,6 +23,13 @@ export const claudeProvider = 'claude-subscription';
 // 128 KiB limit for one environment string. A chat's tools are about 31 KB.
 export const maxExtraBody = 120 * 1024;
 const api = 'claude-agent-sdk';
+// The cache lifetime of a chat: Claude Code's own for a subscription. One request's breakpoints must not
+// put a shorter lifetime before a longer one, so Claude Code is told to use this one too.
+const cacheTTL = '1h';
+// The content blocks that can carry a cache breakpoint (thinking blocks cannot).
+const cacheable = new Set(['text', 'tool_use']);
+// Follows every turn's tool results, to carry the cache breakpoint (see `markCache`).
+const resultsEnd = '<system-reminder>End of tool results.</system-reminder>';
 const execute = promisify(execFile);
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
 // Claude Code's own failure when it has no sign-in ("Not logged in · Please run /login").
@@ -78,6 +87,17 @@ function modelName(model) {
   return number ? `${title} ${number.replace('-', '.')}` : model.displayName;
 }
 
+// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it. A model with
+// room for a million tokens is run at 400,000, as Claude Code runs it. The 4.6 models have that
+// room only as `[1m]`.
+export function contextWindow(model) {
+  const id = (model.resolvedModel ?? model.value).replace(/\[1m\]$/, '');
+  const known = ANTHROPIC_MODELS[id] ?? ANTHROPIC_MODELS[id.replace(/-\d{8}$/, '')];
+  const asked = [model.value, model.resolvedModel].some(name => name?.endsWith('[1m]'));
+  if (!known || (/^claude-(opus|sonnet)-4-6$/.test(id) && !asked)) return 200000;
+  return Math.min(known.contextWindow, 400000);
+}
+
 export function registerClaude(runtime, { dataDirectory, credentials }) {
   const cacheFile = join(dataDirectory, 'claude-models.json');
   const workspace = join(dataDirectory, 'claude-workspace');
@@ -87,7 +107,7 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     reasoning: Boolean(model.supportedEffortLevels?.length), input: ['text', 'image'],
     thinkingLevelMap: Object.fromEntries(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(level => [level,
       level === 'off' || model.supportedEffortLevels?.includes(level) ? level : null])),
-    contextWindow: 200000, maxTokens: 32000, cost: zeroCost(),
+    contextWindow: contextWindow(model), maxTokens: 32000, cost: zeroCost(),
   }));
   const signedIn = async () => Boolean(await credentials.current(claudeProvider));
   const stream = (model, context, options = {}) => claudeStream(model, context, options, workspace);
@@ -153,10 +173,19 @@ function contentBlocks(content) {
 export function claudeRequest(context, model) {
   const inventory = getCurrentTools(context.messages).map(tool => ({ name: tool.name, description: tool.description, inputSchema: JSON.parse(JSON.stringify(tool.parameters)) }));
   const frames = [];
+  // The prompt is the chat's first system message. A later one stays where it happened, as Pi keeps it
+  // for an API that takes system messages mid-conversation: folded into the prompt, it would change the
+  // head of the request, and the whole conversation after it would be written to the cache again.
+  let system;
   for (const message of context.messages) {
     let role = message.role, content;
-    if (role === 'system') continue;
-    if (role === 'assistant') {
+    if (role === 'system') {
+      if (system === undefined) { system = getSystemMessageText(message); continue; }
+      const update = renderSystemMessageUpdate(message);
+      if (!update) continue;
+      role = 'user';
+      content = [{ type: 'text', text: `<system-reminder>\n${update}\n</system-reminder>` }];
+    } else if (role === 'assistant') {
       content = message.content.flatMap(block => {
         if (block.type === 'text') return block.text ? [{ type: 'text', text: block.text }] : [];
         if (block.type === 'toolCall') return [{ type: 'tool_use', id: toolID(block.id), name: block.name, input: block.arguments }];
@@ -175,7 +204,27 @@ export function claudeRequest(context, model) {
     else frames.push({ type: role, message: { role, content }, parent_tool_use_id: null, session_id: '' });
   }
   if (frames.at(-1)?.type !== 'user') throw new Error('Claude needs a user message or tool result to answer.');
-  return { frames, inventory, system: getCurrentSystemPrompt(context.messages) };
+  markCache(frames);
+  return { frames, inventory, system: system ?? '' };
+}
+
+// Claude Code ends each request with a message of its own (its environment and the date) and puts the
+// conversation's only cache breakpoint on it. The next request is a new process that replays the history
+// without that message, so nothing after the system prompt would ever be read from the cache. This adds a
+// breakpoint on the conversation itself. That message also changes how the API reads the turn just before
+// it: a breakpoint on a tool result or on the user's message there is never read back. One on a text after
+// the tool results is, and so is one on the reply before a user's message (measured against the API).
+function markCache(frames) {
+  for (const { message: { content } } of frames) {
+    const results = content.filter(block => block.type === 'tool_result');
+    if (!results.length) continue;
+    const rest = content.filter(block => block.type !== 'tool_result');
+    content.splice(0, content.length, ...results, { type: 'text', text: resultsEnd }, ...rest);
+  }
+  const results = frames.at(-1).message.content.findLast(block => block.text === resultsEnd);
+  const reply = frames.findLast(frame => frame.type === 'assistant');
+  const at = results ?? reply?.message.content.findLast(block => cacheable.has(block.type));
+  if (at) at.cache_control = { type: 'ephemeral', ttl: cacheTTL };
 }
 
 function claudeStream(model, context, options, workspace) {
@@ -232,7 +281,7 @@ function claudeStream(model, context, options, workspace) {
         maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, abortController: controller, stderr: () => {},
         mcpServers: {},
         env: claudeEnvironment({ CLAUDE_CODE_EXTRA_BODY: extraBody, ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_MAX_RETRIES: '0',
-          CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1',
+          CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1', CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTTL,
           ...(options.maxTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(options.maxTokens) } : {}) }),
       } });
       for await (const event of query) {

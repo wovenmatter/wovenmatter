@@ -230,6 +230,12 @@ export const requestSchema = z.discriminatedUnion("type", [
   // Read-only connection status: provider connections live in Woven settings.
   z.strictObject({ id: requestId, type: z.literal("settings.accounts") }),
   z.strictObject({ id: requestId, type: z.literal("models.catalog") }),
+  z.strictObject({
+    id: requestId,
+    type: z.literal("models.setContextWindow"),
+    model: modelRefText,
+    contextWindow: z.number().int().positive(),
+  }),
   // A bot's container: state, idle status and restart list.
   z.strictObject({ id: requestId, type: z.literal("bots.environment"), botId }),
   // Recreate a bot's container from a clean image, keeping its storage.
@@ -630,6 +636,8 @@ export type ModelOption = {
   name: string;
   reasoning: boolean;
   contextWindow: number;
+  /** The windows it can run with, when there is a choice (`models.setContextWindow`). */
+  contextWindows?: number[];
   maxTokens?: number;
   input?: string[];
   unsupportedReasoning?: string[];
@@ -706,6 +714,7 @@ export type Replies = {
   "threads.list": { threads: ThreadSummary[] };
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
+  "models.setContextWindow": { saved: true };
   "bots.environment": { environment: EnvironmentSummary };
   "bots.rebuild": { rebuilt: true };
   "bots.stop": { stopped: true };

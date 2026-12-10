@@ -186,6 +186,8 @@ class Connection {
     this.#server = server;
     socket.on("message", (data, isBinary) => void this.#onMessage(data, isBinary));
     socket.on("close", () => void this.dispose());
+    // A message that breaks the protocol closes this connection; unhandled, it would end the runtime.
+    socket.on("error", (error) => server.log(`server connection: ${error.message}`));
     this.#detachHost = server.host.attach((request) => this.send(request));
   }
 
@@ -442,6 +444,9 @@ class Connection {
         return this.#settings().accounts();
       case "models.catalog":
         return this.#settings().modelCatalog();
+      case "models.setContextWindow":
+        await this.#settings().setContextWindow(request.model, request.contextWindow);
+        return { saved: true };
       case "bots.environment":
         return { environment: await this.#operations().environment(request.botId) };
       case "bots.rebuild":
@@ -860,6 +865,9 @@ class Server {
   }
 }
 
+/** The largest message either way, as the server's own limit (`BotsConnection`). */
+const MAX_MESSAGE = 64 * 1024 * 1024;
+
 /**
  * Listen for the server's WebSocket on the Unix socket `options.socket` (any request path). The
  * socket's private directory is the only gate: there is no bearer and no handshake.
@@ -870,7 +878,7 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
   const http = createServer((_request, response) => {
     response.writeHead(404, { "content-type": "text/plain" }).end("not found");
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   http.on("upgrade", (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws) => {
       state.connections.add(new Connection(ws, state));

@@ -156,6 +156,31 @@ test('Claude sees each tool under the name Pi gives it, and calls come back unde
   assert.equal(request.frames[1].message.content[0].name, 'mcp__woven__list_sessions');
 });
 
+test("Claude repeats a chat up to the last request's cache breakpoint, and keeps its prompt", () => {
+  const messages = [
+    { role: 'system', content: 'You are Pi.', sections: { memory: '<memory>\nnothing yet\n</memory>' } },
+    { role: 'user', content: 'hi' },
+  ];
+  const sent = () => { const request = claudeRequest({ messages }, { id: 'sonnet' }); return { system: request.system, frames: JSON.stringify(request.frames.map(frame => frame.message)) }; };
+  const mark = ',"cache_control":{"type":"ephemeral","ttl":"1h"}';
+  const reply = content => ({ role: 'assistant', api: 'claude-agent-sdk', model: 'sonnet', content });
+  // After tool results, the breakpoint is on a text that follows them.
+  messages.push(reply([{ type: 'toolCall', id: 'toolu_1', name: 'read', arguments: {} }]),
+    { role: 'toolResult', toolCallId: 'toolu_1', content: [{ type: 'text', text: 'a' }], isError: false });
+  const first = sent();
+  assert.ok(first.frames.endsWith(`"text":"<system-reminder>End of tool results.</system-reminder>"${mark}}]}]`));
+  // Before a user's message, it is on the reply. New memory arrives as a later system message. In the
+  // prompt, it would change the head of the request.
+  messages.push(reply([{ type: 'text', text: 'Hello.' }]),
+    { role: 'system', content: '', sections: { memory: '<memory>\nlikes tea\n</memory>' } }, { role: 'user', content: 'and now?' });
+  const second = sent();
+  assert.ok(second.frames.startsWith(first.frames.slice(0, first.frames.indexOf(mark))));
+  assert.equal(second.frames.split(mark).length, 2);
+  assert.ok(second.frames.includes(`"text":"Hello."${mark}}`));
+  assert.match(second.frames, /likes tea.*and now\?/);
+  assert.equal(second.system, first.system);
+});
+
 test('the catalog lists each provider newest first, Default on top', () => {
   const listed = [['default', 'Default (recommended)'], ['claude-opus-4-5-20251101', 'Opus 4.5'], ['gpt-6', 'GPT-6'],
     ['opus', 'Opus 5.5'], ['claude-fable-5-2[1m]', 'Fable 5.2'], ['gpt-6.2-sol', 'GPT-6.2 Sol'], ['gpt-6.1', 'GPT-6.1']];
