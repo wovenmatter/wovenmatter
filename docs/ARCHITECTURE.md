@@ -1029,7 +1029,11 @@ transfer.
   GitHub token when they run. The server checks access on the machine and
   checks the bot's access for relayed requests. The launcher supplies
   `GH_TOKEN` to the GitHub CLI process, and Git receives the token over its
-  credential helper pipe for HTTPS requests to github.com. A process with
+  credential helper pipe for HTTPS requests to github.com. In a bot container
+  the launcher is part of the helper, since `/dev/shm`, which holds the
+  socket and Git's files, is mounted noexec. With no token and no GitHub CLI
+  sign-in of the machine's own, the launcher says so and names Settings →
+  GitHub instead of letting `gh` ask for a sign-in. A process with
   permission to use the socket can read the token. Woven writes no token
   file and never supplies the token to a model provider.
 

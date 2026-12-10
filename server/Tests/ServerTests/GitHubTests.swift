@@ -155,6 +155,18 @@ func childEnvironmentPointsGitAtTheServersFiles() {
   #expect(GitEnvironment.added(nil, to: own) == own)
 }
 
+/// The launcher on this machine can be run, and a session is told about it.
+@Test
+func gitHubLauncherCanBeRun() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-launcher-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try GitFiles.makePrivateFolder(folder)
+  try GitFiles.installCLI(in: folder)
+  let launcher = folder.appendingPathComponent("bin/gh").path
+  #expect(FileManager.default.isExecutableFile(atPath: launcher) == (Resources.node != nil))
+  #expect(WovenInstructions.text.contains("$WOVEN_GITHUB_BIN/gh"))
+}
+
 /// Sends one agent request over the Unix socket and returns the reply, without lengths.
 private func agentRequest(_ path: String, _ message: Data) throws -> Data {
   #if canImport(Glibc)

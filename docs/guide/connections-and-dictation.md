@@ -37,12 +37,13 @@ invalidate any copies.
 
 GitHub CLI (`gh`) uses the token for commands such as `gh pr create`. Run
 `gh api user` to check the account it reaches. Install GitHub CLI on each Mac
-or Linux machine where agents need it. Bots get it with
-their container image. Update existing bot containers to pick up the new
-image. Git uses the token for GitHub HTTPS remotes and the SSH key for SSH
+or Linux machine where agents need it. Bots have it already. Without a token
+or a GitHub CLI sign-in of its own, `gh` tells the agent to ask you to add one
+here. Git uses the token for GitHub HTTPS remotes and the SSH key for SSH
 remotes. Without a token, the SSH key also handles GitHub HTTPS remotes.
 
-**Where credentials go** controls access for each machine and bot. An enabled
+**Where credentials go** controls access for each machine and bot. A bot
+needs access on for itself and for the machine the bots run on. An enabled
 agent or bot can read the token, so use a token limited to the repositories
 and permissions it needs.
 

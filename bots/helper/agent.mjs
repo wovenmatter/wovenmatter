@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { ExecutionError, FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import "./github-path.mjs";
 
 const CONTROL_SOCKET = process.env.WOVEN_CONTROL_SOCKET ?? "/tmp/woven-bot/control.sock";
 const envs = new Map();

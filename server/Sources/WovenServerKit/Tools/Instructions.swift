@@ -10,7 +10,14 @@ enum WovenInstructions {
     Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
     If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
     it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
-    """)
+    """) + "\n" + gitHub
+
+  /// A bot is told about its container's git and `gh` with the container itself (`bots/src/agent.ts`).
+  private static let gitHub = """
+    - GitHub: `git` reaches github.com over SSH and HTTPS as it is, and `gh` uses the person's GitHub token from Woven; \
+    `gh api user` checks it. If your shell finds another `gh` first, run `"$WOVEN_GITHUB_BIN/gh"`. Never sign `gh` in. \
+    If access is missing, tell the person to add it in Settings → GitHub and turn it on there for this machine.
+    """
 
   /// A bot lives in its own container: the server embeds none of its files.
   static let forBots = about(preview: """

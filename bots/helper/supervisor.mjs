@@ -9,6 +9,7 @@ import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./github-path.mjs";
 
 const STATE = process.env.WOVEN_STATE_DIR ?? "/workspace/.woven";
 const SOCKET = process.env.WOVEN_CONTROL_SOCKET ?? "/tmp/woven-bot/control.sock";

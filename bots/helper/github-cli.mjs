@@ -1,5 +1,6 @@
 // GitHub CLI and git's HTTPS helper fetch the token through the same private
 // socket as SSH. Only the command that consumes it receives the bearer token.
+import { spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
@@ -53,6 +54,30 @@ async function gitCredential(operation) {
   if (operation !== "get" || protocol !== "https" || host !== "github.com") return;
   const token = await githubToken();
   if (token) process.stdout.write(`username=x-access-token\npassword=${token}\n\n`);
+  else noToken();
+}
+
+function noToken() {
+  const where = process.env.WOVEN_BOT_ID ? "this bot and the machine its bots run on" : "this machine";
+  process.stderr.write(
+    `No GitHub token is available here. The user can add one in Woven Matter, in Settings → GitHub, and turn on access there for ${where}. Do not sign in to GitHub yourself.\n`,
+  );
+}
+
+/** Commands that work without an account. */
+function offline() {
+  const [command] = args;
+  return (
+    !command ||
+    ["help", "version", "completion", "config", "alias", "--help", "-h", "--version"].includes(command) ||
+    args.includes("--help")
+  );
+}
+
+/** gh has no account of its own. An older gh that cannot say runs as it is. */
+function signedOut(gh) {
+  const { status, stderr } = spawnSync(gh, ["auth", "token"], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 10_000 });
+  return status === 1 && /no oauth token found/i.test(stderr);
 }
 
 function realGh() {
@@ -86,6 +111,9 @@ if (args[0] === "woven-git-credential") {
           process.exit(1);
         }
         env.GH_TOKEN = token;
+      } else if (!offline() && signedOut(gh)) {
+        noToken();
+        process.exit(4); // gh's own code for a command that needs an account
       }
     }
     process.execve(gh, [gh, ...args], env);

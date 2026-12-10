@@ -14,7 +14,8 @@ export const NO_GIT: GitSetup = { publicKey: null, hasToken: false, identity: nu
 
 /**
  * The container's /dev/shm, a tmpfs for the socket and configuration. It is empty after a
- * container start and written again before the agent runs.
+ * container start and written again before the agent runs. Docker mounts it noexec: nothing here
+ * can be run, so `gh` is in the helper (helper/bin/gh).
  */
 export const CONTAINER_GIT_DIRECTORY = "/dev/shm/woven-github";
 
@@ -53,7 +54,6 @@ Include /etc/ssh/ssh_config
     "id_github.pub": null,
     "github.conf": null,
     gitconfig: null,
-    "bin/gh": `#!/bin/sh\nexec /usr/local/bin/node ${HELPER_MOUNT}/github-cli.mjs "$@"\n`,
   };
   if (setup.publicKey) {
     files["id_github.pub"] = `${setup.publicKey}\n`;
@@ -76,8 +76,8 @@ Include /etc/ssh/ssh_config
   }
   if (setup.hasToken) {
     // Reset other helpers for this host so they cannot persist the Woven token.
-    const launcher = join(directory, "bin/gh").replaceAll("'", "'\\''");
-    text += `[credential "https://github.com"]\n\thelper =\n\thelper = ${gitQuoted(`!'${launcher}' woven-git-credential`)}\n`;
+    const helper = `!/usr/local/bin/node ${HELPER_MOUNT}/github-cli.mjs woven-git-credential`;
+    text += `[credential "https://github.com"]\n\thelper =\n\thelper = ${gitQuoted(helper)}\n`;
   } else if (setup.publicKey) {
     text += '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n';
   }
@@ -95,7 +95,6 @@ export function gitEnvironment(directory = CONTAINER_GIT_DIRECTORY): Record<stri
     GIT_SSH_COMMAND: `f='${join(directory, "ssh_config")}'; [ -f "$f" ] && set -- -F "$f" "$@"; exec ssh`,
     GIT_SSH_VARIANT: "ssh",
     WOVEN_GITHUB_SOCKET: gitAgentSocket(directory),
-    WOVEN_GITHUB_BIN: join(directory, "bin"),
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "include.path",
     GIT_CONFIG_VALUE_0: join(directory, "gitconfig"),
@@ -113,8 +112,7 @@ export const WRITE_GIT_FILES = [
     "fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.chmodSync(directory,0o700);",
     "for(const [name,text] of Object.entries(files)){const file=path.join(directory,name);",
     "if(text===null){fs.rmSync(file,{force:true});continue}",
-    "fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});",
-    "const temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,text,{mode:name==='bin/gh'?0o700:0o600});fs.renameSync(temporary,file)}})",
+    "const temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,text,{mode:0o600});fs.renameSync(temporary,file)}})",
   ].join(""),
 ] as const;
 
