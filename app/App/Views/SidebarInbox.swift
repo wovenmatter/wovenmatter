@@ -389,7 +389,7 @@ struct SidebarInboxPage: View {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
             ForEach(machines) { machine in
-                RailFilterChoice(title: model.settings.deviceName(of: machine), chosen: machineID == machine.id) {
+                RailFilterChoice(title: machine.name, chosen: machineID == machine.id) {
                     chooseChats { machineID = machine.id }
                 }
             }
