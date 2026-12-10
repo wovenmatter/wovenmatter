@@ -256,7 +256,9 @@ behind one adapter interface in the server and are treated alike:
   at once through the runtime's own mid-turn input, and the turn takes it in
   and goes on. Nothing is queued. The message is saved where it came, after
   the reply so far and before what the turn says next, and the turn still
-  ends once. Goal, timer, wake-up and scheduled turns never steer.
+  ends once. Goal, timer, wake-up and scheduled turns never steer; a
+  subagents' report steers only where the runtime keeps its tools running
+  under a steer (see Subagents).
 - A runtime can start a turn by itself, for example when a background
   command it ran finishes. Its first output with no turn running starts a
   turn, which shows as running, can be stopped and is saved item by item
@@ -503,7 +505,92 @@ followed by one asking the runtime to continue. It ends when the agent calls
 the Woven tool `goal_met` or the person clears it. It pauses after an
 interrupted or failed turn, while a question or approval waits, after the
 person dismisses one, and after three goal turns in a row that neither said nor did anything. The person's
-next message resumes it.
+next message resumes it. While a chat's subagents that wake it work for it,
+or their report is due, its goal waits: the turn the report starts continues
+it.
+
+### Subagents
+
+Every session a chat session starts with `start_session` is that chat's
+subagent: the new session's synced row names its parent (`parent_id`) and
+whether its results wake the parent (`parent_wakes`, from the call's `wake`,
+on unless set off), both written once, when it is created. Sessions the
+person or a bot starts have no parent, and bots get none of what follows.
+A subagent is an ordinary chat on its own runtime and machine, which the
+person can open, answer, change and stop.
+
+- **Limits.** A chat may start subagents three levels deep, and have at most
+  twenty working at once. A subagent never runs with more permission than the
+  chat that starts or configures it: each runtime ranks its modes in
+  `harnesses/catalog.json` (`permissionRanks`, 0 for read-only or planning to
+  3 for full access; a mode without a rank counts as 3 when asked for, and as
+  0 when it is the caller's own), and a broader mode than the caller's current
+  one is refused. An omitted mode is the new-chat default, stepped down to the
+  broadest mode within reach when it is broader, preferring any other to a
+  planning mode unless the caller plans; when none is within reach, the start
+  is refused. The caller's rank is read from its live session at each call.
+  The person's own choices have no such limit.
+- **Reports.** A subagent owes its parent a report for each turn the parent's
+  message started; turns a goal, timer, wake-up or the person starts owe none.
+  It is due when that turn has ended, no prompt waits in it, it runs nothing,
+  its own working subagents have nothing left to report, and the newest turn
+  end it has saved is past what its parent's transcript says it reported
+  (`through`). Each server derives this from the synced library alone, for the
+  chats it owns, when the library changes, when a turn of the parent ends, and
+  when it starts: there is no outbox and no channel of its own. The parent's
+  owner sends what is due in one message, the results inline within 16,000
+  bytes and the rest pointed to `read_session`, and saves in the same step a
+  `subagentReport` notice in the parent's transcript, authored by the subagent
+  with the source `subagent`, which names each subagent and its `through`: the
+  one record that it was delivered, so a restart never sends a report twice,
+  and one not yet sent waits. A report counts as the start of the turn it
+  wakes: a subagent woken by its own subagents' report is working again. An
+  idle parent starts a turn with it. A running one takes it as a steer only on
+  a runtime that keeps its tools running under one (`steersKeepingTools`,
+  Codex), and otherwise when its turn ends. Nothing is sent while a prompt of
+  the parent's waits, while the parent is in Trash, after its newest turn was
+  stopped (until a turn of it ends normally), or for a subagent a
+  `wait_session` call waits on. A result the parent already read with
+  `read_session` or `wait_session` saves the notice in the turn that read it,
+  and nothing once that turn has ended. A report the runtime would not take
+  is tried again after 30 seconds; one saved but lost says so in the chat.
+- **Questions.** A subagent's question or form is told to its parent with its
+  prompt's id and options, once per prompt, saved in the same kind of notice,
+  and told again when the owners reconnect; one is forgotten once the
+  subagent's synced transcript shows the turn it was asked in has ended,
+  as when its server stopped with it open. The parent may answer it with
+  `answer_session`; an approval is never the parent's to give, and it cannot
+  decline. `send_to_session` from the parent to a subagent with an open
+  question is refused. The subagent's chat shows who answered.
+- **Stop.** Stop on a chat (the person's, or `stop_session`) also stops its
+  working subagents, and theirs however deep, those of an idle subagent
+  included, each on its owner, as the synced library shows them working (or,
+  on the stopping machine, a turn it runs); each
+  says it stopped with its parent, and owes no report for that turn. An idle
+  subagent whose own subagents still work for it counts as working: it says
+  so too, and what it said before is not reported as its result. A subagent
+  whose newest turn was stopped is done as far as its parent goes, and what
+  its own subagents report waits for its next turn. A subagent being started
+  as Stop comes is not stopped. The parent's next message that is not a
+  runtime's command is told which were stopped and which could not be
+  reached. When the parent stops a subagent itself, no report wakes it for
+  that.
+- **Authority.** Anyone who may read a session may read it. The parent manages
+  its subagents as any author of a message to them does, while a subagent can
+  never change or stop its parent or any chat above it; it may message them.
+  Only the parent may wait on a subagent or answer it. Reports and notices a
+  subagent is the author of count as no message from it.
+- **The chat.** A started subagent shows in its parent as a card: its
+  harness's logo in a ring of its status's color, its title, its model,
+  thinking level and permission, where it stands (Working, Needs approval,
+  Needs input, Done, Failed or Stopped), how long it has run, and its newest
+  message; clicking opens it, and hovering offers Stop. Reports show as
+  compact rows that open the subagent; the subagent's chat opens with a rule
+  naming its parent. Over the composer, a chat with subagents shows how many
+  are working and done, which opens their tree, three levels deep. While its
+  parent is listed and not in Trash, a subagent's chat is neither unread nor
+  in the Inbox unless it waits for the person's approval; a pin in the Inbox
+  keeps it there.
 
 ### Switching harness
 
@@ -765,7 +852,8 @@ settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling is
 a session's `settled_at`, synced like `read_at`: the newest item when it was
 settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox. A pin in the Inbox is a session's
+activity brings it back to the Inbox. A subagent's chat is left out while
+its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
 bringing it back leaves it clear, and pinning a settled one un-settles it.
@@ -875,7 +963,9 @@ window holds, and returns a screenshot; it saves nothing.
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
   machine; each call is carried out by the session's owner. A caller may change
   or stop only a session it manages: one where it is the author of an item,
-  because it started it or sent it a message, and never its own.
+  because it started it or sent it a message, and never its own or one that
+  started it, directly or through others. A subagent's report or notice in
+  its parent counts as no item.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -901,6 +991,17 @@ window holds, and returns a screenshot; it saves nothing.
   and any thread it wrote from. A bot writing from the Forum has no chat id.
   Each session host keeps the latest destination per bot in memory, loaded
   from its saved messages when the host opens.
+- A chat session that starts a session makes it its subagent (see
+  Subagents). Its result wakes the chat when its turn ends, so a chat
+  session is told to go on rather than poll; it may block on one with
+  `wait_session` (30 seconds unless set, at most 45, which stops nothing
+  when it runs out) and answer its question or form with `answer_session`.
+  Both are the parent's alone and not offered to bots. For a chat session,
+  `read_session` also says what a session waits on, whether it waits on
+  its own subagents, its last turn's result, its parent and its subagents,
+  and `start_session` says what to do next. The tool descriptions do not
+  teach the workflow, and a bot reads them as before; the instructions for
+  chat sessions teach it.
 - A session reports back with `message_bot`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.

@@ -14,8 +14,14 @@ final class WorkspaceStore {
         didSet {
             let projects = workspaceOverview?.projects ?? []
             if projects != projectList { projectList = projects }
+            let subagents = Dictionary(grouping: (workspaceOverview?.conversations ?? [])
+                .filter { $0.parentID != nil && !$0.isArchived }) { $0.parentID ?? "" }
+            if subagents != subagentsByParent { subagentsByParent = subagents }
         }
     }
+    /// Each chat's subagents that are not archived, as the sidebar orders
+    /// chats, observed apart from the overview like `projectList`.
+    private(set) var subagentsByParent: [String: [WorkspaceConversationRecord]] = [:]
     /// The overview's projects, observed apart from it: a chat that looks up its
     /// project is not drawn again when another chat's preview or activity changes.
     private(set) var projectList: [ProjectRecord] = []
@@ -105,14 +111,18 @@ final class WorkspaceStore {
     private func applyRunStates() {
         guard var overview = workspaceOverview else { return }
         for index in overview.conversations.indices {
-            overview.conversations[index].activity = Self.activity(runState(overview.conversations[index].id))
+            let state = runState(overview.conversations[index].id)
+            overview.conversations[index].activity = Self.activity(state)
+            overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
         }
+        // A subagent that now waits for the person's approval is theirs.
+        overview.conversations = Self.quieted(overview.conversations)
         if overview != workspaceOverview { workspaceOverview = overview }
     }
 
     private static func activity(_ state: SessionRunState?) -> SessionActivity {
         guard let state, state.run == .running else { return .idle }
-        return state.awaiting ? .blocked : .working
+        return state.awaiting != nil ? .blocked : .working
     }
 
     /// The server for a command on something `machineID` owns: this Mac's for
@@ -163,6 +173,37 @@ final class WorkspaceStore {
     func conversation(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.conversations.first { $0.id == id }
+    }
+
+    /// A chat's subagents that are not archived, as the sidebar orders chats.
+    func subagents(of parentID: String) -> [WorkspaceConversationRecord] {
+        subagentsByParent[parentID] ?? []
+    }
+
+    /// Stops the session's running turn on its owner, as Stop in its chat
+    /// does; its own working subagents stop with it.
+    func stopTurn(of sessionID: String) async {
+        guard let chat = conversation(id: sessionID), let owner = try? server(for: chat.machineID) else { return }
+        _ = try? await owner.call(InterruptTurn(sessionID: sessionID))
+    }
+
+    /// Marks the subagents their parents look after: those whose parent is
+    /// listed and not archived, unless they wait for the person's approval.
+    /// They are never unread. One whose parent is archived or gone is the
+    /// person's again.
+    private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+        let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
+        return conversations.map { chat in
+            var chat = chat
+            chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
+            return chat
+        }
+    }
+
+    /// A subagent its parent looks after: the Inbox leaves it out unless the
+    /// person pinned it there.
+    func isQuietSubagent(_ chat: WorkspaceConversationRecord) -> Bool {
+        chat.isQuiet && chat.inboxPinOrder == 0
     }
 
     /// A bot chat or Forum room by its session id.
@@ -224,7 +265,7 @@ final class WorkspaceStore {
             }
             let overview = WorkspaceOverview(
                 projects: projects.map(Self.projectRecord),
-                conversations: conversations,
+                conversations: Self.quieted(conversations),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
@@ -284,7 +325,7 @@ final class WorkspaceStore {
             unlistedSessions.removeAll { byID[$0.session.id] != nil }
         }
         var updated = current
-        updated.conversations = ordered(conversations)
+        updated.conversations = Self.quieted(ordered(conversations))
         updated.botChats = ordered(botChats)
         if updated != current { workspaceOverview = updated }
     }
@@ -313,14 +354,16 @@ final class WorkspaceStore {
             id: session.id, machineID: session.machineID,
             agentID: kind.map { WorkspaceAgent.id(machineID: session.machineID, runtime: $0) }, runtimeKind: kind,
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
-            title: session.title, unread: session.unread, lastMessagePreview: session.preview,
+            title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
             pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
-            hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt)
+            hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
+            parentID: session.parentID,
+            awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the

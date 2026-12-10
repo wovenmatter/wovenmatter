@@ -572,6 +572,24 @@ when an intentional design change is accepted.
   Every assistant turn, finished or running, failed or tool-only, starts
   with the label of what it ran with, always shown, one size below the reply
   in muted ink; a running turn's shows the chat's live configuration.
+- **Subagents:** a Woven session a chat started shows where it started as
+  one card, the shared `ConversationSubagentRow` in its card form: the
+  harness logo in a thin ring of the status's color (primary while working,
+  warning while it waits, success, danger, or muted), the title, then
+  model and thinking with `HarnessModelLabel` and "· permission", then the
+  newest message on one quiet line. The title row ends with the status
+  word (Working, Done, Failed, Stopped), or a warning capsule (Needs
+  approval, Needs input), and the elapsed time (12s, 4m, 1.3h, 12h), which
+  counts each second only while it runs. No spinner. The whole card opens
+  the subagent; hovering a running one offers Stop. A report is one quiet
+  row per subagent with the branch glyph, "‹title› finished" (failed,
+  stopped, needs input, needs approval) and Open. A subagent's chat opens
+  with `ConversationSystemDivider` "Subagent of ‹parent›", the parent's
+  title opening it. Over the composer, a chat with subagents has one quiet
+  line, "2 working · 1 done · 3 subagents", that opens their tree three
+  levels deep, each row its harness logo, title and status, the same
+  summary as its footer, and "No subagents yet" once none is left. Sidebar and
+  Inbox rows show the branch glyph and how many subagents are working.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

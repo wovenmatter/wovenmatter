@@ -140,7 +140,10 @@ struct CloudConversation: View {
         let hasRowsAbove = rows.count < held.count
         let showsLoader = session?.hasOlderMessages == true || hasRowsAbove
         // Where the first drawn row starts in the transcript: below its inset and the loader.
+        // A subagent's chat opens with the rule naming its parent.
+        let parentID = showsLoader ? nil : conversation?.parentID
         let rowsTop = ConversationMetrics.topInset + (showsLoader ? 1 + ConversationMetrics.turnGap : 0)
+            + (parentID == nil ? 0 : ConversationSubagentOrigin.height + ConversationMetrics.turnGap)
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -191,6 +194,10 @@ struct CloudConversation: View {
                                             await prependOlderMessages()
                                         }
                                     }
+                            }
+                            if let parentID {
+                                ConversationSubagentOrigin(parentID: parentID)
+                                    .padding(.bottom, ConversationMetrics.turnGap)
                             }
                             if let session, let firstRowID = rows.first?.id {
                                 // The rows, drawn again only when what they show changes: a
@@ -562,6 +569,7 @@ struct CloudConversation: View {
 
     @ViewBuilder
     private var notices: some View {
+        if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             MacAccessNotice(message: "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically.",
@@ -1533,7 +1541,9 @@ struct MessageRow: View, Equatable {
     }
 
     var body: some View {
-        if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
+        if !message.subagents.isEmpty {
+            ConversationSubagentNotice(message: message)
+        } else if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
             ModelChangeDivider(notice: notice)

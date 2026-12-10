@@ -1,0 +1,739 @@
+import Foundation
+import Synchronization
+import WovenLibrary
+import WovenProtocol
+
+// Subagents. A chat session that starts a session with `start_session`
+// makes it its subagent (`Session.parentID`, written once with the session).
+// When a turn the parent asked for ends, the parent is woken with what it
+// came to. What is due is worked out from the transcripts the library
+// holds, by the parent's owner; the report it saves in the parent is the
+// only record of the delivery. Bots get none of this.
+
+/// What each session host here says about its prompts, and asks before its
+/// turns, for `Subagents`; a host is made before `Subagents` starts.
+final class SubagentHook: Sendable {
+  struct Actions: Sendable {
+    var promptOpened: @Sendable (_ sessionID: String, Prompt) -> Void
+    var promptResolved: @Sendable (_ sessionID: String, _ promptID: String) -> Void
+    /// What a session's next turn is told first about its subagents.
+    var preamble: @Sendable (_ sessionID: String) async -> String?
+    /// A report of its subagents is due, which goes before its goal's next turn.
+    var holdsGoal: @Sendable (_ sessionID: String) async -> Bool
+    /// The person stopped its turn.
+    var stopped: @Sendable (_ sessionID: String) async -> Void
+  }
+
+  private let actions = Mutex<Actions?>(nil)
+
+  func set(_ value: Actions) { actions.withLock { $0 = value } }
+  private var current: Actions? { actions.withLock { $0 } }
+  func promptOpened(_ sessionID: String, _ prompt: Prompt) { current?.promptOpened(sessionID, prompt) }
+  func promptResolved(_ sessionID: String, _ promptID: String) { current?.promptResolved(sessionID, promptID) }
+  func preamble(_ sessionID: String) async -> String? { await current?.preamble(sessionID) }
+  func holdsGoal(_ sessionID: String) async -> Bool { await current?.holdsGoal(sessionID) ?? false }
+  func stopped(_ sessionID: String) async { await current?.stopped(sessionID) }
+}
+
+/// How a runtime's permission modes rank by what they let through without
+/// the person: 0 asks before anything that changes something, 3 asks for
+/// nothing. A chat session's own mode is the ceiling of the modes of the
+/// sessions it starts or changes. The ranks are the harness catalog's; a
+/// runtime with no modes asks for nothing.
+struct PermissionRanks: Sendable {
+  let ranks: [String: Int]?
+
+  init(_ ranks: [String: Int]?) { self.ranks = ranks }
+
+  /// A mode a session would run with: one not ranked counts as asking for nothing.
+  func rank(_ mode: String?) -> Int {
+    guard let ranks else { return 3 }
+    return mode.flatMap { ranks[$0] } ?? 3
+  }
+
+  /// The ceiling a session in `mode` sets: one not ranked counts as asking for everything.
+  func ceiling(_ mode: String?) -> Int {
+    guard let ranks else { return 3 }
+    return mode.flatMap { ranks[$0] } ?? 0
+  }
+
+  /// The broadest of `offered` within `ceiling`: the parent's own mode
+  /// among equals, else one that is not `plan`; nil when none is within it.
+  func broadest(of offered: [String], within ceiling: Int, parentMode: String?) -> String? {
+    let fitting = offered.filter { rank($0) <= ceiling }
+    guard let best = fitting.map(rank).max() else { return nil }
+    let top = fitting.filter { rank($0) == best }
+    if let parentMode, top.contains(parentMode) { return parentMode }
+    return top.first { $0 != "plan" } ?? top.first
+  }
+
+  /// What a rank lets through, as a refusal says it.
+  static func meaning(_ rank: Int) -> String {
+    switch rank {
+    case ...0: "asks before it changes anything"
+    case 1: "makes edits without asking"
+    case 2: "runs on its own, with the harness's checks"
+    default: "asks for nothing"
+    }
+  }
+}
+
+/// The subagents of this machine's sessions, and this machine's subagents'
+/// parents: reports, waits, questions and Stop.
+actor Subagents {
+  /// The most a parent's subagents' results take in one report, in UTF-8
+  /// bytes; the rest are named for `read_session` (T3's inline budget).
+  static let inlineBudget = 16_000
+  /// Subagents nest at most this deep: a session with this many ancestors starts none.
+  static let depthLimit = 3
+  /// A session starts no more subagents while this many of its own work.
+  static let workingLimit = 20
+  /// After a report could not be sent, the next try waits this long.
+  static let retryDelay: Duration = .seconds(30)
+
+  private let library: Library
+  private let sessions: SessionManager
+  private let peers: PeerSync?
+  /// Deliveries asked for and not yet begun, by parent, so many triggers make one.
+  private var asked: Set<String> = []
+  /// Each parent's deliveries, acknowledgements and notes, one at a time.
+  private var lanes: [String: Task<Void, Never>] = [:]
+  /// What each parent's mark was when it was last looked at
+  /// (`Library.parentsOfWakingSubagents`): one unchanged has nothing new.
+  private var looked: [String: String] = [:]
+  /// Parents whose report could not be sent, until when the next try waits.
+  private var retryAt: [String: ContinuousClock.Instant] = [:]
+  /// `wait_session` calls in flight, by parent, then subagent: those are
+  /// not woken for until the wait ends.
+  private var waits: [String: [String: Int]] = [:]
+  /// Questions and approvals this machine's parents' subagents have open,
+  /// by parent, then subagent, as the subagents' owners said, until their
+  /// turn has ended as synced.
+  private var asking: [String: [String: Asked]] = [:]
+  /// This machine's subagents' open prompts, to say again whenever the
+  /// machines link (their parent's owner may have missed them).
+  private var told: [String: (parentID: String, prompt: Prompt, after: Int?)] = [:]
+
+  /// A subagent's open prompt, and its newest item's sequence as it opened.
+  private struct Asked {
+    var prompt: Prompt
+    var after: Int?
+  }
+  /// Waits for a subagent to settle or ask, woken on each change.
+  private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+  private var watchers: [Task<Void, Never>] = []
+
+  private enum PromptEvent: Sendable {
+    case opened(String, Prompt)
+    case resolved(String, String)
+  }
+
+  init(library: Library, sessions: SessionManager, peers: PeerSync?) {
+    self.library = library
+    self.sessions = sessions
+    self.peers = peers
+  }
+
+  /// Starts following the library and the hosts, and delivers what came due
+  /// while this server was not running.
+  func start() async {
+    // Prompts are told in the order they opened and closed.
+    let (prompts, promptSink) = AsyncStream<PromptEvent>.makeStream()
+    watchers.append(Task { [weak self] in
+      for await event in prompts {
+        switch event {
+        case .opened(let id, let prompt): await self?.opened(prompt, in: id)
+        case .resolved(let id, let promptID): await self?.resolved(promptID, in: id)
+        }
+      }
+    })
+    sessions.subagentEvents.set(SubagentHook.Actions(
+      promptOpened: { id, prompt in promptSink.yield(.opened(id, prompt)) },
+      promptResolved: { id, promptID in promptSink.yield(.resolved(id, promptID)) },
+      preamble: { [weak self] id in await self?.preamble(for: id) },
+      holdsGoal: { [weak self] id in await self?.holdsGoal(id) ?? false },
+      stopped: { [weak self] id in await self?.cascade(from: id) }))
+    let changes = library.changes()
+    watchers.append(Task { [weak self] in
+      await self?.deliverAll()
+      for await _ in changes {
+        // A burst of writes, such as a sync's, is one pass.
+        try? await Task.sleep(for: .milliseconds(150))
+        await self?.changed()
+      }
+    })
+    if let statuses = await peers?.statusChanges() {
+      watchers.append(Task { [weak self] in
+        for await _ in statuses { await self?.tellAgain() }
+      })
+    }
+  }
+
+  func stop() {
+    for watcher in watchers { watcher.cancel() }
+    watchers.removeAll()
+    wakeWaiters()
+  }
+
+  private func changed() async {
+    wakeWaiters()
+    await deliverAll()
+  }
+
+  /// Asks each parent here whose subagents or itself changed, or with a
+  /// question to say, whether a report is due.
+  private func deliverAll() async {
+    await forgetEnded()
+    let parents = (try? await library.parentsOfWakingSubagents()) ?? [:]
+    for (parent, mark) in parents where looked[parent] != mark {
+      looked[parent] = mark
+      deliver(to: parent)
+    }
+    for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
+  }
+
+  /// Forgets the prompts whose turn the subagent's synced transcript shows
+  /// ended: its server stopped with one open, say, and no word of it came.
+  private func forgetEnded() async {
+    var forgot = false
+    for (parentID, open) in asking {
+      let ends = ((try? await library.subagents(of: parentID)) ?? []).reduce(into: [String: Int]()) {
+        $0[$1.session.id] = $1.lastEnd
+      }
+      for (child, asked) in open {
+        guard let after = asked.after, let end = ends[child], end > after,
+              asking[parentID]?[child]?.prompt.id == asked.prompt.id else { continue }
+        asking[parentID]?[child] = nil
+        forgot = true
+      }
+      if asking[parentID]?.isEmpty == true { asking[parentID] = nil }
+    }
+    if forgot { wakeWaiters() }
+  }
+
+  /// Delivers to `parentID` what is due, once whatever runs in its lane is done.
+  private func deliver(to parentID: String) {
+    guard asked.insert(parentID).inserted else { return }
+    inLane(parentID) { [weak self] in
+      await self?.began(parentID)
+      await self?.deliverDue(parentID)
+    }
+  }
+
+  private func began(_ parentID: String) { asked.remove(parentID) }
+
+  /// Runs `body` after whatever runs for `parentID` before it.
+  private func inLane(_ parentID: String, _ body: @escaping @Sendable () async -> Void) {
+    let previous = lanes[parentID]
+    let task = Task {
+      await previous?.value
+      await body()
+    }
+    lanes[parentID] = task
+    Task { [weak self] in
+      await task.value
+      await self?.laneDone(parentID, task)
+    }
+  }
+
+  private func laneDone(_ parentID: String, _ task: Task<Void, Never>) {
+    if lanes[parentID] == task { lanes[parentID] = nil }
+  }
+
+  /// Runs `body` in `parentID`'s lane and returns its value.
+  private func inLane<T: Sendable>(_ parentID: String, _ body: @escaping @Sendable () async -> T) async -> T {
+    await withCheckedContinuation { continuation in
+      inLane(parentID) { continuation.resume(returning: await body()) }
+    }
+  }
+
+  // MARK: Reports
+
+  /// What is due to `parentID` now: its subagents' finished turns, and the
+  /// questions and approvals not yet said in it. Nothing while its newest
+  /// turn was stopped (the next that ends normally takes it), or for a
+  /// subagent a `wait_session` call waits on.
+  private func due(_ parentID: String) async -> (finished: [SubagentProgress], asking: [(Session, Prompt)]) {
+    guard (try? await library.stoppedLast(parentID)) == false else { return ([], []) }
+    let waited = waits[parentID] ?? [:]
+    let finished = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
+      .filter { $0.due && waited[$0.session.id] == nil }
+    return (finished, await unsaidQuestions(of: parentID, skipping: Set(waited.keys)))
+  }
+
+  /// A report of its subagents is due, or one that wakes it still works for
+  /// it: its goal waits, and the turn the report starts continues it.
+  private func holdsGoal(_ parentID: String) async -> Bool {
+    let (finished, asking) = await due(parentID)
+    if !finished.isEmpty || !asking.isEmpty { return true }
+    return ((try? await library.subagents(of: parentID, waking: true)) ?? []).contains(where: \.owes)
+  }
+
+  /// Wakes the parent with its subagents' reports and questions that are
+  /// due: as a new turn while it is idle, steered into its running turn
+  /// where its runtime leaves tools running under a steer, else once that
+  /// turn ends; never while a prompt of its own waits, nor in Trash.
+  private func deliverDue(_ parentID: String) async {
+    guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived,
+          parent.runtime != .bots else { return }
+    if let retry = retryAt[parentID], retry > .now { return }
+    let (finished, questions) = await due(parentID)
+    guard !finished.isEmpty || !questions.isEmpty else { return }
+    var entries: [Entry] = []
+    for progress in finished { entries.append(await Self.entry(progress, library)) }
+    for (session, prompt) in questions { entries.append(Self.entry(session, prompt)) }
+    guard let host = try? await sessions.host(for: parentID) else { return }
+    let steers = await sessions.runtime(parent.runtime)?.steersKeepingTools ?? false
+    let text = Self.report(entries)
+    do {
+      try await host.send(text, attachments: [], author: Self.author(entries[0].session), delivered: text, steers: steers,
+                          record: .notice(Self.reportNotice(entries)), isReport: true)
+      retryAt[parentID] = nil
+    } catch {
+      await failed(parentID, finished, error)
+    }
+  }
+
+  /// A report did not go. Busy (a turn runs on a runtime it is not steered
+  /// into, or a prompt of the parent's waits): that turn's end, or the
+  /// prompt's answer, tries again. Saved but not taken by the runtime: the
+  /// chat says so, as the report stays delivered. Otherwise it is tried again
+  /// a little later.
+  private func failed(_ parentID: String, _ finished: [SubagentProgress], _ error: any Error) async {
+    if (error as? ProtocolError)?.code == .busy { return }
+    let now = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
+    let saved = finished.contains { sent in now.contains { $0.session.id == sent.session.id && !$0.due && $0.lastEnd == sent.lastEnd } }
+    if saved {
+      try? await sessions.host(for: parentID).record(Notice(kind: .failure, text:
+        "The agent did not get its subagents' report: \(describe(error)) It can read their results with `read_session`."))
+      return
+    }
+    retryAt[parentID] = .now + Self.retryDelay
+    Task { [weak self] in
+      try? await Task.sleep(for: Self.retryDelay)
+      await self?.retry(parentID)
+    }
+  }
+
+  private func retry(_ parentID: String) {
+    retryAt[parentID] = nil
+    deliver(to: parentID)
+  }
+
+  /// Saves, in the turn that read them, that the parent has read these
+  /// subagents' results itself (`read_session`), so no report wakes it for
+  /// them. Only those still due once it is their parent's turn to save, and
+  /// only while that turn runs: once Stop ended it, nothing reached the agent.
+  func acknowledge(_ parentID: String, _ subagents: [SubagentProgress]) async {
+    guard subagents.contains(where: \.due) else { return }
+    await inLane(parentID) { [self] in await self.acknowledgeNow(parentID, subagents, prompts: [:]) }
+  }
+
+  /// `acknowledge`, in the parent's lane, with the prompts it was given too.
+  private func acknowledgeNow(_ parentID: String, _ subagents: [SubagentProgress], prompts: [String: Prompt]) async {
+    let now = ((try? await library.subagents(of: parentID, waking: true)) ?? []).filter { progress in
+      progress.due && subagents.contains { $0.session.id == progress.session.id && $0.lastEnd == progress.lastEnd }
+    }
+    var entries: [Entry] = []
+    for progress in now { entries.append(await Self.entry(progress, library)) }
+    let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
+    for (child, prompt) in prompts.sorted(by: { $0.key < $1.key }) where said[child]?.contains(prompt.id) != true {
+      guard let session = try? await library.session(child) else { continue }
+      entries.append(Self.entry(session, prompt))
+    }
+    guard !entries.isEmpty, let host = await sessions.openHost(for: parentID) else { return }
+    _ = try? await host.recordInTurn(Self.reportNotice(entries), author: Self.author(entries[0].session))
+  }
+
+  /// One subagent in a report.
+  struct Entry: Sendable {
+    var session: Session
+    var mark: SubagentMark
+    var turn: FinishedTurn?
+    var prompt: Prompt?
+  }
+
+  private static func entry(_ progress: SubagentProgress, _ library: Library) async -> Entry {
+    let turn = try? await library.finishedTurn(of: progress.session.id)
+    return Entry(session: progress.session, mark: SubagentMark(
+      sessionID: progress.session.id, outcome: turn?.outcome ?? .finished, through: progress.lastEnd), turn: turn)
+  }
+
+  private static func entry(_ session: Session, _ prompt: Prompt) -> Entry {
+    Entry(session: session, mark: SubagentMark(
+      sessionID: session.id, outcome: prompt.kind == .approval ? .approval : .question, promptID: prompt.id), prompt: prompt)
+  }
+
+  /// Who a notice saved for a subagent is from: the subagent, with a source,
+  /// so it makes the subagent no manager of its parent.
+  static func author(_ session: Session) -> ItemAuthor {
+    ItemAuthor(botID: nil, name: session.title, sessionID: session.id, source: .subagent)
+  }
+
+  static func reportNotice(_ entries: [Entry]) -> Notice {
+    Notice(kind: .subagentReport, text: summary(entries.map { ($0.session.title, $0.mark.outcome) }),
+           subagents: entries.map(\.mark))
+  }
+
+  /// The parent's message: each subagent's outcome with its result, inlined
+  /// whole while the results fit `inlineBudget` together, in order, else
+  /// named for `read_session` (T3's delegated completion wake).
+  static func report(_ entries: [Entry]) -> String {
+    var budget = inlineBudget
+    let parts = entries.map { entry -> String in
+      let label = "Subagent “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
+      if let prompt = entry.prompt { return "\(label) \(question(prompt))" }
+      let outcome = entry.mark.outcome ?? .finished
+      let text = result(entry.turn)
+      let size = text.utf8.count
+      guard size <= budget else {
+        return "\(label) [\(outcome.rawValue)]. Read its result with `read_session` (sessionID \(entry.session.id))."
+      }
+      budget -= size
+      return "\(label) [\(outcome.rawValue)]:\n\(text)"
+    }
+    return "This message is from Woven Matter, not the person: your subagents report.\n\n" + parts.joined(separator: "\n\n")
+  }
+
+  /// What a finished turn came to, as a report or `read_session` gives it.
+  static func result(_ turn: FinishedTurn?) -> String {
+    guard let turn else { return "It has not finished a turn." }
+    let reply = turn.reply
+    switch turn.outcome {
+    case .failed:
+      return [turn.detail ?? "Its turn failed.", reply.map { "Its last reply before that:\n\($0)" }]
+        .compactMap { $0 }.joined(separator: "\n\n")
+    case .stopped:
+      let who = turn.stoppedByPerson ? "The person stopped it. Start it again only if they ask."
+        : turn.detail ?? "It was stopped."
+      return [who, reply.map { "Its last reply before that:\n\($0)" }].compactMap { $0 }.joined(separator: "\n\n")
+    case .interrupted:
+      return [turn.detail ?? "Its turn was cut off.", reply.map { "Its reply so far:\n\($0)" }]
+        .compactMap { $0 }.joined(separator: "\n\n")
+    default:
+      return reply ?? "It ended its turn without a reply."
+    }
+  }
+
+  /// What a subagent waits on, for its parent.
+  static func question(_ prompt: Prompt) -> String {
+    switch prompt.kind {
+    case .approval:
+      return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat."
+    case .question, .form:
+      var asked = "is blocked on a question (promptID \(prompt.id)) and cannot continue until it is answered: \(prompt.text)"
+      let options = prompt.options.map { "\($0.id) (\($0.name))" }
+      let fields = prompt.fields.map { "\($0.id) (\($0.title))" }
+      if !options.isEmpty { asked += "\nOptions: " + options.joined(separator: "; ") }
+      if !fields.isEmpty { asked += "\nFields: " + fields.joined(separator: "; ") }
+      return asked + "\nAnswer it with `answer_session` when the answer follows from the task or the person's "
+        + "instructions; otherwise ask the person, then answer it. If it no longer waits, it was answered or dismissed."
+    }
+  }
+
+  /// The notice's own text: “Review” finished. “Tests” needs input.
+  static func summary(_ items: [(title: String, outcome: SubagentMark.Outcome?)]) -> String {
+    items.map { item in
+      let what = switch item.outcome {
+      case .failed: "failed"
+      case .stopped: "stopped"
+      case .interrupted: "was cut off"
+      case .question: "needs input"
+      case .approval: "needs approval"
+      case .unreachable: "could not be reached"
+      default: "finished"
+      }
+      return "“\(item.title)” \(what)."
+    }.joined(separator: " ")
+  }
+
+  // MARK: Waits
+
+  /// Waits, at most `timeout`, until every one of `children` (subagents of
+  /// `parentID`) is done or waits on a prompt; none is woken for meanwhile.
+  /// Saves that the parent got the results and questions it returns, and
+  /// returns where each stands, and whether the time ran out.
+  func wait(_ parentID: String, for children: [String], timeout: Duration) async
+    -> (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool) {
+    for child in children { waits[parentID, default: [:]][child, default: 0] += 1 }
+    let deadline = ContinuousClock.now + timeout
+    var result: (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool)
+    while true {
+      let progress = ((try? await library.subagents(of: parentID)) ?? []).filter { children.contains($0.session.id) }
+      let prompts = await openPrompts(among: children, of: parentID)
+      let done = progress.allSatisfy { ($0.settled && !$0.waitingOnSubagents) || prompts[$0.session.id] != nil }
+      if done || ContinuousClock.now >= deadline {
+        result = (progress, prompts, !done)
+        break
+      }
+      await nextChange(before: deadline)
+    }
+    // What it returns reaches the agent only while the turn that asked runs:
+    // once Stop ended it, nothing is saved as read, and the reports go as usual.
+    let returned = result
+    await inLane(parentID) { [self] in await self.acknowledgeNow(parentID, returned.progress, prompts: returned.prompts) }
+    for child in children {
+      let left = (waits[parentID]?[child] ?? 1) - 1
+      waits[parentID]?[child] = left > 0 ? left : nil
+    }
+    if waits[parentID]?.isEmpty == true { waits[parentID] = nil }
+    // What the wait held back, such as a subagent still working, wakes the parent later.
+    deliver(to: parentID)
+    return result
+  }
+
+  /// Returns at the next change of the library or a subagent's prompt, or at `deadline`.
+  private func nextChange(before deadline: ContinuousClock.Instant) async {
+    let id = UUID()
+    let timer = Task { [weak self] in
+      try? await Task.sleep(until: deadline, clock: .continuous)
+      await self?.wake(id)
+    }
+    await withCheckedContinuation { waiters[id] = $0 }
+    timer.cancel()
+  }
+
+  private func wake(_ id: UUID) { waiters.removeValue(forKey: id)?.resume() }
+
+  private func wakeWaiters() {
+    for waiter in waiters.values { waiter.resume() }
+    waiters.removeAll()
+  }
+
+  /// The prompts `children` wait on now: this machine's own, and those
+  /// their owners said.
+  func openPrompts(among children: [String], of parentID: String) async -> [String: Prompt] {
+    var prompts = (asking[parentID] ?? [:]).filter { children.contains($0.key) }.mapValues(\.prompt)
+    for child in children {
+      if let host = await sessions.openHost(for: child), let prompt = await host.openPrompts.first { prompts[child] = prompt }
+    }
+    return prompts
+  }
+
+  // MARK: Questions
+
+  /// A session here opened a prompt: when it is a subagent that wakes its
+  /// parent, the parent's owner is told.
+  private func opened(_ prompt: Prompt, in sessionID: String) async {
+    guard let session = try? await library.session(sessionID), let parentID = session.parentID, session.wakesParent else { return }
+    let after = (try? await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1))?.last?.sequence
+    told[sessionID] = (parentID, prompt, after)
+    await tell(SubagentPrompt(parentID: parentID, subagentID: sessionID, prompt: prompt, after: after))
+  }
+
+  private func resolved(_ promptID: String, in sessionID: String) async {
+    if let parent = told[sessionID], parent.prompt.id == promptID {
+      told[sessionID] = nil
+      await tell(SubagentPrompt(parentID: parent.parentID, subagentID: sessionID, prompt: nil, resolvedID: promptID))
+    }
+    // A parent's own prompt answered: what waited for it may go now.
+    deliver(to: sessionID)
+  }
+
+  /// Says it to the parent's owner, here or on its machine. Best effort: an
+  /// open prompt is said again whenever the machines link.
+  private func tell(_ news: SubagentPrompt) async {
+    guard let parent = try? await library.session(news.parentID) else { return }
+    if parent.machineID == library.machineID {
+      await heard(news)
+      return
+    }
+    guard let client = await peers?.client(for: parent.machineID) else { return }
+    _ = try? await client.call(news, timeout: .seconds(10))
+  }
+
+  private func tellAgain() async {
+    for (sessionID, open) in told {
+      await tell(SubagentPrompt(parentID: open.parentID, subagentID: sessionID, prompt: open.prompt, after: open.after))
+    }
+  }
+
+  /// A subagent of a parent here opened or resolved a prompt. One whose
+  /// saved row names another parent is not heard.
+  func heard(_ news: SubagentPrompt) async {
+    if let child = try? await library.session(news.subagentID), child.parentID != news.parentID { return }
+    if let prompt = news.prompt {
+      guard asking[news.parentID]?[news.subagentID]?.prompt.id != prompt.id else { return }
+      asking[news.parentID, default: [:]][news.subagentID] = Asked(prompt: prompt, after: news.after)
+    } else if asking[news.parentID]?[news.subagentID]?.prompt.id == news.resolvedID {
+      asking[news.parentID]?[news.subagentID] = nil
+      if asking[news.parentID]?.isEmpty == true { asking[news.parentID] = nil }
+    }
+    wakeWaiters()
+    deliver(to: news.parentID)
+  }
+
+  /// The questions and approvals of `parentID`'s subagents not yet said in
+  /// it, each once (by its prompt, among the parent's reports).
+  private func unsaidQuestions(of parentID: String, skipping: Set<String>) async -> [(Session, Prompt)] {
+    guard let open = asking[parentID], !open.isEmpty else { return [] }
+    let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
+    var result: [(Session, Prompt)] = []
+    for (child, asked) in open.sorted(by: { $0.key < $1.key })
+    where !skipping.contains(child) && said[child]?.contains(asked.prompt.id) != true {
+      guard let session = try? await library.session(child), session.parentID == parentID else { continue }
+      result.append((session, asked.prompt))
+    }
+    return result
+  }
+
+  // MARK: Stop
+
+  /// Stop on `parentID` (the person's, or `stop_session`) stops its
+  /// subagents that may be working, and theirs, however deep, each on its
+  /// owner; the parent says so, and its next turn is told. Only Stop does this.
+  @discardableResult
+  func cascade(from parentID: String) async -> [(session: Session, outcome: SubagentMark.Outcome)] {
+    guard let parent = try? await library.session(parentID) else { return [] }
+    // Those working, those waiting on their own subagents, and those idle
+    // with work below them, here or on another machine, as synced.
+    var working: [Session] = []
+    for child in (try? await library.subagents(of: parentID)) ?? [] {
+      var busy = !child.settled || child.waitingOnSubagents
+      // One here may run a turn that has saved nothing yet.
+      if !busy, child.session.machineID == library.machineID, let host = await sessions.openHost(for: child.session.id) {
+        busy = await host.isRunning
+      }
+      if !busy { busy = (try? await library.hasWorkBelow(child.session.id)) == true }
+      if busy { working.append(child.session) }
+    }
+    guard !working.isEmpty else { return [] }
+    var stopped: [(session: Session, outcome: SubagentMark.Outcome)] = []
+    await withTaskGroup(of: [(session: Session, outcome: SubagentMark.Outcome)].self) { group in
+      for child in working {
+        group.addTask { [self] in
+          let request = StopWithParent(sessionID: child.id, parentID: parentID, parentTitle: parent.title)
+          let reply: StopWithParent.Reply
+          if child.machineID == library.machineID {
+            reply = await stopWithParent(request)
+          } else if let client = await peers?.client(for: child.machineID),
+                    let answered = try? await client.call(request, timeout: .seconds(15)) {
+            reply = answered
+          } else {
+            return [(child, .unreachable)]
+          }
+          var result: [(session: Session, outcome: SubagentMark.Outcome)] = reply.stopped ? [(child, .stopped)] : []
+          for mark in reply.unreachable {
+            if let session = try? await library.session(mark.sessionID) { result.append((session, .unreachable)) }
+          }
+          return result
+        }
+      }
+      for await some in group { stopped += some }
+    }
+    guard !stopped.isEmpty, parent.machineID == library.machineID else { return stopped }
+    let notice = Notice(kind: .subagentsStopped, text: Self.stoppedText(stopped),
+                        subagents: stopped.map { SubagentMark(sessionID: $0.session.id, outcome: $0.outcome) })
+    await inLane(parentID) { [sessions] in try? await sessions.host(for: parentID).record(notice) }
+    return stopped
+  }
+
+  /// Stops a subagent here because its parent was stopped: its running turn
+  /// stops, it says why, and its own working subagents stop with it.
+  func stopWithParent(_ request: StopWithParent) async -> StopWithParent.Reply {
+    guard let child = try? await library.session(request.sessionID), child.parentID == request.parentID,
+          child.machineID == library.machineID else { return StopWithParent.Reply(stopped: false) }
+    let stopped = await stop(child, saying: "Stopped with its parent “\(request.parentTitle)”.")
+    let below = await cascade(from: request.sessionID)
+    return StopWithParent.Reply(stopped: stopped != nil, unreachable: below.filter { $0.outcome == .unreachable }
+      .map { SubagentMark(sessionID: $0.session.id, outcome: .unreachable) })
+  }
+
+  /// The parent stopped its subagent here with `stop_session`: it says so,
+  /// which keeps the turn it ends from waking the parent, and its own working
+  /// subagents stop with it. Returns whether a turn was running.
+  func stopByParent(_ childID: String, parentTitle: String) async -> Bool {
+    guard let child = try? await library.session(childID) else { return false }
+    let stopped = await stop(child, saying: "Stopped by its parent “\(parentTitle)”.")
+    await cascade(from: childID)
+    return stopped == true
+  }
+
+  /// Saves why, then stops its running turn, so that turn never looks owed
+  /// to the parent. One idle while its own subagents work for it is working
+  /// too: it says why, so what it said before is not reported as its result.
+  /// Returns whether a turn was running, or nil when it was not working.
+  private func stop(_ child: Session, saying text: String) async -> Bool? {
+    let notice = Notice(kind: .stoppedByParent, text: text)
+    if let host = await sessions.openHost(for: child.id), let running = try? await host.stopForParent(notice, idleToo: false) {
+      return running
+    }
+    guard let parentID = child.parentID,
+          ((try? await library.subagents(of: parentID)) ?? []).first(where: { $0.session.id == child.id })?.waitingOnSubagents == true,
+          let host = try? await sessions.host(for: child.id) else { return nil }
+    return try? await host.stopForParent(notice, idleToo: true)
+  }
+
+  static func stoppedText(_ stopped: [(session: Session, outcome: SubagentMark.Outcome)]) -> String {
+    let done = stopped.filter { $0.outcome == .stopped }.map { "“\($0.session.title)”" }
+    let missed = stopped.filter { $0.outcome == .unreachable }.map { "“\($0.session.title)”" }
+    var parts: [String] = []
+    if !done.isEmpty { parts.append("Stop also stopped \(done.joined(separator: ", ")).") }
+    if !missed.isEmpty { parts.append("Could not reach \(missed.joined(separator: ", ")), which may still be working.") }
+    return parts.joined(separator: " ")
+  }
+
+  /// What the session's next turn is told first: the subagents Stop
+  /// stopped since its last message or report (T3's restart note).
+  private func preamble(for sessionID: String) async -> String? {
+    guard let marks = try? await library.untoldStops(in: sessionID), !marks.isEmpty else { return nil }
+    var titled: [(mark: SubagentMark, title: String)] = []
+    for mark in marks { titled.append((mark, (try? await library.session(mark.sessionID))?.title ?? "A subagent")) }
+    let stopped = titled.filter { $0.mark.outcome == .stopped }
+    let missed = titled.filter { $0.mark.outcome == .unreachable }
+    var text: [String] = []
+    if !stopped.isEmpty {
+      text.append("Note: Stop on this session also stopped these subagents before they finished. They will not report back "
+        + "on their own, so check them with `read_session` and start again what you still need:\n" + Self.listed(stopped))
+    }
+    if !missed.isEmpty {
+      text.append("Note: Stop on this session could not reach these subagents, so they may still be working:\n"
+        + Self.listed(missed))
+    }
+    return text.joined(separator: "\n")
+  }
+
+  private static func listed(_ marks: [(mark: SubagentMark, title: String)]) -> String {
+    let shown = marks.prefix(10).map { "- \($0.title) (session \($0.mark.sessionID))" }
+    return (shown + (marks.count > 10 ? ["- and \(marks.count - 10) more"] : [])).joined(separator: "\n")
+  }
+
+  // MARK: Ceiling and guard
+
+  /// The permission mode `sessionID` (a chat session here) runs with now,
+  /// from its host, else as saved, and the ceiling it sets.
+  func ceiling(of sessionID: String) async -> (mode: String?, rank: Int) {
+    guard let session = try? await library.session(sessionID) else { return (nil, 0) }
+    var mode = session.permission
+    if let host = await sessions.openHost(for: sessionID) { mode = await host.inEffect().configuration.permission ?? mode }
+    let ranks = PermissionRanks(await sessions.runtime(session.runtime)?.permissionRanks)
+    return (mode, ranks.ceiling(mode))
+  }
+
+  /// Why `sessionID` may start no subagent now: it is nested too deep, or
+  /// too many of its own work; nil when it may.
+  func refusal(toStartFrom sessionID: String) async -> String? {
+    let ancestors = (try? await library.ancestors(of: sessionID)) ?? []
+    if ancestors.count >= Self.depthLimit {
+      return "This session is a subagent \(ancestors.count) levels deep, so it starts no subagents of its own. Do the work yourself."
+    }
+    let working = ((try? await library.subagents(of: sessionID)) ?? []).filter(\.working).count
+    if working >= Self.workingLimit {
+      return "\(working) of this session's subagents are still working. Wait for some to finish, or stop those you no longer need."
+    }
+    return nil
+  }
+}
+
+/// The requests the subagents' and parents' owners send each other.
+func registerSubagents(_ router: inout Router, subagents: Subagents) {
+  router.on(StopWithParent.self) { request, caller in
+    guard caller.hello.role == .server else { throw ProtocolError(.badRequest, "Only a server stops a subagent with its parent.") }
+    return await subagents.stopWithParent(request)
+  }
+  router.on(SubagentPrompt.self) { request, caller in
+    guard caller.hello.role == .server else { throw ProtocolError(.badRequest, "Only a server says what a subagent asks.") }
+    await subagents.heard(request)
+    return Done()
+  }
+}

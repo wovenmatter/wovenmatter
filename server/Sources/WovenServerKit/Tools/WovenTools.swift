@@ -75,6 +75,8 @@ final class WovenTools: Sendable {
   let peers: PeerSync
   let bots: BotsHost
   let ui = UIToolBroker()
+  /// Chat sessions' subagents: their reports, waits, questions and Stop.
+  let subagents: Subagents
   let catalog: [WovenTool]
   private let byName: [String: WovenTool]
 
@@ -84,6 +86,7 @@ final class WovenTools: Sendable {
     self.databases = databases
     self.peers = peers
     self.bots = bots
+    subagents = Subagents(library: library, sessions: sessions, peers: peers)
     catalog = wovenToolCatalog()
     byName = Dictionary(catalog.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
   }
@@ -121,6 +124,15 @@ final class WovenTools: Sendable {
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
+    var caller = caller
+    if !forwarded {
+      // A chat session's mode now, which its own server alone knows: the
+      // ceiling of what it starts or changes, for the tools that do.
+      let limited = caller.isChatSession && Self.ceilingTools.contains(name)
+      let ceiling = limited ? await subagents.ceiling(of: caller.sessionID ?? "") : nil
+      caller.permission = ceiling?.mode
+      caller.permissionRank = ceiling?.rank
+    }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
                            botFile: botFile)
     do {
@@ -185,6 +197,9 @@ final class WovenTools: Sendable {
   private static func groups(_ names: [JSONValue]) -> Set<ToolGroup> {
     Set(names.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) })
   }
+
+  /// The tools whose sessions may run with no more permission than the chat session that calls them.
+  static let ceilingTools: Set<String> = ["start_session", "configure_session"]
 
   func forward(_ call: ToolRequest, to owner: String) async throws -> ToolResult? {
     guard owner != machineID else { return nil }

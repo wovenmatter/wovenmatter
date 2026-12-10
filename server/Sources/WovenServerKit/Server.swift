@@ -109,6 +109,7 @@ public final class WovenServer: Sendable {
   private let scheduler: Scheduler
   private let titles: Titles
   private let keepAwake: KeepAwake
+  private let subagents: Subagents
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -191,6 +192,7 @@ public final class WovenServer: Sendable {
     registerBotsEngine(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
     registerTools(&routes, tools: tools)
+    registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
@@ -271,11 +273,13 @@ public final class WovenServer: Sendable {
                              hello: hello, port: listeners.compactMap(\.port).first, fixedHost: options.listen?.host,
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener,
-                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage)
+                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
+                             subagents: tools.subagents)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
     await scheduler.start()
+    await tools.subagents.start()
     await keepAwake.start(board: sessions.board)
     await usage?.start()
     await analytics.start()
@@ -287,8 +291,9 @@ public final class WovenServer: Sendable {
                sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
                endpoint: MCPEndpoint, scheduler: Scheduler,
-               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?) {
+               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents) {
     self.keepAwake = keepAwake
+    self.subagents = subagents
     self.usage = usage
     self.dataFolder = dataFolder
     self.socketPath = socketPath
@@ -339,6 +344,7 @@ public final class WovenServer: Sendable {
   public func stop() async {
     watcher.withLock { $0?.cancel() }
     await scheduler.stop()
+    await subagents.stop()
     await keepAwake.stop()
     await usage?.stop()
     for listener in listeners { await listener.stop() }
@@ -567,6 +573,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(InterruptTurn.self) { request, _ in
     try await sessions.host(for: request.sessionID).interrupt()
+    // The person's Stop stops the chat's working subagents too.
+    let events = sessions.subagentEvents
+    Task { await events.stopped(request.sessionID) }
     return Done()
   }
   router.on(StopSession.self) { request, _ in

@@ -59,6 +59,10 @@ struct WorkspaceMessageRecord: Identifiable, Hashable, Sendable {
     var itemIDs: [String] = []
     /// The notice a system message shows, for the rows drawn from its fields.
     var notice: Notice?
+    /// The subagents a notice about subagents names: a started one's card,
+    /// which carries the newest outcome the chat has of it, or what they
+    /// reported, or how Stop left them.
+    var subagents: [SubagentMark] = []
 
     /// The item whose library entries its shown text carries: a reply's latest text.
     var libraryItemID: String { itemIDs.last ?? id }

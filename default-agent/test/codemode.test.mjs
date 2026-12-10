@@ -63,7 +63,7 @@ test('the codemode section declares every Woven tool, so scripts need no search,
   assert.ok(prompt.includes('Tools scripts can call'));
   assert.ok(!prompt.includes('Some tools are not listed'));
   assert.ok(prompt.includes('## mcp__woven\nYou are running inside Woven Matter'));
-  assert.equal(catalog.length, 32);
+  assert.equal(catalog.length, 34);
   for (const tool of catalog) assert.ok(prompt.includes(`### \`mcp__woven__${tool.name}\``), tool.name);
   assert.ok(prompt.includes('`await tools.mcp__woven__list_sessions({})`'));
   // A Woven tool's declaration returns its value's shape, and one that can return images has them.
