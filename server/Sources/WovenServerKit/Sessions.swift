@@ -1131,6 +1131,10 @@ actor SessionHost {
   /// The running turn handed its native session what it missed, which it
   /// has not yet taken by saying something (`native_sessions.handoff_pending`).
   private var handingOver = false
+  /// The running turn, a message to a native session level with the chat,
+  /// has said nothing yet: where the chat stood before its message, where
+  /// the native session is put back should it end so (`unansweredAfter`).
+  private var unanswered: Int?
   /// The harness and model the running turn answers with, saved with its end.
   private var turnRan: RuntimeStamp?
   /// What the chat's last turn the person or an agent started ran with, read
@@ -1329,11 +1333,14 @@ actor SessionHost {
     let turn = Turn(text: handover.note.map { $0 + "\n\n" + delivered } ?? delivered, attachments: files)
     let ran = stamp()
     await noteModelChange(to: ran)
+    let before = lastSequence
     if saves {
       try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)
     }
     try? await library.beginTurn(sessionID, giving: handover.gives)
     handingOver = handover.gives == .missed
+    // A slash command's turn leaves the native session where it was.
+    unanswered = handingOver || isCommand ? nil : before
     turnRan = ran
     setRun(.running)
     do {
@@ -1371,7 +1378,9 @@ actor SessionHost {
     } else if native.continued {
       "Your earlier session for this chat was lost, so this is a new one."
     } else {
-      "Until now \(await lastHarness().map(Self.harnessName) ?? "another harness") answered in this chat, so this is a new session for you."
+      // A new session, or one the chat left before it took any part (a
+      // harness picked up again whose first turn here said nothing).
+      "Until now \(await lastHarness().map(Self.harnessName) ?? "another harness") answered in this chat, which you have not taken part in yet."
     }
     let reading = readable
       ? "; read anything left out with the Woven tool `read_session` (sessionID \(sessionID)) when you need it."
@@ -2044,8 +2053,9 @@ actor SessionHost {
     }
     if output, run == .idle { await runtimeStarted() }
     await take(event)
-    // Saying anything, the turn shows its native session took what it was
-    // handed, once that is shown.
+    // Saying anything, the turn shows its native session took its message
+    // and what it was handed, once that is shown.
+    if output { unanswered = nil }
     if output, handingOver {
       handingOver = false
       try? await library.turnTaken(sessionID)
@@ -2369,19 +2379,21 @@ actor SessionHost {
   /// hear it ended, so a view that watched it and one that opens the chat
   /// later time it the same, with "stopped" when Stop was asked while it
   /// ran, and the harness and model it ran with; the running flag clears in
-  /// the same write. A turn handing its native session what it missed that
-  /// ends with nothing said, failed or stopped, leaves it to the next turn.
+  /// the same write. A turn that ends with nothing said, failed or stopped,
+  /// leaves its message, and what it was handing its native session, to the
+  /// next turn.
   private func leaveRun(to state: RunState) async {
     // A lost native session drops a move waiting for the turn to end.
     if state != .idle { pendingMove = nil }
     if run == .running {
       turnEnded()
       handingOver = false
-      let ran = turnRan
+      let ran = turnRan, unansweredAfter = unanswered
       turnRan = nil
+      unanswered = nil
       do {
         try await finish(.notice(Notice(kind: .turnEnded, text: stopAsked ? "stopped" : "", ran: ran)), id: UUID().uuidString.lowercased(),
-                         endingTurn: true)
+                         endingTurn: true, unansweredAfter: unansweredAfter)
       } catch {
         try? await library.setTurnRunning(sessionID, false)
       }
@@ -2540,13 +2552,14 @@ actor SessionHost {
 
   /// Writes a finished item to the library, then announces it. A tool
   /// call's input and output are capped first.
-  private func finish(_ content: ItemContent, id: String, author: ItemAuthor? = nil, endingTurn: Bool = false) async throws {
+  private func finish(_ content: ItemContent, id: String, author: ItemAuthor? = nil, endingTurn: Bool = false,
+                      unansweredAfter: Int? = nil) async throws {
     var content = content
     if case .toolCall(let call) = content { content = .toolCall(ToolOutput.capped(call)) }
     overflow[id] = nil
     do {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,
-                                              endingTurn: endingTurn)
+                                              endingTurn: endingTurn, unansweredAfter: unansweredAfter)
       lastSequence = item.sequence
       if case .userMessage = content, let botID = author?.botID {
         botReplyConversations[botID] = author?.botConversation

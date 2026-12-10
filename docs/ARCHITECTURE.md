@@ -549,7 +549,9 @@ empty while the native session has every item, else the highest item it
 has: what it missed is what came after. A turn that hands over sets
 `handoff_pending` in the same write as `turn_running`, and the first output
 of the turn clears it, which counts the handoff as taken. A turn that fails
-or is stopped before any output keeps what was missed for the next message.
+or is stopped before any output keeps what was missed for the next message;
+when its native session had every item, the write that ends the turn sets
+`seen` to the item before its message, so the next message gives it again.
 A slash command is judged by the new harness's commands, and a command turn
 hands nothing over; the next message does. Only the person's text is saved as
 their message. Images in what was missed are named, not attached. Turning
@@ -558,8 +560,8 @@ again; a move sets every earlier one aside for good. They all stay in
 `earlier_native_sessions`, so their usage stays filed under the chat.
 
 Each `turnEnded` notice says what the turn ran with (`ran`: runtime, model,
-thinking level, with their names), and the UI names it beside each reply's
-time. A turn on the same harness with another model or thinking level than the
+thinking level, with their names), and the UI names it at the start of each
+reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
 
 ## Usage
@@ -582,8 +584,9 @@ page on any machine reads its own library and so shows every machine.
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
   of which native session each of its sessions is (`native_sessions`, and
-  `earlier_native_sessions` for those a continued or moved chat had before) names
-  the session and marks it as made in Woven Matter.
+  `earlier_native_sessions` for those it had before: on a harness it switched
+  away from, or before it was continued or moved) names the session and
+  marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data

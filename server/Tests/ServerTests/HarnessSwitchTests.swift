@@ -37,9 +37,10 @@ private struct TestServer {
 
 /// Sends a message, on `runtime` when given, and waits until the chat is idle again.
 private func turn(_ client: Client, _ sessionID: String, _ text: String, on runtime: RuntimeKind? = nil,
-                  thinking: String? = nil) async throws {
+                  thinking: String? = nil, permission: String? = nil) async throws {
   let subscription = try await client.subscribe(SubscribeSession(sessionID: sessionID))
-  _ = try await client.call(SendTurn(sessionID: sessionID, text: text, runtime: runtime, thinking: thinking))
+  _ = try await client.call(SendTurn(sessionID: sessionID, text: text, runtime: runtime, thinking: thinking,
+                                     permission: permission))
   for try await event in subscription.events where event == .runState(.idle) { break }
   try await client.unsubscribe(subscription.id)
 }
@@ -59,6 +60,14 @@ private struct Uninstalled: Runtime {
   func status() async -> RuntimeStatus {
     RuntimeStatus(runtime: kind, name: "Stand-in C", installed: false, detail: "Its CLI is missing.")
   }
+}
+
+/// A harness installed here that cannot start.
+private struct Broken: Runtime {
+  struct Failure: Error, CustomStringConvertible { var description: String { "its process exited." } }
+  let kind = RuntimeKind(rawValue: "standInD")
+  func open(_ start: RuntimeStart) async throws -> any RuntimeSession { throw Failure() }
+  func status() async -> RuntimeStatus { RuntimeStatus(runtime: kind, name: "Stand-in D", installed: true) }
 }
 
 /// A → B gives B the conversation so far in a new native session; B → A
@@ -87,7 +96,7 @@ func aChatSwitchesHarnessAndBackHandingEachWhatItMissed() async throws {
   #expect(toB.text.hasPrefix("Switched from standIn · Stand-in to standInB · Stand-in, in a new session given the conversation so far"))
   // B starts a new native session, given the conversation so far before the person's words.
   let fromB = try #require(replies(items).last)
-  #expect(fromB.hasPrefix("Turn 1: Until now standIn answered in this chat, so this is a new session for you."))
+  #expect(fromB.hasPrefix("Turn 1: Until now standIn answered in this chat, which you have not taken part in yet."))
   #expect(fromB.contains("session \(session.id)") && fromB.contains("The conversation so far:\n#1 person: apples\n"))
   #expect(fromB.hasSuffix("\n\npears"))
   #expect(storeB.started == 1)
@@ -167,27 +176,74 @@ func aHandoverThatFailsBeforeAnyOutputGoesAgainWithTheNextMessage() async throws
 /// goes on in a new native session, given the conversation so far.
 @Test(.timeLimit(.minutes(1)))
 func aRestartWhileHandingOverGoesOnInANewNativeSessionGivenTheConversationSoFar() async throws {
-  let store = StandInRuntime.NativeStore()
-  let first = try await TestServer.start(runtimes: [StandInRuntime(store: store)])
+  let storeB = StandInRuntime.NativeStore()
+  let first = try await TestServer.start(runtimes: [StandInRuntime(), StandInRuntime(kind: kindB, store: storeB)])
+  defer { first.server.stopLater() }
   let client = try await first.connect()
   let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
   try await turn(client, session.id, "apples")
-  // A turn handing over was running, nothing of it said yet, when the server stopped.
-  try await first.server.library.beginTurn(session.id, giving: .missed)
-  await first.server.stop()
+  // Switched to B, whose first turn says nothing yet.
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold pears", runtime: kindB))
+  while let event = try await events.next(), event != .runState(.running) {}
+  let handing = try #require(try await first.server.library.nativeSession(for: session.id))
+  #expect(handing.handoffPending && handing.seen == 0 && handing.runtime == kindB)
+  // The server stops there, as a crash leaves it: its library as it is on disk now.
+  let crashed = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: true)
+  for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm"]
+  where FileManager.default.fileExists(atPath: first.folder.appendingPathComponent(name).path) {
+    try FileManager.default.copyItem(at: first.folder.appendingPathComponent(name), to: crashed.appendingPathComponent(name))
+  }
 
-  let second = try await TestServer.start(folder: first.folder, runtimes: [StandInRuntime(store: store)])
+  let second = try await TestServer.start(folder: crashed, runtimes: [StandInRuntime(), StandInRuntime(kind: kindB, store: storeB)])
   defer { second.server.stopLater() }
   let again = try await second.connect()
   var items = try await again.call(SessionItems(sessionID: session.id))
   let interrupted = try #require(notices(items, .interrupted).last)
   #expect(interrupted.text.contains("new session, given the conversation so far"))
-  try await turn(again, session.id, "pears")
+  try await turn(again, session.id, "plums")
   items = try await again.call(SessionItems(sessionID: session.id))
   let reply = try #require(replies(items).last)
+  // A second native session of B, given everything, the held message too.
   #expect(reply.hasPrefix("Turn 1: Your earlier session for this chat was lost, so this is a new one."))
-  #expect(reply.contains("#1 person: apples") && reply.hasSuffix("\n\npears"))
-  #expect(store.started == 2 && store.resumed == 0)
+  #expect(reply.contains("#1 person: apples") && reply.contains("person: hold pears") && reply.hasSuffix("\n\nplums"))
+  #expect(storeB.started == 2 && storeB.resumed == 0)
+  #expect(try await second.server.library.nativeSession(for: session.id)?.seen == nil)
+}
+
+/// A turn that fails or is stopped before it says anything, its native
+/// session level with the chat, leaves its message to the next turn, which
+/// gives it again with what was said since.
+@Test(.timeLimit(.minutes(1)))
+func aTurnThatSaysNothingLeavesItsMessageToTheNextOne() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtimes: [StandInRuntime(store: store)])
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == nil)
+  let before = try #require(try await client.call(SessionItems(sessionID: session.id)).last?.sequence)
+  try await turn(client, session.id, "refuse this one")
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == before)
+
+  // Stopped before it says anything, it is put back no further.
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold this one"))
+  _ = try await client.call(InterruptTurn(sessionID: session.id))
+  for try await event in subscription.events where event == .runState(.idle) { break }
+  try await client.unsubscribe(subscription.id)
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == before)
+
+  try await turn(client, session.id, "pears")
+  let reply = try #require(replies(try await client.call(SessionItems(sessionID: session.id))).last)
+  #expect(reply.hasPrefix("Turn 2: This chat went on since you last took part in it."))
+  #expect(reply.contains("person: refuse this one") && reply.contains("person: hold this one") && reply.hasSuffix("\n\npears"))
+  #expect(!reply.contains("person: apples"))
+  #expect(store.started == 1)
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == nil)
 }
 
 /// Another thinking level on the same harness keeps its native session, and
@@ -384,4 +440,109 @@ func aMoveWhileTheOtherHarnessStartsRefusesTheSwitch() async throws {
   await #expect(throws: ProtocolError.self) { try await sending.value }
   #expect(try await machine.server.library.session(session.id)?.runtime == StandInRuntime.kind)
   #expect(replies(try await client.call(SessionItems(sessionID: session.id))).count == 1)
+}
+
+/// A switch runs with what the chat last ran with on that harness, else
+/// with what a new chat there takes, the person's picks over either; and
+/// `SwitchChoices` says the same before it.
+@Test(.timeLimit(.minutes(1)))
+func aSwitchRunsWithWhatTheChatHadThereElseWhatANewChatTakesWithThePersonsPicksOver() async throws {
+  let machine = try await TestServer.start(runtimes: [StandInRuntime(), StandInRuntime(kind: kindB)])
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let client = try await machine.connect()
+  _ = try await client.call(SetSetting(key: RuntimeChoices.defaultsSetting(kindB),
+                                       value: RuntimeChoices(thinking: "medium", permission: "ask").json))
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples", thinking: "high")
+
+  // The first time: what a new chat with B takes, with the person's pick over it.
+  #expect(try await client.call(SwitchChoices(sessionID: session.id, runtime: kindB))
+            == RuntimeChoices(thinking: "medium", permission: "ask"))
+  let firstUse = try await client.call(SwitchChoices(sessionID: session.id, runtime: kindB, permission: "auto"))
+  #expect(firstUse == RuntimeChoices(thinking: "medium", permission: "auto"))
+  try await turn(client, session.id, "pears", on: kindB, permission: "auto")
+  var saved = try #require(try await library.session(session.id))
+  // The model is the one B reports it runs with.
+  #expect(saved.thinking == firstUse.thinking && saved.permission == firstUse.permission && saved.model == "stand-in")
+  var items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(notices(items, .harnessSwitched).last?.to?.thinking == "medium")
+  #expect(notices(items, .turnEnded).last?.ran?.thinking == "medium")
+
+  // Back to A: what it ran with there.
+  let earlierA = try #require(try await library.parkedNativeSession(session.id, runtime: StandInRuntime.kind)?.choices)
+  #expect(earlierA.thinking == "high")
+  #expect(try await client.call(SwitchChoices(sessionID: session.id, runtime: StandInRuntime.kind)) == earlierA)
+  try await turn(client, session.id, "plums", on: StandInRuntime.kind)
+  saved = try #require(try await library.session(session.id))
+  #expect(saved.thinking == "high" && saved.permission == earlierA.permission)
+  items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(notices(items, .turnEnded).last?.ran?.thinking == "high")
+
+  // To B again: what it ran with there, with a level picked over it.
+  let picked = try await client.call(SwitchChoices(sessionID: session.id, runtime: kindB, thinking: "low"))
+  #expect(picked.thinking == "low" && picked.permission == "auto")
+  try await turn(client, session.id, "figs", on: kindB, thinking: "low")
+  saved = try #require(try await library.session(session.id))
+  #expect(saved.thinking == "low" && saved.permission == "auto")
+  items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(notices(items, .harnessSwitched).last?.handoff?.strategy == .delta)
+  #expect(notices(items, .turnEnded).last?.ran?.thinking == "low")
+}
+
+/// A harness that cannot start leaves the chat as it was, saying so with a
+/// failed handoff, and the person's message is not sent.
+@Test(.timeLimit(.minutes(1)))
+func aHarnessThatCannotStartLeavesTheChatAsItWas() async throws {
+  let store = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtimes: [StandInRuntime(store: store), Broken()])
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+  let native = try #require(try await machine.server.library.nativeSession(for: session.id))
+
+  let refused = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SendTurn(sessionID: session.id, text: "pears", runtime: RuntimeKind(rawValue: "standInD")))
+  }
+  #expect(refused?.code == .failed && refused?.message == "standInD could not start: its process exited.")
+  var items = try await client.call(SessionItems(sessionID: session.id))
+  let failed = try #require(notices(items, .harnessSwitched).last)
+  #expect(failed.handoff?.failed == true && failed.text == refused?.message)
+  #expect(failed.from?.runtime == StandInRuntime.kind && failed.to?.runtime == RuntimeKind(rawValue: "standInD"))
+  #expect(!items.contains { $0.content == .userMessage(text: "pears") })
+  #expect(try await machine.server.library.session(session.id)?.runtime == StandInRuntime.kind)
+  let after = try #require(try await machine.server.library.nativeSession(for: session.id))
+  #expect(after.runtime == native.runtime && after.handle == native.handle && after.seen == nil)
+
+  // The chat goes on with its own harness, which missed nothing worth a line.
+  try await turn(client, session.id, "figs")
+  items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(replies(items).last == "Turn 2: figs")
+  #expect(store.started == 1)
+}
+
+/// A switch waits while a question waits on the person.
+@Test(.timeLimit(.minutes(1)))
+func aSwitchIsRefusedWhileAQuestionWaits() async throws {
+  let machine = try await TestServer.start(runtimes: [StandInRuntime(), StandInRuntime(kind: kindB)])
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "Ask me: a colour."))
+  var asked: Prompt?
+  while asked == nil, let event = try await events.next() { if case .awaiting(let prompt) = event { asked = prompt } }
+  let prompt = try #require(asked)
+
+  let busy = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SendTurn(sessionID: session.id, text: "pears", runtime: kindB))
+  }
+  #expect(busy?.code == .busy)
+  _ = try await client.call(AnswerPrompt(sessionID: session.id, promptID: prompt.id, answer: .option("red")))
+  while let event = try await events.next(), event != .runState(.idle) {}
+  #expect(try await machine.server.library.session(session.id)?.runtime == StandInRuntime.kind)
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(notices(items, .harnessSwitched).isEmpty && !items.contains { $0.content == .userMessage(text: "pears") })
 }

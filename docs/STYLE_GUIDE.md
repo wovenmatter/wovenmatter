@@ -569,8 +569,9 @@ when an intentional design change is accepted.
   thinking change on the same harness shows only what changed ("Low →
   Medium"). A harness and model are always one `HarnessModelLabel`: the
   harness's logo, then the model and level, its tooltip "Harness · Model".
-  Each reply's hover action row ends with the label of what its turn ran
-  with.
+  Every assistant turn, finished or running, failed or tool-only, starts
+  with the label of what it ran with, always shown, one size below the reply
+  in muted ink; a running turn's shows the chat's live configuration.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

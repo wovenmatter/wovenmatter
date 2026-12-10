@@ -123,7 +123,9 @@ final class SessionStore {
     /// configuration, else the workspace's record of the chat while only
     /// saved items show.
     private var runtime: RuntimeKind?
-    private var runsClaudeCode: Bool { currentRuntime == .claudeCode }
+    /// The harness the newest items ran with, as the last projection walked
+    /// to it, which a call in progress is drawn by.
+    @ObservationIgnored private var newestHarness: RuntimeKind?
     /// The harness the chat runs on now: as its live view says while it
     /// follows one, else as the workspace's record of it says, which a
     /// switch made elsewhere reaches by sync.
@@ -810,7 +812,8 @@ final class SessionStore {
             guard grew || drawn?.isEmpty != false else { return true }
             let updated = WorkspaceRunActivityRecord(
                 id: record.id, runID: record.runID, conversationID: record.conversationID,
-                activity: Self.activity(call, id: itemID, live: true, position: record.activity.position ?? 0, claudeCode: runsClaudeCode),
+                activity: Self.activity(call, id: itemID, live: true, position: record.activity.position ?? 0,
+                                        claudeCode: newestHarness == .claudeCode),
                 createdAt: record.createdAt, sequence: record.sequence)
             runActivities[shown] = updated
             // The same record in its run's group, as grouping again would place it.
@@ -995,6 +998,16 @@ final class SessionStore {
         /// Each run's tool calls that came abridged, by item, and its blocks of work left out.
         var abridgedCalls: [String: [String]] = [:]
         var workBlocks: [String: [SessionWorkBlock]] = [:]
+        /// The harness that ran each item, which its tool calls are read by:
+        /// before the first switch shown, the harness that switch left, else
+        /// the chat's; each switch then hands on to the harness it started.
+        /// A switch that failed left the chat where it was.
+        func switched(_ shown: Shown) -> Notice? {
+            guard case .item(.notice(let notice)) = shown, notice.kind == .harnessSwitched,
+                  notice.handoff?.failed != true else { return nil }
+            return notice
+        }
+        var harness = entries.lazy.compactMap { switched($0.shown)?.from?.runtime }.first ?? currentRuntime
 
         /// A run ends when the last of its items finished, whatever order
         /// they show in; one with an item in progress is still running.
@@ -1106,7 +1119,7 @@ final class SessionStore {
                 if call.abridged == true { abridgedCalls[runs[run].id, default: []].append(entry.id) }
                 activities.append(WorkspaceRunActivityRecord(
                     id: entry.id, runID: runs[run].id, conversationID: sessionID,
-                    activity: Self.activity(call, id: entry.id, live: entry.live, position: position, claudeCode: runsClaudeCode),
+                    activity: Self.activity(call, id: entry.id, live: entry.live, position: position, claudeCode: harness == .claudeCode),
                     createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
             case .visualReply(let reply):
                 let run = currentRun(at: entry.date, id: entry.id, live: entry.live)
@@ -1127,6 +1140,7 @@ final class SessionStore {
                     createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
             case .notice(let notice):
                 if notice.kind == .nativeSessionGone { goneNotice = entry.id }
+                if let to = switched(entry.shown)?.to?.runtime { harness = to }
                 // When the turn ended, as its server saved it: it times the
                 // turn in every view, and draws nothing.
                 if notice.kind == .turnEnded {
@@ -1160,10 +1174,13 @@ final class SessionStore {
         if run == .running, let last = runs.indices.last {
             // The newest run runs, and so does an earlier one whose item is
             // still in progress (a message sent while a tool works), until
-            // that item finishes.
+            // that item finishes. Until it ends and says what it ran with,
+            // it runs with what the owner last reported.
+            let ran = harness.flatMap { reported?.stamp($0) }
             for index in liveRuns.union([last]) {
                 runs[index].status = .running
                 runs[index].completedAt = nil
+                runs[index].ran = runs[index].ran ?? ran
             }
             // Work before the first words of the reply shows under a reply that is still arriving.
             if runs[last].assistantMessageID == nil || messages.last?.role == .user {
@@ -1174,6 +1191,7 @@ final class SessionStore {
             }
         }
         self.liveReplies = liveReplies
+        newestHarness = harness
         self.abridgedCalls = abridgedCalls
         self.workBlocks = workBlocks
         // Items let go of (a reconnect's newer items replacing what was shown) take their times with them.

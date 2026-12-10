@@ -31,8 +31,8 @@ import WovenProtocol
 /// A turn whose text starts with "refuse " fails at once, having said and
 /// done nothing, as a runtime that does not take a turn does; one that
 /// starts with "hold " says nothing until it is stopped.
-/// It takes any thinking level it is given and runs with it, so a change
-/// of choices within one native session can be seen.
+/// It takes any thinking level it is given, as it opens or later, and runs
+/// with it, so the choices a session runs with can be seen.
 /// Tests that need two harnesses give the second another `kind` ("standInB").
 public final class StandInRuntime: Runtime {
   public static let kind = RuntimeKind(rawValue: "standIn")
@@ -129,9 +129,9 @@ public final class StandInRuntime: Runtime {
     store.opened(in: start.directory)
     if let handle = start.nativeHandle {
       guard store.resume(handle) else { throw RuntimeError.nativeSessionGone }
-      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools)
+      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
     }
-    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools)
+    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
   }
 }
 
@@ -151,8 +151,9 @@ private final class StandInSession: RuntimeSession {
   private let tools: ToolAccess?
   private let running = Mutex(true)
 
-  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?) {
+  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?, thinking: String?) {
     self.tools = tools
+    self.thinking = Mutex(thinking)
     nativeHandle = handle
     (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
     self.store = store
@@ -160,8 +161,8 @@ private final class StandInSession: RuntimeSession {
     store.opened()
   }
 
-  /// The thinking level it was given, which it runs with.
-  private let thinking = Mutex<String?>(nil)
+  /// The thinking level it was given, opening or since, which it runs with.
+  private let thinking: Mutex<String?>
 
   var configuration: SessionConfiguration {
     SessionConfiguration(model: "stand-in", thinking: thinking.withLock { $0 },

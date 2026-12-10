@@ -86,7 +86,9 @@ public struct RuntimeKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let piCLI = RuntimeKind(rawValue: "piCLI")
 }
 
-/// One conversation with one runtime on one machine, which owns it for life.
+/// One conversation, with one owning machine and one runtime at a time: only
+/// a move the person makes changes its machine, and `runtime` is the harness
+/// it runs on now, which a switch between messages changes (`SendTurn.runtime`).
 public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String

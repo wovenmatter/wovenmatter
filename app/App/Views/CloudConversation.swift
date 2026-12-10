@@ -1599,6 +1599,13 @@ struct MessageRow: View, Equatable {
             // Each part owns the gap above it: the work log ends with the
             // gap to the reply, and the previews and card start with theirs.
             VStack(alignment: .leading, spacing: 0) {
+                // The harness and model the turn ran with, or runs with.
+                if let ran = run?.ran {
+                    HarnessModelLabel(stamp: ran, size: 11)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .padding(.bottom, ConversationMetrics.labelGap)
+                }
                 if let run {
                     ConversationWorkTranscript(
                         run: run,
@@ -1638,8 +1645,6 @@ struct MessageRow: View, Equatable {
         }
         .fixedSize(horizontal: false, vertical: true)
         .conversationMessageHover()
-        // Its action row names the harness and model it ran with.
-        .environment(\.conversationReplyRan, run?.ran)
     }
 }
 

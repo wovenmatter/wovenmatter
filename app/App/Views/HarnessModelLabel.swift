@@ -3,7 +3,7 @@ import WovenProtocol
 
 /// A harness's logo and the model it ran with, with the thinking level when
 /// it has one: "[logo] GPT-5 high". Its tooltip names the harness too,
-/// "Codex · GPT-5". The handoff rows and each reply's action row use it.
+/// "Codex · GPT-5". The handoff rows use it, and each reply starts with it.
 struct HarnessModelLabel: View {
     let stamp: RuntimeStamp
     var size: CGFloat = 11.5
