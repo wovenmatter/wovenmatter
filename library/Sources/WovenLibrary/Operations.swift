@@ -118,6 +118,7 @@ extension Library {
   public func session(_ id: String) async throws -> Session? {
     try await read { db in
       try db.query(Self.sessionSelect + " WHERE s.id = ? AND s.deleted = 0", [.text(id)]).first.map(Self.session)
+        .map { try Self.standing($0, db) }
     }
   }
 
@@ -138,7 +139,7 @@ extension Library {
       } else if !includeArchived {
         sql += " AND s.archived = 0"
       }
-      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
+      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { try Self.standing(Self.session($0), db) }
     }
   }
 

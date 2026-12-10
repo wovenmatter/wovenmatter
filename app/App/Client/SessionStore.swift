@@ -993,8 +993,6 @@ final class SessionStore {
                  value: (id: $0.id, date: Date(), shown: Shown.item($0.content), live: true, author: ItemAuthor?.none))
             })
         var goneNotice: String?
-        /// The notice that holds each started subagent's card, by subagent.
-        var subagentCards: [String: String] = [:]
         /// The runs holding an item in progress.
         var liveRuns: Set<Int> = []
         /// Each run's tool calls that came abridged, by item, and its blocks of work left out.
@@ -1166,9 +1164,6 @@ final class SessionStore {
                 } else {
                     // A stopped turn's work shows before the notice that says it stopped.
                     if notice.kind == .interrupted { closeRun() }
-                    var record = WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
-                                                        content: notice.text, status: .complete, createdAt: entry.date,
-                                                        notice: notice)
                     // A report that wakes its parent between turns starts the
                     // turn, which is timed from it, as from a message.
                     if notice.kind == .subagentReport, ended {
@@ -1177,21 +1172,9 @@ final class SessionStore {
                         runs.append(WorkspaceRunRecord(id: "run-\(entry.id)", conversationID: sessionID, status: .completed,
                                                        startedAt: entry.date, completedAt: entry.date))
                     }
-                    if let marks = notice.subagents, !marks.isEmpty {
-                        record.subagents = marks
-                        // A started subagent's card shows the newest outcome said of it.
-                        if notice.kind == .subagentStarted {
-                            for mark in marks { subagentCards[mark.sessionID] = entry.id }
-                        } else {
-                            for mark in marks where mark.outcome != nil {
-                                guard let card = subagentCards[mark.sessionID].flatMap({ messageIndex[$0] }),
-                                      let at = messages[card].subagents.firstIndex(where: { $0.sessionID == mark.sessionID })
-                                else { continue }
-                                messages[card].subagents[at].outcome = mark.outcome
-                            }
-                        }
-                    }
-                    append(record)
+                    append(WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
+                                                  content: notice.text, status: .complete, createdAt: entry.date,
+                                                  notice: notice))
                 }
             }
         }

@@ -2,8 +2,8 @@ import SwiftUI
 import WovenProtocol
 
 /// Where a chat's subagents stand, over its composer: "2 working · 1 done ·
-/// 3 subagents", which opens their tree, three levels deep, each row opening
-/// its chat. Absent while the chat has none.
+/// 3 subagents", which opens their tree, three levels deep, each row what its
+/// card shows, opening its chat. Absent while the chat has none.
 struct ConversationSubagentOverview: View {
     let parentID: String
     @Environment(\.workspaceApplicationModel) private var model
@@ -72,65 +72,79 @@ struct ConversationSubagentOverview: View {
     }
 
     private func row(_ chat: WorkspaceConversationRecord, level: Int) -> some View {
-        Button {
+        let summary = SubagentSummary(chat.id, in: model)
+        return Button {
             shown = false
             open(chat.id)
         } label: {
-            HStack(spacing: ConversationMetrics.labelGap) {
-                if let kind = chat.runtimeKind {
-                    HarnessLogoIcon(logo: HarnessLogo(runtimeKind: kind), size: 13)
+            HStack(alignment: .top, spacing: ConversationMetrics.labelGap) {
+                SubagentLogo(runtime: summary.runtime, status: summary.status, size: 11)
+                    .frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: ConversationMetrics.labelGap) {
+                        Text(summary.title)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(WovenPalette.foreground)
+                            .lineLimit(1)
+                        Spacer(minLength: ConversationMetrics.rowGap)
+                        SubagentStatusLabel(status: summary.status)
+                        SubagentElapsed(worked: summary.worked, since: summary.since)
+                    }
+                    if let line = [summary.configuration, summary.preview?.nonempty].compactMap({ $0 }).joined(separator: " · ").nonempty {
+                        Text(line)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(WovenPalette.mutedForeground)
+                            .lineLimit(1)
+                    }
                 }
-                Text(chat.title)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: ConversationMetrics.rowGap)
-                Text(Self.status(chat))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(chat.activity == .blocked ? WovenPalette.warning : WovenPalette.mutedForeground)
             }
             .padding(.leading, CGFloat(level) * ConversationMetrics.entryGap)
             .padding(.horizontal, ConversationMetrics.labelGap)
-            .frame(height: 26)
+            .padding(.vertical, ConversationMetrics.tight)
             .contentShape(Rectangle())
         }
         .buttonStyle(WovenIconButtonStyle())
         .help("Open \(chat.title)")
     }
 
-    static func status(_ chat: WorkspaceConversationRecord) -> String {
-        switch chat.activity {
-        case .working: "Working"
-        case .blocked: chat.awaiting == .approval ? "Needs approval" : "Needs input"
-        case .failed: "Failed"
-        case .idle: "Done"
-        }
-    }
-
-    /// "2 working · 1 done · 3 subagents"; a count of none is left out.
+    /// "2 working · 1 waiting · 1 failed · 1 done · 5 subagents"; a count of
+    /// none is left out, and a stopped one counts as done.
     static func summary(_ chats: [WorkspaceConversationRecord]) -> String {
         let working = chats.filter { $0.activity == .working }.count
         let waiting = chats.filter { $0.activity == .blocked }.count
-        let done = chats.count - working - waiting
+        let failed = chats.filter { chat in
+            if case .failed = chat.activity { true } else { chat.activity == .idle && chat.subagent?.outcome == .failed }
+        }.count
+        let done = chats.count - working - waiting - failed
         var parts: [String] = []
         if working > 0 { parts.append("\(working) working") }
         if waiting > 0 { parts.append("\(waiting) waiting") }
+        if failed > 0 { parts.append("\(failed) failed") }
         if done > 0 { parts.append("\(done) done") }
         parts.append(chats.count == 1 ? "1 subagent" : "\(chats.count) subagents")
         return parts.joined(separator: " · ")
     }
 }
 
-/// How many of a chat's subagents are working, by its row in the sidebar
-/// and the Inbox.
+/// By a chat's row in the sidebar and the Inbox: "Needs approval" or "Needs
+/// input" in warning's ink while a subagent of it waits (approval first, as
+/// only the person gives it), else how many of its subagents are working.
 struct WorkspaceSubagentBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
 
     var body: some View {
         let children = model?.workspace.subagents(of: sessionID) ?? []
-        let working = children.filter { $0.activity == .working || $0.activity == .blocked }.count
-        if working > 0 {
+        let waiting = children.filter { $0.activity == .blocked }
+        let working = children.filter { $0.activity == .working }.count
+        if !waiting.isEmpty {
+            let approval = waiting.contains { $0.awaiting == .approval }
+            Text(approval ? "Needs approval" : "Needs input")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(WovenPalette.warning)
+                .lineLimit(1)
+                .help(approval ? "A subagent waits for your approval" : "A subagent waits for an answer")
+        } else if working > 0 {
             HStack(spacing: 2) {
                 LucideIcon(glyph: .gitBranch, size: 10)
                 Text("\(working)").font(.system(size: 10)).monospacedDigit()

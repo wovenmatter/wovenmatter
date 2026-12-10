@@ -535,7 +535,9 @@ person can open, answer, change and stop.
   It is due when that turn has ended, no prompt waits in it, it runs nothing,
   its own working subagents have nothing left to report, and the newest turn
   end it has saved is past what its parent's transcript says it reported
-  (`through`). Each server derives this from the synced library alone, for the
+  (`through`). A turn stopped for a move after which its agent goes on where
+  the chat moved (its `turnEnded` says "moved") ends, as far as its parent
+  goes, with the turn that goes on there, or with a failure to go on. Each server derives this from the synced library alone, for the
   chats it owns, when the library changes, when a turn of the parent ends, and
   when it starts: there is no outbox and no channel of its own. The parent's
   owner sends what is due in one message, the results inline within 16,000
@@ -552,15 +554,18 @@ person can open, answer, change and stop.
   stopped (until a turn of it ends normally), or for a subagent a
   `wait_session` call waits on. A result the parent already read with
   `read_session` or `wait_session` saves the notice in the turn that read it,
-  and nothing once that turn has ended. A report the runtime would not take
-  is tried again after 30 seconds; one saved but lost says so in the chat.
+  and nothing once that turn has ended. A report that could not be sent is
+  tried again after 30 seconds, then after twice as long each time; after
+  four tries the chat says, once, that it did not go, and something new to
+  report tries again. One saved but lost says so in the chat.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the
   subagent's synced transcript shows the turn it was asked in has ended,
   as when its server stopped with it open. The parent may answer it with
-  `answer_session`; an approval is never the parent's to give, and it cannot
-  decline. `send_to_session` from the parent to a subagent with an open
+  `answer_session`, and cannot decline. An approval is the person's alone
+  and wakes no parent, as a harness may ask one for each tool call; the
+  parent sees it in `read_session` and `wait_session`. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
 - **Stop.** Stop on a chat (the person's, or `stop_session`) also stops its
   working subagents, and theirs however deep, those of an idle subagent
@@ -582,15 +587,22 @@ person can open, answer, change and stop.
   subagent is the author of count as no message from it.
 - **The chat.** A started subagent shows in its parent as a card: its
   harness's logo in a ring of its status's color, its title, its model,
-  thinking level and permission, where it stands (Working, Needs approval,
-  Needs input, Done, Failed or Stopped), how long it has run, and its newest
-  message; clicking opens it, and hovering offers Stop. Reports show as
-  compact rows that open the subagent; the subagent's chat opens with a rule
-  naming its parent. Over the composer, a chat with subagents shows how many
-  are working and done, which opens their tree, three levels deep. While its
-  parent is listed and not in Trash, a subagent's chat is neither unread nor
-  in the Inbox unless it waits for the person's approval; a pin in the Inbox
-  keeps it there.
+  thinking level and permission by the names its runtime gives them (the
+  card's notice keeps those it started with, for a machine that has not
+  heard them), where it stands (Working, Needs approval or Needs input from
+  its owner's run state while a turn runs, else Done, Failed or Stopped by
+  how its newest turn ended), how long its turns have run, and its newest
+  message; clicking opens it, and hovering offers Stop. How its newest turn
+  ended and how long its turns ran are read from its synced transcript with
+  its session (`Session.subagent`), never stored. Reports show as compact
+  rows that open the subagent; the subagent's chat opens with a rule naming
+  its parent. Over the composer, a chat with subagents shows how many are
+  working, waiting, failed and done, which opens their tree, three levels
+  deep, each row what its card shows. While its parent is listed and not in
+  Trash, a subagent's chat is neither unread nor in the Inbox unless it
+  waits for the person's approval; a pin in the Inbox keeps it there. The
+  parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
+  input" while one of its subagents waits, else how many work.
 
 ### Switching harness
 

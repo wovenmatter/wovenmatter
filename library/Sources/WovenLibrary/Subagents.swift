@@ -87,6 +87,18 @@ extension Library {
   /// stopped while it ran, which is all a crash leaves.
   private static let turnEnd = "(kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted'))"
 
+  /// What `settled` reads of a session, given its id four times: its newest
+  /// turn end and turn item, its newest end for a move after which its agent
+  /// goes on, and its newest failure.
+  private static let settledColumns = """
+    (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnEnd)) AS last_end,
+    (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnItem)) AS last_work,
+    (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
+      AND json_extract(body, '$.notice.kind') = 'turnEnded' AND json_extract(body, '$.notice.text') = 'moved') AS moved,
+    (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
+      AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.failure.rawValue)') AS failed
+    """
+
   private static func children(of parentID: String, waking: Bool, _ db: Connection) throws -> [String] {
     try db.query("SELECT id FROM sessions WHERE parent_id = ? AND deleted = 0" + (waking ? " AND parent_wakes = 1" : "")
                  + " ORDER BY created_at", [.text(parentID)]).compactMap { $0.text("id") }
@@ -118,14 +130,12 @@ extension Library {
         SELECT
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
             AND json_extract(author, '$.sessionID') = ? AND json_extract(author, '$.source') IS NULL) AS last_ask,
-          (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnEnd)) AS last_end,
-          (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnItem)) AS last_work,
+          \(settledColumns),
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'notice'
             AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.stoppedByParent.rawValue)') AS stopped
-        """, [id, parent, id, id, id]).first
+        """, [id, parent, id, id, id, id, id]).first
       let lastEnd = row?.integer("last_end").map(Int.init)
-      let settled = Self.settled(lastEnd: lastEnd, lastWork: row?.integer("last_work").map(Int.init))
-      return Row(lastAsk: row?.integer("last_ask").map(Int.init), lastEnd: lastEnd, settled: settled,
+      return Row(lastAsk: row?.integer("last_ask").map(Int.init), lastEnd: lastEnd, settled: Self.settled(row),
                  stoppedByParent: row?.integer("stopped").map(Int.init), reported: reported[child])
     }
   }
@@ -174,19 +184,44 @@ extension Library {
 
   private static func isSettled(_ sessionID: String, _ db: Connection) throws -> Bool {
     let id = SQLValue.text(sessionID)
-    let row = try db.query("""
-      SELECT
-        (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnEnd)) AS last_end,
-        (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnItem)) AS last_work
-      """, [id, id]).first
-    return settled(lastEnd: row?.integer("last_end").map(Int.init), lastWork: row?.integer("last_work").map(Int.init))
+    return settled(try db.query("SELECT \(settledColumns)", [id, id, id, id]).first)
   }
 
   /// Its newest turn has ended and none has started since: only notices
-  /// follow its newest end.
-  private static func settled(lastEnd: Int?, lastWork: Int?) -> Bool {
-    guard let lastEnd else { return false }
-    return (lastWork ?? 0) < lastEnd
+  /// follow its newest end. A turn stopped for a move after which its agent
+  /// goes on ends with the turn that goes on, or with a failure to go on.
+  private static func settled(_ row: WovenLibrary.Row?) -> Bool {
+    guard let lastEnd = row?.integer("last_end"), (row?.integer("last_work") ?? 0) < lastEnd else { return false }
+    if let moved = row?.integer("moved"), moved == lastEnd, (row?.integer("failed") ?? 0) < moved { return false }
+    return true
+  }
+
+  /// A subagent with where it stands (`Session.subagent`); another session as it is.
+  static func standing(_ session: Session, _ db: Connection) throws -> Session {
+    guard session.parentID != nil else { return session }
+    var session = session
+    let id = SQLValue.text(session.id)
+    // A turn starts at a turn item after an end, or the first, and ends at
+    // the first end after a turn item; one under way has no end yet.
+    let row = try db.query("""
+      WITH marks AS (
+        SELECT sequence, created_at, CASE WHEN \(turnEnd) THEN 1 ELSE 0 END AS ends,
+          LAG(CASE WHEN \(turnEnd) THEN 1 ELSE 0 END, 1, 1) OVER (ORDER BY sequence) AS after_end
+        FROM session_items WHERE session_id = ? AND deleted = 0 AND (\(turnEnd) OR \(turnItem))
+      )
+      SELECT
+        IFNULL(SUM(CASE WHEN ends = 1 AND after_end = 0 THEN created_at END), 0) AS ended,
+        IFNULL(SUM(CASE WHEN ends = 0 AND after_end = 1 THEN created_at END), 0) AS started,
+        (SELECT ends FROM marks ORDER BY sequence DESC LIMIT 1) AS last_ends,
+        (SELECT MAX(created_at) FROM marks WHERE ends = 0 AND after_end = 1) AS last_start
+      FROM marks
+      """, [id]).first
+    let running = row?.integer("last_ends") == 0
+    let since = running ? row?.integer("last_start") : nil
+    let worked = (row?.integer("ended") ?? 0) - (row?.integer("started") ?? 0) + (since ?? 0)
+    session.subagent = SubagentStanding(outcome: try finishedTurn(of: session.id, db)?.outcome, worked: Double(max(0, worked)) / 1000,
+                                        since: since.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+    return session
   }
 
   /// Its newest finished turn was stopped: its subagents' reports wait, as

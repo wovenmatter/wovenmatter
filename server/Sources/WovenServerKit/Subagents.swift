@@ -88,8 +88,11 @@ actor Subagents {
   static let depthLimit = 3
   /// A session starts no more subagents while this many of its own work.
   static let workingLimit = 20
-  /// After a report could not be sent, the next try waits this long.
-  static let retryDelay: Duration = .seconds(30)
+  /// After a report could not be sent, the next try waits this long, and
+  /// each one after it twice as long as the one before (`setRetryDelay`).
+  private(set) var retryDelay: Duration = .seconds(30)
+  /// After this many tries, the parent is told once that its report did not go.
+  static let retryLimit = 4
 
   private let library: Library
   private let sessions: SessionManager
@@ -101,8 +104,16 @@ actor Subagents {
   /// What each parent's mark was when it was last looked at
   /// (`Library.parentsOfWakingSubagents`): one unchanged has nothing new.
   private var looked: [String: String] = [:]
-  /// Parents whose report could not be sent, until when the next try waits.
-  private var retryAt: [String: ContinuousClock.Instant] = [:]
+  /// Parents whose report could not be sent: what it was, how often it
+  /// was tried, and until when the next try waits; none once given up.
+  private var retries: [String: Retry] = [:]
+
+  private struct Retry {
+    /// Each subagent's newest turn end and each question it said.
+    var report: [String]
+    var tries: Int
+    var at: ContinuousClock.Instant?
+  }
   /// `wait_session` calls in flight, by parent, then subagent: those are
   /// not woken for until the wait ends.
   private var waits: [String: [String: Int]] = [:]
@@ -250,7 +261,7 @@ actor Subagents {
   // MARK: Reports
 
   /// What is due to `parentID` now: its subagents' finished turns, and the
-  /// questions and approvals not yet said in it. Nothing while its newest
+  /// questions not yet said in it. Nothing while its newest
   /// turn was stopped (the next that ends normally takes it), or for a
   /// subagent a `wait_session` call waits on.
   private func due(_ parentID: String) async -> (finished: [SubagentProgress], asking: [(Session, Prompt)]) {
@@ -276,9 +287,14 @@ actor Subagents {
   private func deliverDue(_ parentID: String) async {
     guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived,
           parent.runtime != .bots else { return }
-    if let retry = retryAt[parentID], retry > .now { return }
     let (finished, questions) = await due(parentID)
-    guard !finished.isEmpty || !questions.isEmpty else { return }
+    guard !finished.isEmpty || !questions.isEmpty else {
+      retries[parentID] = nil
+      return
+    }
+    // The same report waits for its next try, or was given up on; another goes at once.
+    let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" } + questions.map { "\($0.0.id)?\($0.1.id)" }
+    if let retry = retries[parentID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
     var entries: [Entry] = []
     for progress in finished { entries.append(await Self.entry(progress, library)) }
     for (session, prompt) in questions { entries.append(Self.entry(session, prompt)) }
@@ -288,9 +304,9 @@ actor Subagents {
     do {
       try await host.send(text, attachments: [], author: Self.author(entries[0].session), delivered: text, steers: steers,
                           record: .notice(Self.reportNotice(entries)), isReport: true)
-      retryAt[parentID] = nil
+      retries[parentID] = nil
     } catch {
-      await failed(parentID, finished, error)
+      await failed(parentID, report, finished, error)
     }
   }
 
@@ -298,27 +314,38 @@ actor Subagents {
   /// into, or a prompt of the parent's waits): that turn's end, or the
   /// prompt's answer, tries again. Saved but not taken by the runtime: the
   /// chat says so, as the report stays delivered. Otherwise it is tried again
-  /// a little later.
-  private func failed(_ parentID: String, _ finished: [SubagentProgress], _ error: any Error) async {
+  /// later, each wait twice the one before, and after `retryLimit` tries
+  /// the chat says it did not go, once; a change in what is due tries again.
+  private func failed(_ parentID: String, _ report: [String], _ finished: [SubagentProgress], _ error: any Error) async {
     if (error as? ProtocolError)?.code == .busy { return }
     let now = ((try? await library.subagents(of: parentID, waking: true)) ?? [])
     let saved = finished.contains { sent in now.contains { $0.session.id == sent.session.id && !$0.due && $0.lastEnd == sent.lastEnd } }
     if saved {
+      retries[parentID] = nil
       try? await sessions.host(for: parentID).record(Notice(kind: .failure, text:
         "The agent did not get its subagents' report: \(describe(error)) It can read their results with `read_session`."))
       return
     }
-    retryAt[parentID] = .now + Self.retryDelay
+    var retry = retries[parentID].flatMap { $0.report == report ? $0 : nil } ?? Retry(report: report, tries: 0)
+    retry.tries += 1
+    guard retry.tries < Self.retryLimit else {
+      retry.at = nil
+      retries[parentID] = retry
+      try? await sessions.host(for: parentID).record(Notice(kind: .failure, text:
+        "The subagents' report could not be delivered: \(describe(error)) Their results can be read with `read_session`."))
+      return
+    }
+    let delay = retryDelay * (1 << (retry.tries - 1))
+    retry.at = .now + delay
+    retries[parentID] = retry
     Task { [weak self] in
-      try? await Task.sleep(for: Self.retryDelay)
-      await self?.retry(parentID)
+      try? await Task.sleep(for: delay)
+      await self?.deliver(to: parentID)
     }
   }
 
-  private func retry(_ parentID: String) {
-    retryAt[parentID] = nil
-    deliver(to: parentID)
-  }
+  /// How long the first try after a report did not go waits (tests shorten it).
+  func setRetryDelay(_ delay: Duration) { retryDelay = delay }
 
   /// Saves, in the turn that read them, that the parent has read these
   /// subagents' results itself (`read_session`), so no report wakes it for
@@ -329,7 +356,7 @@ actor Subagents {
     await inLane(parentID) { [self] in await self.acknowledgeNow(parentID, subagents, prompts: [:]) }
   }
 
-  /// `acknowledge`, in the parent's lane, with the prompts it was given too.
+  /// `acknowledge`, in the parent's lane, with the questions it was given too.
   private func acknowledgeNow(_ parentID: String, _ subagents: [SubagentProgress], prompts: [String: Prompt]) async {
     let now = ((try? await library.subagents(of: parentID, waking: true)) ?? []).filter { progress in
       progress.due && subagents.contains { $0.session.id == progress.session.id && $0.lastEnd == progress.lastEnd }
@@ -337,7 +364,8 @@ actor Subagents {
     var entries: [Entry] = []
     for progress in now { entries.append(await Self.entry(progress, library)) }
     let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
-    for (child, prompt) in prompts.sorted(by: { $0.key < $1.key }) where said[child]?.contains(prompt.id) != true {
+    for (child, prompt) in prompts.sorted(by: { $0.key < $1.key })
+    where prompt.kind != .approval && said[child]?.contains(prompt.id) != true {
       guard let session = try? await library.session(child) else { continue }
       entries.append(Self.entry(session, prompt))
     }
@@ -360,8 +388,7 @@ actor Subagents {
   }
 
   private static func entry(_ session: Session, _ prompt: Prompt) -> Entry {
-    Entry(session: session, mark: SubagentMark(
-      sessionID: session.id, outcome: prompt.kind == .approval ? .approval : .question, promptID: prompt.id), prompt: prompt)
+    Entry(session: session, mark: SubagentMark(sessionID: session.id, outcome: .question, promptID: prompt.id), prompt: prompt)
   }
 
   /// Who a notice saved for a subagent is from: the subagent, with a source,
@@ -439,7 +466,6 @@ actor Subagents {
       case .stopped: "stopped"
       case .interrupted: "was cut off"
       case .question: "needs input"
-      case .approval: "needs approval"
       case .unreachable: "could not be reached"
       default: "finished"
       }
@@ -563,14 +589,16 @@ actor Subagents {
     deliver(to: news.parentID)
   }
 
-  /// The questions and approvals of `parentID`'s subagents not yet said in
-  /// it, each once (by its prompt, among the parent's reports).
+  /// The questions of `parentID`'s subagents not yet said in it, each once
+  /// (by its prompt, among the parent's reports). An approval is the
+  /// person's alone, so it wakes no parent: a harness may ask one for each
+  /// tool call. The parent sees it in `read_session` and `wait_session`.
   private func unsaidQuestions(of parentID: String, skipping: Set<String>) async -> [(Session, Prompt)] {
     guard let open = asking[parentID], !open.isEmpty else { return [] }
     let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
     var result: [(Session, Prompt)] = []
     for (child, asked) in open.sorted(by: { $0.key < $1.key })
-    where !skipping.contains(child) && said[child]?.contains(asked.prompt.id) != true {
+    where asked.prompt.kind != .approval && !skipping.contains(child) && said[child]?.contains(asked.prompt.id) != true {
       guard let session = try? await library.session(child), session.parentID == parentID else { continue }
       result.append((session, asked.prompt))
     }

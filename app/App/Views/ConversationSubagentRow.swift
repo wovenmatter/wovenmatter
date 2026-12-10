@@ -1,21 +1,11 @@
 import SwiftUI
 
-/// A subagent in the transcript: a native child task's disclosure, or the
-/// card of a Woven session the chat started (`AgentRunSubagent.session`).
 struct ConversationSubagentRow: View {
     let child: AgentRunSubagent
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @State private var expanded = false
 
     var body: some View {
-        if let session = child.session {
-            ConversationSubagentCard(child: child, session: session)
-        } else {
-            disclosure
-        }
-    }
-
-    private var disclosure: some View {
         DisclosureGroup(isExpanded: Binding(get: { expanded }, set: { transcriptInteraction(); expanded = $0 })) {
             VStack(alignment: .leading, spacing: ConversationMetrics.rowGap) {
                 if let task = child.task?.nonempty { textBlock("Task", task) }

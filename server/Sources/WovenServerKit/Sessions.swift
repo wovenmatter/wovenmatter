@@ -135,6 +135,26 @@ final class RuntimeConfigurations: Sendable {
     levels.withLock { $0[kind]?[model] } ?? shared.withLock { $0[kind]?.modelThinkingLevels[model] }
   }
 
+  /// A harness with the model and thinking level a session reports, or for
+  /// what it does not say, those it was given, each named as the runtime
+  /// names it, from what it reports or else last reported here or anywhere.
+  func stamp(_ kind: RuntimeKind, _ reported: SessionConfiguration = SessionConfiguration(), model given: String?,
+             thinking givenThinking: String?) -> RuntimeStamp {
+    let model = reported.model ?? given
+    let thinking = reported.model == nil ? givenThinking : reported.thinking
+    let models = reported.models.isEmpty ? configuration(kind)?.models ?? [] : reported.models
+    let levels = reported.thinkingLevels.isEmpty
+      ? model.flatMap { thinkingLevels(kind, model: $0) } ?? [] : reported.thinkingLevels
+    return RuntimeStamp(runtime: kind, model: model, modelName: models.first { $0.id == model }?.name,
+                        thinking: thinking, thinkingName: levels.first { $0.id == thinking }?.name)
+  }
+
+  /// The name `kind` gives its permission mode `mode`, as it last reported it.
+  func permissionName(_ kind: RuntimeKind, _ mode: String?) -> String? {
+    guard let mode else { return nil }
+    return configuration(kind)?.permissionModes.first { $0.id == mode }?.name
+  }
+
   /// Every thinking level any of `kind`'s models offered, here or on any machine.
   func allThinkingLevels(_ kind: RuntimeKind) -> [SessionOption] {
     let own = levels.withLock { $0[kind] ?? [:] }
@@ -1142,6 +1162,8 @@ actor SessionHost {
   private var untaken = false
   /// The harness and model the running turn answers with, saved with its end.
   private var turnRan: RuntimeStamp?
+  /// The running turn ends for a move after which its agent goes on.
+  private var movesOn = false
   /// What the chat's last turn the person or an agent started ran with, read
   /// from the saved turns once (`lastRanRead`), so a change shows at the
   /// next turn (`modelChanged`).
@@ -1422,21 +1444,7 @@ actor SessionHost {
 
   /// The harness, model and thinking level the chat runs with now.
   private func stamp() -> RuntimeStamp {
-    stamp(runtime.kind, configuration, model: saved.model, thinking: saved.thinking)
-  }
-
-  /// A harness with the model and thinking level its session reports, or
-  /// for what it does not say, those it was given, each named as the
-  /// runtime names it, from what it reports or else last reported here.
-  private func stamp(_ kind: RuntimeKind, _ reported: SessionConfiguration, model given: String?,
-                     thinking givenThinking: String?) -> RuntimeStamp {
-    let model = reported.model ?? given
-    let thinking = reported.model == nil ? givenThinking : reported.thinking
-    let models = reported.models.isEmpty ? configurations.configuration(kind)?.models ?? [] : reported.models
-    let levels = reported.thinkingLevels.isEmpty
-      ? model.flatMap { configurations.thinkingLevels(kind, model: $0) } ?? [] : reported.thinkingLevels
-    return RuntimeStamp(runtime: kind, model: model, modelName: models.first { $0.id == model }?.name,
-                        thinking: thinking, thinkingName: levels.first { $0.id == thinking }?.name)
+    configurations.stamp(runtime.kind, configuration, model: saved.model, thinking: saved.thinking)
   }
 
   /// Before a turn the person or an agent started, the chat says so when it
@@ -1567,7 +1575,7 @@ actor SessionHost {
     let item: SessionItem
     do {
       let given = missedLines(try await missed(after: seen ?? 0), after: seen ?? 0)
-      let to = stamp(target.kind, await opened.configuration, model: choices.model, thinking: choices.thinking)
+      let to = configurations.stamp(target.kind, await opened.configuration, model: choices.model, thinking: choices.thinking)
       let notice = Notice(kind: .harnessSwitched, text: Self.switchedText(from: from, to: to, resumed: resumed, given: !given.isEmpty),
                           from: from, to: to,
                           handoff: Notice.Handoff(strategy: resumed ? .delta : .full, first: given.first?.item.sequence,
@@ -1656,7 +1664,11 @@ actor SessionHost {
       try? await finishOpenItems()
       try? await finish(.notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")),
                         id: UUID().uuidString.lowercased())
+      // Its end says the agent goes on where the chat moves, so a parent
+      // waits for the turn that goes on (`turnEnded`).
+      movesOn = resumes
       await endTurn()
+      movesOn = false
     }
     let moved: Session, clause: String?
     do {
@@ -2463,8 +2475,8 @@ actor SessionHost {
       turnRan = nil
       untaken = false
       do {
-        try await finish(.notice(Notice(kind: .turnEnded, text: stopAsked ? "stopped" : "", ran: ran)), id: UUID().uuidString.lowercased(),
-                         endingTurn: true, taken: levels)
+        try await finish(.notice(Notice(kind: .turnEnded, text: stopAsked ? "stopped" : movesOn ? "moved" : "", ran: ran)),
+                         id: UUID().uuidString.lowercased(), endingTurn: true, taken: levels)
       } catch {
         try? await library.setTurnRunning(sessionID, false)
       }

@@ -1,5 +1,4 @@
 import Foundation
-import WovenProtocol
 
 public struct AgentRunLocation: Codable, Equatable, Sendable {
   public let path: String
@@ -106,25 +105,6 @@ public struct AgentRunSubagent: Codable, Equatable, Identifiable, Sendable {
   public let detail: String?
   public let activity: [AgentRunSubagentActivity]?
   public let history: [AgentRunSubagentActivity]?
-  /// Set for a Woven session started as the chat's subagent, which its row
-  /// shows as a card that opens it.
-  public var session: WovenSession? = nil
-
-  /// A Woven subagent session as its card shows it: how it runs and stands
-  /// now, from its own synced row and its owner's run state.
-  public struct WovenSession: Codable, Equatable, Sendable {
-    public var id: String
-    public var runtime: RuntimeKind?
-    public var permission: String?
-    /// What it waits on the person for, while `state` is "blocked".
-    public var awaiting: Prompt.Kind?
-    /// When it was started, and when it last ended a turn or was sent a
-    /// message: its elapsed time runs from one to the other, or to now.
-    public var startedAt: Date
-    public var endedAt: Date?
-    /// The start of its newest message, in one line.
-    public var preview: String?
-  }
 
   public var isActive: Bool {
     !["idle", "completed", "done", "succeeded", "failed", "error", "cancelled", "canceled", "stopped", "aborted"]

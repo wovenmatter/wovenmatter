@@ -15,35 +15,50 @@ public struct SubagentMark: Codable, Sendable, Hashable {
     case interrupted
     /// It asks a question or fills in a form, which its parent may answer.
     case question
-    /// It waits for the person to approve something.
-    case approval
     /// Stop on its parent could not reach it, so it may still be running.
     case unreachable
   }
 
   public var sessionID: String
-  /// What it was started with, on its `subagentStarted` notice.
-  public var runtime: RuntimeKind?
-  public var model: String?
-  public var thinking: String?
+  /// What it was started with, on its `subagentStarted` notice: its harness,
+  /// model and thinking level, and its permission mode, each with the name
+  /// its runtime gives it where the starting machine knew it.
+  public var started: RuntimeStamp?
   public var permission: String?
+  public var permissionName: String?
   public var outcome: Outcome?
   /// The sequence of the subagent's own turn end that a report covers its
   /// turns up to.
   public var through: Int?
-  /// The prompt a question or approval is about.
+  /// The prompt a question is about.
   public var promptID: String?
 
-  public init(sessionID: String, runtime: RuntimeKind? = nil, model: String? = nil, thinking: String? = nil,
-              permission: String? = nil, outcome: Outcome? = nil, through: Int? = nil, promptID: String? = nil) {
+  public init(sessionID: String, started: RuntimeStamp? = nil, permission: String? = nil, permissionName: String? = nil,
+              outcome: Outcome? = nil, through: Int? = nil, promptID: String? = nil) {
     self.sessionID = sessionID
-    self.runtime = runtime
-    self.model = model
-    self.thinking = thinking
+    self.started = started
     self.permission = permission
+    self.permissionName = permissionName
     self.outcome = outcome
     self.through = through
     self.promptID = promptID
+  }
+}
+
+/// Where a subagent stands as its synced transcript shows it, read with its
+/// session (`Session.subagent`), never stored.
+public struct SubagentStanding: Codable, Sendable, Hashable {
+  /// How its newest finished turn ended; nil before one has.
+  public var outcome: SubagentMark.Outcome?
+  /// How long its finished turns ran, together, in seconds.
+  public var worked: Double
+  /// When the turn under way started, while its transcript shows one.
+  public var since: Date?
+
+  public init(outcome: SubagentMark.Outcome? = nil, worked: Double = 0, since: Date? = nil) {
+    self.outcome = outcome
+    self.worked = worked
+    self.since = since
   }
 }
 
@@ -51,7 +66,7 @@ extension Notice.Kind {
   /// In a parent: a subagent it started (the chat's card for it).
   public static let subagentStarted = Notice.Kind(rawValue: "subagentStarted")
   /// In a parent: what its subagents' turns came to, as far as `through`,
-  /// and the questions and approvals they wait on. Saved when it is
+  /// and the questions they wait on. Saved when it is
   /// delivered to the parent, and when the parent read it itself
   /// (`read_session`, `wait_session`).
   public static let subagentReport = Notice.Kind(rawValue: "subagentReport")

@@ -363,7 +363,8 @@ final class WorkspaceStore {
             // files alone has no preview.
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.parentID,
-            awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil)
+            awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
+            subagent: session.subagent)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the

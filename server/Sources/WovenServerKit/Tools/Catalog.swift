@@ -489,8 +489,11 @@ private extension WovenTools {
     guard call.caller.isChatSession, !call.forwarded, !started.isError, let own = call.caller.sessionID,
           case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
           let child = try? await library.session(id) else { return started }
-    let mark = SubagentMark(sessionID: id, runtime: child.runtime, model: fields["model"]?.string,
-                            thinking: fields["thinking"]?.string, permission: fields["permission"]?.string)
+    // Named here, from what its runtime last reported, as the composer names them.
+    let configurations = sessions.configurations, permission = fields["permission"]?.string
+    let mark = SubagentMark(sessionID: id, started: configurations.stamp(child.runtime, model: fields["model"]?.string,
+                                                                         thinking: fields["thinking"]?.string),
+                            permission: permission, permissionName: configurations.permissionName(child.runtime, permission))
     try? await sessions.host(for: own).record(Notice(kind: .subagentStarted, text: "Started “\(child.title)”.", subagents: [mark]))
     fields["next"] = .string(child.wakesParent
       ? "Its result wakes you when the turn you asked for ends: do not wait on it or poll it. Go on with other work, and end your turn when none is left."

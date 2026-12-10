@@ -135,13 +135,15 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.
   public var wakesParent: Bool
+  /// Where it stands, for a subagent: read from its transcript with it.
+  public var subagent: SubagentStanding?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false) {
+              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -164,6 +166,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.tools = tools
     self.parentID = parentID
     self.wakesParent = wakesParent
+    self.subagent = subagent
   }
 }
 
@@ -613,7 +616,9 @@ public struct Notice: Codable, Sendable, Hashable {
     public static let interrupted = Kind(rawValue: "interrupted")
     /// A turn ended, saved when it did, so every view times the turn the
     /// same. Its text is "stopped" when Stop was asked while the turn ran,
-    /// else empty. `ran` is the harness and model that answered in it.
+    /// "moved" when it stopped for a move after which the agent goes on
+    /// where the chat moved, else empty. `ran` is the harness and model
+    /// that answered in it.
     /// Views draw no row for it.
     public static let turnEnded = Kind(rawValue: "turnEnded")
     /// The chat switched to another harness (`from`, `to`), saved before the

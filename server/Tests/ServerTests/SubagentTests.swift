@@ -18,8 +18,10 @@ private actor Holds {
 /// A runtime that calls no provider, with ranked permission modes, steering
 /// that keeps its tools running or not, and turns a test drives by what
 /// they say: `hold:WORD` waits for `release(WORD)`, `reply:TEXT` replies
-/// with TEXT, `big:N` replies with N bytes, `Ask me:` asks a question and
-/// `Approve me:` asks for an approval. It hears every turn and steer.
+/// with TEXT, `big:N` replies with N bytes, `gate:WORD` holds each steer of
+/// the turn until `release(WORD)`, `Ask me:` asks a question and `Approve
+/// me:` asks for an approval. It hears every turn and steer. With
+/// `failsOpen`, no session of it opens.
 private final class Crew: Runtime {
   static let modes = [SessionOption(id: "plan", name: "Plan"), SessionOption(id: "ask", name: "Ask"),
                       SessionOption(id: "edit", name: "Edit"), SessionOption(id: "auto", name: "Auto"),
@@ -34,6 +36,7 @@ private final class Crew: Runtime {
   let holds = Holds()
   /// What each session's turns were sent or steered, by session.
   let heard = Mutex<[String: [String]]>([:])
+  let failsOpen = Mutex(false)
 
   init(_ kind: String, steers: Bool = false, modes: [SessionOption] = Crew.modes, ranks: [String: Int] = Crew.ranks,
        opensWith: String = "full") {
@@ -45,7 +48,8 @@ private final class Crew: Runtime {
   }
 
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
-    CrewSession(sessionID: start.sessionID, runtime: self, permission: start.choices.permission ?? opensWith)
+    if failsOpen.withLock({ $0 }) { throw RuntimeError.failed("It will not open.") }
+    return CrewSession(sessionID: start.sessionID, runtime: self, permission: start.choices.permission ?? opensWith)
   }
 
   func release(_ word: String) async { await holds.release(word) }
@@ -61,6 +65,8 @@ private final class CrewSession: RuntimeSession {
   private let permission: Mutex<String>
   private let turn = Mutex<Task<Void, Never>?>(nil)
   private let running = Mutex(false)
+  /// What the running turn's steers wait for (`gate:WORD`).
+  private let gate = Mutex<String?>(nil)
 
   init(sessionID: String, runtime: Crew, permission: String) {
     self.sessionID = sessionID
@@ -89,6 +95,7 @@ private final class CrewSession: RuntimeSession {
     // A prompt's id is its session's own, numbered by turn, as runtimes' are.
     let number = runtime.heard.withLock { $0[sessionID, default: []].append(text); return $0[sessionID]?.count ?? 0 }
     running.withLock { $0 = true }
+    gate.withLock { $0 = Self.word(after: "gate:", in: text) }
     for (cue, kind) in [("Ask me:", Prompt.Kind.question), ("Approve me:", .approval)] where text.contains(cue) {
       emit.yield(.prompt(Prompt(id: "\(kind.rawValue)-\(number)", kind: kind, text: "Which colour?",
                                 options: [PromptOption(id: "red", name: "Red"), PromptOption(id: "blue", name: "Blue")])))
@@ -123,6 +130,9 @@ private final class CrewSession: RuntimeSession {
   }
 
   func steer(_ input: Turn) async throws -> Bool {
+    if let word = gate.withLock({ $0 }) {
+      while !(await runtime.holds.isReleased(word)) { try? await Task.sleep(for: .milliseconds(10)) }
+    }
     guard running.withLock({ $0 }) else { return false }
     runtime.heard.withLock { $0[sessionID, default: []].append(input.text) }
     return true
@@ -265,7 +275,8 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   #expect(child.parentID == lead.id && child.wakesParent)
   // The parent's chat holds the card's notice: what it was started with.
   let card = try #require(try await machine.notices(lead.id, .subagentStarted).first)
-  #expect(card.subagents == [SubagentMark(sessionID: id, runtime: crew.kind, model: "crew", permission: "ask")])
+  #expect(card.subagents == [SubagentMark(sessionID: id, started: RuntimeStamp(runtime: crew.kind, model: "crew", modelName: "Crew"),
+                                          permission: "ask", permissionName: "Ask")])
 
   // `wake: false` records a subagent that never wakes its parent.
   let quiet = try await machine.start(crew, from: lead.id, title: "Quiet", message: "Done", more: ["wake": .bool(false)])
@@ -555,6 +566,123 @@ func waitSessionReturnsResultsAndATimeoutStillWakes() async throws {
   #expect(refused.isError && text(refused).contains("not your subagent"))
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aReportPendingAtShutdownIsDeliveredOnceAfterRestart() async throws {
+  let crew = Crew("crewA")
+  var machine = try await Node.start([crew])
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead"))
+  #expect(try await eventually { machine.isRunning(lead.id) })
+  let child = try await machine.start(crew, from: lead.id, title: "Child", message: "reply:Pending result")
+  #expect(try await eventually { try await machine.server.library.finishedTurn(of: child) != nil })
+  // Due, but the parent's turn runs on a runtime it is not steered into.
+  try await settle()
+  #expect(try await machine.reports(lead.id).isEmpty)
+
+  let folder = machine.folder
+  await machine.server.stop()
+  machine = try await Node.start([crew], folder: folder)
+  #expect(try await eventually { try await machine.reports(lead.id).count == 1 })
+  #expect(try await eventually { crew.heard(lead.id).filter { $0.contains("Pending result") }.count == 1 })
+  #expect(try await eventually { !machine.isRunning(lead.id) })
+  await machine.server.stop()
+  let again = try await Node.start([crew], folder: folder)
+  defer { again.server.stopLater() }
+  try await settle()
+  #expect(try await again.reports(lead.id).count == 1)
+  #expect(crew.heard(lead.id).filter { $0.contains("Pending result") }.count == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aParentInTrashIsNotWokenUntilItComesBack() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.start(crew, from: lead.id, title: "Child", message: "hold:child reply:From the child")
+  _ = try await machine.client.call(UpdateSession(sessionID: lead.id, archived: true))
+  await crew.release("child")
+  try await settle()
+  #expect(crew.heard(lead.id).isEmpty)
+  #expect(try await machine.reports(lead.id).isEmpty)
+  _ = try await machine.client.call(UpdateSession(sessionID: lead.id, archived: false))
+  #expect(try await eventually { crew.heard(lead.id).count == 1 })
+  #expect(crew.heard(lead.id)[0].contains("From the child"))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aReportThatCannotGoIsTriedLessOftenThenSaidOnce() async throws {
+  let stuck = Crew("crewF"), crew = Crew("crewA")
+  let machine = try await Node.start([stuck, crew])
+  defer { machine.server.stopLater() }
+  await (try await machine.tools.subagents).setRetryDelay(.milliseconds(100))
+  let lead = try await machine.chat(stuck, "Lead")
+  stuck.failsOpen.withLock { $0 = true }
+  _ = try await machine.start(crew, from: lead.id, title: "First", message: "reply:First result")
+  // Tried after 100, 200 and 400 ms; then the chat says it did not go, once.
+  #expect(try await eventually { try await !machine.notices(lead.id, .failure).isEmpty })
+  try await Task.sleep(for: .seconds(1))
+  let said = try await machine.notices(lead.id, .failure)
+  #expect(said.count == 1 && said[0].text.hasPrefix("The subagents' report could not be delivered"), "\(said)")
+  #expect(try await machine.reports(lead.id).isEmpty)
+
+  // Something new to report tries again, with everything due.
+  stuck.failsOpen.withLock { $0 = false }
+  _ = try await machine.start(crew, from: lead.id, title: "Second", message: "reply:Second result")
+  #expect(try await eventually { stuck.heard(lead.id).count == 1 })
+  #expect(stuck.heard(lead.id)[0].contains("First result") && stuck.heard(lead.id)[0].contains("Second result"))
+  #expect(try await machine.notices(lead.id, .failure).count == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSubagentMovedMidTurnReportsTheTurnItGoesOnWith() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  let child = try await machine.start(crew, from: lead.id, title: "Mover", message: "hold:first reply:Went on")
+  #expect(try await eventually { machine.isRunning(child) })
+  let folder = try await machine.client.call(CreateFolder(name: "Site"))
+  _ = try await machine.client.call(MoveSession(sessionID: child, machineID: machine.server.machineID, folderID: folder.id,
+                                                keepGoing: true))
+  // Its turn stopped for the move and goes on there: given the conversation
+  // so far, which holds again. Nothing is reported meanwhile.
+  #expect(try await eventually { crew.heard(child).count == 2 && machine.isRunning(child) })
+  try await settle()
+  #expect(try await machine.reports(lead.id).isEmpty)
+  #expect(try await machine.server.library.subagents(of: lead.id).first?.due == false)
+
+  // The turn it went on with ends, and that is what it reports.
+  await crew.release("first")
+  #expect(try await eventually { try await machine.reports(lead.id).count == 1 })
+  #expect(try await machine.reports(lead.id).first?.subagents?.first?.outcome == .finished)
+  #expect(try await eventually { crew.heard(lead.id).count == 1 })
+  #expect(crew.heard(lead.id)[0].contains("Went on") && !crew.heard(lead.id)[0].contains("[interrupted]"), "\(crew.heard(lead.id)[0])")
+  try await settle()
+  #expect(try await machine.reports(lead.id).count == 1)
+}
+
+@Test
+func aMoveThatCouldNotGoOnEndsTheTurnItStopped() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-subagents-\(UUID().uuidString)")
+  let library = try await Library.open(folder: folder, machineName: "Mac")
+  let lead = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Lead")
+  let child = try await library.createSession(runtime: RuntimeKind(rawValue: "crewA"), title: "Child", parentID: lead.id,
+                                              wakesParent: true)
+  let parent = ItemAuthor(botID: nil, name: "Lead", sessionID: lead.id)
+  _ = try await library.appendItem(sessionID: child.id, content: .userMessage(text: "Go"), author: parent)
+  _ = try await library.appendItem(sessionID: child.id, content: .assistantMessage(text: "Working"))
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")))
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .turnEnded, text: "moved")))
+  // It goes on where it moved: not done.
+  #expect(try await library.subagents(of: lead.id).first?.due == false)
+  #expect(try await library.subagents(of: lead.id).first?.working == true)
+  // It could not go on: done, as failed.
+  _ = try await library.appendItem(sessionID: child.id, content: .notice(Notice(kind: .failure, text: "The agent did not go on by itself: no.")))
+  #expect(try await library.subagents(of: lead.id).first?.due == true)
+  #expect(try await library.finishedTurn(of: child.id)?.outcome == .failed)
+}
+
 // MARK: Permission ceiling
 
 @Test
@@ -728,6 +856,56 @@ func stopReachesTheSubagentsOfAnIdleSubagent() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func aReportCannotStartATurnAfterStopEndedTheOneItCameToSteer() async throws {
+  let steering = Crew("crewB", steers: true)
+  let machine = try await Node.start([steering])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(steering, "Lead")
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead gate:gate"))
+  #expect(try await eventually { machine.isRunning(lead.id) })
+  _ = try await machine.start(steering, from: lead.id, title: "Child", message: "reply:Child result")
+  // The report comes to steer the running turn; Stop ends that turn before the runtime answers.
+  try await settle()
+  _ = try await machine.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { !machine.isRunning(lead.id) })
+  await steering.release("gate")
+  try await settle()
+  #expect(!machine.isRunning(lead.id))
+  #expect(steering.heard(lead.id).count == 1)
+  #expect(try await machine.reports(lead.id).isEmpty)
+  #expect(try await machine.server.library.finishedTurn(of: lead.id)?.outcome == .stopped)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func stopReachesSubagentsOnAnotherMachineAndNamesThoseItCannot() async throws {
+  let (a, b) = try await linked { [Crew("crewA")] }
+  defer { a.server.stopLater() }
+  let crewA = try #require(await a.server.sessions.allRuntimes.first as? Crew)
+  let lead = try await a.chat(crewA, "Lead")
+  let far = try await a.start(crewA, from: lead.id, title: "Far", message: "hold:far", more: ["machineID": .string(b.server.machineID)])
+  #expect(try await eventually { b.isRunning(far) })
+  _ = try await a.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { !b.isRunning(far) })
+  #expect(try await eventually { try await b.notices(far, .stoppedByParent).first?.text == "Stopped with its parent “Lead”." })
+  #expect(try await eventually { try await a.notices(lead.id, .subagentsStopped).first?.text == "Stop also stopped “Far”." })
+
+  // One on a machine Stop cannot reach is named as maybe still working.
+  let gone = try await a.start(crewA, from: lead.id, title: "Gone", message: "hold:gone", more: ["machineID": .string(b.server.machineID)])
+  #expect(try await eventually { b.isRunning(gone) })
+  await b.server.stop()
+  _ = try await a.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { try await a.notices(lead.id, .subagentsStopped).count == 2 })
+  let missed = try #require(try await a.notices(lead.id, .subagentsStopped).last)
+  #expect(missed.text == "Could not reach “Gone”, which may still be working.", "\(missed.text)")
+  #expect(missed.subagents == [SubagentMark(sessionID: gone, outcome: .unreachable)])
+  // The parent's next turn is told.
+  _ = try await a.client.call(SendTurn(sessionID: lead.id, text: "reply:Next"))
+  #expect(try await eventually { crewA.heard(lead.id).count == 1 })
+  #expect(crewA.heard(lead.id)[0].contains("could not reach these subagents") && crewA.heard(lead.id)[0].contains("- Gone (session \(gone))"),
+          "\(crewA.heard(lead.id)[0])")
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aResultReadAfterTheTurnEndedIsNotSavedAsRead() async throws {
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])
@@ -870,21 +1048,57 @@ func aSubagentsQuestionReachesItsParentWhichAloneAnswersIt() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func anApprovalIsTheParentsToKnowOfAndThePersonsToGive() async throws {
+func aParentAnswersASubagentsQuestionOnAnotherMachine() async throws {
+  let (a, b) = try await linked { [Crew("crewA")] }
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let crewA = try #require(await a.server.sessions.allRuntimes.first as? Crew)
+  let crewB = try #require(await b.server.sessions.allRuntimes.first as? Crew)
+  let lead = try await a.chat(crewA, "Lead")
+  let far = try await a.start(crewA, from: lead.id, title: "Far asker", message: "Ask me: which colour?",
+                              more: ["machineID": .string(b.server.machineID)])
+  // Its question, told by its owner, wakes the parent.
+  #expect(try await eventually { crewA.heard(lead.id).count == 1 })
+  #expect(crewA.heard(lead.id)[0].contains("promptID question-1"), "\(crewA.heard(lead.id)[0])")
+  // The answer goes to the machine that owns it, and its turn goes on there.
+  let answered = try await a.call("answer_session", as: lead.id, [
+    "sessionID": .string(far), "promptID": .string("question-1"), "option": .string("blue")])
+  #expect(!answered.isError, "\(text(answered))")
+  #expect(try await eventually { try await !b.notices(far, .answeredByParent).isEmpty })
+  #expect(try await eventually { crewA.heard(lead.id).count == 2 })
+  #expect(crewA.heard(lead.id)[1].contains("Answered"), "\(crewA.heard(lead.id)[1])")
+  #expect(crewB.heard(far).count == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func anApprovalWakesNoParentAndIsThePersonsToGive() async throws {
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])
   defer { machine.server.stopLater() }
   let lead = try await machine.chat(crew, "Lead")
   let child = try await machine.start(crew, from: lead.id, title: "Needs approval", message: "Approve me: delete it?")
-  #expect(try await eventually { crew.heard(lead.id).count == 1 })
-  #expect(crew.heard(lead.id)[0].contains("waits for the person to approve"))
+  #expect(try await eventually { await machine.server.sessions.openHost(for: child)?.openPrompts.first != nil })
   let prompt = try #require(await machine.server.sessions.openHost(for: child)?.openPrompts.first)
+  // A harness may ask one for each tool call: none wakes the parent.
+  try await settle()
+  #expect(crew.heard(lead.id).isEmpty)
+  #expect(try await machine.reports(lead.id).isEmpty)
   let refused = try await machine.call("answer_session", as: lead.id, [
     "sessionID": .string(child), "promptID": .string(prompt.id), "option": .string("red")])
   #expect(refused.isError && text(refused).contains("only the person gives"), "\(text(refused))")
-  // The parent sees it waits on the person.
+  // The parent sees it waits on the person, and a wait returns with it.
   let read = try await machine.call("read_session", as: lead.id, ["sessionID": .string(lead.id)])
   #expect(read.structuredContent?["subagents"]?.array?.first?["status"] == .string("needs approval"), "\(text(read))")
+  let waited = try await machine.call("wait_session", as: lead.id, ["sessionIDs": .array([.string(child)]), "timeout": .integer(5)])
+  #expect(waited.structuredContent?["timedOut"] == nil, "\(text(waited))")
+  #expect(waited.structuredContent?["subagents"]?.array?.first?["question"]?.string?.contains("waits for the person to approve") == true,
+          "\(text(waited))")
+  try await settle()
+  #expect(try await machine.reports(lead.id).isEmpty)
+
+  // Once the person approves, the turn's result wakes the parent, as any does.
+  _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: prompt.id, answer: .option("red")))
+  #expect(try await eventually { crew.heard(lead.id).count == 1 })
+  #expect(try await machine.reports(lead.id).first?.subagents?.map(\.outcome) == [.finished])
 }
 
 // MARK: Instructions

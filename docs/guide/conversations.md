@@ -124,7 +124,8 @@ it. When a subagent finishes, its result goes back to the agent that started
 it, which carries on. Stopping a chat also stops its subagents. A subagent
 never gets more permission than the chat that started it, and permission
 requests always come to you. Subagents stay out of your Inbox unless they need
-your approval.
+your approval; the chat's own row says when one needs your approval or an
+answer.
 
 ## Chats on other machines
 
