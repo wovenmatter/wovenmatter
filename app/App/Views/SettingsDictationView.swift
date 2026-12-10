@@ -102,7 +102,7 @@ private struct DictationHistoryRow: View {
     @Environment(\.wovenTheme) private var theme
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
+            Text(eventTime(record.createdAt))
                 .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
             if expanded {
                 Text(record.text).font(.settingsText).textSelection(.enabled)

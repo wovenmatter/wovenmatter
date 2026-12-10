@@ -423,7 +423,10 @@ when an intentional design change is accepted.
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
+  inside; empty and status rows are at least a row tall. A row's time, like every time
+  something happened, is the time of day today and the weekday for the six days before; older
+  ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
+  the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:

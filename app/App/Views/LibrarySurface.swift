@@ -324,7 +324,7 @@ private struct LibraryRow: View {
                 }
                 Text("\(item.sender.title) · \(item.agentName) · \(item.placeName)")
                     .font(.system(size: 11)).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
-                Text("\(item.conversationTitle) · \(item.sentAt.formatted(date: .abbreviated, time: .shortened))")
+                Text("\(item.conversationTitle) · \(eventTime(item.sentAt))")
                     .font(.system(size: 11)).foregroundStyle(WovenPalette.mutedForeground).lineLimit(1)
             }
         }
@@ -359,7 +359,7 @@ struct LibrarySourceSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }
             }
-            Text(item.sentAt.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+            Text(eventTime(item.sentAt)).font(.caption)
             ScrollView { Text(content).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                 .scrollIndicators(.never)
         }
