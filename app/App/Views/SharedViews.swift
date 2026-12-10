@@ -635,19 +635,26 @@ struct ConversationRowLabel: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 54)
-        .background {
-            ActiveConversationRowBackground(
-                presentation: activity,
-                selected: selected,
-                hovered: hovered,
-                cornerRadius: WovenMetrics.controlRadius
-            )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
+    }
+}
+
+extension View {
+    /// The size and background of a chat row, which a bot's row in the bot list shares.
+    func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 54)
+            .background {
+                ActiveConversationRowBackground(
+                    presentation: activity,
+                    selected: selected,
+                    hovered: hovered,
+                    cornerRadius: WovenMetrics.controlRadius
+                )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
     }
 }
 

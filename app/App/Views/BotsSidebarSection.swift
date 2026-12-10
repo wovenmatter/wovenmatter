@@ -190,32 +190,24 @@ struct BotsSidebarSection: View {
         let unread = bots.isUnread(.forum(machineID: machineID))
             || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                RailRow(
-                    icon: .messageSquareReply,
-                    title: "Forum",
-                    hoverID: "bots:forum",
-                    trailing: paused ? "Paused" : nil,
-                    selected: onForum,
-                    isRunningConversation: running,
-                    isUnread: unread
-                ) {
-                    onSelect(.forum(machineID: machineID))
-                }
-                .contextMenu {
-                    Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
-                        .disabled(!bots.isConnected || bots.forum == nil)
-                    Button("Bot settings…", action: onOpenSettings)
-                }
-                Button { setExpanded(BotTarget.forumBotID, !expanded) } label: {
-                    LucideIcon(glyph: .chevronDown, size: 12)
-                        .rotationEffect(.degrees(expanded ? 0 : -90))
-                        .frame(width: 24, height: WovenMetrics.rowHeight)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help(expanded ? "Hide threads" : "Show threads")
-                .accessibilityLabel(expanded ? "Hide Forum threads" : "Show Forum threads")
-                .accessibilityAddTraits(.isButton)
+            BotListRow(
+                icon: .messageSquareReply,
+                name: "Forum",
+                hoverID: "bots:forum",
+                lastMessage: bots.lastMessage(botID: BotTarget.forumBotID, includingThreads: !expanded),
+                status: paused ? "Paused" : nil,
+                selected: onForum,
+                isRunning: running,
+                isUnread: unread,
+                threadsExpanded: expanded,
+                onToggleThreads: { setExpanded(BotTarget.forumBotID, !expanded) }
+            ) {
+                onSelect(.forum(machineID: machineID))
+            }
+            .contextMenu {
+                Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
+                    .disabled(!bots.isConnected || bots.forum == nil)
+                Button("Bot settings…", action: onOpenSettings)
             }
             if expanded { forumThreadRows }
         }
@@ -250,7 +242,6 @@ struct BotsSidebarSection: View {
             }
         }
         .padding(.leading, 8)
-        .padding(.trailing, 24)
     }
 
     private var statusText: String? {
@@ -342,29 +333,21 @@ struct BotsSidebarSection: View {
         let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
         let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                RailRow(
-                    icon: bot.manager ? .circleUser : .bot,
-                    title: bot.name,
-                    hoverID: "bot:" + bot.id,
-                    trailing: statusLabel(bot),
-                    selected: onMain,
-                    isRunningConversation: running,
-                    isUnread: unread
-                ) {
-                    onSelect(main)
-                }
-                .contextMenu { botMenu(bot) }
-                Button { toggleThreads(bot.id) } label: {
-                    LucideIcon(glyph: .chevronDown, size: 12)
-                        .rotationEffect(.degrees(expanded ? 0 : -90))
-                        .frame(width: 24, height: WovenMetrics.rowHeight)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help(expanded ? "Hide threads" : "Show threads")
-                .accessibilityLabel(expanded ? "Hide \(bot.name) threads" : "Show \(bot.name) threads")
-                .accessibilityAddTraits(.isButton)
+            BotListRow(
+                icon: bot.manager ? .circleUser : .bot,
+                name: bot.name,
+                hoverID: "bot:" + bot.id,
+                lastMessage: bots.lastMessage(botID: bot.id, includingThreads: !expanded),
+                status: statusLabel(bot),
+                selected: onMain,
+                isRunning: running,
+                isUnread: unread,
+                threadsExpanded: expanded,
+                onToggleThreads: { toggleThreads(bot.id) }
+            ) {
+                onSelect(main)
             }
+            .contextMenu { botMenu(bot) }
             .popover(isPresented: Binding(get: { renamingBotID == bot.id },
                                           set: { if !$0, renamingBotID == bot.id { renamingBotID = nil } }), arrowEdge: .trailing) {
                 BotNamePopover(title: "Rename bot", placeholder: "Bot name", actionTitle: "Rename", name: $renamedBotName,
@@ -428,7 +411,6 @@ struct BotsSidebarSection: View {
             }
         }
         .padding(.leading, 8)
-        .padding(.trailing, 24)
     }
 
     @ViewBuilder private func botMenu(_ bot: PiBotSummary) -> some View {
@@ -514,6 +496,84 @@ struct BotsSidebarSection: View {
     }
 
     private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// A bot's or the Forum's row, the size of a chat's: its icon and name, then the last
+/// message under them, with a chevron on the right for its threads.
+private struct BotListRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    let icon: LucideGlyph
+    let name: String
+    let hoverID: String
+    let lastMessage: String?
+    /// A word at the end of the name's line.
+    let status: String?
+    let selected: Bool
+    let isRunning: Bool
+    let isUnread: Bool
+    let threadsExpanded: Bool
+    let onToggleThreads: () -> Void
+    let action: () -> Void
+
+    private static let chevronWidth: CGFloat = 24
+
+    var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(RailButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(name)
+            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0)" }]
+                .compactMap { $0 }.joined(separator: ". "))
+            .overlay(alignment: .trailing) { chevron }
+            .scrollAwareHover($hovered, token: hoverID)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                LucideIcon(glyph: icon, size: 13)
+                    .frame(width: 15, height: 15)
+                Text(name)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isUnread { UnreadDot() }
+                if let status {
+                    Text(status)
+                        .font(.system(size: 10))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            if let lastMessage {
+                Text(lastMessage)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.trailing, Self.chevronWidth - 4)
+        .conversationRowFrame(
+            selected: selected,
+            hovered: hovered,
+            activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion)
+        )
+    }
+
+    private var chevron: some View {
+        Button(action: onToggleThreads) {
+            LucideIcon(glyph: .chevronDown, size: 12)
+                .rotationEffect(.degrees(threadsExpanded ? 0 : -90))
+                .frame(width: Self.chevronWidth, height: WovenMetrics.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .padding(.trailing, 4)
+        .help(threadsExpanded ? "Hide threads" : "Show threads")
+        .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")
+    }
 }
 
 private struct BotNamePopover: View {
