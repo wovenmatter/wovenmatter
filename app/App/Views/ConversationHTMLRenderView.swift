@@ -1,7 +1,11 @@
 import SwiftUI
 import WovenProtocol
 import WebKit
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 /// Published visual replies are independent of the work disclosure and load
 /// their content only when their row is mounted, by digest through this Mac's
@@ -95,6 +99,7 @@ struct ConversationHTMLRenderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: reference.digest) { await load() }
         .onDisappear { revealTimer?.cancel() }
+        #if os(macOS)
         // `visual:expand`, `visual:close`, `visual:zoom:N` and `visual:fail` act on
         // every mounted visual reply, as its controls would (debug builds only).
         .debugCommand("visual:") { action in
@@ -106,6 +111,7 @@ struct ConversationHTMLRenderView: View {
                 if action.hasPrefix("zoom:"), let value = Double(action.dropFirst(5)) { zoom = min(2, max(0.5, value)) }
             }
         }
+        #endif
         .sheet(isPresented: $expanded) {
             VStack(spacing: 0) {
                 HStack {
@@ -201,10 +207,21 @@ struct ConversationHTMLRenderView: View {
         }
     }
 
-    private var controlsShowing: Bool { hovering || zoom != 1 || focusedControl != nil }
+    private var controlsShowing: Bool {
+        #if os(macOS)
+        hovering || zoom != 1 || focusedControl != nil
+        #else
+        // Nothing hovers over a phone's page: they always show.
+        true
+        #endif
+    }
 
     private var expandedMinimumWidth: CGFloat? {
+        #if os(macOS)
         760
+        #else
+        nil
+        #endif
     }
 
     private var controls: some View {
@@ -376,12 +393,22 @@ enum ConversationHTMLTheme {
         ]]
     }
     private static func hex(_ color: Color) -> String {
+        #if os(macOS)
         let rgb = NSColor(color).usingColorSpace(.sRGB) ?? .black
         return String(format: "#%02x%02x%02x%02x", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255), Int(rgb.alphaComponent * 255))
+        #else
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02x%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255), Int(a * 255))
+        #endif
     }
 }
 
+#if os(macOS)
 private typealias ConversationHTMLRepresentable = NSViewRepresentable
+#else
+private typealias ConversationHTMLRepresentable = UIViewRepresentable
+#endif
 
 private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
     let html: String
@@ -399,17 +426,29 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
     let onFailure: (any Error) -> Void
 
     func makeCoordinator() -> ConversationHTMLWebCoordinator { ConversationHTMLWebCoordinator() }
+    #if os(macOS)
     func makeNSView(context: Context) -> WKWebView {
         context.coordinator.makeWebView(forwardsConversationScroll: forwardsConversationScroll)
     }
     func updateNSView(_ view: WKWebView, context: Context) { update(view, coordinator: context.coordinator) }
     static func dismantleNSView(_ view: WKWebView, coordinator: ConversationHTMLWebCoordinator) { coordinator.stop(view) }
+    #else
+    func makeUIView(context: Context) -> WKWebView {
+        context.coordinator.makeWebView(forwardsConversationScroll: forwardsConversationScroll)
+    }
+    func updateUIView(_ view: WKWebView, context: Context) { update(view, coordinator: context.coordinator) }
+    static func dismantleUIView(_ view: WKWebView, coordinator: ConversationHTMLWebCoordinator) { coordinator.stop(view) }
+    #endif
 
     private func update(_ view: WKWebView, coordinator: ConversationHTMLWebCoordinator) {
+        #if os(macOS)
         (view as? ConversationHTMLNativeWebView)?.forwardsConversationScroll = forwardsConversationScroll
+        #endif
         coordinator.onHeight = onHeight; coordinator.onLead = onLead; coordinator.onLink = onLink; coordinator.onFailure = onFailure
         coordinator.onLoaded = onLoaded
+        #if os(macOS)
         (view as? ConversationHTMLNativeWebView)?.isCovered = covered
+        #endif
         coordinator.register(textKey: textKey, view: view)
         coordinator.apply(html: html, theme: theme, to: view)
         if view.pageZoom != zoom { view.pageZoom = zoom }
@@ -460,10 +499,21 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
         configuration.userContentController.addUserScript(WKUserScript(
             source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.linkWorld
         ))
+        #if os(macOS)
         let view = ConversationHTMLNativeWebView(frame: .zero, configuration: configuration)
         view.forwardsConversationScroll = forwardsConversationScroll
+        #else
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        // Inline, it fits its content: vertical scrolling belongs to the chat.
+        view.scrollView.isScrollEnabled = forwardsConversationScroll == false
+        #endif
         view.navigationDelegate = self
+        #if os(macOS)
         view.setValue(false, forKey: "drawsBackground")
+        #else
+        view.isOpaque = false; view.backgroundColor = .clear
+        view.scrollView.showsVerticalScrollIndicator = false; view.scrollView.showsHorizontalScrollIndicator = false
+        #endif
         return view
     }
 
@@ -585,6 +635,7 @@ private struct ConversationHTMLWebView: ConversationHTMLRepresentable {
     }
 }
 
+#if os(macOS)
 /// An inline visual reply fits its content, so ordinary vertical scrolling
 /// belongs to the conversation. Expanded ones and modified/horizontal chart gestures
 /// retain WebKit's normal handling; links, selection and magnification do too.
@@ -655,3 +706,4 @@ struct ConversationHTMLScrollGesture {
         return result
     }
 }
+#endif

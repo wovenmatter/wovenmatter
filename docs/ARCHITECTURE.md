@@ -2,17 +2,19 @@
 
 Woven Matter is three parts that are built and maintained separately.
 
-- **The Woven Matter library**: one SQLite database on each machine, and the
-  sync that keeps the machines' copies level.
+- **The Woven Matter library**: one SQLite database on each machine and each
+  device, and the sync that keeps their copies level.
 - **The Woven Matter background server**: one process on each Mac and Linux
   machine. It owns everything that runs on that machine and is the only thing
-  that touches that machine's library.
+  that touches that machine's library. Its portable core also runs inside the
+  iPhone and iPad app.
 - **The Woven Matter UI**: a thin client. It draws what servers tell it and
   sends what the person does. It holds no database and runs no agents.
 
 A Mac has the server, the library and the UI. A Linux machine has the server
-and the library. The iPhone and iPad app will be a UI client later; `ios/` is
-not part of the build.
+and the library. An iPhone or iPad has the UI, the library and the server's
+core, run in the app and listening on nothing; it runs Quick Chat and
+nothing else.
 
 Tailscale is the security boundary. Every machine on the person's own tailnet
 that runs the server is one of their Woven machines.
@@ -21,9 +23,11 @@ that runs the server is one of their Woven machines.
 
 These hold everywhere. A change that breaks one is wrong even if it works.
 
-1. The UI never opens SQLite and never imports the library. It asks a server.
-2. Each machine's library has exactly one writer: that machine's server, on one
-   serial write lane. No other process is given the file.
+1. The UI never opens SQLite and never imports the library. It asks a server;
+   on a device, the server's core in the app.
+2. Each library has exactly one writer, on one serial write lane: a machine's
+   server, or on a device the server's core in the app. Nothing else is given
+   the file.
 3. No SQL triggers. Whatever a write must also do, the writer does in the same
    transaction, in code.
 4. One sync mechanism for every synced table. No per-feature channel.
@@ -51,8 +55,8 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | Path | What it is | May depend on |
 | --- | --- | --- |
 | `protocol/` | The wire types every client and server speaks. Swift. | nothing |
-| `library/` | Schema, the writer, reads, sync. Swift, Mac and Linux. | `protocol/` |
-| `server/` | The background server. Swift, Mac and Linux. | `library/`, `protocol/` |
+| `library/` | Schema, the writer, reads, sync. Swift, Mac, Linux and iOS. | `protocol/` |
+| `server/` | The background server. Swift. Its core (`WovenServerCore`: connections, the routes over the library, sessions behind the runtime interface) builds for Mac, Linux and iOS; the rest (`WovenServerKit`) for Mac and Linux. | `library/`, `protocol/` |
 | `app/` | The Mac UI, and the entry point that starts the server from the signed app. | `protocol/`; `server/` only at that entry point |
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `bots/` | The bots runtime, run by the server as a Node child process. | |
@@ -76,9 +80,10 @@ machine as the person works with it: what a project has a folder on and what a
 chat runs on. A **project** is one name in the sidebar, with a folder on each
 of its devices, and **All projects** is the choice of none. A **folder** is a
 directory on one device, in one project. The **host** is only the machine the
-bots run on. The **library** is the synced database. iPhones
-and iPads are **Apple devices**. What a bot keeps in its container is its
-**files**.
+bots run on. The **library** is the synced database. iPhones and iPads are
+**Apple devices**, never called machines; in the code each is a row of
+`machines` whose platform is a device's (`platform.isDevice`). What a bot keeps
+in its container is its **files**.
 
 - **Joining is automatic.** A server looks at the tailnet's machine list, tries
   the Woven port on each, and treats those that answer as Woven machines.
@@ -134,6 +139,63 @@ both unit names. It stays off the tailnet unless it is given a port of its own
 (for example 47338); it then listens on that port, finds only servers on that
 port, and installs servers that use it.
 
+## Devices
+
+A device is a row of `machines`, so what it owns hangs off that row like a
+machine's. It has no server and no public key, and it listens on
+nothing. To everything that needs a server behind a machine (the machine list,
+sealed secrets, the bots host, updates, installs) a device is not there;
+`devices.list` lists the devices and Remove removes one as it removes a
+machine.
+
+- **Connecting.** The person scans a QR code or types a short code that one of
+  their Macs shows. It carries only that Mac's tailnet address and port, so it
+  is not pairing: there is no secret to keep and nothing to approve, and
+  Tailscale still decides who may connect. The code is six characters, four
+  more for a port other than 47337, with check bits that catch a typo.
+- **Addresses.** From any server it reaches, a device learns every machine's
+  address (`machines.list`) and remembers them on the device, so it works with
+  whichever machines are online, the first Mac or not. Its UI follows the
+  machine list as a Mac's does (`machines.subscribe`): the core lists each
+  machine at the address the device remembers for it, online while the device
+  is linked to it, and sends the list again whenever a link starts or ends or
+  an address is learned.
+- **Sync.** Everything happens over connections the device opens to servers. It
+  pulls with `sync.pull` as a server does, and hands its own rows over the same
+  connection with `sync.push`, after the cursor the server keeps for it
+  (`sync.cursor`). Rows pass on unchanged both ways, and a server announces
+  pushed rows as it announces pulled ones. The device's hello carries its
+  library's shape, and the shape rule is the machines' own: a device on any
+  release syncs with a server whose library has its shape; with another shape
+  it stays linked and shows the machine online, unable to sync, and nothing is
+  pulled or pushed until the one behind is updated.
+- **The core in the app.** The device runs the server's core, the same code a
+  machine's server is built on, listening on nothing. Its UI connects to it
+  over an in-memory connection exactly as the Mac UI connects to its own
+  server, and to other machines over WebSocket. The core hosts the device's
+  sessions and is the only writer of its library.
+- **Quick Chat** is a Pi Durable session owned by the device. The core runs
+  it through the one adapter interface, with the Pi Durable SDK in the app and
+  the device's own provider sign-ins from its Keychain, and saves each
+  finished item once, as on a machine. It is named from the first line of its
+  first message, with no model asked. It is not given the session tools by
+  default, since a device reaches only its own sessions. A machine shows a
+  device's session with its saved items and sending disabled.
+- **Usage.** The in-app Pi Durable keeps its conversations as a machine's
+  does, in `pi-durable/pi-durable.sqlite` in the device's data folder, through
+  the SDK's own SQLite storage over the device's SQLite. The core counts it
+  as a machine's server counts its store, under the device, and the Usage
+  page shows it as the device's Quick Chat.
+- **What a device asks a machine for.** Schedules sync like any other table,
+  so the core lists every machine's tasks from the device's library
+  (`ListSchedules` is a core route), with no last-run state of its own, since
+  a device runs no schedules. Last runs come from each connected machine, and
+  a task is saved and deleted on the machine that owns it. A device holds no
+  databases: its UI lists them from a connected machine's server and reads a
+  database's tables and rows from its owner, or from any online machine's
+  latest copy. The price list for API estimates is read from an online
+  machine. A device never reads limits, which are a machine's own sign-ins.
+
 ## Connections
 
 One protocol, JSON messages over WebSocket, serves both UI-to-server and
@@ -143,7 +205,7 @@ events. Its types are defined once in `protocol/`.
 - On a Mac the UI reaches its own server over a Unix socket that only the
   person can open.
 - A server listens on its machine's Tailscale address, port 47337, for other
-  machines and for UIs on other machines. It follows Tailscale, looking every
+  machines, for UIs on other machines and for devices. It follows Tailscale, looking every
   5 seconds: it starts listening when Tailscale connects, also after the
   server started, stops when Tailscale disconnects, and moves when the address
   changes. So a machine shows online on the others while its Tailscale is
@@ -212,7 +274,7 @@ fetched by digest when needed.
 ### What syncs how
 
 - **Append-only**: session items, dictation history. Written
-  once by the owning machine, never edited.
+  once by the owning machine or Apple device, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
   project joins, folders, folder references, settings, schedules, scheduled
   task runs, sealed secrets, database descriptions, usage hours.
@@ -230,8 +292,9 @@ fetched by digest when needed.
   histories have been read, the responses read from them, and the Library's
   index (below), which each library works out from the transcript it holds.
 
-Rows that belong to a machine (sessions, folders, databases, timers, wake-ups)
-carry that machine's identifier in a column. Ownership is never held in a side table.
+Rows that belong to a machine or an Apple device (sessions, folders, databases,
+timers, wake-ups) carry its identifier in a column. Ownership is never held in a
+side table.
 
 ## Sessions
 
@@ -713,7 +776,7 @@ page on any machine reads its own library and so shows every machine.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data
-  folder. Every assistant response in them counts, a sub-agent's under the
+  folder (an iPhone's or iPad's Quick Chat keeps the same store in its own). Every assistant response in them counts, a sub-agent's under the
   conversation that ran it, with what a conversation's own usage sums hold
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
@@ -969,6 +1032,10 @@ window holds, and returns a screenshot; it saves nothing.
   the session in each call. It offers the tools only in its Code Mode, to
   scripts, so its instructions list each tool's exact call. The bots runtime
   asks for the tools over its own connection to the server.
+- On a device nothing runs the bridge. The core hands each session's runtime,
+  in the app, the tools that session is offered and a call that goes the way
+  a bridged call goes. A device offers the tools that need no machine: sessions,
+  visual replies, notes and the rest, and goals.
 - Each tool declares the shape of its result, and every success is one JSON
   object of that shape, given to MCP as structured content and as its text, so
   a script gets a value it can use and pass back: an id is named as the

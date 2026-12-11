@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import Foundation
 import Observation
 import WovenProtocol
@@ -91,12 +93,14 @@ final class MachinesStore {
     func attach(_ connections: MachineConnections) {
         self.connections = connections
         connections.whenChanged { [weak self] in self?.connectionsChanged() }
+        #if os(macOS)
         if activationObserver == nil {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshThisMachineHarnessesIfStale() }
             }
         }
+        #endif
         following?.cancel()
         let local = connections.local
         following = Task { [weak self] in
@@ -124,7 +128,8 @@ final class MachinesStore {
             }
         }
         let wasOnline = Set(statuses.filter(\.online).map(\.machine.id))
-        statuses = new
+        // Unchanged, it is not set again, so nothing that shows it redraws.
+        if new != statuses { statuses = new }
         connections?.update(new)
         if Set(new.filter(\.online).map(\.machine.id)) != wasOnline { onOnlineChange?() }
     }
@@ -166,7 +171,7 @@ final class MachinesStore {
         guard let server else { return }
         do {
             setStatuses(try await server.call(ListMachines()))
-            listError = nil
+            if listError != nil { listError = nil }
         } catch {
             listError = error.localizedDescription
         }
@@ -350,7 +355,9 @@ final class MachinesStore {
             startingMachineIDs.remove(machineID)
         }
         if machineID == thisMachine?.id {
+            #if os(macOS)
             try await ThisMachineServer.start()
+            #endif
         } else {
             guard let server, server.isConnected else { throw ClientError.notConnected }
             _ = try await server.call(ControlServer(machineID: machineID, action: .start))

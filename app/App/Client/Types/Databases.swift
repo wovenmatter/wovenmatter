@@ -59,6 +59,17 @@ struct DatabasesSnapshot: Equatable, Sendable {
     }
 }
 
+/// Dataset timestamps describe the committed source data, including offline replicas.
+enum DatabaseFreshness {
+    static func description(_ database: AgentDatabase) -> String {
+        let prefix = database.offline ? "Offline · " : ""
+        guard let updatedAt = database.updatedAt else {
+            return database.offline ? "Offline · Last synced snapshot" : "Managed SQLite database"
+        }
+        return "\(prefix)Data updated \(eventTime(updatedAt))"
+    }
+}
+
 /// A database request that failed, with the server's message.
 struct DatabaseFailure: LocalizedError, Equatable, Sendable {
     let message: String

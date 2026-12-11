@@ -381,7 +381,7 @@ private extension View {
             // these cards, and must not show through them.
             .background(theme.palette.themeWhisper)
             .background(WovenPalette.background)
-            .clipShape(DesktopShapes.card)
-            .overlay { DesktopShapes.card.stroke(theme.palette.border, lineWidth: 1) }
+            .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.cardRadius, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: WovenMetrics.cardRadius, style: .continuous).stroke(theme.palette.border, lineWidth: 1) }
     }
 }

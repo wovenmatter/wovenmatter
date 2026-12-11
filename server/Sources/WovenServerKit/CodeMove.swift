@@ -10,26 +10,9 @@ import WovenProtocol
 /// the person's index or switches the branch of a checkout: the work lands
 /// in the folder itself only when that is clean and on the same commit and
 /// branch, and in a new worktree of its repository otherwise.
-enum CodeMove {
+extension CodeMove {
   /// The most a move carries of work no remote has.
   static let limit: Int64 = 50 << 20
-
-  struct Failure: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-  }
-
-  /// The folder holds no copy of the work's repository.
-  struct Mismatch: Error {}
-
-  /// Where the work landed.
-  struct Landed: Sendable, Equatable {
-    let directory: String
-    /// In a new worktree, rather than in the folder itself.
-    let worktree: Bool
-    /// On the commit with no branch, its branch being checked out elsewhere there.
-    var detached = false
-  }
 
   // MARK: Packing
 
@@ -342,6 +325,33 @@ enum CodeMove {
 
   private static func join(_ top: String, _ path: String) -> String {
     path.isEmpty ? top : URL(fileURLWithPath: top).appendingPathComponent(path).path
+  }
+}
+
+/// `CodeMove`, with this machine's git.
+struct GitCodeMover: CodeMoving {
+  func repository(of directory: String) async -> String? { await CodeMove.repository(of: directory) }
+
+  func gitDirectory(of directory: String) async -> String? {
+    await Git(directory)?.line("rev-parse", "--path-format=absolute", "--git-common-dir")
+  }
+
+  func checkout(of directory: String) async -> String? { await Git(directory)?.line("rev-parse", "--show-toplevel") }
+
+  func settled(_ directory: String) async throws { try await CodeMove.settled(directory) }
+
+  func pack(_ directory: String, library: Library) async throws -> CarriedCode? {
+    try await CodeMove.pack(directory, library: library)
+  }
+
+  func copy(of repository: String, in folder: String) async -> String? { await CodeMove.copy(of: repository, in: folder) }
+
+  func land(_ code: CarriedCode, in folder: String, bundle: URL?, worktrees: URL) async throws -> CodeMove.Landed {
+    try await CodeMove.land(code, in: folder, bundle: bundle, worktrees: worktrees)
+  }
+
+  func clone(_ code: CarriedCode, into parent: String, bundle: URL?) async throws -> CodeMove.Landed {
+    try await CodeMove.clone(code, into: parent, bundle: bundle)
   }
 }
 

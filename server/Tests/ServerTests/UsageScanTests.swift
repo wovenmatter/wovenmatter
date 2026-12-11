@@ -4,6 +4,7 @@ import Testing
 import WovenLibrary
 import WovenProtocol
 @testable import WovenServerKit
+@testable import WovenServerCore
 
 // Usage read from each harness's own history, in the format its CLI writes.
 // The fixtures are synthetic.
