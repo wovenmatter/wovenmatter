@@ -73,6 +73,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
     case codex
     case claudeCode = "claude_code"
     case grokBuild = "grok_build"
+    case antigravity
     case opencode
 
     static let presentationOrder: [Self] = allCases
@@ -84,6 +85,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: self = .codex
         case .claudeCode: self = .claudeCode
         case .grokBuild: self = .grokBuild
+        case .antigravity: self = .antigravity
         case .openCode: self = .opencode
         default: return nil
         }
@@ -96,6 +98,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: .codex
         case .claudeCode: .claudeCode
         case .grokBuild: .grokBuild
+        case .antigravity: .antigravity
         case .opencode: .openCode
         }
     }
@@ -110,16 +113,18 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .codex: "Codex"
         case .claudeCode: "Claude Code"
         case .grokBuild: "Grok Build"
+        case .antigravity: "Antigravity"
         case .opencode: "OpenCode"
         }
     }
 
     /// Whether its chats offer a permission selector. Pi Durable has no
-    /// permission modes, and OpenCode's are its agents (Build, Plan).
+    /// permission modes, Antigravity runs only in Full access, and OpenCode's
+    /// are its agents (Build, Plan).
     var offersPermissions: Bool {
         switch self {
         case .codex, .claudeCode, .grokBuild: true
-        case .defaultAgent, .opencode: false
+        case .defaultAgent, .antigravity, .opencode: false
         }
     }
 
@@ -128,6 +133,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .codex: "agent-full-access"
         case .claudeCode, .grokBuild: "bypassPermissions"
+        case .antigravity: "dangerously-skip-permissions"
         case .defaultAgent: "full"
         case .opencode: "allow"
         }
@@ -138,7 +144,7 @@ enum AgentRuntimeKind: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .codex: "agent"
         case .claudeCode, .grokBuild: "auto"
-        case .defaultAgent, .opencode: nil
+        case .antigravity, .defaultAgent, .opencode: nil
         }
     }
 

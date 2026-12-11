@@ -34,7 +34,7 @@ supports appear:
 - **Auto**, the harness's own auto mode, lets the harness's review system decide
   what to approve. Codex, Claude Code and Grok Build offer it.
 
-Pi Durable and OpenCode always run in Full Access. Questions and sign-in steps
+Pi Durable, Antigravity and OpenCode always run in Full Access. Questions and sign-in steps
 still need your answer in every mode.
 
 ## Following the work

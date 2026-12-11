@@ -302,6 +302,7 @@ struct SettingsView: View {
         case "codex": route = harnessRoute(.codex, machineID: nil, origin: .agents)
         case "claude-code": route = harnessRoute(.claudeCode, machineID: nil, origin: .agents)
         case "grok-build": route = harnessRoute(.grokBuild, machineID: nil, origin: .agents)
+        case "antigravity": route = harnessRoute(.antigravity, machineID: nil, origin: .agents)
         case "pi-durable": route = harnessRoute(.defaultAgent, machineID: nil, origin: .agents)
         case "github": route = .github
         case "dictation": route = .dictation
@@ -425,7 +426,7 @@ struct SettingsView: View {
                 )
                 SettingsDestinationRow(
                     title: "Agents",
-                    detail: "Pi Durable, Codex, Claude Code, Grok Build, and OpenCode.",
+                    detail: "Pi Durable, Codex, Claude Code, Grok Build, Antigravity, and OpenCode.",
                     icon: { LucideIcon(glyph: .bot, size: 15) },
                     action: { route = .agents }
                 )
@@ -488,7 +489,7 @@ private struct SettingsAgentsView: View {
     let onOpen: (AgentRuntimeKind) -> Void
     @Environment(\.openWindow) private var openWindow
 
-    private let runtimes: [AgentRuntimeKind] = [.defaultAgent, .codex, .claudeCode, .grokBuild, .opencode]
+    private let runtimes: [AgentRuntimeKind] = [.defaultAgent, .codex, .claudeCode, .grokBuild, .antigravity, .opencode]
 
     private var thisMachineID: String? { model.thisMachineID }
 

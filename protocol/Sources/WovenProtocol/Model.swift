@@ -83,6 +83,7 @@ public struct RuntimeKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let claudeCode = RuntimeKind(rawValue: "claudeCode")
   public static let grokBuild = RuntimeKind(rawValue: "grokBuild")
   public static let openCode = RuntimeKind(rawValue: "openCode")
+  public static let antigravity = RuntimeKind(rawValue: "antigravity")
   public static let piDurable = RuntimeKind(rawValue: "piDurable")
   public static let bots = RuntimeKind(rawValue: "bots")
   /// The Pi coding agent's own CLI. Woven Matter does not run it; only its

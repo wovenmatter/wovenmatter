@@ -17,6 +17,7 @@ the installation you already have. Each remains under its own license and terms.
 - [Claude Code](https://code.claude.com), from Anthropic, through the
   [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
 - [Grok Build](https://docs.x.ai/build/cli/reference), from xAI
+- [Antigravity CLI](https://antigravity.google/docs/cli/reference/), from Google
 - [OpenCode](https://opencode.ai)
 
 Their names and marks belong to their owners; see the harness identity marks
@@ -115,6 +116,7 @@ Woven Matter branding.
 | Claude | [Anthropic press kit](https://www.anthropic.com/press-kit) | Official `Claude Spark - Clay.svg`; unmodified |
 | Grok | [xAI brand guidelines](https://x.ai/legal/brand-guidelines) | Official `Grok_Logomark_Dark.svg`; unmodified and used referentially as required by xAI |
 | Pi | [Pi press kit](https://pi.dev/press-kit), [primary color SVG](https://pi.dev/logo-auto.svg) | Official color pixel mark from the MIT-licensed Pi project retained at `docs/assets/harness-logos/pi-color.svg`; the app places it on the same circular black badge as the black-and-white variant, preserving matching canvas dimensions, padding, and mark bounds, and uses it by default for Pi Durable. The existing circular black-and-white badge remains an alternate Pi Durable icon |
+| Antigravity | [Antigravity site icon](https://antigravity.google/favicon.svg) | Official SVG retained unmodified at `docs/assets/harness-logos/antigravity.svg`; the app uses a transparent high-resolution PNG of its mark, without the site icon's circular background, rendered from that source because AppKit does not draw its blur filters |
 | OpenCode | [OpenCode brand guidelines](https://opencode.ai/brand) | Official pixel logomark reconstructed from the published brand “O”; two-tone fills retained |
 
 An open-source repository license does not transfer ownership of the underlying

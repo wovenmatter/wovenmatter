@@ -3,8 +3,8 @@ import Synchronization
 import WovenProtocol
 
 // The Agent Client Protocol core: JSON-RPC over a runtime's stdio, shared by
-// Codex, Claude Code, Grok Build and Pi Durable. Each differs only in its
-// `ACPProfile`.
+// Codex, Claude Code, Grok Build, Antigravity and Pi Durable. Each differs
+// only in its `ACPProfile`.
 
 /// An error the agent answered a request with.
 struct ACPError: Error, CustomStringConvertible {
@@ -14,6 +14,17 @@ struct ACPError: Error, CustomStringConvertible {
 
   /// ACP's "resource not found".
   static let notFound = -32002
+  /// ACP's "authentication required".
+  static let authRequired = -32000
+}
+
+/// How a runtime that must be told which sign-in to use is told: the ACP
+/// auth method, and whether its CLI reports a sign-in. It is told only then,
+/// since without one it opens a browser on this machine and waits.
+struct ACPSignIn: Sendable {
+  var name: String
+  var method: String
+  var isSignedIn: @Sendable () async -> Bool
 }
 
 /// What makes one ACP runtime different from another.
@@ -38,6 +49,12 @@ struct ACPProfile: Sendable {
   var launchPermissions: [SessionOption] = []
   /// The one of them this process was started with.
   var launchedPermission: String?
+  /// The permission is the launch flag alone. The modes the agent reports
+  /// over ACP describe something else (Antigravity says `default` under
+  /// `--dangerously-skip-permissions`), so they are not taken.
+  var permissionFixedAtLaunch = false
+  /// Told its sign-in when it answers "authentication required" (Antigravity).
+  var signIn: ACPSignIn?
   /// Answers a request the agent makes that ACP does not define; nil to
   /// refuse it.
   var handleRequest: (@Sendable (String, JSONValue) async throws -> JSONValue)?
@@ -48,6 +65,9 @@ struct ACPProfile: Sendable {
   /// The runtime says nothing when a turn it started by itself ends, so one
   /// ends after `ACPState.quietEnd` without output.
   var ownTurnsEndQuietly = false
+  /// The runtime ends every reply with a `usage_update`, also one it started
+  /// by itself (Antigravity, woken by a finished background command).
+  var repliesEndWithUsage = false
   /// The runtime lists its models in the order to show them, so they are not
   /// put newest first (Pi Durable: the person's list from its settings, whose
   /// first model is a new chat's).
@@ -64,6 +84,9 @@ enum ACPSteering: Sendable {
   case sessionSteering
   /// Grok Build's `_x.ai/interject`, which takes text only.
   case interject
+  /// Another `session/prompt` while the turn's is open, which Antigravity
+  /// takes into the running turn. The turn ends when the last one returns.
+  case prompt
 }
 
 /// A runtime spoken to over ACP, one process per session.
@@ -105,6 +128,10 @@ actor ACPConnection {
   private let child: ChildProcess
   private var nextID = 0
   private var pending: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
+  /// Requests written by `send` whose reply no one waits for yet, and the
+  /// replies that came before anyone did.
+  private var unclaimed: Set<Int> = []
+  private var early: [Int: Result<JSONValue, any Error>] = [:]
   private var closed = false
 
   init(child: ChildProcess) {
@@ -129,6 +156,27 @@ actor ACPConnection {
       pending[id] = continuation
       child.send(Self.text(message))
     }
+  }
+
+  /// Writes a request at once, so what is written after it reaches the agent
+  /// after it, and returns its ID for `reply`.
+  func send(_ method: String, _ params: JSONValue) -> Int {
+    nextID += 1
+    let id = nextID
+    if closed {
+      early[id] = .failure(RuntimeError.failed("The runtime's process has ended."))
+    } else {
+      unclaimed.insert(id)
+      child.send(Self.text(.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": params])))
+    }
+    return id
+  }
+
+  /// The reply to a request `send` wrote.
+  func reply(_ id: Int) async throws -> JSONValue {
+    if let result = early.removeValue(forKey: id) { return try result.get() }
+    unclaimed.remove(id)
+    return try await withCheckedThrowingContinuation { pending[id] = $0 }
   }
 
   func notify(_ method: String, _ params: JSONValue) {
@@ -162,15 +210,21 @@ actor ACPConnection {
       }
       return
     }
-    guard let id = body["id"]?.int, let continuation = pending.removeValue(forKey: id) else { return }
+    guard let id = body["id"]?.int else { return }
+    let result: Result<JSONValue, any Error>
     if case .object(let error)? = body["error"] {
       var text = error["message"]?.string ?? "The runtime failed."
       if let detail = error["data"]?["message"]?.string ?? error["data"]?["details"]?.string, !text.contains(detail) {
         text += ": " + detail
       }
-      continuation.resume(throwing: ACPError(code: error["code"]?.int ?? -32603, message: text))
+      result = .failure(ACPError(code: error["code"]?.int ?? -32603, message: text))
     } else {
-      continuation.resume(returning: body["result"] ?? .null)
+      result = .success(body["result"] ?? .null)
+    }
+    if let continuation = pending.removeValue(forKey: id) {
+      continuation.resume(with: result)
+    } else if unclaimed.remove(id) != nil {
+      early[id] = result
     }
   }
 
@@ -178,6 +232,8 @@ actor ACPConnection {
     closed = true
     for continuation in pending.values { continuation.resume(throwing: RuntimeError.failed("The runtime's process ended.")) }
     pending.removeAll()
+    for id in unclaimed { early[id] = .failure(RuntimeError.failed("The runtime's process ended.")) }
+    unclaimed.removeAll()
   }
 
   private static func text(_ value: JSONValue) -> String {
@@ -242,6 +298,8 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         if initialized["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] != nil {
           sessionParams["systemPrompt"] = .object(["mode": .string("append"),
                                                    "content": .array([.object(["type": .string("text"), "text": .string(instructions)])])])
+        } else if initialized["agentCapabilities"]?["_meta"]?["antigravity"]?["systemPrompt"]?["append"]?.bool == true {
+          sessionParams["_meta"] = .object(["antigravity": .object(["systemPrompt": .object(["append": .string(instructions)])])])
         } else if profile.kind == .grokBuild {
           sessionParams["_meta"] = .object(["rules": .string(instructions)])
         }
@@ -253,29 +311,57 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           .object(["type": .string("system"), "subtype": .string("thinking_tokens")]),
         ])])])
       }
-      let handle: String
-      if let existing = start.nativeHandle {
-        guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
-          throw RuntimeError.failed("\(profile.kind.rawValue) cannot resume a session.")
+      let parameters = sessionParams
+      @Sendable func establish() async throws -> String {
+        if let existing = start.nativeHandle {
+          guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
+            throw RuntimeError.failed("\(profile.kind.rawValue) cannot resume a session.")
+          }
+          await state.setReplaying(true)
+          do {
+            var params = parameters
+            params["sessionId"] = .string(existing)
+            let loaded = try await connection.request("session/load", .object(params))
+            await state.setReplaying(false)
+            await state.capture(loaded)
+          } catch let error as ACPError where profile.isMissingSession(error) {
+            throw RuntimeError.nativeSessionGone
+          } catch {
+            await state.setReplaying(false)
+            throw error
+          }
+          return existing
         }
-        await state.setReplaying(true)
-        do {
-          var params = sessionParams
-          params["sessionId"] = .string(existing)
-          let loaded = try await connection.request("session/load", .object(params))
-          await state.setReplaying(false)
-          await state.capture(loaded)
-        } catch let error as ACPError where profile.isMissingSession(error) {
-          throw RuntimeError.nativeSessionGone
-        }
-        handle = existing
-      } else {
-        let created = try await connection.request("session/new", .object(sessionParams))
+        let created = try await connection.request("session/new", .object(parameters))
         guard let id = created["sessionId"]?.string, !id.isEmpty else {
           throw RuntimeError.failed("\(profile.kind.rawValue) did not start a session.")
         }
-        handle = id
         await state.capture(created)
+        return id
+      }
+      let handle: String
+      do {
+        handle = try await establish()
+      } catch let error as ACPError where error.code == ACPError.authRequired && profile.signIn != nil {
+        // It keeps the sign-in it was last told to use; until it is told one,
+        // it asks for one.
+        guard let signIn = profile.signIn, await signIn.isSignedIn() else {
+          throw RuntimeError.failed("\(profile.signIn?.name ?? profile.kind.rawValue) is not signed in on this machine.")
+        }
+        // Should the sign-in be gone by now, it opens a browser and waits:
+        // it is stopped instead.
+        let waiting = Task {
+          try await Task.sleep(for: .seconds(30))
+          await connection.stop()
+        }
+        do {
+          _ = try await connection.request("authenticate", .object(["methodId": .string(signIn.method)]))
+          waiting.cancel()
+        } catch {
+          waiting.cancel()
+          throw RuntimeError.failed("\(signIn.name) did not take its sign-in on this machine. Sign in again in Settings.")
+        }
+        handle = try await establish()
       }
       await state.setSession(handle)
       let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
@@ -334,6 +420,15 @@ actor ACPState {
   private var usesSetMode = false
 
   private var turnRunning = false
+  /// The `session/prompt` requests the running turn has open, and which turn
+  /// they belong to: a steer sent as a prompt is one more.
+  private var openPrompts = 0
+  private var promptGeneration = 0
+  /// A steer's prompt the agent refused while the turn's went on: the turn
+  /// ends with it.
+  private var refusedSteer: (any Error)?
+  /// Stop was sent; a message that comes now starts the next turn.
+  private var stopping = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
   private var ownTurn = false
   private var lastOutput = ContinuousClock.now
@@ -378,26 +473,43 @@ actor ACPState {
 
   // MARK: Turns
 
-  func prompt(_ turn: Turn) throws {
+  func prompt(_ turn: Turn) async throws {
     guard let sessionID else { throw RuntimeError.failed("The session is not open.") }
     guard !turnRunning else { throw RuntimeError.failed("A turn is already running.") }
+    let blocks = try Self.blocks(turn)
     turnRunning = true
     // A prompt sent during a turn the agent started itself takes that turn
     // over: its reply ends it.
     if ownTurn { ownTurn = false } else { turnNumber += 1 }
-    let blocks = try Self.blocks(turn)
+    await sendPrompt(blocks, in: sessionID)
+  }
+
+  /// Writes a `session/prompt` for the running turn before anything sent
+  /// after it, such as Stop. The turn ends when the last one open returns.
+  private func sendPrompt(_ blocks: [JSONValue], in sessionID: String) async {
+    openPrompts += 1
+    let generation = promptGeneration
     let connection = connection
+    let id = await connection.send("session/prompt", .object(["sessionId": .string(sessionID), "prompt": .array(blocks)]))
     Task {
       let result: Result<JSONValue, any Error>
       do {
-        result = .success(try await connection.request("session/prompt", .object([
-          "sessionId": .string(sessionID), "prompt": .array(blocks),
-        ])))
+        result = .success(try await connection.reply(id))
       } catch {
         result = .failure(error)
       }
-      self.promptEnded(result)
+      self.promptReturned(result, generation: generation)
     }
+  }
+
+  private func promptReturned(_ result: Result<JSONValue, any Error>, generation: Int) {
+    guard generation == promptGeneration else { return }
+    openPrompts -= 1
+    guard openPrompts <= 0 else {
+      if case .failure(let error) = result { refusedSteer = error }
+      return
+    }
+    if case .success = result, let refusedSteer { promptEnded(.failure(refusedSteer)) } else { promptEnded(result) }
   }
 
   /// Hands the running turn a message. The turn's own `session/prompt` goes
@@ -409,6 +521,11 @@ actor ACPState {
     guard let sessionID, turnRunning || ownTurn else { return false }
     let taken: Bool
     switch profile.steering {
+    case .prompt where !turnRunning || stopping:
+      taken = false
+    case .prompt:
+      await sendPrompt(try Self.blocks(turn), in: sessionID)
+      taken = true
     case .interject where !turnRunning:
       // Grok takes an interjection even after its own turn ended, which it
       // does not report, so the message would reach no turn. As a prompt it
@@ -433,7 +550,7 @@ actor ACPState {
       }
     }
     guard !taken, ownTurn, !turnRunning else { return taken }
-    try prompt(turn)
+    try await prompt(turn)
     return true
   }
 
@@ -490,6 +607,10 @@ actor ACPState {
   private func promptEnded(_ result: Result<JSONValue, any Error>) {
     guard turnRunning else { return }
     turnRunning = false
+    openPrompts = 0
+    promptGeneration += 1
+    refusedSteer = nil
+    stopping = false
     closeActivity()
     switch result {
     case .success(let value):
@@ -511,6 +632,7 @@ actor ACPState {
   func cancel() async {
     withdrawPermissions()
     guard let sessionID, turnRunning || ownTurn else { return }
+    stopping = turnRunning
     await connection.notify("session/cancel", .object(["sessionId": .string(sessionID)]))
     endOwnTurn()
   }
@@ -637,6 +759,7 @@ actor ACPState {
           configuration.thinking = current
           configuration.thinkingLevels = values
         case "mode", "permission":
+          guard !profile.permissionFixedAtLaunch else { continue }
           permissionOption = id
           configuration.permission = current
           configuration.permissionModes = values
@@ -656,12 +779,15 @@ actor ACPState {
       }
       configuration.models = profile.ordersModels ? models : ModelOrder.newestFirst(models)
     }
-    if permissionOption == nil, let modes = value["modes"], case .array(let available)? = modes["availableModes"] {
+    if permissionOption == nil, !profile.permissionFixedAtLaunch, let modes = value["modes"],
+       case .array(let available)? = modes["availableModes"] {
       usesSetMode = true
       configuration.permission = modes["currentModeId"]?.string
       configuration.permissionModes = Self.choices(.array(available), key: "id")
     }
-    if permissionOption == nil, let current = value["currentModeId"]?.string { configuration.permission = current }
+    if permissionOption == nil, !profile.permissionFixedAtLaunch, let current = value["currentModeId"]?.string {
+      configuration.permission = current
+    }
     if let commands = value["availableCommands"]?.array {
       configuration.commands = commands.compactMap { command in
         command["name"]?.string.map { SessionCommand(name: $0, detail: command["description"]?.string, hint: command["input"]?["hint"]?.string) }
@@ -715,7 +841,9 @@ actor ACPState {
     case "usage_update":
       // Claude Code reports the cost of a model cycle at its end, also of
       // one it started by itself. The cost itself is counted from its history.
-      if update["cost"] != nil { endOwnTurn() }
+      // Antigravity ends each reply with one; a turn it started by itself
+      // ends once it is quiet with nothing open, as one may take several.
+      if update["cost"] != nil { endOwnTurn() } else if profile.repliesEndWithUsage, ownTurn { endOwnTurnWhenQuiet() }
       return
     case "session_info_update":
       // Codex says when its thread goes idle.

@@ -157,6 +157,9 @@ enum HarnessSignInFlow {
                    input: .codeFromPage(label: "Code from the Anthropic sign-in page"))]
         case .grokBuild:
             [.init(id: "grok-account", title: "Sign in with Grok")]
+        case .antigravity:
+            [.init(id: "google-account", title: "Sign in with Google",
+                   input: .codeFromPage(label: "Code from the Antigravity sign-in page"))]
         case .defaultAgent, .opencode:
             []
         }

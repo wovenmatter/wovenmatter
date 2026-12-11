@@ -648,3 +648,67 @@ func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
     #expect(told.withLock { $0 } == 2)
   }
 }
+
+/// Antigravity's ACP: told its sign-in only once it asks and its CLI reports
+/// one, its permission the launch flag rather than the modes it reports, and
+/// a message sent mid-turn steering as a second prompt, the turn ending with
+/// the last one's reply.
+@Test(.timeLimit(.minutes(1)))
+func anAntigravitySessionIsToldItsSignInTakesItsLaunchPermissionAndSteersWithAPrompt() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let executable = try fakeAgent()
+  let signedIn = Mutex(false)
+  let full = SessionOption(id: "dangerously-skip-permissions", name: "Full access")
+  let runtime = ACPRuntime(kind: .antigravity, profile: { _ in
+    ACPProfile(kind: .antigravity, executable: executable, arguments: [],
+               environment: ["FAKE_ACP_STORE": store.path, "FAKE_ACP_ANTIGRAVITY": "1"],
+               launchPermissions: [full], launchedPermission: full.id, permissionFixedAtLaunch: true,
+               signIn: ACPSignIn(name: "Antigravity", method: "oauth-personal") { signedIn.withLock { $0 } },
+               steering: .prompt, repliesEndWithUsage: true)
+  }, statusCheck: { RuntimeStatus(runtime: .antigravity, name: "Antigravity", installed: true) }, installer: {})
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+
+  // Not signed in: it is never told to sign in, which would open a browser.
+  let session = try await client.call(CreateSession(runtime: .antigravity, title: "Chat"))
+  let refusal = await #expect(throws: ProtocolError.self) { try await client.call(SendTurn(sessionID: session.id, text: "one")) }
+  #expect(refusal?.message.contains("Antigravity is not signed in on this machine.") == true)
+  signedIn.withLock { $0 = true }
+  let configuration = try await client.call(ConfigureSession(sessionID: session.id, model: "fake-large"))
+  #expect(configuration.permission == full.id && configuration.permissionModes == [full])
+
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold"))
+  while let event = try await events.next() {
+    if case .text = event { break }
+  }
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "two"))
+  var runStates: [RunState] = []
+  var streamed = ""
+  while let event = try await events.next() {
+    if case .runState(let state) = event { runStates.append(state) }
+    if case .text(_, let delta) = event { streamed += delta }
+    if event == .runState(.idle) { break }
+  }
+  // The steer's reply came before the turn ended, within it.
+  #expect(runStates == [.idle] && streamed == "steered: two")
+  let items = try await client.call(SessionItems(sessionID: session.id))
+  #expect(assistantTexts(items).joined() == "holding steered: two")
+
+  // A steer it refuses ends the turn with that refusal, not as a success.
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold"))
+  while let event = try await events.next() {
+    if case .text = event { break }
+  }
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "refuse"))
+  while let event = try await events.next() {
+    if event == .runState(.idle) { break }
+  }
+  let notices = try await client.call(SessionItems(sessionID: session.id)).compactMap { item in
+    if case .notice(let notice) = item.content { notice } else { nil }
+  }
+  #expect(notices.contains { "\($0)".contains("Steer refused") })
+}

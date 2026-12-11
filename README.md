@@ -1,7 +1,8 @@
 # Woven Matter
 
 Woven Matter is one place for all of your coding agents. Run Pi Durable,
-Codex, Claude Code, Grok Build, and OpenCode side by side in a single Mac app.
+Codex, Claude Code, Grok Build, Antigravity, and OpenCode side by side in a
+single Mac app.
 
 Any Mac or Linux machine on your Tailscale network (tailnet) can run Woven
 Matter, and with it your agents, your bots, or both. All of them share one
@@ -15,7 +16,7 @@ Woven Matter account and no hosted service in between.
 ## What you can do
 
 - **Run every harness from your Mac.** Pi Durable is built in. Codex, Claude
-  Code, Grok Build, and OpenCode use the installations and provider accounts
+  Code, Grok Build, Antigravity, and OpenCode use the installations and provider accounts
   you already have, or Settings installs them. Run as many sessions at once as you like,
   across harnesses, and choose the model for each one.
 - **Run bots.** Bots are long-running agents that keep their own files,

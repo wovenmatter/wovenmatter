@@ -1,6 +1,6 @@
 # Agent setup
 
-Woven Matter runs Pi Durable, Codex, Claude Code, Grok Build and OpenCode. Use
+Woven Matter runs Pi Durable, Codex, Claude Code, Grok Build, Antigravity and OpenCode. Use
 the installations and provider accounts you already have, or install harnesses
 from Settings. Models, sign-in and controls depend on the harness.
 

@@ -34,7 +34,7 @@ private let taskFields: [String: JSONValue] = [
   "repeatUnit": .object(["type": .string("string"), "enum": .array(repeatUnits.map(JSONValue.string)),
                          "description": .string("Repeat every `repeatInterval` of these; omit to run once.")]),
   "repeatInterval": integer("How many units between runs (default 1)."),
-  "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
+  "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, antigravity, openCode, piDurable)."),
   "projectID": text("Run in this project, in its current folder on the device running it."),
   "machineID": text("The preferred device: it runs there while that is online, else on the project's first online device. Default: the project's default device, else this one."),
   "model": text("A model of that runtime; default its default."),

@@ -112,6 +112,7 @@ enum HarnessLogo: String, CaseIterable, Sendable {
     case codex
     case claude
     case grok
+    case antigravity
     case openCode
 
     static func resolve(
@@ -126,6 +127,7 @@ enum HarnessLogo: String, CaseIterable, Sendable {
         case "codex", "codexcli", "openaicodex": .codex
         case "claude", "claudecode", "claudeai": .claude
         case "grok", "grokbuild": .grok
+        case "antigravity", "agy": .antigravity
         case "opencode", "opencodeai": .openCode
         default: nil
         }
@@ -136,6 +138,7 @@ enum HarnessLogo: String, CaseIterable, Sendable {
         case .codex: "harness-codex"
         case .claude: "harness-claude"
         case .grok: "harness-grok"
+        case .antigravity: "harness-antigravity"
         case .defaultAgent: PiDurableLogoStyle.defaultStyle.assetName
         case .openCode: "harness-opencode"
         }
