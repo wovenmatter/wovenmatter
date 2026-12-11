@@ -348,6 +348,7 @@ struct RailRow: View {
             readAheadTask?.cancel()
             dismissDetails()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in dismissDetails() }
         .contextMenu {
             if hasContextMenu {
                 if let pinMenuTitle, let onTogglePin {
@@ -568,6 +569,11 @@ struct ConversationRow: View {
         .onDisappear {
             hoverCardTask?.cancel()
             detailCardState.remove(conversationID: conversation.id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in
+            hoverCardTask?.cancel()
+            hoverCardTask = nil
+            if detailCardState.presentedConversationID == conversation.id { detailCardState.dismiss() }
         }
     }
 
@@ -1021,8 +1027,19 @@ struct RailButtonStyle: ButtonStyle {
     var onPress: ((Bool) -> Void)? = nil
 
     func makeBody(configuration: Configuration) -> some View {
+        RailButtonLabel(configuration: configuration, onPress: onPress)
+    }
+}
+
+private struct RailButtonLabel: View {
+    @Environment(\.isDragLifted) private var lifted
+    let configuration: ButtonStyleConfiguration
+    let onPress: ((Bool) -> Void)?
+
+    var body: some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.78 : 1)
+            // A row lifted to be dragged is pictured as it was before it was pressed.
+            .opacity(configuration.isPressed && !lifted ? 0.78 : 1)
             .onChange(of: configuration.isPressed) { _, pressed in onPress?(pressed) }
     }
 }
