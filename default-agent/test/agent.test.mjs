@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { claudeExecutable, claudeRequest, claudeStatus } from '../src/claude.mjs';
+import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
 import { newestFirst } from '../src/models.mjs';
 import { startAgent } from './fixtures/client.mjs';
 
@@ -154,6 +154,43 @@ test('Claude sees each tool under the name Pi gives it, and calls come back unde
   const request = claudeRequest({ messages }, { id: 'sonnet' });
   assert.deepEqual(request.inventory.map(entry => entry.name), ['mcp__woven__list_sessions', 'read', 'codemode']);
   assert.equal(request.frames[1].message.content[0].name, 'mcp__woven__list_sessions');
+});
+
+test("Claude repeats a chat up to the last request's cache breakpoint, and keeps its prompt", () => {
+  const messages = [
+    { role: 'system', content: 'You are Pi.', sections: { memory: '<memory>\nnothing yet\n</memory>' } },
+    { role: 'user', content: 'hi' },
+  ];
+  const sent = () => { const request = claudeRequest({ messages }, { id: 'sonnet' }); return { system: request.system, frames: JSON.stringify(request.frames.map(frame => frame.message)) }; };
+  const mark = ',"cache_control":{"type":"ephemeral","ttl":"1h"}';
+  const reply = content => ({ role: 'assistant', api: 'claude-agent-sdk', model: 'sonnet', content });
+  // After tool results, the breakpoint is on a text that follows them.
+  messages.push(reply([{ type: 'toolCall', id: 'toolu_1', name: 'read', arguments: {} }]),
+    { role: 'toolResult', toolCallId: 'toolu_1', content: [{ type: 'text', text: 'a' }], isError: false });
+  const first = sent();
+  assert.ok(first.frames.endsWith(`"text":"<system-reminder>End of tool results.</system-reminder>"${mark}}]}]`));
+  // Before a user's message, it is on the reply. New memory arrives as a later system message. In the
+  // prompt, it would change the head of the request.
+  messages.push(reply([{ type: 'text', text: 'Hello.' }]),
+    { role: 'system', content: '', sections: { memory: '<memory>\nlikes tea\n</memory>' } }, { role: 'user', content: 'and now?' });
+  const second = sent();
+  assert.ok(second.frames.startsWith(first.frames.slice(0, first.frames.indexOf(mark))));
+  assert.equal(second.frames.split(mark).length, 2);
+  assert.ok(second.frames.includes(`"text":"Hello."${mark}}`));
+  assert.match(second.frames, /likes tea.*and now\?/);
+  assert.equal(second.system, first.system);
+});
+
+test('a Claude model runs at a window it offers, the million asked for as [1m] where it must be', () => {
+  const opus = { value: 'opus', resolvedModel: 'claude-opus-5-5' }, older = { value: 'claude-opus-4-6' };
+  assert.deepEqual(claudeWindows(opus).choices, [400000, 1000000]);
+  assert.equal(contextWindow(opus), 400000);
+  assert.equal(contextWindow(opus, 1000000), 1000000);
+  assert.equal(contextWindow(opus, 123), 400000);
+  assert.deepEqual(claudeWindows(older).choices, [200000, 1000000]);
+  assert.equal(claudeModelName({ id: 'claude-opus-4-6', contextWindow: contextWindow(older) }), 'claude-opus-4-6');
+  assert.equal(claudeModelName({ id: 'claude-opus-4-6', contextWindow: contextWindow(older, 1000000) }), 'claude-opus-4-6[1m]');
+  assert.equal(claudeModelName({ id: 'opus', contextWindow: 1000000 }), 'opus');
 });
 
 test('the catalog lists each provider newest first, Default on top', () => {

@@ -9,14 +9,26 @@ extension Library {
 
   public func machines() async throws -> [Machine] {
     try await read { db in
-      try db.query("SELECT id, name, platform FROM machines WHERE deleted = 0 ORDER BY name, id").map(Self.machine)
+      try db.query("SELECT id, name, platform FROM machines WHERE deleted = 0 ORDER BY name, id")
+        .map { try Self.named(Self.machine($0), db) }
     }
   }
 
   public func machine(_ id: String) async throws -> Machine? {
     try await read { db in
-      try db.query("SELECT id, name, platform FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first.map(Self.machine)
+      try db.query("SELECT id, name, platform FROM machines WHERE id = ? AND deleted = 0", [.text(id)]).first
+        .map { try Self.named(Self.machine($0), db) }
     }
+  }
+
+  /// `machine` as it appears everywhere: under the name the person gave it, when there is one.
+  public func named(_ machine: Machine) async throws -> Machine {
+    try await read { db in try Self.named(machine, db) }
+  }
+
+  private static func named(_ machine: Machine, _ db: Connection) throws -> Machine {
+    guard let name = try setting(deviceNameSetting(machine.id), db)?.value.string, !name.isEmpty else { return machine }
+    return Machine(id: machine.id, name: name, ownName: machine.ownName ?? machine.name, platform: machine.platform)
   }
 
   @discardableResult
@@ -550,10 +562,12 @@ extension Library {
   }
 
   public func setting(_ key: String) async throws -> Setting? {
-    try await read { db in
-      try db.query("SELECT id, value FROM settings WHERE id = ? AND deleted = 0 AND value != 'null'", [.text(key)]).first
-        .map(Self.setting)
-    }
+    try await read { db in try Self.setting(key, db) }
+  }
+
+  private static func setting(_ key: String, _ db: Connection) throws -> Setting? {
+    try db.query("SELECT id, value FROM settings WHERE id = ? AND deleted = 0 AND value != 'null'", [.text(key)]).first
+      .map(Self.setting)
   }
 
   /// Sets a setting everywhere; setting `null` unsets it.

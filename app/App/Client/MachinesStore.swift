@@ -40,7 +40,7 @@ final class MachinesStore {
     private func machine(_ status: MachineStatus) -> Machine {
         let connection = status.isThisMachine ? server : connections?.remotes[status.machine.id]
         let runtimes = machineRuntimes[status.machine.id] ?? []
-        return Machine(id: status.machine.id, name: status.machine.name,
+        return Machine(id: status.machine.id, name: status.machine.name, ownName: status.machine.ownName ?? status.machine.name,
                        platform: status.machine.platform == .linux ? .linux : .mac,
                        isThisMachine: status.isThisMachine,
                        connection: connectionState(status, connected: connection?.isConnected == true), syncs: status.syncs,

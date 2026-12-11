@@ -13,7 +13,8 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
-import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { getSystemMessageText, renderSystemMessageUpdate } from "@earendil-works/pi-ai/utils/text";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { ErrorIssue } from "../issues.ts";
 import { CLAUDE_AGENT_API } from "../compaction/native.ts";
 import { CATALOG_REFRESH_MS } from "../model-catalog.ts";
@@ -25,6 +26,7 @@ import {
   type ClaudeSdkFrame,
 } from "./runtime.ts";
 import { NATIVE_KEY } from "../host/credentials.ts";
+import { claudeFacts, claudeModelName, noteReportedModel } from "./window.ts";
 
 /**
  * Claude through the Claude Agent SDK (Claude Code), so a Claude subscription works, after Woven
@@ -39,6 +41,18 @@ export const CLAUDE_SUBSCRIPTION_PROVIDER = "claude-subscription";
 export const CLAUDE_AGENT_BASE_URL = "process://claude-agent-sdk";
 /** The most of a request body sent in `CLAUDE_CODE_EXTRA_BODY`, under Linux's 128 KiB per environment string. */
 export const MAX_EXTRA_BODY = 120 * 1024;
+
+/**
+ * The cache lifetime of a bot's conversation: Claude Code's own for a subscription. Breakpoints of
+ * one request must not mix a shorter lifetime before a longer one, so Claude Code is told to use
+ * this one too (`CLAUDE_CODE_PROMPT_CACHE_TTL`).
+ */
+export const CACHE_TTL = "1h";
+const CACHE_CONTROL = { type: "ephemeral", ttl: CACHE_TTL };
+/** The content blocks that can carry a cache breakpoint (thinking blocks cannot). */
+const CACHEABLE = new Set(["text", "tool_use"]);
+/** Follows every turn's tool results, to carry the cache breakpoint (see `markCache`). */
+const RESULTS_END = "<system-reminder>End of tool results.</system-reminder>";
 
 /** Set on a compaction request (`Models.stream` options); the summary comes back on the result. */
 export type ClaudeCompactOptions = { readonly botCompact?: { readonly instructions?: string } };
@@ -100,11 +114,24 @@ export function claudeRequest(messages: readonly Message[], model: Model<Api>, c
     };
   });
   const frames: ClaudeSdkFrame[] = [];
+  // The prompt is the conversation's first system message. A later one (new memory, a changed
+  // roster) stays where it happened, as Pi keeps it for an API that takes system messages
+  // mid-conversation: folded into the prompt, it would change the head of the request, and the
+  // whole conversation after it would be written to the cache again.
+  let system: string | undefined;
   for (const message of messages) {
     let role: "user" | "assistant";
     let content: Block[];
-    if (message.role === "system") continue;
-    if (message.role === "assistant") {
+    if (message.role === "system") {
+      if (system === undefined) {
+        system = getSystemMessageText(message);
+        continue;
+      }
+      const update = renderSystemMessageUpdate(message);
+      if (!update) continue;
+      role = "user";
+      content = [{ type: "text", text: `<system-reminder>\n${update}\n</system-reminder>` }];
+    } else if (message.role === "assistant") {
       role = "assistant";
       content = message.content.flatMap((block): Block[] => {
         if (block.type === "text") return block.text ? [{ type: "text", text: block.text }] : [];
@@ -158,6 +185,7 @@ export function claudeRequest(messages: readonly Message[], model: Model<Api>, c
   if (!compact && frames.at(-1)?.type !== "user") {
     throw new ClaudeAgentError("Claude needs a user message or tool result to continue.");
   }
+  markCache(frames);
   // Claude Code takes the tools in one environment variable, which Linux caps at 128 KiB.
   const extraBody = JSON.stringify({ tools: inventory });
   if (Buffer.byteLength(extraBody) > MAX_EXTRA_BODY) {
@@ -165,7 +193,32 @@ export function claudeRequest(messages: readonly Message[], model: Model<Api>, c
       `This bot's tools are too large to send through Claude Code (${Math.round(Buffer.byteLength(extraBody) / 1024)} KB).`,
     );
   }
-  return { frames, inventory, extraBody, names, system: getCurrentSystemPrompt(messages) };
+  return { frames, inventory, extraBody, names, system: system ?? "" };
+}
+
+/**
+ * Claude Code ends each request with a message of its own (its environment and the date) and puts
+ * the conversation's only cache breakpoint on it. The next request is a new process that replays
+ * the history without that message, so nothing after the system prompt would ever be read from the
+ * cache. This adds a breakpoint on the conversation itself.
+ *
+ * That message also changes how the API reads the turn just before it: a breakpoint on a tool
+ * result or on the user's message there is never read back. One on a text after the tool results
+ * is, and so is one on the reply before a user's message. Both were measured against the API.
+ */
+function markCache(frames: readonly ClaudeSdkFrame[]): void {
+  for (const frame of frames) {
+    const { content } = frame.message;
+    const results = content.filter((block) => block.type === "tool_result");
+    if (results.length === 0) continue;
+    const rest = content.filter((block) => block.type !== "tool_result");
+    content.splice(0, content.length, ...results, { type: "text", text: RESULTS_END }, ...rest);
+  }
+  const last = frames.at(-1);
+  const results = last?.message.content.findLast((block) => block.text === RESULTS_END);
+  const reply = frames.findLast((frame) => frame.type === "assistant");
+  const at = results ?? reply?.message.content.findLast((block) => CACHEABLE.has(block.type));
+  if (at) at.cache_control = CACHE_CONTROL;
 }
 
 function usageOf(native: Block): Usage {
@@ -177,6 +230,18 @@ function usageOf(native: Block): Usage {
   usage.cacheWrite = native.cache_creation_input_tokens ?? 0;
   usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
   return usage;
+}
+
+/** What a whole query used, in a reply's terms. `/compact` reports its request only per model. */
+function queryUsage(models: Record<string, Block> | undefined): Block {
+  const total = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  for (const used of Object.values(models ?? {})) {
+    total.input_tokens += used.inputTokens ?? 0;
+    total.output_tokens += used.outputTokens ?? 0;
+    total.cache_read_input_tokens += used.cacheReadInputTokens ?? 0;
+    total.cache_creation_input_tokens += used.cacheCreationInputTokens ?? 0;
+  }
+  return total;
 }
 
 const EFFORT: Record<string, string> = {
@@ -308,6 +373,12 @@ export class ClaudeAgentStream {
     let resultUsage: Block;
     let stopReason: string | undefined;
     let started = false;
+    // Kept as it arrives, so a stop mid-reply keeps what the call used.
+    const used = (native: Block) => {
+      if (!native) return;
+      replyUsage = { ...replyUsage, ...native };
+      message.usage = usageOf(replyUsage);
+    };
     const indices = new Map<number, number>();
     const textual = message.content as Block[];
 
@@ -315,6 +386,7 @@ export class ClaudeAgentStream {
       if (event.type === "message_start") {
         if (replyId !== undefined && event.message?.id !== replyId) return;
         replyId = event.message?.id;
+        used(event.message?.usage);
         if (!started) {
           started = true;
           message.responseId = replyId;
@@ -322,6 +394,8 @@ export class ClaudeAgentStream {
         }
         return;
       }
+      // The reply's closing counts. Its start, which the assistant frames repeat, counts no output yet.
+      if (event.type === "message_delta") return used(event.usage);
       if (event.type === "content_block_start") {
         const block = event.content_block;
         if (block?.type !== "text" && block?.type !== "thinking") return;
@@ -385,8 +459,12 @@ export class ClaudeAgentStream {
         options: {
           cwd: workspace,
           // Claude Code merges this into its request: the tools replace its own empty list.
-          env: { ...this.#runtime.environment(), CLAUDE_CODE_EXTRA_BODY: request.extraBody },
-          model: model.id,
+          env: {
+            ...this.#runtime.environment(),
+            CLAUDE_CODE_EXTRA_BODY: request.extraBody,
+            CLAUDE_CODE_PROMPT_CACHE_TTL: CACHE_TTL,
+          },
+          model: claudeModelName(model),
           tools: [],
           skills: [],
           settingSources: [],
@@ -426,8 +504,9 @@ export class ClaudeAgentStream {
           acknowledge = undefined;
           resolve();
         } else if (event.type === "result") {
-          resultUsage = event.usage ?? resultUsage;
-          if (!replyUsage && compact !== undefined && resultUsage) message.usage = usageOf(resultUsage);
+          resultUsage = queryUsage(event.modelUsage);
+          for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage as object);
+          if (!replyUsage && compact !== undefined) message.usage = usageOf(resultUsage);
           // A tool call ends the only allowed turn: Pi, not Claude Code, runs the tool.
           if (event.is_error && event.subtype !== "error_max_turns") {
             const reported = [event.api_error_status, event.result, ...(event.errors ?? [])]
@@ -452,9 +531,7 @@ export class ClaudeAgentStream {
           if (replyId === undefined) replyId = id;
           if (id !== replyId) continue;
           reply.push(...(event.message?.content ?? []));
-          replyUsage = event.message?.usage ?? replyUsage;
-          // Kept as it arrives, so a stop after this frame keeps what the call used.
-          if (replyUsage) message.usage = usageOf(replyUsage);
+          if (!replyUsage) used(event.message?.usage);
           stopReason = event.message?.stop_reason ?? stopReason;
         }
       }
@@ -554,8 +631,15 @@ function modelName(model: ClaudeCodeModel): string {
   return number ? `${title} ${number.replace("-", ".")}` : model.displayName;
 }
 
-/** A Claude Code model as pi-ai lists it, defined as Pi Durable defines it (`default-agent/src/claude.mjs`). */
-export function claudeCodeModel(model: ClaudeCodeModel): Model<Api> & { readonly resolvedModel?: string } {
+/**
+ * A Claude Code model as pi-ai lists it, with the context window chosen for it. Pi Durable defines
+ * its own the same way (`default-agent/src/claude.mjs`).
+ */
+export function claudeCodeModel(
+  model: ClaudeCodeModel,
+  chosen?: number,
+): Model<Api> & { readonly resolvedModel?: string; readonly contextWindows?: readonly number[] } {
+  const facts = claudeFacts(model);
   const levels = model.supportedEffortLevels ?? [];
   return {
     id: model.value,
@@ -571,11 +655,10 @@ export function claudeCodeModel(model: ClaudeCodeModel): Model<Api> & { readonly
         level === "off" || levels.includes(level) ? level : null,
       ]),
     ),
-    contextWindow: 200_000,
-    maxTokens: 32_000,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    ...facts,
+    ...(chosen && facts.contextWindows.includes(chosen) ? { contextWindow: chosen } : {}),
     ...(model.resolvedModel ? { resolvedModel: model.resolvedModel } : {}),
-  } as unknown as Model<Api> & { readonly resolvedModel?: string };
+  } as unknown as Model<Api> & { readonly resolvedModel?: string; readonly contextWindows?: readonly number[] };
 }
 
 /** Claude Code's models in a stored catalog, or undefined when it holds none of them. */
@@ -618,14 +701,15 @@ export function claudeAgentProvider(options: ClaudeAgentOptions): ClaudeAgentPro
     models: [],
     api: { stream, streamSimple: stream },
   } as unknown as Parameters<typeof createProvider>[0]);
-  let listed: readonly Model<Api>[] = [];
+  let listed: readonly ClaudeCodeModel[] = [];
   const show = (models: readonly ClaudeCodeModel[] | undefined) => {
-    if (models) listed = models.map(claudeCodeModel);
+    if (models) listed = models;
   };
+  const getModels = () => listed.map((model) => claudeCodeModel(model, options.contextWindow?.(model.value)));
   const provider = {
     ...base,
-    getModels: () => listed,
-    getAllModels: () => listed,
+    getModels,
+    getAllModels: getModels,
     refreshModels: async (context: RefreshModelsContext) => {
       const stored = storedModels(context.stored);
       const shown = await context.publish({ update: () => show(stored) });

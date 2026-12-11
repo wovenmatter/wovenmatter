@@ -329,15 +329,6 @@ actor SessionManager {
     }
   }
 
-  /// Reads `kind` again when what it offers changed here, such as its model
-  /// servers, so a new chat offers the change. One not read yet is read when asked.
-  func relearn(_ kind: RuntimeKind) async {
-    while let running = learning[kind] { _ = await running.value }
-    guard learned.remove(kind) != nil else { return }
-    failed[kind] = nil
-    await learn(kind)
-  }
-
   /// Runtimes read since this server started.
   private var learned: Set<RuntimeKind> = []
 
@@ -354,6 +345,19 @@ actor SessionManager {
   /// When reading each runtime's options last failed, so one that does not
   /// answer is not opened again for every request.
   private var failed: [RuntimeKind: ContinuousClock.Instant] = [:]
+
+  /// Reads what `kind` offers again without waiting for it, now that what it
+  /// offers changed (Pi Durable's model servers), so new chats offer that
+  /// too. A read under way may have begun before the change, so another
+  /// follows it.
+  func readAgain(_ kind: RuntimeKind) {
+    learned.remove(kind)
+    failed[kind] = nil
+    if learning[kind] != nil { changedWhileRead.insert(kind) } else { Task { await learn(kind) } }
+  }
+
+  /// Runtimes whose offers changed while they were being read.
+  private var changedWhileRead: Set<RuntimeKind> = []
 
   /// Opens `kind` with no chat, in a scratch directory of its own, to read
   /// its models, each model's thinking levels, its permission modes and
@@ -380,6 +384,10 @@ actor SessionManager {
     learning[kind] = task
     let read = await task.value
     learning[kind] = nil
+    if changedWhileRead.remove(kind) != nil {
+      Task { await learn(kind) }
+      return
+    }
     guard let read else { return }
     if read { learned.insert(kind) }
     failed[kind] = read ? nil : ContinuousClock.now
@@ -2327,9 +2335,8 @@ actor SessionHost {
 }
 
 extension Library {
-  /// A device as every Mac's sidebar names it: the name the person gave it, or its machine's.
+  /// What a device goes by everywhere.
   func deviceName(_ machineID: String) async -> String {
-    if case .string(let name)? = try? await setting(deviceNameSetting(machineID))?.value, !name.isEmpty { return name }
-    return (try? await machine(machineID))?.name ?? "another device"
+    (try? await machine(machineID))?.name ?? "another device"
   }
 }

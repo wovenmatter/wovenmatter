@@ -375,6 +375,13 @@ private struct SettingsAgentModelsView: View {
                     .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
             }
             Spacer(minLength: 8)
+            if item.contextWindows.count > 1 {
+                SettingsPicker("Context window of \(item.name)", selection: contextWindow(of: item),
+                               options: item.contextWindows, popoverWidth: 160) {
+                    PiBotModelFacts.tokens(Double($0)) + " context"
+                }
+                .fixedSize()
+            }
             Button { agent.move(item.id, by: -1) } label: { Image(systemName: "chevron.up") }
                 .accessibilityLabel("Move \(item.name) earlier").disabled(!row.canMoveEarlier)
             Button { agent.move(item.id, by: 1) } label: { Image(systemName: "chevron.down") }
@@ -387,6 +394,17 @@ private struct SettingsAgentModelsView: View {
         .frame(minHeight: SettingsMetrics.rowHeight)
         .buttonStyle(SettingsQuietButtonStyle())
         .disabled(!editable)
+    }
+
+    private func contextWindow(of item: PiDurableModel) -> Binding<Int> {
+        Binding(get: {
+            agent.configuration.contextWindows[item.id].flatMap { item.contextWindows.contains($0) ? $0 : nil }
+                ?? item.contextWindow ?? item.contextWindows[0]
+        }, set: { tokens in
+            var config = agent.configuration
+            config.contextWindows[item.id] = tokens == item.contextWindows.first ? nil : tokens
+            agent.configuration = config
+        })
     }
 
     @ViewBuilder private var fallbacks: some View {

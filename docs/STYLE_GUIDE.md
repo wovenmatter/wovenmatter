@@ -24,7 +24,8 @@ when an intentional design change is accepted.
   numeric displays.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
   Markdown links and SwiftUI external-link labels so they stand out against the
-  body text. The shared token supplies lighter green in Dark.
+  body text. The shared token supplies lighter green in Dark. Links in text
+  show the arrow pointer, not the text I-beam.
 - **Composer selectors:** use title-case popout headings, such as `Thinking Level`,
   without all-caps styling or expanded letter spacing. Keep saved-default actions
   out of the conversation selector popouts. Composer model buttons show only the
@@ -51,7 +52,7 @@ when an intentional design change is accepted.
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings,
   and, once the chat has started, the others dimmed. Its project picker
-  lists All projects, then every project in the sidebar's order; a chat
+  reads No project when none is chosen and lists No project, then every project in the sidebar's order; a chat
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
@@ -70,8 +71,8 @@ when an intentional design change is accepted.
   progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
   Mac and Linux devices that are reachable now; Settings → Devices keeps
   every saved device with its connection state. Each device's page, this Mac's
-  included, shows its status, then **Appears as**: its name in every Mac's sidebar
-  and composer, which leaves the machine's name as it is. Never add an "Unavailable
+  included, shows its status, then **Appears as**: its name everywhere, which
+  leaves the machine's own name as it is and goes back to it when emptied. Never add an "Unavailable
   device" group: chats whose device is not listed stay in All projects.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
@@ -155,8 +156,11 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row shows only its name and
-  opens its main channel; a chevron reveals its threads, pinned first and then newest
+  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  message's time at the far right, then one line of that message under them. The last message
+  is the newest sent or received in its main channel or, while its threads are hidden, in any
+  of them. It
+  opens its main channel; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
@@ -167,7 +171,7 @@ when an intentional design change is accepted.
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
-  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
+  the bots, with the same row, chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while
@@ -409,6 +413,16 @@ when an intentional design change is accepted.
   execution owner. The number on a project's row counts its chats, notes and apps.
   Project hover cards match chat previews and show how many of each it has, and
   each device with its root directory and additional reference directories.
+- **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
+  dragged there, and the drop makes that menu's move: projects, pinned chats, notes
+  and apps, Inbox pins, bot groups and bots reorder; chats, notes and apps drop onto a
+  project or All projects; bots drop onto a group heading or an existing team's manager. The
+  row lifts and follows the pointer; the rows part where it would land and it settles into
+  that place. Over a row to drop into, that row is shaded, with no outline, and the lifted
+  row shrinks under the pointer. Let go anywhere else, or press Escape, and it goes back; let
+  go where it was picked up, at once, and it is a click. Holding a drag over a page's back
+  button opens the projects. A move shows at once, before it is saved. Only a row that can
+  go somewhere lifts. Add no drag handles or hints.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a content-rail page's title and in its font (13-point
   semibold). Beside the button that hides the sidebar, New chat and then New note look
@@ -425,8 +439,11 @@ when an intentional design change is accepted.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
-  has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
+  has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
+  inside; empty and status rows are at least a row tall. A row's time, like every time
+  something happened, is the time of day today and the weekday for the six days before; older
+  ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
+  the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:

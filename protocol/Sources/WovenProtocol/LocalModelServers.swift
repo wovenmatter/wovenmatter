@@ -20,6 +20,10 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   /// server was last checked, such as Magnitude's `name`. OpenAI's catalog has
   /// none. Only for showing: requests always use the model's id.
   public var reportedNames: [String: String]?
+  /// The reasoning each model's catalog entry reported when the server was
+  /// last checked, by model. OpenAI's catalog has no such field, so a model
+  /// without one is used without naming an effort.
+  public var reportedReasoning: [String: LocalModelReasoning]?
 
   /// The context windows a person can set: any positive count of tokens that fits 32 bits.
   public static let contextWindowRange = 1...2_147_483_647
@@ -29,7 +33,7 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
 
   public init(id: String, url: String, models: [String], verifiedAt: Date,
               reportedContextWindows: [String: Int]? = nil, contextWindows: [String: Int]? = nil,
-              reportedNames: [String: String]? = nil) {
+              reportedNames: [String: String]? = nil, reportedReasoning: [String: LocalModelReasoning]? = nil) {
     self.id = id
     self.url = url
     self.models = models
@@ -37,6 +41,7 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
     self.reportedContextWindows = reportedContextWindows
     self.contextWindows = contextWindows
     self.reportedNames = reportedNames
+    self.reportedReasoning = reportedReasoning
   }
 
   /// The context window Pi Durable uses for `model`: the one set, else the one
@@ -105,6 +110,24 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   }
 }
 
+/// What a model server reported about one model's reasoning: the efforts it
+/// takes, by the server's own names (`none` for none), the one it uses when a
+/// request names none, whether it reasons unasked, and whether it always
+/// reasons. Pi Durable offers a thinking level for each effort it knows.
+public struct LocalModelReasoning: Codable, Sendable, Hashable {
+  public var efforts: [String]
+  public var defaultEffort: String?
+  public var defaultEnabled: Bool?
+  public var mandatory: Bool?
+
+  public init(efforts: [String], defaultEffort: String? = nil, defaultEnabled: Bool? = nil, mandatory: Bool? = nil) {
+    self.efforts = efforts
+    self.defaultEffort = defaultEffort
+    self.defaultEnabled = defaultEnabled
+    self.mandatory = mandatory
+  }
+}
+
 /// The model servers of the machine asked.
 public struct ListLocalModelServers: Request {
   public static let method = "localModelServers.list"
@@ -115,7 +138,7 @@ public struct ListLocalModelServers: Request {
 /// Checks a model server from the machine asked and saves it there. With
 /// `replacing`, that server is checked again with its URL; an empty key keeps
 /// its saved one. Checking again takes the catalog's models, reported context
-/// windows and names afresh and keeps the windows the person set.
+/// windows, names and reasoning afresh and keeps the windows the person set.
 public struct ConnectLocalModelServer: Request {
   public static let method = "localModelServers.connect"
   public typealias Reply = LocalModelServer
