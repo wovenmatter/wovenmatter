@@ -33,7 +33,8 @@ func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: 
       + (called.isEmpty ? "" : " calling \(called.joined(separator: ", "))") + ": \(output)"
   case .notice(let notice):
     guard notice.kind != .turnEnded else { return nil }
-    return "#\(item.sequence) notice: \(notice.text)"
+    let subagents = notice.subagents.map { " (subagent sessions " + $0.map(\.sessionID).joined(separator: ", ") + ")" } ?? ""
+    return "#\(item.sequence) notice: \(notice.text)\(subagents)"
   case .visualReply(let reply):
     return "#\(item.sequence) visual reply shown in the chat: \(reply.title)"
   }

@@ -10,6 +10,7 @@ struct WorkspaceSessionIndicators: View {
     let sessionID: String
     var body: some View {
         HStack(spacing: 5) {
+            WorkspaceSubagentBadge(sessionID: sessionID)
             if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")

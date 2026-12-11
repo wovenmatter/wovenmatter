@@ -115,6 +115,18 @@ conversation; the choices come from the harness.
 **Recents** in the sidebar returns you to recent work. Right-click a chat to
 **Rename** it.
 
+### Subagents
+
+Ask an agent to hand work to other agents, on any harness, model or machine,
+and it starts them as its subagents. Each shows in the chat as a card with its
+harness, model, status and time; click it to open its chat, or hover to stop
+it. When a subagent finishes, its result goes back to the agent that started
+it, which carries on. Stopping a chat also stops its subagents. A subagent
+never gets more permission than the chat that started it, and permission
+requests always come to you. Subagents stay out of your Inbox unless they need
+your approval; the chat's own row says when one needs your approval or an
+answer.
+
 ## Chats on other machines
 
 A chat on another Mac or a Linux machine streams live from that machine while

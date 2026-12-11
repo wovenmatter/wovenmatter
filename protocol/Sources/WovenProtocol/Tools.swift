@@ -90,16 +90,33 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// caller's turn answers, when the person sent one: its window takes the
   /// turn's browser calls.
   public var fromMachine: String?
+  /// For a chat session, the permission mode it runs with now, by its
+  /// runtime's id, and that mode's rank (how much it lets through without the
+  /// person, 0 to 3): the ceiling of the sessions it starts or changes. Set
+  /// by its own server before a call goes to another machine's.
+  public var permission: String?
+  public var permissionRank: Int?
+  /// For a chat session, the Woven tool groups it may use now: the most the
+  /// sessions it starts may use. Set by its own server with `permission`.
+  public var toolGroups: Set<ToolGroup>?
 
   public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil,
-              botConversation: BotConversation? = nil, fromMachine: String? = nil) {
+              botConversation: BotConversation? = nil, fromMachine: String? = nil, permission: String? = nil,
+              permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
     self.botID = botID
     self.inForum = inForum
     self.botConversation = botConversation
     self.fromMachine = fromMachine
+    self.permission = permission
+    self.permissionRank = permissionRank
+    self.toolGroups = toolGroups
   }
+
+  /// A chat session, rather than a bot or an agent outside Woven Matter:
+  /// the sessions it starts are its subagents.
+  public var isChatSession: Bool { sessionID != nil && botID == nil }
 }
 
 /// A group of Woven tools a session or a bot may be allowed or refused. Tools

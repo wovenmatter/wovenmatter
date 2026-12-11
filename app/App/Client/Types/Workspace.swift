@@ -88,7 +88,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// The name of the runtime it runs on, for every runtime a server has.
     var runtimeName: String
     var title: String
-    var unread: Bool
+    /// Something came that the person has not seen, as its owner lists it.
+    var listedUnread: Bool
     var lastMessagePreview: String?
     var lastMessageAt: Date?
     var isScheduledTask: Bool
@@ -110,6 +111,21 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
+    /// The chat session that started it as its subagent.
+    var parentID: String? = nil
+    /// What its running turn waits on the person for, as `activity` is `.blocked`.
+    var awaiting: Prompt.Kind? = nil
+    /// Where it stands as a subagent, from its synced transcript.
+    var subagent: SubagentStanding? = nil
+    /// A subagent its parent looks after (`WorkspaceStore.quieted`).
+    var isQuiet = false
+
+    /// It shows as unread: something came that the person has not seen, and
+    /// no parent looks after it. Set false once the person has seen it.
+    var unread: Bool {
+        get { listedUnread && !isQuiet }
+        set { listedUnread = newValue }
+    }
 }
 
 /// A note or app as the sidebar lists it. The document itself is opened

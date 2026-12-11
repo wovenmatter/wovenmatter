@@ -30,7 +30,7 @@ final class RunBoard: Sendable {
 
   func set(_ value: SessionRunState) {
     let subscribers = state.withLock { state -> [AsyncStream<SessionRunState>.Continuation] in
-      let idle = value.run == .idle && !value.awaiting
+      let idle = value.run == .idle && value.awaiting == nil
       guard state.states[value.sessionID] != value, !(idle && state.states[value.sessionID] == nil) else { return [] }
       state.states[value.sessionID] = idle ? nil : value
       return Array(state.subscribers.values)
@@ -133,6 +133,26 @@ final class RuntimeConfigurations: Sendable {
   /// The thinking levels `model` itself last offered, here or on any machine.
   func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
     levels.withLock { $0[kind]?[model] } ?? shared.withLock { $0[kind]?.modelThinkingLevels[model] }
+  }
+
+  /// A harness with the model and thinking level a session reports, or for
+  /// what it does not say, those it was given, each named as the runtime
+  /// names it, from what it reports or else last reported here or anywhere.
+  func stamp(_ kind: RuntimeKind, _ reported: SessionConfiguration = SessionConfiguration(), model given: String?,
+             thinking givenThinking: String?) -> RuntimeStamp {
+    let model = reported.model ?? given
+    let thinking = reported.model == nil ? givenThinking : reported.thinking
+    let models = reported.models.isEmpty ? configuration(kind)?.models ?? [] : reported.models
+    let levels = reported.thinkingLevels.isEmpty
+      ? model.flatMap { thinkingLevels(kind, model: $0) } ?? [] : reported.thinkingLevels
+    return RuntimeStamp(runtime: kind, model: model, modelName: models.first { $0.id == model }?.name,
+                        thinking: thinking, thinkingName: levels.first { $0.id == thinking }?.name)
+  }
+
+  /// The name `kind` gives its permission mode `mode`, as it last reported it.
+  func permissionName(_ kind: RuntimeKind, _ mode: String?) -> String? {
+    guard let mode else { return nil }
+    return configuration(kind)?.permissionModes.first { $0.id == mode }?.name
   }
 
   /// Every thinking level any of `kind`'s models offered, here or on any machine.
@@ -278,6 +298,9 @@ actor SessionManager {
   nonisolated let firstMessages = FirstMessageHook()
   /// Told when a turn of a runtime that keeps its own history ends.
   nonisolated let historyTurns = HistoryTurnHook()
+  /// Told of each session's prompts, for its parent, and asked what its
+  /// turns are told of its subagents (`Subagents`).
+  nonisolated let subagentEvents = SubagentHook()
 
   init(library: Library, runtimes: [any Runtime], scratch: URL, worktrees: URL? = nil, foldersRoot: URL? = nil,
        toolKeys: ToolKeys? = nil, gateway: GatewayService? = nil) {
@@ -453,10 +476,11 @@ actor SessionManager {
   /// session starts with until the person's own take (`chosenByPerson`); an
   /// asked model's level is what a new chat with that model would start with.
   /// `tools`: the groups of Woven tools it may use, saved in the same write;
-  /// nil follows the defaults for new chats.
+  /// nil follows the defaults for new chats. `parent`: the chat session whose
+  /// subagent it is, and whether it wakes that session (`Subagents`).
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
               byPerson: Bool = false, asked: SessionChoices = SessionChoices(),
-              tools: Set<ToolGroup>? = nil) async throws -> Session {
+              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -482,7 +506,7 @@ actor SessionManager {
     if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission,
-                                                  tools: tools)
+                                                  tools: tools, parentID: parent?.id, wakesParent: parent?.wakes ?? false)
     if byPerson {
       createdByPerson.insert(id)
       await configurations.record(kind, asked.model == nil ? used : await newChoices(kind).used)
@@ -498,7 +522,8 @@ actor SessionManager {
   /// Creates a session on this machine as `create` does, with `given` asked
   /// as `named` names them and checked once its runtime is open (`choose`),
   /// and `tools`, the groups of Woven tools it may use (nil follows the
-  /// defaults for new chats); then `first` says its first message. A level
+  /// defaults for new chats), and `parent` as `create` has it; then `first`
+  /// says its first message. A level
   /// left to the defaults is the one a new chat with the model it runs would
   /// take. `byPerson`: the person started it, so the choices of theirs that
   /// took are what the runtime was last used with, once the message went.
@@ -507,13 +532,13 @@ actor SessionManager {
   /// session while nothing was said in it. Returns it with what it runs
   /// with, as its runtime said; nil while the runtime cannot start.
   nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
-                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false,
+                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
     -> (session: Session, shown: SessionConfiguration?) {
     let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
     let session = try await create(runtime: kind, title: title, folderID: folderID, byPerson: byPerson, asked: asked,
-                                   tools: tools)
+                                   tools: tools, parent: parent)
     created(session)
     var shown: SessionConfiguration?
     var refused = false
@@ -610,7 +635,7 @@ actor SessionManager {
                            configurations: configurations, tools: toolAccess(sessionID, runtime),
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
-                           botReplyConversations: botReplyConversations)
+                           botReplyConversations: botReplyConversations, subagents: subagentEvents)
     hosts[sessionID] = host
     return host
   }
@@ -1165,6 +1190,7 @@ actor SessionHost {
   private var botReplyConversations: [String: BotConversation]
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
+  private let subagents: SubagentHook?
   /// What its runtime opens with may say what the runtime was last used with
   /// (`RuntimeConfigurations.seed`): only a session the person has just
   /// started, never one another session or a bot started or reopened later.
@@ -1175,6 +1201,8 @@ actor SessionHost {
   private var untaken = false
   /// The harness and model the running turn answers with, saved with its end.
   private var turnRan: RuntimeStamp?
+  /// The running turn ends for a move after which its agent goes on.
+  private var movesOn = false
   /// What the chat's last turn the person or an agent started ran with, read
   /// from the saved turns once (`lastRanRead`), so a change shows at the
   /// next turn (`modelChanged`).
@@ -1184,7 +1212,8 @@ actor SessionHost {
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
        configurations: RuntimeConfigurations, tools: (@Sendable () async -> ToolAccess?)? = nil, firstMessages: FirstMessageHook? = nil,
        historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
-       botReplyConversations: [String: BotConversation] = [:]) {
+       botReplyConversations: [String: BotConversation] = [:], subagents: SubagentHook? = nil) {
+    self.subagents = subagents
     self.botReplyConversations = botReplyConversations
     self.seedsLastUsed = seedsLastUsed
     self.firstMessages = firstMessages
@@ -1263,14 +1292,17 @@ actor SessionHost {
   /// goal is no longer the session's.
   /// `fromMachine` is the machine whose app the person sent it from.
   /// With `saves` false, the message is not saved as one: something else
-  /// in the chat stands for it.
+  /// in the chat stands for it. `record` is saved in its place, in the same
+  /// step (a subagent's report). `isReport`: it is subagents' report, refused
+  /// as busy while a question or approval waits, in Trash, and once the
+  /// chat's newest turn was stopped.
   /// `switching`: the harness the person picked for this message, which the
   /// chat switches to first (`switchHarness`), only between turns: while a
   /// turn runs or waits for an answer it is refused as busy.
   /// Whatever the chat's native session missed goes first (`handover`).
   func send(_ text: String, attachments: [Attachment], author: ItemAuthor? = nil, delivered override: String? = nil,
             steers: Bool = true, goal: String? = nil, fromMachine: String? = nil, saves: Bool = true,
-            switching: SessionManager.HarnessSwitch? = nil) async throws {
+            switching: SessionManager.HarnessSwitch? = nil, record: ItemContent? = nil, isReport: Bool = false) async throws {
     // Sends go one at a time, through their saves, while a steer frees the
     // lane for the runtime's reply.
     await enterSending()
@@ -1289,9 +1321,12 @@ actor SessionHost {
         throw ProtocolError(.busy, "A turn is running. Send again once it ends to switch harness.")
       }
       guard run == .idle || steers else { throw ProtocolError(.busy, "A turn is already running.") }
+      guard !isReport || prompts.isEmpty else { throw ProtocolError(.busy, "It waits for an answer.") }
       return true
     }
     guard try goes() else { return }
+    // Nor does a report go to a chat in Trash, decided in the lane, as it goes.
+    if isReport, try await library.session(sessionID)?.archived != false { throw ProtocolError(.busy, "It is in Trash.") }
     var files: [TurnAttachment] = []
     for attachment in attachments {
       guard let file = try await library.contentFile(attachment.digest) else {
@@ -1330,9 +1365,15 @@ actor SessionHost {
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
     } ?? text
+    // What it is told first of its subagents (that Stop stopped some), read
+    // before the message is saved, and again once a turn ended as it came.
+    // A slash command goes as it is, and the next message is told
+    // (`untoldStops` passes over them).
+    func subagentsNote() async -> String? { text.hasPrefix("/") ? nil : await subagents?.preamble(sessionID) }
+    var told = await subagentsNote()
     if run == .running {
-      if try await steer(Turn(text: delivered, attachments: files), saving: text, attachments: attachments, author: author,
-                         fromMachine: fromMachine) {
+      if try await steer(Turn(text: told.map { $0 + "\n\n" + delivered } ?? delivered, attachments: files), saving: text,
+                         attachments: attachments, author: author, fromMachine: fromMachine, record: record) {
         return
       }
       // The runtime's turn ended as the message came. Once that end is
@@ -1344,6 +1385,13 @@ actor SessionHost {
       }
       if run == .nativeSessionGone { throw Self.goneError }
       guard run == .idle else { throw ProtocolError(.failed, "The runtime did not finish its turn.") }
+      told = await subagentsNote()
+    }
+    // A report never starts a turn after a stopped one, nor after a turn
+    // that ended, perhaps by Stop, as it came to steer it. Decided here, in
+    // the lane that saves a turn's end, so a Stop just before it is seen.
+    if isReport, (try? await library.stoppedLast(sessionID)) != false {
+      throw ProtocolError(.busy, "Its newest turn was stopped.")
     }
     if author == nil {
       interrupted = false
@@ -1369,7 +1417,7 @@ actor SessionHost {
     let isCommand = word.map { word in commands.contains { $0.name == word } } ?? false
     let handed = isCommand ? nil : try await handover()
     let note = handed?.note
-    let turn = Turn(text: note.map { $0 + "\n\n" + delivered } ?? delivered, attachments: files)
+    let turn = Turn(text: ([note, told].compactMap { $0 } + [delivered]).joined(separator: "\n\n"), attachments: files)
     let ran = stamp()
     await noteModelChange(to: ran)
     let before = lastSequence ?? 0
@@ -1378,8 +1426,8 @@ actor SessionHost {
     let start: Library.TurnStart = isCommand ? .asBefore : handed.map { $0.again ? .asBefore : .missed } ?? .message(after: before)
     if saves {
       // Saved with the turn's start, so a message saved is never one no turn gives.
-      try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author,
-                       beginningTurn: start)
+      try await finish(record ?? .userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(),
+                       author: author, beginningTurn: start)
     } else {
       try? await library.beginTurn(sessionID, giving: start)
     }
@@ -1450,21 +1498,7 @@ actor SessionHost {
 
   /// The harness, model and thinking level the chat runs with now.
   private func stamp() -> RuntimeStamp {
-    stamp(runtime.kind, configuration, model: saved.model, thinking: saved.thinking)
-  }
-
-  /// A harness with the model and thinking level its session reports, or
-  /// for what it does not say, those it was given, each named as the
-  /// runtime names it, from what it reports or else last reported here.
-  private func stamp(_ kind: RuntimeKind, _ reported: SessionConfiguration, model given: String?,
-                     thinking givenThinking: String?) -> RuntimeStamp {
-    let model = reported.model ?? given
-    let thinking = reported.model == nil ? givenThinking : reported.thinking
-    let models = reported.models.isEmpty ? configurations.configuration(kind)?.models ?? [] : reported.models
-    let levels = reported.thinkingLevels.isEmpty
-      ? model.flatMap { configurations.thinkingLevels(kind, model: $0) } ?? [] : reported.thinkingLevels
-    return RuntimeStamp(runtime: kind, model: model, modelName: models.first { $0.id == model }?.name,
-                        thinking: thinking, thinkingName: levels.first { $0.id == thinking }?.name)
+    configurations.stamp(runtime.kind, configuration, model: saved.model, thinking: saved.thinking)
   }
 
   /// Before a turn the person or an agent started, the chat says so when it
@@ -1595,7 +1629,7 @@ actor SessionHost {
     let item: SessionItem
     do {
       let given = missedLines(try await missed(after: seen ?? 0), after: seen ?? 0)
-      let to = stamp(target.kind, await opened.configuration, model: choices.model, thinking: choices.thinking)
+      let to = configurations.stamp(target.kind, await opened.configuration, model: choices.model, thinking: choices.thinking)
       let notice = Notice(kind: .harnessSwitched, text: Self.switchedText(from: from, to: to, resumed: resumed, given: !given.isEmpty),
                           from: from, to: to,
                           handoff: Notice.Handoff(strategy: resumed ? .delta : .full, first: given.first?.item.sequence,
@@ -1684,7 +1718,11 @@ actor SessionHost {
       try? await finishOpenItems()
       try? await finish(.notice(Notice(kind: .interrupted, text: "This reply was stopped to move the chat.")),
                         id: UUID().uuidString.lowercased())
+      // Its end says the agent goes on where the chat moves, so a parent
+      // waits for the turn that goes on (`turnEnded`).
+      movesOn = resumes
       await endTurn()
+      movesOn = false
     }
     let moved: Session, clause: String?
     do {
@@ -1772,6 +1810,7 @@ actor SessionHost {
       prompts.append(prompt)
       broadcast(.awaiting(prompt))
       post()
+      subagents?.promptOpened(sessionID, prompt)
       leave()
     }
   }
@@ -1821,7 +1860,7 @@ actor SessionHost {
   /// need it for a Woven tool (`publish`, `goalMet`), Stop needs it, and its
   /// output so far comes through and is saved first.
   private func steer(_ turn: Turn, saving text: String, attachments: [Attachment], author: ItemAuthor?,
-                     fromMachine: String?) async throws -> Bool {
+                     fromMachine: String?, record: ItemContent? = nil) async throws -> Bool {
     guard let live else { return false }
     let stopsBefore = stops
     leave()
@@ -1837,6 +1876,10 @@ actor SessionHost {
     case .success(false): return false
     case .failure(let error): throw ProtocolError(.failed, "The runtime did not take the message: \(error)")
     }
+    // What stands for the message (a report) is saved only inside its turn.
+    // Once the turn ended meanwhile, perhaps by Stop, it waits for its sender
+    // to try again from what that end saved.
+    if record != nil, run != .running { throw ProtocolError(.busy, "The turn ended as the report came.") }
     // A stop that came while the runtime answered holds.
     if author == nil && stops == stopsBefore {
       // The person's message makes the turn theirs, and a paused goal resumes.
@@ -1846,9 +1889,35 @@ actor SessionHost {
       sendingMachine = fromMachine
     }
     await saving { try await self.finishAssistant() }
-    try await finish(.userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(), author: author)
+    try await finish(record ?? .userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(),
+                     author: author)
     return true
   }
+
+  /// Saves a notice the server writes into the chat where it came: after the
+  /// text so far, which is finished as its own item, and before what a
+  /// running turn says next (a subagent started, a result its parent read).
+  func record(_ notice: Notice, author: ItemAuthor? = nil) async throws {
+    await enter()
+    defer { leave() }
+    guard !closed else { throw Self.closedError }
+    await saving { try await self.finishAssistant() }
+    try await finish(.notice(notice), id: UUID().uuidString.lowercased(), author: author)
+  }
+
+  /// `record`, only in a running turn (a result the agent read in it), so
+  /// nothing is saved past the turn's end. Returns whether it was saved.
+  func recordInTurn(_ notice: Notice, author: ItemAuthor? = nil) async throws -> Bool {
+    await enter()
+    defer { leave() }
+    guard !closed, run == .running else { return false }
+    await saving { try await self.finishAssistant() }
+    try await finish(.notice(notice), id: UUID().uuidString.lowercased(), author: author)
+    return true
+  }
+
+  /// The questions and approvals waiting now, oldest first.
+  var openPrompts: [Prompt] { prompts }
 
   /// The agent said the goal is met: it is cleared, and the chat says so.
   func goalMet(_ evidence: String) async throws {
@@ -1888,13 +1957,15 @@ actor SessionHost {
   /// When a turn ends and the session still has a goal, the next turn asks
   /// the runtime to continue toward it. Not after an interruption or a failed
   /// turn, nor while a question waits or after the person dismissed one; the
-  /// person's next message resumes it.
+  /// person's next message resumes it. While its subagents work for it, or
+  /// their report is due, it waits: the report's turn continues the goal.
   /// It never steers: a turn the person started meanwhile continues the goal
   /// when it ends.
   private func continueGoal() async {
     // A move the person agreed to goes first; the chat goes on where it lands.
     guard run == .idle, prompts.isEmpty, !interrupted, !moving,
           let goal = try? await library.session(sessionID)?.goal, !goal.isEmpty else { return }
+    if await subagents?.holdsGoal(sessionID) == true { return }
     Task { [weak self] in
       try? await self?.send(Goals.continuedText, attachments: [], author: Goals.author, delivered: Goals.continuation(goal),
                             steers: false, goal: goal)
@@ -2040,6 +2111,28 @@ actor SessionHost {
   func interrupt(by stopper: String? = nil) async throws -> Bool {
     await enter()
     defer { leave() }
+    return try await interruptNow(by: stopper)
+  }
+
+  /// The session that started this one stops it: why is saved, then the
+  /// running turn stops, in one hold of the lane, so the turn never ends
+  /// between the two. While no turn runs, why is saved only when `idleToo`
+  /// (its own subagents work for it). Returns whether a turn was running,
+  /// or nil when nothing was saved.
+  func stopForParent(_ notice: Notice, idleToo: Bool) async throws -> Bool? {
+    await enter()
+    defer { leave() }
+    guard !closed else { return nil }
+    let running = run == .running
+    guard running || idleToo else { return nil }
+    await saving { try await self.finishAssistant() }
+    try await finish(.notice(notice), id: UUID().uuidString.lowercased())
+    if running { _ = try await interruptNow(by: nil) }
+    return running
+  }
+
+  /// `interrupt`, with the lane held.
+  private func interruptNow(by stopper: String?) async throws -> Bool {
     let running = run == .running
     interrupted = true
     // Stop keeps the chat where it is, as new words from the person do.
@@ -2166,6 +2259,7 @@ actor SessionHost {
       prompts.append(prompt)
       broadcast(.awaiting(prompt))
       post()
+      subagents?.promptOpened(sessionID, prompt)
     case .promptResolved(let id):
       resolvePrompt(id)
     case .configuration(let configuration):
@@ -2437,8 +2531,8 @@ actor SessionHost {
       turnRan = nil
       untaken = false
       do {
-        try await finish(.notice(Notice(kind: .turnEnded, text: stopAsked ? "stopped" : "", ran: ran)), id: UUID().uuidString.lowercased(),
-                         endingTurn: true, taken: levels)
+        try await finish(.notice(Notice(kind: .turnEnded, text: stopAsked ? "stopped" : movesOn ? "moved" : "", ran: ran)),
+                         id: UUID().uuidString.lowercased(), endingTurn: true, taken: levels)
       } catch {
         try? await library.setTurnRunning(sessionID, false)
       }
@@ -2655,14 +2749,17 @@ actor SessionHost {
     prompts.removeAll { $0.id == id }
     broadcast(.answered(promptID: id))
     post()
+    subagents?.promptResolved(sessionID, id)
   }
 
   private func clearPrompts() {
     for waiting in ownPrompts.values { waiting.resume(returning: .declined) }
     ownPrompts.removeAll()
     for prompt in prompts { broadcast(.answered(promptID: prompt.id)) }
+    let cleared = prompts
     prompts.removeAll()
     post()
+    for prompt in cleared { subagents?.promptResolved(sessionID, prompt.id) }
   }
 
   private func setRun(_ state: RunState) {
@@ -2671,9 +2768,10 @@ actor SessionHost {
     post()
   }
 
-  /// Tells the lists what this session is doing now.
+  /// Tells the lists what this session is doing now, and what it waits on:
+  /// an approval, which only the person gives, before a question.
   private func post() {
-    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: !prompts.isEmpty))
+    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: Subagents.foremost(prompts)?.kind))
   }
 
   /// Hands an event to every subscriber without waiting. One that has fallen

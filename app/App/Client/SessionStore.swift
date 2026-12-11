@@ -1164,6 +1164,14 @@ final class SessionStore {
                 } else {
                     // A stopped turn's work shows before the notice that says it stopped.
                     if notice.kind == .interrupted { closeRun() }
+                    // A report that wakes its parent between turns starts the
+                    // turn, which is timed from it, as from a message.
+                    if notice.kind == .subagentReport, ended {
+                        closeRun()
+                        ended = false
+                        runs.append(WorkspaceRunRecord(id: "run-\(entry.id)", conversationID: sessionID, status: .completed,
+                                                       startedAt: entry.date, completedAt: entry.date))
+                    }
                     append(WorkspaceMessageRecord(id: entry.id, conversationID: sessionID, role: .system,
                                                   content: notice.text, status: .complete, createdAt: entry.date,
                                                   notice: notice))

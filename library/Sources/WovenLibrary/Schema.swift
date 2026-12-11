@@ -172,7 +172,12 @@ public enum Schema {
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")]),
+      // The chat session that started it, whose subagent it is; null for one
+      // the person or a bot started. Written once, at creation.
+      .text("parent_id"),
+      // Whether its parent is woken when a turn the parent asked for ends.
+      .integer("parent_wakes", 0),
+    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),

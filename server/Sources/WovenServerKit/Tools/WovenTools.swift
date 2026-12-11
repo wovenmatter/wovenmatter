@@ -75,6 +75,8 @@ final class WovenTools: Sendable {
   let peers: PeerSync
   let bots: BotsHost
   let ui = UIToolBroker()
+  /// Chat sessions' subagents: their reports, waits, questions and Stop.
+  let subagents: Subagents
   let starts = SessionStarts()
   /// How long `start_session` and `send_to_session` wait for a session's
   /// runtime before they reply that it is still opening.
@@ -88,6 +90,7 @@ final class WovenTools: Sendable {
     self.databases = databases
     self.peers = peers
     self.bots = bots
+    subagents = Subagents(library: library, sessions: sessions, peers: peers)
     catalog = wovenToolCatalog()
     byName = Dictionary(catalog.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
   }
@@ -125,6 +128,16 @@ final class WovenTools: Sendable {
       }
     }
     let arguments: JSONValue = if case .object = arguments { arguments } else { .object([:]) }
+    var caller = caller
+    if !forwarded {
+      // A chat session's mode and tool groups now, which its own server
+      // alone knows: the ceiling of what it starts or changes, for the tools that do.
+      let limited = caller.isChatSession && Self.ceilingTools.contains(name)
+      let ceiling = limited ? await subagents.ceiling(of: caller.sessionID ?? "") : nil
+      caller.permission = ceiling?.mode
+      caller.permissionRank = ceiling?.rank
+      caller.toolGroups = limited ? await enabledGroups(sessionID: caller.sessionID ?? "") : nil
+    }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
                            botFile: botFile)
     do {
@@ -156,8 +169,15 @@ final class WovenTools: Sendable {
   static func enabledGroups(sessionID: String, in library: Library) async -> Set<ToolGroup> {
     guard let session = try? await library.session(sessionID) else { return [] }
     if let tools = session.tools { return tools }
-    let runtime = session.runtime.rawValue
-    let own = try? await library.setting("agentDefaults.\(runtime).\(session.machineID)")
+    return await defaultGroups(session.runtime, on: session.machineID, in: library)
+  }
+
+  /// The groups a new session with `runtime` on `machineID` may use: its
+  /// runtime's defaults for new chats there or on every machine, else the
+  /// defaults for every new chat.
+  static func defaultGroups(_ kind: RuntimeKind, on machineID: String, in library: Library) async -> Set<ToolGroup> {
+    let runtime = kind.rawValue
+    let own = try? await library.setting("agentDefaults.\(runtime).\(machineID)")
     let shared = try? await library.setting("agentDefaults.\(runtime)")
     if let names = (own ?? shared)?.value["tools"]?.array { return Self.groups(names) }
     if let names = (try? await library.setting(ToolGroup.defaultsSetting))?.value.array { return Self.groups(names) }
@@ -189,6 +209,9 @@ final class WovenTools: Sendable {
   private static func groups(_ names: [JSONValue]) -> Set<ToolGroup> {
     Set(names.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) })
   }
+
+  /// The tools whose sessions may run with no more permission than the chat session that calls them.
+  static let ceilingTools: Set<String> = ["start_session", "configure_session"]
 
   /// With `timeout`, an owner that does not answer within it fails the call,
   /// which it may still carry out.

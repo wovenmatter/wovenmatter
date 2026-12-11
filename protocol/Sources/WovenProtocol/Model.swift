@@ -133,13 +133,22 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
+  /// The chat session that started it with `start_session`, which makes it
+  /// that session's subagent; nil for a session the person or a bot started.
+  /// Written once, when it is created.
+  public var parentID: String?
+  /// Its parent is woken when a turn the parent asked for ends.
+  public var wakesParent: Bool
+  /// Where it stands, for a subagent, in a list (`ListSessions`): read from
+  /// its transcript with it.
+  public var subagent: SubagentStanding?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil) {
+              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -160,6 +169,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.settled = settled
     self.inboxPinOrder = inboxPinOrder
     self.tools = tools
+    self.parentID = parentID
+    self.wakesParent = wakesParent
+    self.subagent = subagent
   }
 }
 
@@ -609,7 +621,9 @@ public struct Notice: Codable, Sendable, Hashable {
     public static let interrupted = Kind(rawValue: "interrupted")
     /// A turn ended, saved when it did, so every view times the turn the
     /// same. Its text is "stopped" when Stop was asked while the turn ran,
-    /// else empty. `ran` is the harness and model that answered in it.
+    /// "moved" when it stopped for a move after which the agent goes on
+    /// where the chat moved, else empty. `ran` is the harness and model
+    /// that answered in it.
     /// Views draw no row for it.
     public static let turnEnded = Kind(rawValue: "turnEnded")
     /// The chat switched to another harness (`from`, `to`), saved before the
@@ -632,15 +646,18 @@ public struct Notice: Codable, Sendable, Hashable {
   public var handoff: Handoff?
   /// The harness and model that answered in the turn a `turnEnded` ends.
   public var ran: RuntimeStamp?
+  /// The subagents a notice about subagents names (`SubagentMark`).
+  public var subagents: [SubagentMark]?
 
   public init(kind: Kind, text: String, from: RuntimeStamp? = nil, to: RuntimeStamp? = nil, handoff: Handoff? = nil,
-              ran: RuntimeStamp? = nil) {
+              ran: RuntimeStamp? = nil, subagents: [SubagentMark]? = nil) {
     self.kind = kind
     self.text = text
     self.from = from
     self.to = to
     self.handoff = handoff
     self.ran = ran
+    self.subagents = subagents
   }
 
   /// What a chat that switched harness handed the harness it switched to.
@@ -903,10 +920,11 @@ public enum RunState: String, Codable, Sendable, Hashable {
 public struct SessionRunState: Codable, Sendable, Hashable {
   public var sessionID: String
   public var run: RunState
-  /// The turn waits on the person: an approval, a question or a form.
-  public var awaiting: Bool
+  /// What the turn waits on the person for: an approval, a question or a
+  /// form (the oldest open one); nil when nothing waits.
+  public var awaiting: Prompt.Kind?
 
-  public init(sessionID: String, run: RunState, awaiting: Bool = false) {
+  public init(sessionID: String, run: RunState, awaiting: Prompt.Kind? = nil) {
     self.sessionID = sessionID
     self.run = run
     self.awaiting = awaiting

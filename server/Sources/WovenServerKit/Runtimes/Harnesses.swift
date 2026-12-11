@@ -72,6 +72,14 @@ struct Harness: Decodable, Sendable {
   var authentication: Authentication?
   var permissionModes: [Mode]?
   var defaultPermission: String?
+  /// How much each permission mode lets through without the person, from 0
+  /// (asks for anything that changes something) to 3 (asks for nothing), by
+  /// mode id: what a chat session may give the sessions it starts
+  /// (`PermissionRanks`). Nil for a harness with no modes, which asks for nothing.
+  var permissionRanks: [String: Int]?
+  /// A message steered into a running turn leaves the tool calls in flight
+  /// running (Codex's `turn/steer`), so a subagent's report may steer it.
+  var steersKeepingTools: Bool?
 
   static func catalog() -> [Harness] {
     struct File: Decodable { var harnesses: [Harness] }

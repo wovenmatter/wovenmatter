@@ -52,7 +52,14 @@
           }
         ]
       },
-      "runtime": "codex"
+      "runtime": "codex",
+      "permissionRanks": {
+        "read-only": 0,
+        "workspace-write": 1,
+        "agent": 2,
+        "agent-full-access": 3
+      },
+      "steersKeepingTools": true
     },
     {
       "id": "claude_code",
@@ -108,7 +115,15 @@
           }
         ]
       },
-      "runtime": "claudeCode"
+      "runtime": "claudeCode",
+      "permissionRanks": {
+        "default": 0,
+        "plan": 0,
+        "acceptEdits": 1,
+        "auto": 2,
+        "bypassPermissions": 3
+      },
+      "steersKeepingTools": false
     },
     {
       "id": "grok_build",
@@ -183,7 +198,16 @@
           "name": "Plan"
         }
       ],
-      "defaultPermission": "auto"
+      "defaultPermission": "auto",
+      "permissionRanks": {
+        "default": 0,
+        "plan": 0,
+        "acceptEdits": 1,
+        "auto": 2,
+        "dontAsk": 3,
+        "bypassPermissions": 3
+      },
+      "steersKeepingTools": false
     },
     {
       "id": "opencode",
@@ -210,7 +234,12 @@
         "discoveries": [],
         "methods": []
       },
-      "runtime": "openCode"
+      "runtime": "openCode",
+      "permissionRanks": {
+        "plan": 0,
+        "build": 3
+      },
+      "steersKeepingTools": false
     },
     {
       "id": "pi_durable",
@@ -221,7 +250,8 @@
       "command": "node",
       "arguments": [
         "src/main.mjs"
-      ]
+      ],
+      "steersKeepingTools": false
     }
   ]
 }

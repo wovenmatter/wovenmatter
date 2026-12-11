@@ -79,24 +79,33 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
+  /// `parentID`: the chat session whose subagent it is, woken when a turn it
+  /// asked for ends if `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil,
-                            tools: Set<ToolGroup>? = nil) async throws -> Session {
+                            tools: Set<ToolGroup>? = nil, parentID: String? = nil,
+                            wakesParent: Bool = false) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission,
-                          archived: false, goal: nil, createdAt: Self.now(), tools: tools)
+                          archived: false, goal: nil, createdAt: Self.now(), tools: tools,
+                          parentID: parentID, wakesParent: parentID != nil && wakesParent)
     let toolsValue: SQLValue = try tools.map {
       .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
     } ?? .null
     _ = try await write { writer in
-      try writer.put("sessions", id: session.id, [
+      var values: [String: SQLValue] = [
         "machine_id": .text(session.machineID), "runtime": .text(runtime.rawValue), "title": .text(title),
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
         "permission": permission.map(SQLValue.text) ?? .null, "tools": toolsValue,
-      ])
+      ]
+      if let parentID {
+        values["parent_id"] = .text(parentID)
+        values["parent_wakes"] = .integer(session.wakesParent ? 1 : 0)
+      }
+      try writer.put("sessions", id: session.id, values)
     }
     return session
   }
@@ -125,8 +134,10 @@ extension Library {
   }
 
   /// Sessions, most recently active first (`Session.lastActivityAt`). With
-  /// `ids`, only those, archived or not.
-  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil) async throws -> [Session] {
+  /// `ids`, only those, archived or not. `standing` reads where each
+  /// subagent stands too (`Session.subagent`), as lists show it.
+  public func sessions(machineID: String? = nil, includeArchived: Bool = false, ids: [String]? = nil,
+                       standing: Bool = false) async throws -> [Session] {
     let list = try ids.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
     return try await read { db in
       var sql = Self.sessionSelect + " WHERE s.deleted = 0"
@@ -141,7 +152,9 @@ extension Library {
       } else if !includeArchived {
         sql += " AND s.archived = 0"
       }
-      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map(Self.session)
+      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { row in
+        standing ? try Self.standing(Self.session(row), db) : Self.session(row)
+      }
     }
   }
 
@@ -295,13 +308,15 @@ extension Library {
   }
 
   /// Whether a session holds an item from `author`: the other session (by
-  /// its id) or the bot (by its id) it names.
+  /// its id) or the bot (by its id) it names. An item the server saved on
+  /// someone's behalf (one with a `source`, such as a subagent's report in
+  /// its parent) is not theirs.
   public func hasItem(in sessionID: String, from author: ItemAuthor) async throws -> Bool {
     let (path, id) = author.sessionID.map { ("$.sessionID", $0) } ?? ("$.botID", author.botID ?? "")
     return try await read { db in
       try !db.query("""
         SELECT 1 FROM session_items WHERE session_id = ? AND deleted = 0 AND author IS NOT NULL
-        AND json_extract(author, '\(path)') = ? LIMIT 1
+        AND json_extract(author, '\(path)') = ? AND json_extract(author, '$.source') IS NULL LIMIT 1
         """, [.text(sessionID), .text(id)]).isEmpty
     }
   }
@@ -1008,7 +1023,8 @@ extension Library {
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
-                   archivedAt: row.bool("archived") ? row.date("archived_at") : nil)
+                   archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
+                   parentID: row.text("parent_id"), wakesParent: row.bool("parent_wakes"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

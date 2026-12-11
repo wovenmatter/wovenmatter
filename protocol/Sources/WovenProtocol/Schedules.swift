@@ -249,8 +249,11 @@ public struct SetGoal: Request {
 }
 
 /// What sent a message that the server sent on the session's behalf.
+/// `subagent`: the server saved it in a parent session for one of its
+/// subagents (a report or a question), which names that subagent as its
+/// author. An item with a source makes its author no manager of the session.
 public enum ItemSource: String, Codable, Sendable, Hashable {
-  case goal, timer, wakeUp, scheduledTask
+  case goal, timer, wakeUp, scheduledTask, subagent
 }
 
 extension Notice.Kind {

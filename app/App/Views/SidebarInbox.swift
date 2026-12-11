@@ -237,7 +237,7 @@ struct SidebarInboxPage: View {
         let projectNames = Dictionary(folders.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
             items += conversations.filter { chat in
-                !chat.isArchived
+                !chat.isArchived && !model.workspace.isQuietSubagent(chat)
                     && (machineID == nil || chat.machineID == machineID)
                     && (projectID == nil || chat.folderID.map(chosenFolders.contains) == true)
                     && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
