@@ -245,6 +245,14 @@ extension Library {
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
       if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+      // Its side chats go to the Trash with it, and come back with it.
+      if let archived = changes["archived"] {
+        let asides = try writer.db.query("SELECT id FROM sessions WHERE side_chat_of = ? AND deleted = 0 AND archived != ?",
+                                         [.text(id), archived])
+        for aside in asides.compactMap({ $0.text("id") }) {
+          try writer.put("sessions", id: aside, changes.filter { $0.key == "archived" || $0.key == "archived_at" })
+        }
+      }
     }
     guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
     return session

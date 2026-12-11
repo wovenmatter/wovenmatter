@@ -755,7 +755,8 @@ final class WorkspaceStore {
 
     /// Chats in Trash, most recently trashed first.
     func trashedConversations() async throws -> [WorkspaceTrashedConversation] {
-        try await server(for: nil).call(ListSessions(includeArchived: true)).filter { $0.archived && $0.runtime != .bots }.map {
+        try await server(for: nil).call(ListSessions(includeArchived: true))
+            .filter { $0.archived && $0.runtime != .bots && $0.sideChatOf == nil }.map {
             WorkspaceTrashedConversation(id: $0.id, title: $0.title, trashedAt: $0.archivedAt ?? $0.createdAt)
         }.sorted { ($0.trashedAt, $0.id) > ($1.trashedAt, $1.id) }
     }

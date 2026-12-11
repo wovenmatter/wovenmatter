@@ -695,6 +695,18 @@ func forksCarryTheConversationThroughTheChosenTurn() async throws {
     #expect(aside.contains("turn 4: This is a side chat") && aside.hasSuffix("aside"))
     #expect(try await client.call(SessionItems(sessionID: chat.id)) == before)
 
+    if !cursors {
+      // A fork of that fork given its conversation is given the chat's too, which that fork carries.
+      let forkReply = try #require(try await client.call(SessionItems(sessionID: fork.id)).first {
+        if case .assistantMessage = $0.content { true } else { false }
+      })
+      try await turn(client, fork.id, "more")
+      let again = try await client.call(ForkSession(sessionID: fork.id, through: forkReply.id, text: "again"))
+      let twice = try #require(assistantTexts(try await endedTurn(client, again.id)).first)
+      #expect(twice.contains("From “Chat”") && twice.contains("person: one") && !twice.contains("person: two")
+                && twice.contains("person: fork") && !twice.contains("person: more") && twice.hasSuffix("again"))
+    }
+
     // A side chat goes with its chat.
     _ = try await client.call(DeleteSession(sessionID: chat.id))
     #expect(try await client.call(ListSessions(ids: [side.id, fork.id])).map(\.id) == [fork.id])

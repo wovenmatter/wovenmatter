@@ -618,8 +618,8 @@ actor SessionManager {
       throw ProtocolError(.badRequest, "\(SessionHost.harnessName(source.runtime)) cannot fork a chat.")
     }
     guard !sideChat || source.sideChatOf == nil else { throw ProtocolError(.badRequest, "A side chat has no side chats of its own.") }
-    let running = await openHost(for: sourceID)?.isRunning == true
-    guard let through = try await library.turnEnd(sessionID: sourceID, containing: item, running: running) else {
+    let runningAfter = await openHost(for: sourceID)?.runningAfter
+    guard let through = try await library.turnEnd(sessionID: sourceID, containing: item, runningAfter: runningAfter) else {
       throw ProtocolError(.busy, "That turn is still running. Fork it once it ends.")
     }
     // A level goes with its model: one picked alone keeps the chat's level only with the chat's model.
@@ -1271,6 +1271,9 @@ actor SessionHost {
   /// The last item saved before the running turn's message, while the turn
   /// has said nothing: a fork point the runtime names now is before it.
   private var forkPointAfter: Int?
+  /// The last item saved before the running turn's message: a side chat
+  /// meanwhile carries the conversation through it.
+  private var turnBegan: Int?
   /// What the chat's last turn the person or an agent started ran with, read
   /// from the saved turns once (`lastRanRead`), so a change shows at the
   /// next turn (`modelChanged`).
@@ -1504,6 +1507,7 @@ actor SessionHost {
     // Only a turn that gives the native session just its message: one
     // handed what it missed holds that only as text, not the items.
     forkPointAfter = if case .message(let after) = start { after } else { nil }
+    turnBegan = before
     setRun(.running)
     do {
       try await live.send(turn)
@@ -1562,20 +1566,42 @@ actor SessionHost {
   /// What a fork's new native session is given of the chat it forks, when
   /// its harness did not fork that chat's own: that conversation through
   /// the item it forks after, as `conversationExcerpt` gives it, with where
-  /// to read more. Nil for a chat that is no fork.
+  /// to read more. A chat that is itself a fork carries the one it forks, so
+  /// that comes first, and so on. Nil for a chat that is no fork.
   private func forkedConversation(readable: Bool) async throws -> String? {
-    guard let session = try await library.session(sessionID), let origin = session.forkOrigin,
-          let through = session.forkedThrough else { return nil }
-    let items = through == 0 ? [] : try await Self.items(of: origin, after: 0, through: through, in: library)
-    let title = try await library.session(origin)?.title ?? ConversationTitles.untitled
-    let what = session.sideChatOf == nil ? "a fork of" : "a side chat of"
-    let reading = readable
-      ? "; read anything left out with the Woven tool `read_session` (sessionID \(origin)) when you need it."
-      : ", but this chat's Woven tools for conversation history are turned off, so you cannot read more of it."
-    return "This chat is \(what) the chat “\(title)”, which goes on apart from it: you carry that chat's conversation "
-      + "through its item #\(through), and this is a new session for it. That conversation is saved in Woven Matter as session "
-      + "\(origin)\(reading) It is context, not a new request."
-      + (conversationExcerpt(items).map { "\n\n" + $0 } ?? "")
+    guard let session = try await library.session(sessionID), session.forkOrigin != nil else { return nil }
+    /// Each chat the conversation comes from, nearest first, with the item carried through.
+    var chain: [(session: Session?, id: String, through: Int, sideChat: Bool)] = []
+    var link: Session? = session
+    while let origin = link?.forkOrigin, let through = link?.forkedThrough, chain.count < 8,
+          !chain.contains(where: { $0.id == origin }) {
+      let sideChat = link?.sideChatOf != nil
+      link = try await library.session(origin)
+      chain.append((link, origin, through, sideChat))
+    }
+    func named(_ chat: Session?) -> String { "“\(chat?.title ?? ConversationTitles.untitled)”" }
+    func what(_ sideChat: Bool) -> String { sideChat ? "a side chat of" : "a fork of" }
+    var note = "This chat is \(what(chain[0].sideChat)) the chat \(named(chain[0].session)), which goes on apart from it: "
+      + "you carry that chat's conversation through its item #\(chain[0].through), and this is a new session for it."
+    for (index, earlier) in chain.enumerated().dropFirst() {
+      note += " \(named(chain[index - 1].session)) was itself \(what(chain[index - 1].sideChat)) \(named(earlier.session)) "
+        + "(session \(earlier.id)), through its item #\(earlier.through)."
+    }
+    let ids = chain.map(\.id)
+    note += ids.count == 1 ? " That conversation is saved in Woven Matter as session \(ids[0])"
+      : " Those conversations are saved in Woven Matter as sessions \(ids.joined(separator: ", "))"
+    note += readable
+      ? "; read anything left out with the Woven tool `read_session` when you need it."
+      : ", but this chat's Woven tools for conversation history are turned off, so you cannot read more of them."
+    note += " It is context, not a new request."
+    // The oldest first, each in its share of what one excerpt may hold.
+    for earlier in chain.reversed() where earlier.through > 0 {
+      let items = try await Self.items(of: earlier.id, after: 0, through: earlier.through, in: library)
+      if let excerpt = conversationExcerpt(items, budget: 64_000 / chain.count) {
+        note += "\n\n" + (chain.count == 1 ? "" : "From \(named(earlier.session)):\n\n") + excerpt
+      }
+    }
+    return note
   }
 
   /// The items a native session missed after `after`: the newest 400, and
@@ -1792,6 +1818,8 @@ actor SessionHost {
 
   /// A turn is running.
   var isRunning: Bool { run == .running }
+  /// While a turn runs, the last item saved before it began.
+  var runningAfter: Int? { run == .running ? turnBegan ?? lastSequence ?? 0 : nil }
 
   /// Moves the chat: a running turn stops, as Stop does, its runtime stops,
   /// `relocate` (given the sequence of its last item and whether a turn was
@@ -2632,6 +2660,7 @@ actor SessionHost {
   /// says whether it ended neither failed nor stopped (`taken`).
   private func endTurn(taken: Bool = false) async {
     forkPointAfter = nil
+    turnBegan = nil
     clearPrompts()
     if run == .running { await leaveRun(to: .idle, taken: taken) }
     // It stays pending until the move holds the lane, so a message or Stop meanwhile still keeps it here.

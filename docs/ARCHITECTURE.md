@@ -737,13 +737,16 @@ was said after it, no turn runs and it has every item. Where neither holds
 (the turn came before the chat's native session, or before Woven recorded
 cursors), its native session is new and is given the conversation it forks,
 the excerpt a continued chat is given, read from the chat's transcript in the
-library and naming that chat's session for `read_session`; so is a fork that
-loses its native session later.
+library and naming that chat's session for `read_session`, and before it, for
+a chat that is itself a fork, the conversation that chat carries, and so on; so
+is a fork that loses its native session later. A side chat begun while a turn
+runs carries the conversation up to that turn.
 
 A side chat's first message tells its agent that it is an aside from the
 chat, which goes on without it, and that nothing it says reaches the chat. It
-is in no list and never unread unless it waits for approval; the chat's menu
-opens it beside the chat, and it is deleted with the chat. Side chats have none of their own. A fork is an
+is listed only while it waits for the person's approval, and is never unread;
+the chat's menu opens it beside the chat, it goes to the Trash and back with the
+chat, and it is deleted with the chat. Side chats have none of their own. A fork is an
 ordinary chat in the chat's project, and its chat opens with a rule naming the
 chat it was forked from.
 

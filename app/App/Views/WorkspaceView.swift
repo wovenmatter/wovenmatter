@@ -188,9 +188,10 @@ struct WorkspaceView: View {
     }
 
     /// The chats the sidebar and chat lists show: each that has a message,
-    /// other than side chats. An open panel still finds its chat in `overview`.
+    /// other than side chats, unless one waits for the person's approval. An
+    /// open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter { $0.hasMessages && $0.sideChatOf == nil }
+        (overview?.conversations ?? []).filter { $0.hasMessages && ($0.sideChatOf == nil || !$0.isQuiet) }
     }
 
     /// The notes the sidebar lists.
@@ -1295,10 +1296,7 @@ struct WorkspaceView: View {
             _ = chatPanels.setConversation(nil, in: panelID)
         }
         if sideChat == nil {
-            var draft = NewChatDraft(forking: chat, through: request.through, sideChat: request.sideChat)
-            // It starts with the chat's tools; nil leaves them to the chat's owner.
-            if model.agentTools.hasPolicy(for: chat.id) { draft.tools = model.agentTools.policy(for: chat.id).enabled }
-            newChatDrafts[panelID] = draft
+            newChatDrafts[panelID] = NewChatDraft(forking: chat, through: request.through, sideChat: request.sideChat)
         }
         _ = chatPanels.activatePanel(panelID)
         chatPanels.focusComposer(in: panelID)
@@ -1337,8 +1335,9 @@ struct WorkspaceView: View {
     private func newChatPresentation(in panelID: ChatPanelID) -> NewChatPresentation {
         let draft = newChatDraft(in: panelID)
         let runtimeKind = AgentRuntimeKind(runtime: draft.runtime)
-        let defaultTools = model.agentTools.defaults(runtime: draft.runtime, machineID: draft.machineID).enabled
-        // A fork keeps the chat's harness, project and device.
+        // A fork starts with the chat's tools, and keeps its harness, project and device.
+        let defaultTools = draft.fork.map { model.agentTools.policy(for: $0.sessionID).enabled }
+            ?? model.agentTools.defaults(runtime: draft.runtime, machineID: draft.machineID).enabled
         let forks = draft.fork != nil
         let harnesses = ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime)
         return NewChatPresentation(
