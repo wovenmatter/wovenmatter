@@ -28,9 +28,17 @@ import WovenProtocol
 /// measuring the app (`BenchTurn`): steps of a thought, a sentence and tool
 /// calls with outputs, then a long Markdown reply, with a pause between
 /// events when it is to look like a turn running for a while.
+/// A turn whose text starts with "refuse " fails at once, having said and
+/// done nothing, as a runtime that does not take a turn does; one that
+/// starts with "hold " says nothing until it is stopped, taking messages
+/// steered into it meanwhile; one that starts with "quiet " ends at once
+/// having said nothing, as a turn whose model answers with nothing does.
+/// It takes any thinking level it is given, as it opens or later, and runs
+/// with it, so the choices a session runs with can be seen.
+/// Tests that need two harnesses give the second another `kind` ("standInB").
 public final class StandInRuntime: Runtime {
   public static let kind = RuntimeKind(rawValue: "standIn")
-  public var kind: RuntimeKind { Self.kind }
+  public let kind: RuntimeKind
 
   /// The stand-in's own native storage, which outlives a server the way a
   /// real runtime's session files do.
@@ -106,7 +114,9 @@ public final class StandInRuntime: Runtime {
   public let gate: Gate?
   public let opening: Gate?
 
-  public init(store: NativeStore = NativeStore(), gate: Gate? = nil, opening: Gate? = nil) {
+  public init(kind: RuntimeKind = StandInRuntime.kind, store: NativeStore = NativeStore(), gate: Gate? = nil,
+              opening: Gate? = nil) {
+    self.kind = kind
     self.store = store
     self.gate = gate
     self.opening = opening
@@ -121,9 +131,9 @@ public final class StandInRuntime: Runtime {
     store.opened(in: start.directory)
     if let handle = start.nativeHandle {
       guard store.resume(handle) else { throw RuntimeError.nativeSessionGone }
-      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools)
+      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
     }
-    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools)
+    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
   }
 }
 
@@ -143,8 +153,9 @@ private final class StandInSession: RuntimeSession {
   private let tools: ToolAccess?
   private let running = Mutex(true)
 
-  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?) {
+  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?, thinking: String?) {
     self.tools = tools
+    self.thinking = Mutex(thinking)
     nativeHandle = handle
     (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
     self.store = store
@@ -152,16 +163,37 @@ private final class StandInSession: RuntimeSession {
     store.opened()
   }
 
+  /// The thinking level it was given, opening or since, which it runs with.
+  private let thinking: Mutex<String?>
+
   var configuration: SessionConfiguration {
-    SessionConfiguration(model: "stand-in", models: [SessionOption(id: "stand-in", name: "Stand-in")])
+    SessionConfiguration(model: "stand-in", thinking: thinking.withLock { $0 },
+                         models: [SessionOption(id: "stand-in", name: "Stand-in")])
   }
 
-  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration { configuration }
+  func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
+    if let level = choices.thinking { thinking.withLock { $0 = level } }
+    return configuration
+  }
 
   func send(_ input: Turn) async throws {
     let text = input.text
-    let number = store.nextTurn(nativeHandle)
     let emit = emit
+    // A turn it does not take is not one of its turns. Its own words come
+    // last, after any context it is handed.
+    if text.hasPrefix("refuse ") || text.contains("\nrefuse ") {
+      emit.yield(.turnFinished(failure: "The stand-in did not take this turn."))
+      return
+    }
+    if text.hasPrefix("hold ") || text.contains("\nhold ") {
+      steered.withLock { $0 = [] }
+      return
+    }
+    let number = store.nextTurn(nativeHandle)
+    if text.hasPrefix("quiet ") || text.contains("\nquiet ") {
+      emit.yield(.turnFinished(failure: nil))
+      return
+    }
     let gate = gate
     let script = text.hasPrefix("code woven ")
     // "mcp SERVER TOOL ARGS" calls a tool of an MCP gateway server through its bridge.

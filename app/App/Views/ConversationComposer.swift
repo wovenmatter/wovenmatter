@@ -91,6 +91,10 @@ struct ConversationComposer: View {
     @Binding var draft: String
     let attachedNoteTitle: String?
     let attachments: [AgentMessageAttachmentDraft]
+    /// Text cited from the chat's replies, sent as quotes before the message.
+    var citations: [ConversationCitation] = []
+    /// Edits the citation with an id, or with none removes it.
+    var onChangeCitation: ((String, ConversationCitation?) -> Void)? = nil
     let agentTools: AgentToolsStore?
     /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
     var toolsDisabled = false
@@ -171,7 +175,7 @@ struct ConversationComposer: View {
             if let projectLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All projects") { onSelectProject?(nil) }
+                        Button("No project") { onSelectProject?(nil) }
                             .disabled(selectedProjectID == nil)
                         if !projectChoices.isEmpty {
                             Section("Projects") {
@@ -232,9 +236,12 @@ struct ConversationComposer: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .accessibilityLabel("\(attachedNoteTitle) shared with the agent when you send")
             }
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || !citations.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
+                        ForEach(citations) { citation in
+                            ConversationCitationChip(citation: citation) { onChangeCitation?(citation.id, $0) }
+                        }
                         ForEach(attachments) { attachment in
                             DraftAttachmentChip(
                                 attachment: attachment,
@@ -394,7 +401,7 @@ struct ConversationComposer: View {
     private var canSend: Bool {
         !sendDisabled
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !attachments.isEmpty)
+                || !attachments.isEmpty || !citations.isEmpty)
     }
 
     private var slashQuery: String? {
@@ -657,7 +664,7 @@ struct ConversationComposer: View {
                         )
                     }
                     if showsPermissionControl {
-                        permissionMenu(label: .icon)
+                        permissionMenu(label: .compact)
                     }
                 }
                 toolsControl
@@ -786,10 +793,10 @@ struct ConversationComposer: View {
         let selection = sessionMetadata?.permission
         let metadata = sessionMetadata?.permissionOptionMetadata ?? [:]
         let title = permissionTitle
-        if label == .icon {
+        if label == .compact {
             compactSessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
@@ -802,9 +809,10 @@ struct ConversationComposer: View {
         } else {
             sessionMenu(
                 kind: .permission,
-                icon: .keyRound,
+                icon: .shieldCheck,
                 title: title,
                 inlineTitle: label == .short ? permissionLabels.short : permissionLabels.full,
+                showsTitle: label != .icon,
                 menuTitle: "Permissions",
                 accessibilityLabel: "Choose session permissions",
                 options: sessionMetadata?.permissionOptions ?? [],
@@ -841,7 +849,8 @@ struct ConversationComposer: View {
         if kind == .model, let harnessLogo {
             HarnessLogoIcon(logo: harnessLogo, size: size)
         } else {
-            LucideIcon(glyph: glyph, size: size)
+            // The shield's drawing is narrower than the brain's, so it takes more room to look the same size.
+            LucideIcon(glyph: glyph, size: kind == .permission ? size + 2 : size)
         }
     }
 
@@ -880,6 +889,7 @@ struct ConversationComposer: View {
         icon: LucideGlyph,
         title: String,
         inlineTitle: String? = nil,
+        showsTitle: Bool = true,
         menuTitle: String,
         accessibilityLabel: String,
         options: [String],
@@ -891,8 +901,8 @@ struct ConversationComposer: View {
         sessionMenuPresentation(
             sessionMenuButton(kind: kind, options: options, selection: selection, action: action) {
                 ComposerSessionLabel(
-                    title: inlineTitle ?? title,
-                    maximumTitleWidth: kind == .thinking ? 40 : nil
+                    title: showsTitle ? inlineTitle ?? title : nil,
+                    maximumTitleWidth: kind == .thinking ? 64 : nil
                 ) {
                     sessionMenuIcon(kind: kind, glyph: icon, size: 14)
                 }
@@ -1132,7 +1142,7 @@ struct DraftAttachmentChip: View {
 }
 
 private enum ComposerPermissionLabel {
-    case full, short, icon
+    case full, short, icon, compact
 }
 
 private struct ComposerPermissionTitles {
@@ -1156,18 +1166,20 @@ private struct ComposerPermissionTitles {
 }
 
 private struct ComposerSessionLabel<Icon: View>: View {
-    let title: String
+    let title: String?
     var maximumTitleWidth: CGFloat? = nil
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
         HStack(spacing: 8) {
             icon()
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
-                .frame(maxWidth: maximumTitleWidth)
+            if let title {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: maximumTitleWidth == nil, vertical: false)
+                    .frame(maxWidth: maximumTitleWidth)
+            }
             LucideIcon(glyph: .chevronDown, size: 14)
         }
         .font(.system(size: 12, weight: .medium))
@@ -1478,7 +1490,6 @@ struct ComposerHarnessRow: View {
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                 }
-                .disabled(harness.state == .locked)
                 .help(harness.state.isUnavailable ? help(harness) : "")
                 .accessibilityLabel(help(harness))
                 .accessibilityValue(harness.state == .selected ? "Selected" : "")
@@ -1490,7 +1501,6 @@ struct ComposerHarnessRow: View {
         switch state {
         case .selected, .available: 1
         case .unavailable: 0.5
-        case .locked: 0.35
         }
     }
 
@@ -1520,7 +1530,7 @@ struct ComposerPopoverRow<Content: View>: View {
         }
         .buttonStyle(.plain)
         .background(
-            hovered ? theme.palette.themeSoft : .clear,
+            hovered ? theme.palette.themeWhisper : .clear,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .onHover { hovered = $0 }

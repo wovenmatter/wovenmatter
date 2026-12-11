@@ -547,7 +547,7 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
   let (a, b) = (setup.a, setup.b)
   // What the person set on a chat goes with it.
   let before = try #require(try await setup.onA.call(ListSavedBots()).chats.first { $0.kind == .main })
-  _ = try await setup.onA.call(UpdateSession(sessionID: before.session.id, archived: true, folderID: "f1"))
+  _ = try await setup.onA.call(UpdateSession(sessionID: before.session.id, archived: true, inboxPinned: true, folderID: "f1"))
 
   // Where the old host had counted the bots' store to goes with them, and is
   // taken over before the store is in place.
@@ -585,7 +585,7 @@ func transferMovesTheBotsAndSwitchesTheHostWithNothingTwice() async throws {
     }
     let main = try #require(try await client.call(ListSavedBots()).chats.first { $0.kind == .main })
     #expect(try await client.call(SessionItems(sessionID: main.session.id)).count == 2)
-    #expect(main.session.archived && main.session.folderID == "f1")
+    #expect(main.session.archived && main.session.inboxPinOrder > 0 && main.session.folderID == "f1")
   }
   // The Forum's visual reply is one small item on both, and its HTML came to the new host.
   let digest = Library.digest(of: TransferSetup.visualReplyHTML)

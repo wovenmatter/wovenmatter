@@ -58,9 +58,13 @@ struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     var isCurrent: Bool
 }
 
-enum ProjectMoveDirection: Sendable {
+/// Where a project moves among the pinned or other projects: one place, or to
+/// the other side of a project it was dragged onto.
+enum ProjectMove: Sendable {
     case up
     case down
+    case before(String)
+    case after(String)
 }
 
 /// What a session is doing, as the sidebar and activity rows show it.
@@ -84,17 +88,20 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// The name of the runtime it runs on, for every runtime a server has.
     var runtimeName: String
     var title: String
-    var unread: Bool
+    /// Something came that the person has not seen, as its owner lists it.
+    var listedUnread: Bool
     var lastMessagePreview: String?
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?
-    /// Its place among the pinned chats, lowest first; 0 when not pinned.
+    /// Its place among the pinned chats of its project, lowest first; 0 when not pinned there.
     var pinOrder: Int64
     var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
     /// The person settled it in the Inbox, and nothing newer has come since.
     var isSettled: Bool = false
+    /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
+    var inboxPinOrder: Int64 = 0
     var activity: SessionActivity
     /// The model, thinking level and permission mode it last saved, which
     /// its composer shows until its owner's live view says what is in effect.
@@ -104,9 +111,21 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
-    /// The chat that manages it: the one that started it. The sidebar's
-    /// project and Inbox lists draw it as a line under that chat.
-    var managerID: String? = nil
+    /// The chat session that started it as its subagent.
+    var parentID: String? = nil
+    /// What its running turn waits on the person for, as `activity` is `.blocked`.
+    var awaiting: Prompt.Kind? = nil
+    /// Where it stands as a subagent, from its synced transcript.
+    var subagent: SubagentStanding? = nil
+    /// A subagent its parent looks after (`WorkspaceStore.quieted`).
+    var isQuiet = false
+
+    /// It shows as unread: something came that the person has not seen, and
+    /// no parent looks after it. Set false once the person has seen it.
+    var unread: Bool {
+        get { listedUnread && !isQuiet }
+        set { listedUnread = newValue }
+    }
 }
 
 /// A note or app as the sidebar lists it. The document itself is opened
@@ -154,6 +173,13 @@ enum PinnedOrder {
             let order = Int64(index + 1)
             return current[id] == order ? nil : (id, order)
         }
+    }
+
+    /// The pinned row, of `ids` in the order shown, whose place `id` takes when dropped
+    /// before or after `targetID`: what Move up and Move down pass. Nil when nothing moves.
+    static func neighbor(moving id: String, to targetID: String, _ placement: DropPlacement, in ids: [String]) -> String? {
+        guard let order = ids.moving(id, to: targetID, placement), let index = order.firstIndex(of: id) else { return nil }
+        return ids[index]
     }
 }
 

@@ -40,8 +40,9 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
-    compatible with. The one exception is the conversion of folders from
-    before projects into projects, described below.
+    compatible with. The two exceptions are the conversions of folders from
+    before projects into projects, and of pages and sheets into notes, both
+    described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 
@@ -234,7 +235,11 @@ carry that machine's identifier in a column. Ownership is never held in a side t
 
 ## Sessions
 
-A session is one conversation with one runtime on one machine. The runtimes are
+A session is one conversation on one machine, with one runtime at a time: the
+person can switch it to another harness between messages (see Switching
+harness below), and it stays the same session. The runtime keeps the chat's
+native session, its own conversation behind the chat (`native_sessions`); one
+the chat had before is kept in `earlier_native_sessions`. The runtimes are
 Codex, Claude Code, Grok Build, OpenCode, Pi Durable and bots. All six sit
 behind one adapter interface in the server and are treated alike:
 
@@ -251,7 +256,9 @@ behind one adapter interface in the server and are treated alike:
   at once through the runtime's own mid-turn input, and the turn takes it in
   and goes on. Nothing is queued. The message is saved where it came, after
   the reply so far and before what the turn says next, and the turn still
-  ends once. Goal, timer, wake-up and scheduled turns never steer.
+  ends once. Goal, timer, wake-up and scheduled turns never steer; a
+  subagents' report steers only where the runtime keeps its tools running
+  under a steer (see Subagents).
 - A runtime can start a turn by itself, for example when a background
   command it ran finishes. Its first output with no turn running starts a
   turn, which shows as running, can be stopped and is saved item by item
@@ -399,7 +406,13 @@ and gives the conversation so far within 64,000 characters: the person's last
 message, the agent's last words, the person's first message and the last tool
 call first, then the other messages newest first, then everything else newest
 first, in order, with each tool call's output cut to its last 2,000 characters
-and what was left out named by sequence numbers for `read_session`.
+and what was left out named by sequence numbers for `read_session`. A
+continued chat, a moved one (below) and one switched to a harness with no
+session in it to pick up go the same way: their next message is the first
+input of a new native session, and the native session they had before is set
+aside in `earlier_native_sessions` for good. So is the native session of a
+turn that was handing over what it missed when its server stopped: its next
+message goes to a new native session, given the conversation so far.
 
 The person can move a chat to another device of its project, or to another
 project on any device (or to no project there): into the project's
@@ -492,7 +505,190 @@ followed by one asking the runtime to continue. It ends when the agent calls
 the Woven tool `goal_met` or the person clears it. It pauses after an
 interrupted or failed turn, while a question or approval waits, after the
 person dismisses one, and after three goal turns in a row that neither said nor did anything. The person's
-next message resumes it.
+next message resumes it. While a chat's subagents that wake it work for it,
+or their report is due, its goal waits: the turn the report starts continues
+it.
+
+### Subagents
+
+Every session a chat session starts with `start_session` is that chat's
+subagent: the new session's synced row names its parent (`parent_id`) and
+whether its results wake the parent (`parent_wakes`, from the call's `wake`,
+on unless set off), both written once, when it is created. Sessions the
+person or a bot starts have no parent, and bots get none of what follows.
+A subagent is an ordinary chat on its own runtime and machine, which the
+person can open, answer, change and stop.
+
+- **Limits.** Nothing caps how deep subagents nest or how many work at once:
+  Woven's instructions tell a subagent to do the work itself and start no
+  subagents unless its task says to. A subagent never runs with more permission than the
+  chat that starts or configures it: each runtime ranks its modes in
+  `harnesses/catalog.json` (`permissionRanks`, 0 for read-only or planning to
+  3 for full access; a mode without a rank counts as 3 when asked for, and as
+  0 when it is the caller's own), and a broader mode than the caller's current
+  one is refused. An omitted mode is the new-chat default, stepped down to the
+  broadest mode within reach when it is broader, preferring any other to a
+  planning mode unless the caller plans; when none is within reach, the start
+  is refused. The caller's rank is read from its live session at each call.
+  Nor may a subagent use a Woven tool group the chat that starts it cannot:
+  it gets the new-chat groups of its runtime that the caller has, which its
+  own server sends with the call as it does the rank.
+  The person's own choices have no such limit.
+- **Reports.** A subagent owes its parent a report for each turn the parent's
+  message started; turns a goal, timer, wake-up or the person starts owe none.
+  It is due when that turn has ended, no prompt waits in it, it runs nothing,
+  its own working subagents have nothing left to report, and the newest turn
+  end it has saved is past what its parent's transcript says it reported
+  (`through`). A turn stopped for a move after which its agent goes on where
+  the chat moved (its `turnEnded` says "moved") ends, as far as its parent
+  goes, with the turn that goes on there, a failure to go on, or its parent's
+  stop; a server that starts with a subagent of its own whose move went no
+  further says it did not go on. Each server derives this from the synced library alone, for the
+  chats it owns, when the library changes, when a turn of the parent ends, and
+  when it starts: there is no outbox and no channel of its own. The parent's
+  owner sends what is due in one message, the results inline within 16,000
+  bytes and the rest pointed to `read_session`, and saves in the same step a
+  `subagentReport` notice in the parent's transcript, authored by the subagent
+  with the source `subagent`, which names each subagent and its `through`: the
+  one record that it was delivered, so a restart never sends a report twice,
+  and one not yet sent waits. A report counts as the start of the turn it
+  wakes: a subagent woken by its own subagents' report is working again. An
+  idle parent starts a turn with it. A running one takes it as a steer only on
+  a runtime that keeps its tools running under one (`steersKeepingTools`,
+  Codex), and otherwise when its turn ends. Nothing is sent while a prompt of
+  the parent's waits, while the parent is in Trash, after its newest turn was
+  stopped (until a turn of it ends normally), or for a subagent a
+  `wait_session` call waits on. A result the parent already read with
+  `read_session` or `wait_session` saves the notice in the turn that read it,
+  and nothing once that turn has ended. A report that could not be sent is
+  tried again after 30 seconds, then after twice as long each time; after
+  four tries the chat says, once, that it did not go, and something new to
+  report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
+- **Questions.** A subagent's question or form is told to its parent with its
+  prompt's id and options, once per prompt, saved in the same kind of notice,
+  and told again when the owners reconnect; one is forgotten once the
+  subagent's synced transcript shows the turn it was asked in has ended,
+  as when its server stopped with it open. The parent may answer it with
+  `answer_session`, and cannot decline. An approval is the person's alone
+  and wakes no parent, as a harness may ask one for each tool call; the
+  parent sees it in `read_session` and `wait_session`. A subagent with
+  several prompts open has each told and forgotten apart, and waits on an
+  approval before a question. `send_to_session` from the parent to a subagent with an open
+  question is refused. The subagent's chat shows who answered.
+- **Stop.** Stop on a chat (the person's, or `stop_session`) also stops its
+  working subagents, and theirs however deep, those of an idle subagent
+  included, each on its owner, as the synced library shows them working (or,
+  on the stopping machine, a turn it runs); each
+  says it stopped with its parent, and owes no report for that turn. An idle
+  subagent whose own subagents still work for it, or whose turn stopped for
+  a move that is to go on, counts as working: it says so too, and what it
+  said before is not reported as its result. A subagent
+  whose newest turn was stopped is done as far as its parent goes, and what
+  its own subagents report waits for its next turn. A subagent the parent
+  was starting or sending a message as Stop came is stopped as that message
+  goes in, checked on the parent's machine and on the subagent's, so also
+  after a call that replied `pending`; and one on another machine the parent sent a message counts as
+  working until a turn end after it syncs. The parent's next message that is not a
+  runtime's command is told which were stopped and which could not be
+  reached. When the parent stops a subagent itself, no report wakes it for
+  that.
+- **Authority.** Anyone who may read a session may read it. The parent manages
+  its subagents as any author of a message to them does, while a subagent can
+  never change or stop its parent or any chat above it; it may message them.
+  Only the parent may wait on a subagent or answer it. Reports and notices a
+  subagent is the author of count as no message from it.
+- **The chat.** A started subagent shows in its parent as a card: its
+  harness's logo in a ring of its status's color, its title, its model,
+  thinking level and permission by the names its runtime gives them (the
+  card's notice keeps those it started with, for a machine that has not
+  heard them), where it stands (Working, Needs approval or Needs input from
+  its owner's run state while a turn runs, else Done, Failed or Stopped by
+  how its newest turn ended), how long its turns have run, and its newest
+  message; clicking opens it, and hovering offers Stop. How its newest turn
+  ended, whether it is still working on what it was asked, and how long its
+  turns ran are read from its synced transcript with its session in lists
+  (`Session.subagent`), never stored. Reports show as compact
+  rows that open the subagent; the subagent's chat opens with a rule naming
+  its parent. Over the composer, a chat with subagents shows how many are
+  working, waiting, failed and done, which opens their whole tree, each
+  row what its card shows. While its parent is listed and not in
+  Trash, a subagent's chat is neither unread nor in the Inbox unless it
+  waits for the person's approval; a pin in the Inbox keeps it there. The
+  parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
+  input" while one of its subagents, however deep, waits, else how many work.
+  In a project's list and the Inbox, a subagent whose parent is listed is
+  drawn from `parent_id` as a line under it, from any project or device,
+  rather than as a row of its own, unless it is pinned there.
+
+### Switching harness
+
+The harness row of an existing chat's model menu lists the harnesses on its
+machine. Picking another one changes nothing yet: the pick stays in the
+composer, which says a context handoff is pending, until the person's next
+message, which carries it (`session.send` with `runtime`, and the model,
+thinking level and permission mode the person picked for it, each left out
+when not picked); meanwhile it shows the choices the switch would run with,
+as the owner works them out (`session.switchChoices`). The owner switches
+inside that send, only when no turn runs and no question waits (else
+`busy`); the UI holds Send meanwhile, and nothing is queued. A bot's chat is refused, as is
+a harness not installed or not signed in on the chat's machine, saying why.
+A chat whose native session is gone is continued first. Picking a model or
+level on the chat's own harness applies at once, as before.
+
+The owner opens the other harness before it writes anything: one that
+cannot start leaves the chat as it was and saves a failed `harnessSwitched`
+notice. The chat can be opened while it starts; one that changed meanwhile
+(a turn its runtime started, a move, a stop) is refused, for the person to
+send again. Then one write sets aside the native session left in
+`earlier_native_sessions` with how far it had the chat, the choices it ran
+with, and whether it can be picked up again (`resumable`, at most one per
+harness, and not one that was gone); marks the other harness's earlier ones
+not resumable; points `native_sessions` at the other harness; writes the
+session's runtime and choices; and saves the `harnessSwitched` notice: from
+and to (runtime, model, thinking level), how the context went, and which items
+it covered. The live session left is stopped, which ends its background
+commands (OpenCode's shared process keeps running for its other chats), and
+the chat's host stays, with its runtime and tool access changed and every
+live view told. A session row replaced by one another machine wrote
+before the switch reached it names the harness left: the owner, whose
+`native_sessions` names the one the chat runs on, writes that again. The
+Woven tool groups follow the new harness's defaults for new chats where
+the chat has no tool choice of its own. The choices are what the chat last
+ran with on that harness, else what a new chat with it takes, with the
+person's picks over them.
+
+The context goes to the other harness in its prompt, never into its native
+history. A harness that can pick up its earlier session in the chat resumes
+it and is given what was said since (strategy `delta`); any other starts a
+new native session given the conversation so far (`full`), as a continued
+chat's does. Both are the one excerpt above; what was said since leaves out
+notices, and when nothing was, nothing is added. `native_sessions.seen` is
+empty while the native session has every item, else the highest item it
+has (0: none): what it missed is what came after. `fresh` marks one that
+has taken no part in the chat yet (a continued or moved chat's, or a
+harness's the chat switched to), which is told why it is new and, lost, is
+replaced unasked. A message is saved in the same write that sets
+`turn_running` for its turn: one that hands over also sets
+`handoff_pending`, one giving again what its last turn left keeps `seen`,
+and any other sets `seen` to the item before it. The first output of the turn
+clears both, and so does a turn that ends without failing, stopped or not
+(a harness has the message it was running): either counts as taken. A turn
+that fails before any output keeps what was missed, and its message, for
+the next message, which gives them again saying so, not as a handover. So
+does one the server stopped in before any output, unless it was handing
+over: that chat goes on in a new native session, given the conversation so
+far.
+A slash command is judged by the new harness's commands, and a command turn
+hands nothing over; the next message does. Only the person's text is saved as
+their message. Images in what was missed are named, not attached. Turning
+back to a harness its earlier session is kept for picks that session up
+again; a move sets every earlier one aside for good. They all stay in
+`earlier_native_sessions`, so their usage stays filed under the chat.
+
+Each `turnEnded` notice says what the turn ran with (`ran`: runtime, model,
+thinking level, with their names), and the UI names it at the start of each
+reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
+turn before saves a `modelChanged` notice first, with only what changed.
 
 ## Usage
 
@@ -514,8 +710,9 @@ page on any machine reads its own library and so shows every machine.
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
   of which native session each of its sessions is (`native_sessions`, and
-  `earlier_native_sessions` for those a continued or moved chat had before) names
-  the session and marks it as made in Woven Matter.
+  `earlier_native_sessions` for those it had before: on a harness it switched
+  away from, or before it was continued or moved) names the session and
+  marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data
@@ -664,6 +861,12 @@ whose only device is the folder's machine, and its notes, apps and scheduled
 tasks go with it. Each project takes its folder's id and stamp, so every
 library makes the same rows, whatever it had synced.
 
+Pages and sheets from earlier releases become notes the same way, keeping their
+ids, stamps and version history. A page's blocks keep their reading order, a task
+becomes a ☐ or ☑ line, and an embedded artifact becomes a line naming it. Notes
+hold no images, so a page's images go to an app beside it. A sheet becomes a
+note with its table.
+
 The servers own all of this. `projects.list` gives each project its folders
 in order (devices as they joined, each device's current folder first) and the
 device a new chat in it starts on now: the default while it is online, else the
@@ -673,7 +876,9 @@ preferred device, and runs in the project's current folder on the device
 that runs it.
 
 Devices go by what Settings → Devices sets as "Appears as", a setting that
-syncs, or else the machine's name.
+syncs, or else the machine's own name. The library names every machine it reads
+that way, this one included, so a device has one name everywhere: in every page
+of the UI and in what agents read. Only SSH uses the machine's own name.
 
 Notes and apps are filed under a project: they are in the library, not on a
 device.
@@ -683,7 +888,11 @@ settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling is
 a session's `settled_at`, synced like `read_at`: the newest item when it was
 settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox.
+activity brings it back to the Inbox. A subagent's chat is left out while
+its parent looks after it (see Subagents). A pin in the Inbox is a session's
+`inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
+threads: neither changes the other. Settling a session clears `inbox_pinned`,
+bringing it back leaves it clear, and pinning a settled one un-settles it.
 
 Chats are listed newest first by when a message was last sent to them, by the
 person, a schedule or another agent, or a turn last ended: it finished, failed,
@@ -790,10 +999,9 @@ window holds, and returns a screenshot; it saves nothing.
   change (`configure_session`) and stop (`stop_session`) agent sessions on any
   machine; each call is carried out by the session's owner. A caller may change
   or stop only a session it manages: one where it is the author of an item,
-  because it started it or sent it a message, and never its own. The session
-  that sent a session's first message, which started it, is listed with it as
-  its manager (`managerID`), read from that item, so the sidebar can draw a
-  session under the one that started it.
+  because it started it or sent it a message, and never its own or one that
+  started it, directly or through others. A subagent's report or notice in
+  its parent counts as no item.
   `start_session` returns once the caller's machine holds the new session, so
   the next call can name it. A session moves only itself (`move_session`),
   once the person agrees.
@@ -819,6 +1027,17 @@ window holds, and returns a screenshot; it saves nothing.
   and any thread it wrote from. A bot writing from the Forum has no chat id.
   Each session host keeps the latest destination per bot in memory, loaded
   from its saved messages when the host opens.
+- A chat session that starts a session makes it its subagent (see
+  Subagents). Its result wakes the chat when its turn ends, so a chat
+  session is told to go on rather than poll; it may block on one with
+  `wait_session` (30 seconds unless set, at most 45, which stops nothing
+  when it runs out) and answer its question or form with `answer_session`.
+  Both are the parent's alone and not offered to bots. For a chat session,
+  `read_session` also says what a session waits on, whether it waits on
+  its own subagents, its last turn's result, its parent and its subagents,
+  and `start_session` says what to do next. The tool descriptions do not
+  teach the workflow, and a bot reads them as before; the instructions for
+  chat sessions teach it.
 - A session reports back with `message_bot`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.
@@ -891,7 +1110,8 @@ then records the run in `schedule_runs` before it starts, and every machine
 moves past an occurrence another has run. A server that has just started, or
 woken from sleep, runs no task until it has pulled afresh from every machine it
 can reach. On each device a task continues its own session there, unless it
-starts a new one each run. An entry that came due while the machines that run
+starts a new one each run, or that session now runs another harness than the
+task's (it was switched), when the task starts a new one with its own. An entry that came due while the machines that run
 it were off fires once, late, when one is back. No occurrence fires twice,
 unless the devices that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and
@@ -1018,6 +1238,15 @@ transfer.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file. A relay in each bot container forwards
   requests to the server under that bot's identity.
+- Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`
+  launchers first on its children's `PATH`. Plain `ssh` reads Woven's
+  configuration, which sends github.com to the socket and leaves every other
+  host to the person's own settings, as git does. A bot container's noexec
+  `/dev/shm` folder links its `bin` to the helper's launchers. The bot's
+  `SSH_AUTH_SOCK` is the relay, which lists and uses the key only on
+  connections that ssh binds to GitHub's host keys. The files name the relay
+  only after the container has connected to it, and access turned off removes
+  them and stops the relay.
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
   GitHub token when they run. The server checks access on the machine and
   checks the bot's access for relayed requests. The launcher supplies

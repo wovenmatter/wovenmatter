@@ -48,7 +48,6 @@ private struct DatabaseRowButtonStyle: ButtonStyle {
 struct DatabasesView: View {
     @Environment(\.wovenTheme) private var theme
     @Bindable var model: ApplicationModel
-    @State private var filter = DatabaseFilter.all
     @State private var selectedSourceID: String?
     @State private var selectedDatabaseID: String?
     @State private var showsCreateDatabase = false
@@ -61,12 +60,12 @@ struct DatabasesView: View {
         model.databases.snapshot.sources.filter(\.allowsCreation)
     }
 
-    private var selectedSource: DatabaseSource? {
-        filteredSources.first { $0.id == selectedSourceID }
+    private var sources: [DatabaseSource] {
+        model.databases.snapshot.sources
     }
 
-    private var filteredSources: [DatabaseSource] {
-        model.databases.snapshot.sources.filter { filter.includes($0.kind) }
+    private var selectedSource: DatabaseSource? {
+        sources.first { $0.id == selectedSourceID }
     }
 
     private var selectedDatabase: AgentDatabase? {
@@ -94,7 +93,6 @@ struct DatabasesView: View {
         .onChange(of: model.machines.machines) { _, _ in
             Task { await model.databases.refresh() }
         }
-        .onChange(of: filter) { _, _ in selectDefaultSource() }
         .onChange(of: model.databases.snapshot) { _, _ in selectDefaultSource() }
         .sheet(isPresented: $showsCreateDatabase) {
             CreateDatabaseSheet(
@@ -167,13 +165,6 @@ struct DatabasesView: View {
                 .font(.system(size: 22, weight: .semibold))
                 .tracking(-0.3)
             Spacer(minLength: 16)
-            WovenSegmentedSelector(
-                options: DatabaseFilter.allCases,
-                selection: $filter
-            ) { value in
-                value.displayName
-            }
-            .frame(maxWidth: 360)
             Button {
                 Task { await model.databases.refresh() }
             } label: {
@@ -204,7 +195,7 @@ struct DatabasesView: View {
     private var sourceList: some View {
         ScrollView {
             LazyVStack(spacing: 4) {
-                ForEach(filteredSources) { source in
+                ForEach(sources) { source in
                     Button {
                         selectedSourceID = source.id
                         selectedDatabaseID = nil
@@ -248,7 +239,7 @@ struct DatabasesView: View {
 
     @ViewBuilder
     private var databaseList: some View {
-        if let source = filteredSources.first(where: { $0.id == selectedSourceID }) {
+        if let source = selectedSource {
             VStack(spacing: 0) {
                 sourceHeader(source)
                 if let error = source.error, source.databases.isEmpty {
@@ -285,11 +276,9 @@ struct DatabasesView: View {
             }
         } else {
             ContentUnavailableView(
-                filter == .remote ? "No Other Devices" : "No Database Location",
+                "No Database Location",
                 systemImage: "externaldrive.badge.questionmark",
-                description: Text(filter == .remote
-                    ? "Add a device in Settings."
-                    : "Choose an available device.")
+                description: Text("Choose an available device.")
             )
         }
     }
@@ -423,8 +412,8 @@ struct DatabasesView: View {
     }
 
     private func selectDefaultSource() {
-        guard filteredSources.contains(where: { $0.id == selectedSourceID }) else {
-            selectedSourceID = filteredSources.first?.id
+        guard sources.contains(where: { $0.id == selectedSourceID }) else {
+            selectedSourceID = sources.first?.id
             selectedDatabaseID = nil
             return
         }
@@ -438,30 +427,6 @@ struct DatabasesView: View {
         switch kind {
         case .local: .monitor
         case .remote: .container
-        }
-    }
-}
-
-private enum DatabaseFilter: String, CaseIterable, Identifiable {
-    case all
-    case local
-    case remote
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .all: "All"
-        case .local: "Local"
-        case .remote: "Remote"
-        }
-    }
-
-    func includes(_ kind: DatabaseSourceKind) -> Bool {
-        switch self {
-        case .all: true
-        case .local: kind == .local
-        case .remote: kind == .remote
         }
     }
 }
@@ -595,6 +560,6 @@ enum DatabaseFreshness {
         guard let updatedAt = database.updatedAt else {
             return database.offline ? "Offline · Last synced snapshot" : "Managed SQLite database"
         }
-        return "\(prefix)Data updated \(updatedAt.formatted(date: .abbreviated, time: .shortened))"
+        return "\(prefix)Data updated \(eventTime(updatedAt))"
     }
 }

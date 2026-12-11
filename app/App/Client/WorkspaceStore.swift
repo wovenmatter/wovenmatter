@@ -14,8 +14,14 @@ final class WorkspaceStore {
         didSet {
             let projects = workspaceOverview?.projects ?? []
             if projects != projectList { projectList = projects }
+            let subagents = Dictionary(grouping: (workspaceOverview?.conversations ?? [])
+                .filter { $0.parentID != nil && !$0.isArchived }) { $0.parentID ?? "" }
+            if subagents != subagentsByParent { subagentsByParent = subagents }
         }
     }
+    /// Each chat's subagents that are not archived, as the sidebar orders
+    /// chats, observed apart from the overview like `projectList`.
+    private(set) var subagentsByParent: [String: [WorkspaceConversationRecord]] = [:]
     /// The overview's projects, observed apart from it: a chat that looks up its
     /// project is not drawn again when another chat's preview or activity changes.
     private(set) var projectList: [ProjectRecord] = []
@@ -105,14 +111,18 @@ final class WorkspaceStore {
     private func applyRunStates() {
         guard var overview = workspaceOverview else { return }
         for index in overview.conversations.indices {
-            overview.conversations[index].activity = Self.activity(runState(overview.conversations[index].id))
+            let state = runState(overview.conversations[index].id)
+            overview.conversations[index].activity = Self.activity(state)
+            overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
         }
+        // A subagent that now waits for the person's approval is theirs.
+        overview.conversations = Self.quieted(overview.conversations)
         if overview != workspaceOverview { workspaceOverview = overview }
     }
 
     private static func activity(_ state: SessionRunState?) -> SessionActivity {
         guard let state, state.run == .running else { return .idle }
-        return state.awaiting ? .blocked : .working
+        return state.awaiting != nil ? .blocked : .working
     }
 
     /// The server for a command on something `machineID` owns: this Mac's for
@@ -163,6 +173,50 @@ final class WorkspaceStore {
     func conversation(id: String?) -> WorkspaceConversationRecord? {
         guard let id else { return nil }
         return workspaceOverview?.conversations.first { $0.id == id }
+    }
+
+    /// A chat's subagents that are not archived, as the sidebar orders chats.
+    func subagents(of parentID: String) -> [WorkspaceConversationRecord] {
+        subagentsByParent[parentID] ?? []
+    }
+
+    /// A chat's subagents and theirs, however deep, that are not archived.
+    func subagentsBelow(_ parentID: String) -> [WorkspaceConversationRecord] {
+        var found: [WorkspaceConversationRecord] = []
+        var seen: Set<String> = [parentID]
+        var level = subagents(of: parentID)
+        while !level.isEmpty {
+            level = level.filter { seen.insert($0.id).inserted }
+            found += level
+            level = level.flatMap { subagents(of: $0.id) }
+        }
+        return found
+    }
+
+    /// Stops the session's running turn on its owner, as Stop in its chat
+    /// does; its own working subagents stop with it.
+    func stopTurn(of sessionID: String) async {
+        guard let chat = conversation(id: sessionID), let owner = try? server(for: chat.machineID) else { return }
+        _ = try? await owner.call(InterruptTurn(sessionID: sessionID))
+    }
+
+    /// Marks the subagents their parents look after: those whose parent is
+    /// listed and not archived, unless they wait for the person's approval.
+    /// They are never unread. One whose parent is archived or gone is the
+    /// person's again.
+    private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+        let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
+        return conversations.map { chat in
+            var chat = chat
+            chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
+            return chat
+        }
+    }
+
+    /// A subagent its parent looks after: the Inbox leaves it out unless the
+    /// person pinned it there.
+    func isQuietSubagent(_ chat: WorkspaceConversationRecord) -> Bool {
+        chat.isQuiet && chat.inboxPinOrder == 0
     }
 
     /// A bot chat or Forum room by its session id.
@@ -224,7 +278,7 @@ final class WorkspaceStore {
             }
             let overview = WorkspaceOverview(
                 projects: projects.map(Self.projectRecord),
-                conversations: conversations,
+                conversations: Self.quieted(conversations),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
@@ -284,7 +338,7 @@ final class WorkspaceStore {
             unlistedSessions.removeAll { byID[$0.session.id] != nil }
         }
         var updated = current
-        updated.conversations = ordered(conversations)
+        updated.conversations = Self.quieted(ordered(conversations))
         updated.botChats = ordered(botChats)
         if updated != current { workspaceOverview = updated }
     }
@@ -313,14 +367,17 @@ final class WorkspaceStore {
             id: session.id, machineID: session.machineID,
             agentID: kind.map { WorkspaceAgent.id(machineID: session.machineID, runtime: $0) }, runtimeKind: kind,
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
-            title: session.title, unread: session.unread, lastMessagePreview: session.preview,
+            title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled, activity: Self.activity(runState(session.id)),
+            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled,
+            inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
-            managerID: session.managerID)
+            parentID: session.parentID,
+            awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
+            subagent: session.subagent)
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the
@@ -384,11 +441,6 @@ final class WorkspaceStore {
         let server = try server(for: nil)
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateSession(sessionID: id, pinned: pinned))
-        case .movePin(let neighborID):
-            let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
-            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
-                _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order))
-            }
         case .rename(let title): _ = try await server.call(UpdateSession(sessionID: id, title: title))
         case .moveToTrash: _ = try await server.call(UpdateSession(sessionID: id, archived: true))
         case .restore: _ = try await server.call(UpdateSession(sessionID: id, archived: false))
@@ -398,25 +450,137 @@ final class WorkspaceStore {
     }
 
     /// Settles a chat or bot chat, which leaves the Inbox until something newer
-    /// comes, and marks it read; or brings it back. It moves at once.
+    /// comes, unpins it there and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
+        updateInInbox([UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled)]) { record, _ in
+            record.isSettled = settled
+            if settled {
+                record.unread = false
+                record.inboxPinOrder = 0
+            }
+        }
+    }
+
+    /// Pins a chat or bot chat in the Inbox, which un-settles it, or unpins it.
+    /// Its pin in its project is another. It moves at once.
+    func setInboxPinned(id: String, pinned: Bool) {
+        updateInInbox([UpdateSession(sessionID: id, inboxPinned: pinned)]) { record, _ in
+            record.inboxPinOrder = pinned ? Int64(Date().timeIntervalSince1970 * 1000) : 0
+            if pinned { record.isSettled = false }
+        }
+    }
+
+    /// Moves a chat or bot chat pinned in the Inbox into the place of another pinned there.
+    func moveInboxPin(id: String, to neighborID: String) {
+        let records = (workspaceOverview?.conversations ?? []) + (workspaceOverview?.botChats ?? [])
+        let pinned = records.filter { $0.inboxPinOrder != 0 }.map { (order: $0.inboxPinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        updateInInbox(moves.map { UpdateSession(sessionID: $0.id, inboxPinOrder: $0.order) }) { record, update in
+            record.inboxPinOrder = update.inboxPinOrder ?? record.inboxPinOrder
+        }
+    }
+
+    /// Moves a pinned chat into the place of another pinned in its project, at once, then saves.
+    func moveConversationPin(id: String, to neighborID: String) {
+        let pinned = (workspaceOverview?.conversations ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        guard !moves.isEmpty, var overview = workspaceOverview else { return }
+        for move in moves {
+            if let index = overview.conversations.firstIndex(where: { $0.id == move.id }) { overview.conversations[index].pinOrder = move.order }
+        }
+        show(overview)
+        save { server in
+            for move in moves { _ = try await server.call(UpdateSession(sessionID: move.id, pinOrder: move.order)) }
+        }
+    }
+
+    /// Moves a pinned note or app into the place of another pinned one, at once, then saves.
+    func moveNotePin(id: String, to neighborID: String) {
+        let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
+        let moves = PinnedOrder.moves(id, to: neighborID, among: pinned)
+        guard !moves.isEmpty, var overview = workspaceOverview else { return }
+        for move in moves {
+            if let index = overview.notes.firstIndex(where: { $0.id == move.id }) { overview.notes[index].pinOrder = move.order }
+        }
+        Self.written(moves.map(\.id), in: &overview)
+        show(overview)
+        save { server in
+            for move in moves { _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order)) }
+        }
+    }
+
+    /// Shows a note or app in another project, or in none, before the move is saved.
+    func showNote(id: String, inProject projectID: String?) {
+        guard var overview = workspaceOverview, let index = overview.notes.firstIndex(where: { $0.id == id }) else { return }
+        overview.notes[index].projectID = projectID
+        Self.written([id], in: &overview)
+        show(overview)
+    }
+
+    /// Notes and apps list newest written first, and a save writes each of these in turn:
+    /// shown so before the server lists them, so nothing moves when it does.
+    private static func written(_ ids: [String], in overview: inout WorkspaceOverview) {
+        let now = Date()
+        var front: [WorkspaceNoteRecord] = []
+        for (offset, id) in ids.enumerated() {
+            guard let index = overview.notes.firstIndex(where: { $0.id == id }) else { continue }
+            var note = overview.notes.remove(at: index)
+            note.updatedAt = now.addingTimeInterval(Double(offset) / 1000)
+            front.insert(note, at: 0)
+        }
+        overview.notes.insert(contentsOf: front, at: 0)
+    }
+
+    /// Shows the projects in this order before it is saved.
+    func showProjectOrder(_ ids: [String]) {
+        guard var overview = workspaceOverview else { return }
+        let byID = Dictionary(overview.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        overview.projects = ids.compactMap { byID[$0] } + overview.projects.filter { !ids.contains($0.id) }
+        for index in overview.projects.indices { overview.projects[index].position = index }
+        show(overview)
+    }
+
+    /// Shows a change made here before the server has it. A read begun before it is
+    /// out of date, so its answer is not shown.
+    private func show(_ overview: WorkspaceOverview) {
+        refreshes += 1
+        shownFullRefresh = refreshes
+        workspaceOverview = overview
+    }
+
+    /// Saves through this Mac's server; a failed save reads everything again.
+    private func save(_ work: @escaping (ServerConnection) async throws -> Void) {
         guard let local = try? server(for: nil) else { return }
-        var server = local
-        if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == id }) {
-            workspaceOverview?.conversations[index].isSettled = settled
-            if settled { workspaceOverview?.conversations[index].unread = false }
-        } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == id }) {
-            workspaceOverview?.botChats[index].isSettled = settled
-            if settled { workspaceOverview?.botChats[index].unread = false }
-            // The bots' host also writes the thread as its runtime changes it, so it records
-            // the settle too, and a later change there keeps it.
-            server = (try? self.server(for: workspaceOverview?.botChats[index].machineID)) ?? local
-        } else {
-            return
+        Task {
+            do { try await work(local) } catch { projectMutationError = error.localizedDescription }
+            await refresh()
+        }
+    }
+
+    /// Shows what the person did in the Inbox at once, with `show`, then saves it.
+    private func updateInInbox(_ updates: [UpdateSession], show: (inout WorkspaceConversationRecord, UpdateSession) -> Void) {
+        guard let local = try? server(for: nil) else { return }
+        var saves: [(server: ServerConnection, update: UpdateSession)] = []
+        for update in updates {
+            if let index = workspaceOverview?.conversations.firstIndex(where: { $0.id == update.sessionID }) {
+                if var record = workspaceOverview?.conversations[index] {
+                    show(&record, update)
+                    workspaceOverview?.conversations[index] = record
+                }
+                saves.append((local, update))
+            } else if let index = workspaceOverview?.botChats.firstIndex(where: { $0.id == update.sessionID }) {
+                if var record = workspaceOverview?.botChats[index] {
+                    show(&record, update)
+                    workspaceOverview?.botChats[index] = record
+                }
+                // The bots' host also writes the thread as its runtime changes it, so it records
+                // this too, and a later change there keeps it.
+                saves.append(((try? server(for: workspaceOverview?.botChats[index].machineID)) ?? local, update))
+            }
         }
         Task {
             do {
-                _ = try await server.call(UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled))
+                for save in saves { _ = try await save.server.call(save.update) }
             } catch {
                 await refresh()
             }
@@ -579,11 +743,6 @@ final class WorkspaceStore {
         defer { noteActionIDs.remove(id) }
         switch mutation {
         case .setPinned(let pinned): _ = try await server.call(UpdateArtifact(artifactID: id, pinned: pinned))
-        case .movePin(let neighborID):
-            let pinned = (workspaceOverview?.notes ?? []).filter(\.isPinned).map { (order: $0.pinOrder, id: $0.id) }
-            for move in PinnedOrder.moves(id, to: neighborID, among: pinned) {
-                _ = try await server.call(UpdateArtifact(artifactID: move.id, pinOrder: move.order))
-            }
         case .rename(let title): _ = try await server.call(UpdateArtifact(artifactID: id, title: title))
         case .moveToProject(let projectID):
             _ = try await server.call(UpdateArtifact(artifactID: id, projectID: projectID,
@@ -728,8 +887,6 @@ final class WorkspaceStore {
 
 enum WorkspaceConversationMutation: Sendable {
     case setPinned(Bool)
-    /// Into the place of the pinned chat with this id.
-    case movePin(String)
     case rename(String)
     case moveToTrash
     case restore
@@ -755,8 +912,6 @@ enum WorkspaceConversationExportFormat: String, Sendable {
 
 enum WorkspaceNoteMutation: Sendable {
     case setPinned(Bool)
-    /// Into the place of the pinned note or app with this id.
-    case movePin(String)
     case rename(String)
     case moveToProject(String?)
     case moveToTrash

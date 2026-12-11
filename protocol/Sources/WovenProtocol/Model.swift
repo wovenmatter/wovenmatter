@@ -18,18 +18,22 @@ public enum MachinePlatform: String, Codable, Sendable, Hashable {
 /// A Mac or Linux machine on the person's tailnet that runs the server.
 public struct Machine: Codable, Sendable, Hashable, Identifiable {
   public var id: String
+  /// What it goes by everywhere: the name Settings → Devices gives it, or else its own.
   public var name: String
+  /// Its own name, while it goes by another.
+  public var ownName: String?
   public var platform: MachinePlatform
 
-  public init(id: String, name: String, platform: MachinePlatform = .current) {
+  public init(id: String, name: String, ownName: String? = nil, platform: MachinePlatform = .current) {
     self.id = id
     self.name = name
+    self.ownName = ownName
     self.platform = platform
   }
 }
 
-/// The setting that holds the name another device appears as in every Mac's sidebar
-/// and composer. Unset, it goes by the machine's name, which stays as it is.
+/// The setting that holds the name a device appears as everywhere. Unset, it goes
+/// by the machine's own name, which stays as it is.
 public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
 /// A machine as one server sees it right now.
@@ -86,7 +90,9 @@ public struct RuntimeKind: RawRepresentable, Codable, Sendable, Hashable {
   public static let piCLI = RuntimeKind(rawValue: "piCLI")
 }
 
-/// One conversation with one runtime on one machine, which owns it for life.
+/// One conversation, with one owning machine and one runtime at a time: only
+/// a move the person makes changes its machine, and `runtime` is the harness
+/// it runs on now, which a switch between messages changes (`SendTurn.runtime`).
 public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var id: String
   public var machineID: String
@@ -122,17 +128,27 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
   public var settled: Bool
+  /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
+  /// pinned there. Apart from `pinOrder`, its pin in its project.
+  public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
-  /// The session that manages it: the one that started it, which sent its
-  /// first message. Nil when the person, a bot or a schedule started it.
-  public var managerID: String?
+  /// The chat session that started it with `start_session`, which makes it
+  /// that session's subagent; nil for a session the person or a bot started.
+  /// Written once, when it is created.
+  public var parentID: String?
+  /// Its parent is woken when a turn the parent asked for ends.
+  public var wakesParent: Bool
+  /// Where it stands, for a subagent, in a list (`ListSessions`): read from
+  /// its transcript with it.
+  public var subagent: SubagentStanding?
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, managerID: String? = nil) {
+              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              tools: Set<ToolGroup>? = nil,
+              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -151,8 +167,11 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.preview = preview
     self.unread = unread
     self.settled = settled
+    self.inboxPinOrder = inboxPinOrder
     self.tools = tools
-    self.managerID = managerID
+    self.parentID = parentID
+    self.wakesParent = wakesParent
+    self.subagent = subagent
   }
 }
 
@@ -602,16 +621,88 @@ public struct Notice: Codable, Sendable, Hashable {
     public static let interrupted = Kind(rawValue: "interrupted")
     /// A turn ended, saved when it did, so every view times the turn the
     /// same. Its text is "stopped" when Stop was asked while the turn ran,
-    /// else empty. Views draw no row for it.
+    /// "moved" when it stopped for a move after which the agent goes on
+    /// where the chat moved, else empty. `ran` is the harness and model
+    /// that answered in it.
+    /// Views draw no row for it.
     public static let turnEnded = Kind(rawValue: "turnEnded")
+    /// The chat switched to another harness (`from`, `to`), saved before the
+    /// person's message that it goes with; `handoff` says what the harness
+    /// it switched to was given, or that it could not start.
+    public static let harnessSwitched = Kind(rawValue: "harnessSwitched")
+    /// The chat's model or thinking level is not what its last turn ran
+    /// with (`from`, `to`, each with only what changed), saved before the
+    /// turn that runs with it.
+    public static let modelChanged = Kind(rawValue: "modelChanged")
   }
 
   public var kind: Kind
+  /// What it says, in words: what an agent reading the chat reads.
   public var text: String
+  /// What the chat ran with before and after a switch or change.
+  public var from: RuntimeStamp?
+  public var to: RuntimeStamp?
+  /// What a switch handed the harness it switched to.
+  public var handoff: Handoff?
+  /// The harness and model that answered in the turn a `turnEnded` ends.
+  public var ran: RuntimeStamp?
+  /// The subagents a notice about subagents names (`SubagentMark`).
+  public var subagents: [SubagentMark]?
 
-  public init(kind: Kind, text: String) {
+  public init(kind: Kind, text: String, from: RuntimeStamp? = nil, to: RuntimeStamp? = nil, handoff: Handoff? = nil,
+              ran: RuntimeStamp? = nil, subagents: [SubagentMark]? = nil) {
     self.kind = kind
     self.text = text
+    self.from = from
+    self.to = to
+    self.handoff = handoff
+    self.ran = ran
+    self.subagents = subagents
+  }
+
+  /// What a chat that switched harness handed the harness it switched to.
+  public struct Handoff: Codable, Sendable, Hashable {
+    /// It picked up the native session it had in this chat before and was
+    /// given what was said since (`delta`), or started a new one given the
+    /// conversation so far (`full`).
+    public var strategy: Strategy
+    /// The first and last items it was given, by sequence; none when
+    /// nothing was said that it lacked.
+    public var first: Int?
+    public var last: Int?
+    /// It could not start, so the chat stayed with the harness it had.
+    public var failed: Bool?
+
+    public enum Strategy: String, Codable, Sendable, Hashable {
+      case delta
+      case full
+    }
+
+    public init(strategy: Strategy, first: Int? = nil, last: Int? = nil, failed: Bool? = nil) {
+      self.strategy = strategy
+      self.first = first
+      self.last = last
+      self.failed = failed
+    }
+  }
+}
+
+/// A harness with the model and thinking level it ran with, by the
+/// runtime's own identifiers and, when it said them, their names.
+public struct RuntimeStamp: Codable, Sendable, Hashable {
+  public var runtime: RuntimeKind
+  public var model: String?
+  public var modelName: String?
+  public var thinking: String?
+  public var thinkingName: String?
+
+  public init(runtime: RuntimeKind, model: String? = nil, modelName: String? = nil, thinking: String? = nil,
+              thinkingName: String? = nil) {
+    self.runtime = runtime
+    self.model = model
+    self.modelName = modelName
+    self.thinking = thinking
+    self.thinkingName = thinkingName
   }
 }
 
@@ -829,10 +920,11 @@ public enum RunState: String, Codable, Sendable, Hashable {
 public struct SessionRunState: Codable, Sendable, Hashable {
   public var sessionID: String
   public var run: RunState
-  /// The turn waits on the person: an approval, a question or a form.
-  public var awaiting: Bool
+  /// What the turn waits on the person for: an approval, a question or a
+  /// form (the oldest open one); nil when nothing waits.
+  public var awaiting: Prompt.Kind?
 
-  public init(sessionID: String, run: RunState, awaiting: Bool = false) {
+  public init(sessionID: String, run: RunState, awaiting: Prompt.Kind? = nil) {
     self.sessionID = sessionID
     self.run = run
     self.awaiting = awaiting
@@ -1020,10 +1112,13 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
   /// True while the runtime opens for the first time on its machine, which
   /// knows none of its options yet: the next configuration brings them.
   public var awaitingOptions: Bool?
+  /// The harness this is the configuration of, as a session's server says
+  /// it: the chat's own, so a switch to another reaches every open view.
+  public var runtime: RuntimeKind?
 
   public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, models: [SessionOption] = [],
               thinkingLevels: [SessionOption] = [], permissionModes: [SessionOption] = [], commands: [SessionCommand] = [],
-              goal: String? = nil, awaitingOptions: Bool? = nil) {
+              goal: String? = nil, awaitingOptions: Bool? = nil, runtime: RuntimeKind? = nil) {
     self.model = model
     self.thinking = thinking
     self.permission = permission
@@ -1033,6 +1128,7 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
     self.commands = commands
     self.goal = goal
     self.awaitingOptions = awaitingOptions
+    self.runtime = runtime
   }
 }
 

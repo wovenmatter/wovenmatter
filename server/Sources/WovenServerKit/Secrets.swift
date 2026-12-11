@@ -263,10 +263,26 @@ actor Secrets {
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
   }
 
-  /// The model servers as Pi Durable registers them, without their keys.
+  /// The model servers as Pi Durable registers them, without their keys, with
+  /// each model's name and context window as Settings shows them (the window
+  /// `unknownContextWindow` when none is known), and the reported reasoning of
+  /// each model that has it.
   func piLocalServers() -> JSONValue {
-    .array(((try? localModelServers()) ?? []).map {
-      .object(["id": .string($0.server.id), "url": .string($0.server.url), "models": .array($0.server.models.map(JSONValue.string))])
+    .array(((try? localModelServers()) ?? []).map { saved in
+      let server = saved.server
+      let windows = server.models.map { model in (model, JSONValue.integer(Int64(server.effectiveContextWindow(of: model)))) }
+      let names = server.models.map { model in (model, JSONValue.string(server.displayName(of: model))) }
+      let reasoning = server.models.compactMap { model in server.reportedReasoning?[model].map { reported in
+        var fields: [String: JSONValue] = ["efforts": .array(reported.efforts.map(JSONValue.string))]
+        fields["defaultEffort"] = reported.defaultEffort.map(JSONValue.string)
+        fields["defaultEnabled"] = reported.defaultEnabled.map(JSONValue.bool)
+        fields["mandatory"] = reported.mandatory.map(JSONValue.bool)
+        return (model, JSONValue.object(fields))
+      } }
+      return .object(["id": .string(server.id), "url": .string(server.url), "models": .array(server.models.map(JSONValue.string)),
+                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first })),
+                      "names": .object(Dictionary(names, uniquingKeysWith: { first, _ in first })),
+                      "reasoning": .object(Dictionary(reasoning, uniquingKeysWith: { first, _ in first }))])
     })
   }
 

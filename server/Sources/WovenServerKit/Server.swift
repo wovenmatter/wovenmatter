@@ -109,6 +109,7 @@ public final class WovenServer: Sendable {
   private let scheduler: Scheduler
   private let titles: Titles
   private let keepAwake: KeepAwake
+  private let subagents: Subagents
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -191,6 +192,7 @@ public final class WovenServer: Sendable {
     registerBotsEngine(&routes, bots: bots)
     let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
     registerTools(&routes, tools: tools)
+    registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     registerMCPGateway(&routes, gateway: gateway)
     await bots.offerTools(tools)
@@ -271,11 +273,13 @@ public final class WovenServer: Sendable {
                              hello: hello, port: listeners.compactMap(\.port).first, fixedHost: options.listen?.host,
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener,
-                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage)
+                             endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
+                             subagents: tools.subagents)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
     await scheduler.start()
+    await tools.subagents.start()
     await keepAwake.start(board: sessions.board)
     await usage?.start()
     await analytics.start()
@@ -287,8 +291,9 @@ public final class WovenServer: Sendable {
                sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
                endpoint: MCPEndpoint, scheduler: Scheduler,
-               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?) {
+               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents) {
     self.keepAwake = keepAwake
+    self.subagents = subagents
     self.usage = usage
     self.dataFolder = dataFolder
     self.socketPath = socketPath
@@ -339,6 +344,7 @@ public final class WovenServer: Sendable {
   public func stop() async {
     watcher.withLock { $0?.cancel() }
     await scheduler.stop()
+    await subagents.stop()
     await keepAwake.stop()
     await usage?.stop()
     for listener in listeners { await listener.stop() }
@@ -420,7 +426,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // removed keeps its deleted row and stays out.
     var linkedOnly: [Machine] = []
     for (id, status) in statuses where status.online && !known.contains(where: { $0.id == id }) {
-      if try await library.row("machines", id: id) == nil { linkedOnly.append(status.described) }
+      if try await library.row("machines", id: id) == nil { linkedOnly.append(try await library.named(status.described)) }
     }
     linkedOnly.sort { $0.name < $1.name }
     // Where this machine listens for the others now: nowhere while it follows
@@ -477,7 +483,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
 
   router.on(ListSessions.self) { request, _ in
-    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids)
+    try await library.sessions(machineID: request.machineID, includeArchived: request.includeArchived, ids: request.ids,
+                               standing: true)
   }
   router.on(CreateSession.self) { request, _ in
     try await sessions.create(runtime: request.runtime, title: request.title, folderID: request.folderID, byPerson: true)
@@ -508,7 +515,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,
                                            pinned: request.pinned, pinOrder: request.pinOrder, read: request.read,
-                                           settled: request.settled, folderID: folder)
+                                           settled: request.settled, inboxPinned: request.inboxPinned,
+                                           inboxPinOrder: request.inboxPinOrder, folderID: folder)
   }
   router.on(DeleteSession.self) { request, _ in
     await sessions.close(request.sessionID)
@@ -534,9 +542,24 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(SendTurn.self) { request, _ in
     let delivered = try deliveredText(request.text, context: request.context)
-    try await sessions.host(for: request.sessionID).send(request.text, attachments: request.attachments, delivered: delivered,
-                                                         fromMachine: request.fromMachine)
+    let host = try await sessions.host(for: request.sessionID)
+    let chosen = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    var switching: SessionManager.HarnessSwitch?
+    if let runtime = request.runtime, runtime != (await host.runtimeKind) {
+      switching = try await sessions.switching(request.sessionID, to: runtime, picked: chosen)
+    } else if !chosen.isEmpty {
+      // On the harness it runs on, the choices take as `ConfigureSession`'s do.
+      let shown = try await host.configure(chosen)
+      await host.chosenByPerson(chosen, as: shown)
+    }
+    try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine,
+                        switching: switching)
     return Done()
+  }
+  router.on(SwitchChoices.self) { request, _ in
+    try await sessions.switchChoices(request.sessionID, to: request.runtime,
+                                     picked: SessionChoices(model: request.model, thinking: request.thinking,
+                                                            permission: request.permission))
   }
   router.on(ConfigureSession.self) { request, _ in
     let host = try await sessions.host(for: request.sessionID)
@@ -551,6 +574,9 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
   }
   router.on(InterruptTurn.self) { request, _ in
     try await sessions.host(for: request.sessionID).interrupt()
+    // The person's Stop stops the chat's working subagents too.
+    let events = sessions.subagentEvents
+    Task { await events.stopped(request.sessionID) }
     return Done()
   }
   router.on(StopSession.self) { request, _ in

@@ -6,6 +6,9 @@
     <string>$(WOVENMATTER_DEV_INSTANCE)</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Woven Matter lets agents you start control apps such as System Events and Finder on this Mac.</string>
+    <!-- Chromium asks for Bluetooth when a page does; without this, macOS ends the app. -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Woven Matter uses Bluetooth when a website you open in its browser asks for it.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Woven Matter uses your microphone to transcribe dictation on your Mac. Audio stays on this Mac.</string>
     <key>CFBundleShortVersionString</key>

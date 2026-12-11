@@ -28,10 +28,10 @@ from pathlib import Path, PurePosixPath
 
 # The pinned Docker Engine static release (download.docker.com/linux/static/stable)
 # and its archives' SHA-256 values. See docs/DEPENDENCIES.md.
-DOCKER_VERSION = '29.10.1'
+DOCKER_VERSION = '29.10.2'
 DOCKER_SHA256 = {
-    'x86_64': '061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962',
-    'aarch64': 'a38c8a9ef6d17bce07499bfd3a3688542274769dc3b4f75c06ea2705fe65053e',
+    'x86_64': '6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9',
+    'aarch64': '99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f',
 }
 
 GiB = 1024**3

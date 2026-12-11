@@ -53,7 +53,6 @@ struct SidebarActions {
     let onPrepareConversation: (String?) -> Void
     let onSelectNote: (String) -> Void
     let onCreateAgent: () -> Void
-    let onCreateConversation: () -> Void
     /// A new note or app, in a project or in none.
     let onCreateNote: (String?) -> Void
     let onCreateApp: (String?) -> Void
@@ -66,7 +65,7 @@ struct SidebarActions {
     let onSetDefaultDevice: (ProjectRecord, String) -> Void
     let onRenameProject: (String, String) -> Void
     let onSetProjectPinned: (String, Bool) -> Void
-    let onMoveProject: (String, ProjectMoveDirection) -> Void
+    let onMoveProject: (String, ProjectMove) -> Void
     let onDeleteProject: (String, Bool) -> Void
     let onSetFolderReferencePaths: (String, [String]) -> Void
     let onCreateChatInProject: (String?) -> Void
@@ -97,7 +96,6 @@ final class SidebarActionsForwarder {
         onPrepareConversation: { [weak self] in self?.current?.onPrepareConversation($0) },
         onSelectNote: { [weak self] in self?.current?.onSelectNote($0) },
         onCreateAgent: { [weak self] in self?.current?.onCreateAgent() },
-        onCreateConversation: { [weak self] in self?.current?.onCreateConversation() },
         onCreateNote: { [weak self] in self?.current?.onCreateNote($0) },
         onCreateApp: { [weak self] in self?.current?.onCreateApp($0) },
         onCreateProject: { [weak self] in self?.current?.onCreateProject($0, $1, $2) },
@@ -217,27 +215,37 @@ struct SidebarRail: View, Equatable {
             case .navigation:
                 navigationPage
             case .workspace:
-                switch workspaceContent {
-                case .project: projectPage
-                case .inbox: inboxPage
-                case .bots: botsPage
+                // Single shows a content page in place of navigation, so it keeps
+                // navigation's bottom bar.
+                VStack(spacing: 0) {
+                    switch workspaceContent {
+                    case .project: projectPage
+                    case .inbox: inboxPage
+                    case .bots: botsPage
+                    }
+                    if style == .single {
+                        SidebarUtilityBar(model: model, destination: destination, actions: actions)
+                    }
                 }
             }
         }
         .environment(\.sidebarForeground, WovenPalette.foreground)
         .foregroundStyle(WovenPalette.foreground)
         .tint(WovenPalette.foreground)
+        .sidebarDragRail(side.rawValue)
     }
 
     private var navigationPage: some View {
         SidebarNavigationPage(
             model: model,
             side: side,
+            agents: agents,
             machines: machines,
             folders: folders,
             projects: projects,
             conversations: conversations,
             notes: notes,
+            apps: apps,
             runningConversationIDs: runningConversationIDs,
             selectedProjectID: selectedProjectID,
             selection: selection,
@@ -267,6 +275,7 @@ struct SidebarRail: View, Equatable {
             project: selectedProject,
             side: side,
             title: selectedProject?.name ?? "All projects",
+            showsNew: !adaptiveExpanded,
             onNew: { mode in
                 switch mode {
                 case .chats: actions.onCreateChatInProject(projectID)
@@ -301,9 +310,11 @@ struct SidebarRail: View, Equatable {
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
+            projects: projects,
             folders: folders,
             selection: selection,
             selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
+            showsNew: !adaptiveExpanded,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
             actions: actions
@@ -342,12 +353,14 @@ struct SidebarNavigationPage: View {
     @Environment(\.wovenTheme) private var theme
     let model: ApplicationModel
     let side: SidebarSide
+    let agents: [WorkspaceAgent]
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
     let projects: [ProjectRecord]
     let conversations: [WorkspaceConversationRecord]
     let notes: [WorkspaceNoteRecord]
+    let apps: [WorkspaceNoteRecord]
     let runningConversationIDs: Set<String>
     let selectedProjectID: String?
     let selection: SidebarSelection
@@ -358,7 +371,7 @@ struct SidebarNavigationPage: View {
     let onCollapse: (() -> Void)?
     let actions: SidebarActions
 
-    @State private var presentedProjectID: String?
+    @State private var presentedDetailsID: String?
     @State private var recentsOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var creatingProject = false
@@ -386,7 +399,7 @@ struct SidebarNavigationPage: View {
             .onScrollPhaseChange { _, phase in
                 scrollHoverCoordinator.setScrolling(phase.isScrolling)
             }
-            utilityBar
+            SidebarUtilityBar(model: model, destination: destination, actions: actions)
         }
     }
 
@@ -422,17 +435,18 @@ struct SidebarNavigationPage: View {
         .padding(.bottom, 1)
     }
 
-    /// A new chat in All projects, in no project: the same button as a page's New.
+    /// A new chat in the project chosen from its menu, or in none. The sidebar stays
+    /// where it is.
     private var newChatButton: some View {
-        RailHeaderNewButton(help: "New chat") {
-            actions.onCreateChatInProject(nil)
+        RailHeaderNewButton(help: "New chat", projects: projects) {
+            actions.onCreateChatInProject($0)
         }
     }
 
-    /// A new note in All projects, in no project.
+    /// A new note in the project chosen from its menu, or in none.
     private var newNoteButton: some View {
-        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note") {
-            actions.onCreateNote(nil)
+        RailHeaderNewButton(glyph: ProjectListMode.notes.newGlyph, help: "New note", projects: projects) {
+            actions.onCreateNote($0)
         }
     }
 
@@ -482,59 +496,6 @@ struct SidebarNavigationPage: View {
         conversations.filter(\.unread).count + model.bots.chatSummaries.filter(\.unread).count
     }
 
-    /// The pages that fill the window, as icons along the bottom of the rail.
-    private var utilityBar: some View {
-        HStack(spacing: 4) {
-            utilityButton(.settings, glyph: .settings, title: "Settings")
-            utilityButton(.library, glyph: .libraryBig, title: "Library")
-            utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
-            utilityButton(.databases, glyph: .database, title: "Databases")
-            utilityButton(.usage, glyph: .barChart, title: "Usage")
-            Button(action: actions.onNewBrowserTab) {
-                LucideIcon(glyph: .globe, size: 14)
-                    .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help("New browser tab")
-            .accessibilityLabel("New browser tab")
-            // Only while the Updates page offers an update.
-            if model.updates.updateOffered {
-                Button(action: actions.onOpenUpdates) {
-                    LucideIcon(glyph: .circleArrowUp, size: 14)
-                        .foregroundStyle(WovenPalette.foreground)
-                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help("Update")
-                .accessibilityLabel("Update")
-            }
-            Spacer(minLength: 0)
-        }
-        .task { model.updates.loadIfNeeded() }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-    }
-
-    private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
-        Button {
-            actions.onUtility(target)
-        } label: {
-            // The New chat button's size and weight.
-            LucideIcon(glyph: glyph, size: 14)
-                .foregroundStyle(WovenPalette.foreground)
-                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-                .background(
-                    destination == target ? theme.palette.themeSoft : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(destination == target ? .isSelected : [])
-    }
-
     /// All projects, New project, the projects and Trash, under a Projects heading that collapses like Recents.
     private var projectsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -569,7 +530,6 @@ struct SidebarNavigationPage: View {
         .popover(isPresented: $creatingProject, arrowEdge: .trailing) {
             NewProjectPopover(
                 workspace: model.workspace,
-                settings: model.settings,
                 machines: machines,
                 onCancel: { creatingProject = false },
                 onCreate: { name, machineID, externalRoot in
@@ -585,11 +545,58 @@ struct SidebarNavigationPage: View {
             icon: .folderOpen, title: "All projects", hoverID: "project:all",
             selected: workspaceContent == .project && selectedProjectID == nil
         ) { actions.onSelectProject(nil) }
+        // A note or chat dropped here leaves its project, as Move to → No project does.
+        .dropTarget(projectDropTarget(nil, section: []))
     }
 
     private var trashRow: some View {
         RailRow(icon: .trash, title: "Trash", hoverID: "navigation:trash") {
             actions.onShowTrash()
+        }
+    }
+
+    /// A dragged note or app, which every project row and All projects accept.
+    private func movableNote(_ id: String) -> WorkspaceNoteRecord? {
+        model.workspace.workspaceOverview?.notes.first { $0.id == id }
+    }
+
+    /// A dragged chat, which every project row and All projects accept as Move to does.
+    private func movableChat(_ id: String) -> WorkspaceConversationRecord? {
+        model.workspace.workspaceOverview?.conversations.first { $0.id == id }
+    }
+
+    /// Move to's move for the chat into the project, or no project, on the device it
+    /// is on; nil where it is already, or where the project has no folder on that device.
+    private func chatMove(_ chat: WorkspaceConversationRecord, to project: ProjectRecord?) -> ConversationMenuAction? {
+        guard chat.runtimeKind != nil,
+              model.workspace.project(containing: chat.folderID)?.id != project?.id else { return nil }
+        guard let project else { return .move(machineID: chat.machineID, folderID: nil) }
+        return project.current(on: chat.machineID).map { .move(machineID: chat.machineID, folderID: $0.id) }
+    }
+
+    /// A project's row, or All projects with nil: a note, app or chat moves into it as
+    /// Move to does, and another project in its section reorders around it.
+    private func projectDropTarget(_ project: ProjectRecord?, section: [ProjectRecord]) -> DropTarget {
+        DropTarget { item in
+            switch item {
+            case .note, .conversation: .into
+            case .project(let id): project != nil && id != project?.id && section.contains { $0.id == id } ? .reorder : nil
+            default: nil
+            }
+        } resolve: { item, placement in
+            switch item {
+            case .note(let id):
+                guard let note = movableNote(id), note.projectID != project?.id else { return nil }
+                return { actions.onNoteAction(note, .moveToProject(project?.id)); return nil }
+            case .conversation(let id):
+                guard let chat = movableChat(id), let move = chatMove(chat, to: project) else { return nil }
+                return { actions.onConversationAction(chat, move); return nil }
+            case .project(let id):
+                guard let project, section.map(\.id).moving(id, to: project.id, placement) != nil else { return nil }
+                return { actions.onMoveProject(id, placement == .before ? .before(project.id) : .after(project.id)); return nil }
+            default:
+                return nil
+            }
         }
     }
 
@@ -629,12 +636,13 @@ struct SidebarNavigationPage: View {
                 onManageReferences: { editingDevicesProjectID = project.id },
                 destructiveMenuTitle: "Remove project…",
                 onDelete: { deletingProject = project },
-                projectDetails: ProjectHoverDetails(project: project, machines: machines, settings: model.settings, counts: counts),
-                presentedProjectID: $presentedProjectID
+                details: .project(ProjectHoverDetails(project: project, machines: machines, counts: counts)),
+                presentedDetailsID: $presentedDetailsID
             ) {
                 actions.onSelectProject(project.id)
             }
         }
+        .movable(.project(project.id), target: projectDropTarget(project, section: sectionProjects))
         .popover(
             isPresented: Binding(
                 get: { renamingProjectID == project.id },
@@ -668,7 +676,6 @@ struct SidebarNavigationPage: View {
             ProjectDevicesPopover(
                 project: project,
                 store: model.workspace,
-                settings: model.settings,
                 machines: machines,
                 onClose: { editingDevicesProjectID = nil },
                 onLink: { actions.onLinkDevice(project, $0, $1, $2) },
@@ -711,14 +718,19 @@ struct SidebarNavigationPage: View {
         VStack(alignment: .leading, spacing: 0) {
             DisclosureHeading(title: "Recents", expanded: recentsOpen) { recentsOpen.toggle() }
             if recentsOpen {
-                if recentItems.isEmpty {
+                let items = recentItems
+                if items.isEmpty {
                     Text("No recent items")
                         .font(.system(size: 12))
                         .foregroundStyle(WovenPalette.foreground)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 } else {
-                    ForEach(recentItems) { item in
+                    let agentsByID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let machinesByID = Dictionary(machines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let timeContext = ListTimeContext.current
+                    ForEach(items) { item in
                         switch item {
                         case .conversation(let conversation):
                             SidebarSelectedRow(selection: selection, conversationID: conversation.id) { selected in
@@ -730,6 +742,14 @@ struct SidebarNavigationPage: View {
                                     isRunningConversation: runningConversationIDs.contains(conversation.id),
                                     conversationID: conversation.id,
                                     isUnread: conversation.unread,
+                                    details: .conversation(ListPresentationCache.shared.presentation(
+                                        for: conversation,
+                                        agent: conversation.agentID.flatMap { agentsByID[$0] },
+                                        machine: machinesByID[conversation.machineID],
+                                        foldersByID: foldersByID,
+                                        timeContext: timeContext
+                                    )),
+                                    presentedDetailsID: $presentedDetailsID,
                                     onPress: { actions.onPrepareConversation($0 ? conversation.id : nil) }
                                 ) {
                                     actions.onSelectConversation(conversation.id)
@@ -740,11 +760,14 @@ struct SidebarNavigationPage: View {
                                     onAction: actions.onConversationAction
                                 ))
                             }
+                            .movable(.conversation(conversation.id), draggable: conversation.runtimeKind != nil)
                         case .note(let note):
                             RailRow(
                                 icon: .fileText,
                                 title: note.displayTitle,
-                                hoverID: "recent-note:\(note.id)"
+                                hoverID: "recent-note:\(note.id)",
+                                details: .document(DocumentHoverDetails(document: note, projects: projects)),
+                                presentedDetailsID: $presentedDetailsID
                             ) {
                                 actions.onSelectNote(note.id)
                             }
@@ -755,6 +778,7 @@ struct SidebarNavigationPage: View {
                                 onMoveToProject: { actions.onNoteAction(note, .moveToProject($0)) },
                                 onAction: actions.onNoteAction
                             ))
+                            .movable(.note(note.id))
                         }
                     }
                 }
@@ -762,7 +786,8 @@ struct SidebarNavigationPage: View {
         }
     }
 
-    /// Chats in each project, by the project's id, whichever device's folder they are in.
+    /// The chats, notes and apps in each project, by the project's id. A chat counts
+    /// whichever device's folder it is in.
     private var projectContentCounts: [String: ProjectContentCounts] {
         let projectOf = Dictionary(folders.map { ($0.id, $0.projectID) }, uniquingKeysWith: { first, _ in first })
         var counts: [String: ProjectContentCounts] = [:]
@@ -771,30 +796,19 @@ struct SidebarNavigationPage: View {
                 counts[projectID, default: .init()].chats += 1
             }
         }
+        for projectID in notes.compactMap(\.projectID) {
+            counts[projectID, default: .init()].notes += 1
+        }
+        for projectID in apps.compactMap(\.projectID) {
+            counts[projectID, default: .init()].apps += 1
+        }
         return counts
     }
 
+    /// The newest chats and notes.
     private var recentItems: [RecentItem] {
-        var items: [RecentItem] = []
-
-        func insert(_ item: RecentItem) {
-            if let index = items.firstIndex(where: { item.ranksBefore($0) }) {
-                items.insert(item, at: index)
-            } else if items.count < 14 {
-                items.append(item)
-            }
-            if items.count > 14 {
-                items.removeLast()
-            }
-        }
-
-        for conversation in conversations {
-            insert(.conversation(conversation))
-        }
-        for note in notes {
-            insert(.note(note))
-        }
-        return items
+        let items = conversations.map(RecentItem.conversation) + notes.map(RecentItem.note)
+        return Array(items.sorted { $0.ranksBefore($1) }.prefix(50))
     }
 }
 
@@ -829,8 +843,6 @@ struct NewFolderPopover: View {
     let workspace: WorkspaceStore
     /// The device the directory is on.
     let machine: Machine?
-    /// The device's name.
-    let deviceName: String
     var title = "New project"
     var namePrompt = "Project name"
     let onCancel: () -> Void
@@ -841,12 +853,11 @@ struct NewFolderPopover: View {
     @State private var browsingMachine = false
     @FocusState private var nameFocused: Bool
 
-    init(workspace: WorkspaceStore, machine: Machine?, deviceName: String, title: String = "New project",
+    init(workspace: WorkspaceStore, machine: Machine?, title: String = "New project",
          name: String = "", namePrompt: String = "Project name", onCancel: @escaping () -> Void,
          onCreate: @escaping (String, String, URL?) -> Void) {
         self.workspace = workspace
         self.machine = machine
-        self.deviceName = deviceName
         self.title = title
         self.namePrompt = namePrompt
         self.onCancel = onCancel
@@ -874,7 +885,7 @@ struct NewFolderPopover: View {
         Group {
             if browsingMachine, let otherMachine {
                 MachineDirectoryBrowser(
-                    deviceName: deviceName,
+                    deviceName: otherMachine.name,
                     load: { try await workspace.directories(on: otherMachine.id, path: $0) },
                     initialPath: externalRoot?.path,
                     onChoose: { path in
@@ -898,7 +909,7 @@ struct NewFolderPopover: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.system(size: 14, weight: .semibold))
-            Text(deviceName)
+            Text(machine?.name ?? "")
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
             if machine != nil {
@@ -1056,13 +1067,77 @@ struct FolderReferencesPopover: View {
 
 /// A project's chats, notes or apps, as its switch shows: a header with New and the
 /// filter, the switch, the search field, then the list.
-struct SidebarProjectPage: View {
+/// The pages that fill the window, as icons along the bottom of the rail.
+struct SidebarUtilityBar: View {
     @Environment(\.wovenTheme) private var theme
+    let model: ApplicationModel
+    let destination: WindowDestination
+    let actions: SidebarActions
+
+    var body: some View {
+        // No gaps, so Update still fits between the insets beside the other six.
+        HStack(spacing: 0) {
+            utilityButton(.settings, glyph: .settings, title: "Settings")
+            utilityButton(.library, glyph: .libraryBig, title: "Library")
+            utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
+            utilityButton(.databases, glyph: .database, title: "Databases")
+            utilityButton(.usage, glyph: .barChart, title: "Usage")
+            Button(action: actions.onNewBrowserTab) {
+                LucideIcon(glyph: .globe, size: 14)
+                    .foregroundStyle(WovenPalette.foreground)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help("New browser tab")
+            .accessibilityLabel("New browser tab")
+            Spacer(minLength: 0)
+            // Only while the Updates page offers an update, at the bar's other end.
+            if model.updates.updateOffered {
+                Button(action: actions.onOpenUpdates) {
+                    LucideIcon(glyph: .circleArrowUp, size: 14)
+                        .foregroundStyle(WovenPalette.foreground)
+                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                }
+                .buttonStyle(WovenIconButtonStyle())
+                .help("Update")
+                .accessibilityLabel("Update")
+            }
+        }
+        .task { model.updates.loadIfNeeded() }
+        // The header buttons' inset from the card's side, and the same from its bottom.
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, 8)
+        .padding(.bottom, SidebarHeaderMetrics.side)
+    }
+
+    private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
+        Button {
+            actions.onUtility(target)
+        } label: {
+            // The New chat button's size and weight.
+            LucideIcon(glyph: glyph, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                .background(
+                    destination == target ? theme.palette.themeSoft : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(destination == target ? .isSelected : [])
+    }
+}
+
+struct SidebarProjectPage: View {
     let model: ApplicationModel
     /// The project shown, nil for All projects.
     let project: ProjectRecord?
     let side: SidebarSide
     let title: String
+    /// Off when the navigation rail's New buttons are beside the page.
+    let showsNew: Bool
     /// A new chat, note or app, as the switch shows.
     let onNew: (ProjectListMode) -> Void
     let conversations: [WorkspaceConversationRecord]
@@ -1090,6 +1165,8 @@ struct SidebarProjectPage: View {
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var content = RightRailContent.empty
     @State private var conversationDetailCardState = ConversationDetailCardState()
+    /// The note or app whose hover card shows.
+    @State private var presentedDocumentID: String?
     @State private var editingDevices = false
     @AppStorage(AgentDisclosureStore.storageKey) private var disclosureRaw = "[]"
 
@@ -1107,7 +1184,6 @@ struct SidebarProjectPage: View {
                         ProjectDevicesPopover(
                             project: project,
                             store: model.workspace,
-                            settings: model.settings,
                             machines: machines,
                             onClose: { editingDevices = false },
                             onLink: { actions.onLinkDevice(project, $0, $1, $2) },
@@ -1197,7 +1273,7 @@ struct SidebarProjectPage: View {
     }
 
     private func deviceNames(_ project: ProjectRecord) -> String {
-        project.machineIDs.compactMap { id in machines.first { $0.id == id }.map(model.settings.deviceName(of:)) }
+        project.machineIDs.compactMap { id in machines.first { $0.id == id }?.name }
             .joined(separator: ", ")
     }
 
@@ -1211,10 +1287,14 @@ struct SidebarProjectPage: View {
             if pinnedOpen {
                 let ids = content.pinnedChats.map(\.id)
                 ForEach(content.pinnedChats) { presentation in
-                    managingRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids))
+                    managingRow(presentation, pinnedNeighbors: PinnedNeighbors(presentation.id, in: ids),
+                                target: pinnedDropTarget(presentation.id, in: ids, as: MovableItem.conversation) { id, neighbor in
+                                    guard let conversation = conversations.first(where: { $0.id == id }) else { return }
+                                    actions.onConversationAction(conversation, .movePin(neighbor))
+                                })
                 }
             }
-            pinnedSeparator
+            PinnedSeparator()
         }
         if content.recentChats.isEmpty {
             if content.pinnedChats.isEmpty {
@@ -1245,10 +1325,14 @@ struct SidebarProjectPage: View {
             if pinnedOpen {
                 let ids = pinned.map(\.id)
                 ForEach(pinned) { document in
-                    documentRow(document, pinnedNeighbors: PinnedNeighbors(document.id, in: ids))
+                    documentRow(document, pinnedNeighbors: PinnedNeighbors(document.id, in: ids),
+                                target: pinnedDropTarget(document.id, in: ids, as: MovableItem.note) { id, neighbor in
+                                    guard let note = documents.first(where: { $0.id == id }) else { return }
+                                    actions.onNoteAction(note, .movePin(neighbor))
+                                })
                 }
             }
-            pinnedSeparator
+            PinnedSeparator()
         }
         if matching.isEmpty {
             EmptyListRow(text: words.isEmpty ? "No \(mode.noun)s" : "No \(mode.noun)s match")
@@ -1257,15 +1341,8 @@ struct SidebarProjectPage: View {
         }
     }
 
-    private var pinnedSeparator: some View {
-        Rectangle()
-            .fill(theme.palette.border)
-            .frame(height: 1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-    }
-
-    private func documentRow(_ document: WorkspaceNoteRecord, pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
+    private func documentRow(_ document: WorkspaceNoteRecord, pinnedNeighbors: PinnedNeighbors? = nil,
+                             target: DropTarget? = nil) -> some View {
         NoteRow(
             presentation: document.kind == .html
                 ? NoteRowPresentation(
@@ -1273,6 +1350,8 @@ struct SidebarProjectPage: View {
                     preview: document.updatedAt.map { "Updated \($0.formatted(.relative(presentation: .named)))" } ?? ""
                 )
                 : ListPresentationCache.shared.presentation(for: document),
+            details: DocumentHoverDetails(document: document, projects: projects),
+            presentedDetailsID: $presentedDocumentID,
             selected: selectedNoteID == document.id,
             projectChoices: projects,
             projectID: document.projectID,
@@ -1282,6 +1361,7 @@ struct SidebarProjectPage: View {
         ) {
             actions.onSelectNote(document.id)
         }
+        .movable(.note(document.id), target: target)
     }
 
     private var contentTaskID: RightRailContentTaskID {
@@ -1301,8 +1381,10 @@ struct SidebarProjectPage: View {
     /// New (a chat, note or app, as the switch shows), then the filter, in the header.
     @ViewBuilder
     private var headerButtons: some View {
-        RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)") {
-            onNew(mode)
+        if showsNew {
+            RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)") {
+                onNew(mode)
+            }
         }
         RailFilterButton(isFiltering: readFilter != nil, help: "Filter") {
             RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
@@ -1315,15 +1397,13 @@ struct SidebarProjectPage: View {
     /// A chat's row, then the chats it manages as lines under it while they show;
     /// the open one shows while they are hidden.
     private func managingRow(_ presentation: ConversationRowPresentation,
-                             pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
+                             pinnedNeighbors: PinnedNeighbors? = nil, target: DropTarget? = nil) -> some View {
         let lines = content.managedLines[presentation.id] ?? []
         let key = ManagedChatsDisclosure.key(presentation.id)
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
-        let disclosure = lines.isEmpty ? nil : ManagedChatsDisclosure(
-            expanded: expanded, lines: lines, isRunning: { runningConversationIDs.contains($0.id) }
-        ) { AgentDisclosureStore.toggle(key, in: &disclosureRaw) }
+        let disclosure = lines.isEmpty ? nil : ManagedChatsDisclosure(expanded: expanded) { AgentDisclosureStore.toggle(key, in: &disclosureRaw) }
         return VStack(alignment: .leading, spacing: 0) {
-            conversationRow(presentation, pinnedNeighbors: pinnedNeighbors, managedChats: disclosure)
+            conversationRow(presentation, pinnedNeighbors: pinnedNeighbors, target: target, managedChats: disclosure)
             ForEach(expanded ? lines : lines.filter { selection.isSelected($0.id) }.map(\.alone)) { line in
                 ManagedChatLineRow(
                     line: line,
@@ -1339,7 +1419,7 @@ struct SidebarProjectPage: View {
     }
 
     private func conversationRow(_ presentation: ConversationRowPresentation,
-                                 pinnedNeighbors: PinnedNeighbors? = nil,
+                                 pinnedNeighbors: PinnedNeighbors? = nil, target: DropTarget? = nil,
                                  managedChats: ManagedChatsDisclosure? = nil) -> some View {
         SidebarSelectedRow(selection: selection, conversationID: presentation.id) { selected in
             ConversationRow(
@@ -1355,54 +1435,109 @@ struct SidebarProjectPage: View {
                 actions.onSelectConversation(presentation.id)
             }
         }
+        .movable(.conversation(presentation.id), target: target)
     }
 }
 
-/// The New button in a rail page's header: a new chat, note or app. Its name shows
-/// below it soon after the pointer rests on it.
+/// The New button in a rail page's header: a new chat, note or app, or a menu of
+/// No project and the projects to make one in. Its name shows below it soon after
+/// the pointer rests on it.
 struct RailHeaderNewButton: View {
+    private enum Content {
+        case action(() -> Void)
+        case projects([ProjectRecord], (String?) -> Void)
+    }
+
     @Environment(\.wovenTheme) private var theme
-    var glyph: LucideGlyph = .squarePen
-    let help: String
-    let action: () -> Void
+    private let glyph: LucideGlyph
+    private let help: String
+    private let content: Content
     @State private var hovered = false
     @State private var hintShown = false
     @State private var hintDelay: Task<Void, Never>?
 
+    init(glyph: LucideGlyph = .squarePen, help: String, action: @escaping () -> Void) {
+        self.glyph = glyph
+        self.help = help
+        content = .action(action)
+    }
+
+    /// Opens a menu of No project and `projects`, pinned first as the Projects section
+    /// lists them, and makes the new item in the one chosen.
+    init(glyph: LucideGlyph = .squarePen, help: String, projects: [ProjectRecord],
+         choose: @escaping (String?) -> Void) {
+        self.glyph = glyph
+        self.help = help
+        let ordered = ProjectRecord.split(projects)
+        content = .projects(ordered.pinned + ordered.unpinned, choose)
+    }
+
     var body: some View {
-        Button {
-            hideHint()
-            action()
-        } label: {
-            LucideIcon(glyph: glyph, size: 14)
-                .foregroundStyle(WovenPalette.foreground)
-                .frame(width: size, height: size)
-                .background(
-                    hovered ? theme.palette.themeSoft : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            hovered = inside
-            if inside {
-                hintDelay = Task {
-                    try? await Task.sleep(for: .milliseconds(400))
-                    if !Task.isCancelled { hintShown = true }
+        trigger
+            .onHover { inside in
+                hovered = inside
+                if inside {
+                    hintDelay = Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { hintShown = true }
+                    }
+                } else {
+                    hideHint()
                 }
-            } else {
+            }
+            // An open menu covers the name.
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
                 hideHint()
             }
-        }
-        // Lined up with its trailing edge, so it stays inside the rail.
-        .overlay(alignment: .topTrailing) {
-            if hintShown {
-                RailButtonHint(text: help)
-                    .offset(y: size + 4)
+            // Lined up with its trailing edge, so it stays inside the rail.
+            .overlay(alignment: .topTrailing) {
+                if hintShown {
+                    RailButtonHint(text: help)
+                        .offset(y: size + 4)
+                }
             }
+            .accessibilityLabel(help)
+    }
+
+    @ViewBuilder
+    private var trigger: some View {
+        switch content {
+        case .action(let action):
+            Button {
+                hideHint()
+                action()
+            } label: {
+                icon
+            }
+            .buttonStyle(.plain)
+        case .projects(let projects, let choose):
+            Menu {
+                Button("No project") { choose(nil) }
+                if !projects.isEmpty {
+                    Divider()
+                    ForEach(projects) { project in
+                        Button(project.name) { choose(project.id) }
+                    }
+                }
+            } label: {
+                icon
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .fixedSize()
         }
-        .accessibilityLabel(help)
+    }
+
+    private var icon: some View {
+        LucideIcon(glyph: glyph, size: 14)
+            .foregroundStyle(WovenPalette.foreground)
+            .frame(width: size, height: size)
+            .background(
+                hovered ? theme.palette.themeWhisper : .clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var size: CGFloat { SidebarHeaderMetrics.button }
@@ -1456,7 +1591,7 @@ struct RailFilterButton<Content: View>: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
                 .background(
-                    hovered || isFiltering ? theme.palette.themeSoft : .clear,
+                    isFiltering ? theme.palette.themeSoft : hovered ? theme.palette.themeWhisper : .clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1794,7 +1929,7 @@ struct RightRailContent: Equatable, Sendable {
         }
 
         let tree = ManagedChatTree(all: allConversations)
-        let roots = tree.roots(of: conversations)
+        let roots = tree.roots(of: conversations) { $0.isPinned }
         let rootIDs = Set(roots.map(\.id))
         for conversation in roots {
             if Task.isCancelled { break }
@@ -1875,6 +2010,8 @@ struct SidebarPageHeader<Heading: View, Accessory: View>: View {
                 .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
             }
             .buttonStyle(WovenIconButtonStyle())
+            // Holding a drag over it opens the projects to drop it on.
+            .dragSpringLoaded(onBack)
             .help("Back to navigation")
             .accessibilityLabel("Back to navigation")
         } else {

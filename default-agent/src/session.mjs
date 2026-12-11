@@ -12,8 +12,9 @@ import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node';
 import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
+import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
@@ -75,9 +76,12 @@ function promptContent(blocks = []) {
 // Code mode, as Settings sets it: `on` offers the model the `codemode` tool beside the others, `only` offers it
 // nothing else (its scripts call every other tool), and `off` leaves code mode out, its prompt section too.
 export const codeModes = ['on', 'only', 'off'];
+// A model running at a million tokens (`applyContextWindows`).
+const wholeWindow = 1000000;
+const wholeWindowReserve = 33000;
 const codeModeOf = settings => codeModes.includes(settings?.codeMode) ? settings.codeMode : 'on';
-// The estimated tokens the `codemode` section may spend declaring tools: enough for every Woven tool and the
-// built-in ones, so a script never has to search for one.
+// The estimated tokens the `codemode` section may spend declaring the tools the model is not itself offered: enough
+// for every Woven tool and the built-in ones, so with code mode alone a script never has to search for one.
 export const codemodeInlineBudget = 24000;
 
 // How scripts reach the MCP tools, added to the prompt while code mode is selected.
@@ -87,8 +91,8 @@ function codemodeGuide(input, codemode, mcp) {
     ?? mcp.extensions.flatMap(extension => extension.tools ?? [])[0];
   if (!example) return undefined;
   return [
-    `Scripts call these tools as \`tools.<identifier>\`, exactly as the codemode section declares them, for example \`await tools.${example.name}({})\`; each keeps its normal permissions.`,
-    'Such a tool resolves to its value as the codemode section declares it: each Woven tool to a JSON object. Everything listed has its own id as `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`). Pass ids straight back as arguments. One that returned images (a screenshot from `preview_html`, `browser` or `computer`) has them as `images`: show one with `image(result.images[0])`. A tool rejects with its error text when it fails, and one rejected call fails a whole `Promise.all` unless each call is caught.',
+    `Scripts call these tools as \`tools.<identifier>\`, for example \`await tools.${example.name}({})\`; each keeps its normal permissions.`,
+    'Such a tool resolves to its value as the codemode section says: each Woven tool to a JSON object. Everything listed has its own id as `id`; any other id is named as the argument that takes it (`sessionID`, `artifactID`). Pass ids straight back as arguments. One that returned images (a screenshot from `preview_html`, `browser` or `computer`) has them as `images`: show one with `image(result.images[0])`. A tool rejects with its error text when it fails, and one rejected call fails a whole `Promise.all` unless each call is caught.',
     'A visual reply that `render_html` publishes from a script is shown in the chat as from a direct call.',
     'To show or check a large page, write it to an HTML file with your own tools and give `render_html` or `preview_html` its absolute `path` instead of `html`, rather than writing the page into the script.',
   ].join(' ');
@@ -158,12 +162,15 @@ export class Session {
     this.harness = await Harness.open(this.storage, {
       models, registry,
       env: target => new NodeExecutionEnv({ cwd: target.cwd ?? this.cwd }),
-      settings: { toolExecution: 'parallel', compaction: { enabled: true } },
+      // A person often takes longer than Pi's default five minutes between messages, so the
+      // conversation stays cached for Pi's long lifetime: an hour on Anthropic, a day on OpenAI.
+      settings: { toolExecution: 'parallel', compaction: { enabled: true }, stream: { cacheRetention: 'long' } },
     }, context);
     this.conversation = await this.harness.root(context, { agent: { cwd: this.cwd } });
     const agent = await this.harness.snapshot(AgentDoc, this.conversation.id, context);
     if (agent?.cwd && agent.cwd !== this.cwd) await this.conversation.configure({ cwd: this.cwd }, context);
     await this.applyCodeMode(codeModeOf(this.settings));
+    await this.applyContextWindows(this.settings);
     this.projection = new Projection(this.send);
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
@@ -182,17 +189,34 @@ export class Session {
     const tool = this.codemode.tools.find(item => item.name === CODEMODE_TOOL_NAME);
     await this.conversation.configure({ extensions: mode === 'off' ? { remove: [this.codemode] } : null, modelTools: mode === 'only' ? [tool] : null }, context);
   }
+  // The context windows chosen in the settings. Claude Code refuses a request within about 23,000 tokens
+  // of a model's whole million, sooner than Pi Durable's usual reserve would compact: a model running at
+  // the million keeps more room free.
+  async applyContextWindows(settings) {
+    this.models.claude?.setContextWindows(settings?.contextWindows);
+    const whole = this.models.runtime.getModels(claudeProvider).filter(model => model.contextWindow >= wholeWindow);
+    const compaction = whole.length ? { modelOverrides: Object.fromEntries(whole.map(model => [`${model.provider}/${model.id}`, { reserveTokens: wholeWindowReserve }])) } : undefined;
+    const { compaction: current } = await this.agentState();
+    if (JSON.stringify(current ?? null) !== JSON.stringify(compaction ?? null)) await this.conversation.configure({ compaction: compaction ?? null }, context);
+  }
   async agentState() { return await this.harness.snapshot(AgentDoc, this.conversation.id, context) ?? {}; }
   async currentModel() {
     const { model } = await this.agentState();
     return model ? this.models.runtime.getModel(model.provider, model.modelId) : undefined;
   }
   async offered() { return offeredModels(await availableModels(this.models), this.settings); }
-  // A new conversation starts on the settings' default model, else the first offered.
+  // A new conversation starts on the settings' default model, else the first offered, at that model's default
+  // thinking level. A conversation whose level its model does not offer goes to the model's default: one with
+  // none chosen yet, or whose model server stopped offering its level. So the level shown is the one sent.
   async ensureModel() {
-    if (await this.currentModel()) return;
+    const current = await this.currentModel();
+    if (current) {
+      const level = defaultThinkingLevel(current);
+      if (level && !thinkingLevels(current).includes((await this.agentState()).thinkingLevel)) await this.conversation.configure({ thinkingLevel: level }, context);
+      return;
+    }
     const [model] = await this.offered();
-    if (model) await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: thinkingLevels(model).includes('medium') ? 'medium' : undefined }, context);
+    if (model) await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: defaultThinkingLevel(model) }, context);
   }
   async configOptions() {
     await this.ensureModel();
@@ -202,10 +226,16 @@ export class Session {
     const options = available.map(model => ({ value: modelReference(model), name: model.name, description: this.models.runtime.getProvider(model.provider)?.name }));
     if (current && !options.some(option => option.value === modelReference(current))) options.unshift({ value: modelReference(current), name: current.name });
     const levels = thinkingLevels(current);
+    // A model server's own default level says so.
+    const serverDefault = current?.defaultThinkingLevel;
+    const level = value => {
+      const name = value[0].toUpperCase() + value.slice(1);
+      return value === serverDefault ? { value, name: `${name} (default)`, description: "The model server's default" } : { value, name };
+    };
     return [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ? modelReference(current) : null, options },
       ...(levels.length > 1 ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: levels.includes(thinkingLevel) ? thinkingLevel : levels[0],
-        options: levels.map(value => ({ value, name: value[0].toUpperCase() + value.slice(1) })) }] : []),
+        options: levels.map(level) }] : []),
     ];
   }
   async setConfigOption(configId, value) {
@@ -214,9 +244,11 @@ export class Session {
       const slash = String(value).indexOf('/');
       const model = slash > 0 ? this.models.runtime.getModel(value.slice(0, slash), value.slice(slash + 1)) : undefined;
       if (!model) throw new AgentError('That model is not available.', -32602);
+      // A level the person chose carries over when the new model offers it. Otherwise, including when the level
+      // was only the last model's default, the new model starts on its own default.
       const { thinkingLevel } = await this.agentState();
-      const levels = thinkingLevels(model);
-      await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: levels.includes(thinkingLevel) ? thinkingLevel : (levels.includes('medium') ? 'medium' : null) }, context);
+      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
+      await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
       await this.conversation.configure({ thinkingLevel: value }, context);
@@ -231,6 +263,7 @@ export class Session {
       const settings = await this.readSettings().catch(() => undefined);
       if (settings) await this.applyCodeMode(codeModeOf(settings));
       await this.ensureModel();
+      if (settings) await this.applyContextWindows(settings);
       if (!await this.currentModel()) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
       const before = usageTotals(await this.harness.snapshot(UsageDoc, this.conversation.id, context));
       const submission = await this.conversation.submit({ type: 'input', content, requestId: randomUUID(), whenBusy: 'reject' }, context);

@@ -109,6 +109,34 @@ import WovenProtocol
   #expect(try await library.updateSession(session.id, settled: false).settled == false)
 }
 
+@Test func aPinInTheInboxIsApartFromAPinInAProjectAndGoesWhenSettled() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-inbox-pins-\(UUID().uuidString)"), machineName: "a")
+  let chat = try await library.createSession(runtime: .codex, title: "Chat")
+  let other = try await library.createSession(runtime: .codex, title: "Other")
+
+  // Each pin leaves the other alone.
+  #expect(try await library.updateSession(chat.id, pinned: true).inboxPinOrder == 0)
+  let inbox = try await library.updateSession(other.id, inboxPinned: true)
+  #expect(inbox.inboxPinOrder > 0 && !inbox.pinned)
+
+  // Settling unpins it in the Inbox alone, and un-settling does not pin it again.
+  #expect(try await library.updateSession(chat.id, inboxPinned: true).inboxPinOrder > 0)
+  #expect(try await library.updateSession(chat.id, inboxPinOrder: 2).inboxPinOrder == 2)
+  let settled = try await library.updateSession(chat.id, settled: true)
+  #expect(settled.settled && settled.inboxPinOrder == 0 && settled.pinned)
+  // A move that comes after it was settled does not pin it.
+  #expect(try await library.updateSession(chat.id, inboxPinOrder: 3).inboxPinOrder == 0)
+  #expect(try await library.updateSession(chat.id, settled: false).inboxPinOrder == 0)
+
+  // Pinning a settled one brings it back.
+  _ = try await library.updateSession(chat.id, settled: true)
+  let pinnedAgain = try await library.updateSession(chat.id, inboxPinned: true)
+  #expect(!pinnedAgain.settled && pinnedAgain.inboxPinOrder > 0)
+  let unpinned = try await library.updateSession(chat.id, inboxPinned: false)
+  #expect(unpinned.inboxPinOrder == 0 && unpinned.pinned)
+}
+
 @Test func aPinGoesAfterThePinnedAndMovesOnlyWhenMoved() async throws {
   let library = try await Library.open(
     folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-pins-\(UUID().uuidString)"), machineName: "a")
@@ -130,23 +158,4 @@ import WovenProtocol
   #expect(try await library.updateArtifact(note.id, pinned: true).pinOrder == pinnedNote)
   #expect(try await library.updateArtifact(note.id, pinOrder: 1).pinOrder == 1)
   #expect(try await library.updateArtifact(note.id, pinned: false).pinned == false)
-}
-
-@Test func aSessionIsManagedByTheSessionThatSentItsFirstMessage() async throws {
-  let library = try await Library.open(
-    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-manager-\(UUID().uuidString)"), machineName: "a")
-  let manager = try await library.createSession(runtime: .claudeCode, title: "Manager")
-  let started = try await library.createSession(runtime: .codex, title: "Started")
-  let own = try await library.createSession(runtime: .codex, title: "Own")
-  func listed(_ session: Session) async throws -> Session? { try await library.sessions().first { $0.id == session.id } }
-
-  _ = try await library.appendItem(sessionID: started.id, content: .userMessage(text: "Do this"),
-                                   author: ItemAuthor(botID: nil, name: "Manager", sessionID: manager.id))
-  _ = try await library.appendItem(sessionID: own.id, content: .userMessage(text: "Mine"))
-  // A later message from another session does not make it the manager.
-  _ = try await library.appendItem(sessionID: own.id, content: .userMessage(text: "Also"),
-                                   author: ItemAuthor(botID: nil, name: "Manager", sessionID: manager.id))
-  #expect(try await listed(started)?.managerID == manager.id)
-  #expect(try await listed(own)?.managerID == nil)
-  #expect(try await listed(manager)?.managerID == nil)
 }

@@ -20,32 +20,35 @@ struct ManagedChatLine: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Which chats manage which, from each chat's manager: the chat that started it.
+/// Which chats manage which, from each chat's parent: the chat that started it
+/// (`start_session`).
 struct ManagedChatTree: Sendable {
     private let byID: [String: WorkspaceConversationRecord]
     private let children: [String: [WorkspaceConversationRecord]]
 
-    /// `all`: every chat that can be drawn as a line, newest first.
+    /// `all`: every chat that can be drawn as a line, newest first; one in Trash never is.
     init(all: [WorkspaceConversationRecord]) {
-        byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let live = all.filter { !$0.isArchived }
+        byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var children: [String: [WorkspaceConversationRecord]] = [:]
-        for chat in all {
-            if let managerID = chat.managerID, managerID != chat.id { children[managerID, default: []].append(chat) }
+        for chat in live {
+            if let parentID = chat.parentID, parentID != chat.id { children[parentID, default: []].append(chat) }
         }
         self.children = children
     }
 
-    /// The chats of `listed` that are rows of their own: each pinned one, and each
-    /// no chat of `listed` manages, directly or through chats between them.
-    func roots(of listed: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+    /// The chats of `listed` that are rows of their own: each `pinned` takes, and
+    /// each no chat of `listed` manages, directly or through chats between them.
+    func roots(of listed: [WorkspaceConversationRecord],
+               pinned: (WorkspaceConversationRecord) -> Bool) -> [WorkspaceConversationRecord] {
         let listedIDs = Set(listed.map(\.id))
         return listed.filter { chat in
-            if chat.isPinned { return true }
+            if pinned(chat) { return true }
             var seen: Set<String> = [chat.id]
-            var next = chat.managerID
+            var next = chat.parentID
             while let id = next, seen.insert(id).inserted {
                 if listedIDs.contains(id) { return false }
-                next = byID[id]?.managerID
+                next = byID[id]?.parentID
             }
             return true
         }
@@ -184,22 +187,11 @@ struct ManagedChatLineRow: View {
     }
 }
 
-/// A managing chat's chevron, which shows or hides the chats under it. While they
-/// are hidden its row also shows their work and unread replies.
+/// A managing chat's chevron, which shows or hides the chats under it. Their
+/// work shows on its row either way (`WorkspaceSubagentBadge`).
 struct ManagedChatsDisclosure {
     let expanded: Bool
-    /// A chat under it is working, or has a reply the person has not seen.
-    let running: Bool
-    let unread: Bool
     let toggle: () -> Void
-
-    init(expanded: Bool, lines: [ManagedChatLine], isRunning: (WorkspaceConversationRecord) -> Bool,
-         toggle: @escaping () -> Void) {
-        self.expanded = expanded
-        running = lines.contains { isRunning($0.conversation) }
-        unread = lines.contains { $0.conversation.unread }
-        self.toggle = toggle
-    }
 
     /// The key it is kept collapsed by in the sidebar's store of collapsed sections.
     static func key(_ conversationID: String) -> String { "managed-chats:\(conversationID)" }

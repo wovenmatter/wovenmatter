@@ -54,30 +54,28 @@ test('code mode is offered beside the other tools, alone, or not at all, as Sett
   }
 });
 
-test('the codemode section declares every Woven tool, so scripts need no search, and Off leaves it out', async t => {
+test('the codemode section says what every Woven tool returns, declares it when it is not offered, and Off leaves it out', async t => {
   const { data, cwd, log } = await folders(t);
   const settings = { codeMode: 'on' };
   const agent = startAgent(t, { data, cwd, settings });
   const { result: { sessionId } } = await agent.request('session/new', { cwd, mcpServers: woven(log) });
   const prompt = await ask(agent, sessionId, 'prompt?');
-  assert.ok(prompt.includes('Tools scripts can call'));
-  assert.ok(!prompt.includes('Some tools are not listed'));
-  assert.ok(prompt.includes('## mcp__woven\nYou are running inside Woven Matter'));
-  assert.equal(catalog.length, 32);
-  for (const tool of catalog) assert.ok(prompt.includes(`### \`mcp__woven__${tool.name}\``), tool.name);
+  assert.ok(prompt.includes('- mcp__woven: You are running inside Woven Matter'));
+  assert.equal(catalog.length, 34);
+  for (const tool of catalog) assert.ok(prompt.includes(`\`tools.mcp__woven__${tool.name}()\``), tool.name);
   assert.ok(prompt.includes('`await tools.mcp__woven__list_sessions({})`'));
-  // A Woven tool's declaration returns its value's shape, and one that can return images has them.
-  assert.ok(prompt.includes('Promise<{ sessions: Array<{'), prompt);
-  assert.ok(/mcp__woven__preview_html\(args: \{[\s\S]*?\}\): Promise<\{[\s\S]*?images\?: Array</.test(prompt));
   assert.ok(prompt.includes('image(result.images[0])'));
 
   settings.codeMode = 'only';
   const only = await ask(agent, sessionId, 'prompt?');
   for (const tool of catalog) assert.ok(only.includes(`### \`mcp__woven__${tool.name}\``), tool.name);
+  // A Woven tool's declaration returns its value's shape, and one that can return images has them.
+  assert.ok(only.includes('Promise<{ sessions: Array<{'), only);
+  assert.ok(/mcp__woven__preview_html\(args: \{[\s\S]*?\}\): Promise<\{[\s\S]*?images\?: Array</.test(only));
 
   settings.codeMode = 'off';
   const off = await ask(agent, sessionId, 'prompt?');
-  assert.ok(!off.includes('Tools scripts can call'));
+  assert.ok(!off.includes('tools scripts can call'));
   assert.ok(!off.includes('image(result.images[0])'));
   await agent.stop();
 });

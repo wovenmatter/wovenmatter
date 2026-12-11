@@ -6,6 +6,8 @@ import WovenProtocol
 private extension NSAttributedString.Key {
     static let noteBlockID = Self("wovenmatter.note.block-id")
     static let noteBlockStyle = Self("wovenmatter.note.block-style")
+    /// A checked-off checklist item, across its whole paragraph.
+    static let noteChecked = Self("wovenmatter.note.checked")
     static let noteTableID = Self("wovenmatter.note.table-id")
     static let noteRowID = Self("wovenmatter.note.row-id")
     static let noteColumnID = Self("wovenmatter.note.column-id")
@@ -39,8 +41,15 @@ final class NoteEditorController {
     @ObservationIgnored private var onChange: ((NoteDocument) -> Void)?
     @ObservationIgnored private var documentText: NSAttributedString?
     @ObservationIgnored private var undoObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var linkPopover: NSPopover?
+    /// The note's theme, for the link field it opens.
+    @ObservationIgnored var theme = WovenTheme.green
+    @ObservationIgnored private var linkPopoverDelegate: NoteLinkPopoverDelegate?
     private(set) var canUndo = false
     private(set) var canRedo = false
+    /// The font where the selection starts, or the caret's typing font.
+    private(set) var selectionFontFamily = NoteFonts.defaultFamily
+    private(set) var selectionFontSize = Double(NoteFonts.bodySize)
 
     isolated deinit {
         for observer in undoObservers { NotificationCenter.default.removeObserver(observer) }
@@ -77,6 +86,7 @@ final class NoteEditorController {
         documentText = NSAttributedString(attributedString: textView.attributedString())
         self.onChange = onChange
         refreshUndoState()
+        refreshSelectionFont()
     }
 
     func unbind(_ textView: NSTextView) {
@@ -97,6 +107,17 @@ final class NoteEditorController {
     func refreshUndoState() {
         canUndo = textView?.isEditable == true && textView?.undoManager?.canUndo == true
         canRedo = textView?.isEditable == true && textView?.undoManager?.canRedo == true
+    }
+
+    func refreshSelectionFont() {
+        guard let textView, let storage = textView.textStorage else { return }
+        let range = textView.selectedRange()
+        let font = (range.length > 0 && range.location < storage.length
+            ? storage.attribute(.font, at: range.location, effectiveRange: nil)
+            : textView.typingAttributes[.font]) as? NSFont ?? NoteFonts.font(family: nil)
+        let family = NoteFonts.family(of: font) ?? NoteFonts.defaultFamily
+        if selectionFontFamily != family { selectionFontFamily = family }
+        if selectionFontSize != Double(font.pointSize) { selectionFontSize = Double(font.pointSize) }
     }
 
     private func didUndoOrRedo() {
@@ -183,7 +204,7 @@ final class NoteEditorController {
 
     func setFontFamily(_ family: String) {
         applyFont { font in
-            NSFontManager.shared.convert(font, toFamily: family)
+            NSFontManager.shared.convert(font, toFamily: NoteFonts.systemFamily(family))
         }
     }
 
@@ -300,9 +321,11 @@ final class NoteEditorController {
                 storage.addAttribute(.noteBlockStyle, value: style.rawValue, range: range)
                 storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
             }
+            // Only a checklist item is checked; leaving the checklist clears it.
+            if style != .checklist { storage.removeAttribute(.noteChecked, range: range) }
             if let headingSize = style.headingSize {
                 storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
-                    let font = (value as? NSFont) ?? NSFont.systemFont(ofSize: 14)
+                    let font = (value as? NSFont) ?? NoteFonts.font(family: nil)
                     let resized = NSFontManager.shared.convert(font, toSize: headingSize)
                     let bold = NSFontManager.shared.convert(resized, toHaveTrait: .boldFontMask)
                     storage.addAttribute(.font, value: bold, range: subrange)
@@ -318,6 +341,7 @@ final class NoteEditorController {
             textView.window?.makeFirstResponder(textView)
             textView.typingAttributes[.noteBlockID] = storage.attribute(.noteBlockID, at: range.location, effectiveRange: nil)
             textView.typingAttributes[.noteBlockStyle] = style.rawValue
+            textView.typingAttributes[.noteChecked] = storage.attribute(.noteChecked, at: range.location, effectiveRange: nil)
             textView.typingAttributes[.paragraphStyle] = storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) ?? paragraph
             if range.location < storage.length {
                 textView.typingAttributes[.font] = storage.attribute(.font, at: range.location, effectiveRange: nil)
@@ -338,6 +362,27 @@ final class NoteEditorController {
             }
         }
         setParagraphStyle(allMatch ? .paragraph : style)
+    }
+
+    /// Checks a checklist item off, or unchecks it.
+    func toggleChecked(blockID: String) {
+        guard let textView, textView.isEditable, let storage = textView.textStorage,
+              let start = storage.range(ofNoteAttribute: .noteBlockID, value: blockID)?.location,
+              storage.attribute(.noteBlockStyle, at: start, effectiveRange: nil) as? String == NoteParagraphStyle.checklist.rawValue
+        else { return }
+        let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: start, length: 0))
+        let checked = storage.attribute(.noteChecked, at: start, effectiveRange: nil) as? Bool == true
+        performEdit(action: checked ? "Uncheck" : "Check") {
+            guard textView.shouldChangeText(in: paragraph, replacementString: nil) else { return }
+            if checked { storage.removeAttribute(.noteChecked, range: paragraph) }
+            else { storage.addAttribute(.noteChecked, value: true, range: paragraph) }
+            // Typing in the item keeps its new state.
+            let selection = textView.selectedRange()
+            if selection.length == 0, selection.location >= paragraph.location, selection.location < NSMaxRange(paragraph) {
+                textView.typingAttributes[.noteChecked] = checked ? nil : true
+            }
+            textView.didChangeText()
+        }
     }
 
     /// Indents (`by: 1`) or outdents (`by: -1`) the selected list items. A
@@ -482,6 +527,11 @@ final class NoteEditorController {
         applyAttribute(.backgroundColor, value: isFullyHighlighted ? nil : WovenColors.noteBackground(color))
     }
 
+    /// Highlights the selection in a color, or with `nil` removes its highlight.
+    func setHighlight(_ color: NSColor?) {
+        applyAttribute(.backgroundColor, value: color.map(WovenColors.noteBackground))
+    }
+
     func recolorSelectedHighlights(_ color: NSColor) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = editableRange(in: textView)
@@ -501,9 +551,154 @@ final class NoteEditorController {
         textView.didChangeText()
     }
 
-    func setLink(_ value: String?) {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        applyAttribute(.link, value: trimmed.flatMap(URL.init(string:)))
+    /// Opens the link field beside the selected text, or beside the link the
+    /// caret is in. With nothing selected, the address becomes the linked text.
+    func editLink() {
+        guard let textView, textView.isEditable, let storage = textView.textStorage,
+              let window = textView.window else { return }
+        var range = editableRange(in: textView)
+        var current: Any?
+        if range.length > 0 {
+            current = storage.attribute(.link, at: range.location, effectiveRange: nil)
+        } else {
+            // The caret at either end of a link edits that link.
+            let full = NSRange(location: 0, length: storage.length)
+            for location in [range.location, range.location - 1] where location >= 0 && location < storage.length {
+                var linkRange = NSRange(location: NSNotFound, length: 0)
+                if let value = storage.attribute(.link, at: location, longestEffectiveRange: &linkRange, in: full) {
+                    current = value
+                    range = linkRange
+                    break
+                }
+            }
+        }
+        let address = (current as? URL)?.absoluteString ?? current as? String ?? ""
+
+        linkPopover?.close()
+        let popover = NSPopover()
+        let delegate = NoteLinkPopoverDelegate(textView: textView)
+        popover.behavior = .transient
+        popover.delegate = delegate
+        popover.appearance = textView.effectiveAppearance
+        let editor = NoteLinkEditor(
+            address: address,
+            hasLink: current != nil,
+            apply: { [weak self, weak popover] value in
+                popover?.close()
+                self?.applyLink(Self.linkURL(value), to: range)
+            },
+            remove: { [weak self, weak popover] in
+                popover?.close()
+                self?.applyLink(nil, to: range)
+            }
+        )
+        let host = NSHostingController(rootView: editor.environment(\.wovenTheme, theme))
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        let selection = textView.firstRect(forCharacterRange: range, actualRange: nil)
+        var anchor = textView.convert(window.convertFromScreen(selection), from: nil)
+        anchor.size.width = max(anchor.width, 1)
+        popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
+        linkPopover = popover
+        linkPopoverDelegate = delegate
+    }
+
+    /// The note toolbar's tools, for the text's right-click menu.
+    fileprivate func formattingMenuItems() -> [NSMenuItem] {
+        guard let textView, let storage = textView.textStorage else { return [] }
+        refreshSelectionFont()
+        let range = editableRange(in: textView)
+        let attributes = range.length > 0 && range.location < storage.length
+            ? storage.attributes(at: range.location, effectiveRange: nil)
+            : textView.typingAttributes
+        let traits = (attributes[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+        let underlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+        let inTable = storage.length > 0
+            && storage.attribute(.noteTableID, at: min(range.location, storage.length - 1), effectiveRange: nil) != nil
+
+        func item(_ title: String, symbol: String? = nil, on: Bool = false,
+                  _ action: @escaping (NoteEditorController) -> Void) -> NSMenuItem {
+            let item = ClosureMenuItem(title) { [weak self] in if let self { action(self) } }
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            item.state = on ? .on : .off
+            return item
+        }
+        func submenu(_ title: String, symbol: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            let menu = NSMenu(title: title)
+            for child in items { menu.addItem(child) }
+            item.submenu = menu
+            return item
+        }
+
+        var tables = [item("Insert 3 × 3 Table") { $0.insertTable() }]
+        if inTable {
+            tables += [.separator(),
+                       item("Add Row") { $0.addTableRow() },
+                       item("Remove Row") { $0.removeTableRow() },
+                       .separator(),
+                       item("Add Column") { $0.addTableColumn() },
+                       item("Remove Column") { $0.removeTableColumn() },
+                       .separator(),
+                       item("Delete Table") { $0.deleteTable() }]
+        }
+        return [
+            submenu("Font", symbol: "textformat", NoteFonts.families.map { family in
+                item(family, on: family == selectionFontFamily) { $0.setFontFamily(family) }
+            }),
+            submenu("Font Size", symbol: "textformat.size", noteFontSizes.map { size in
+                item("\(Int(size)) pt", on: Int(size) == Int(selectionFontSize.rounded())) { $0.setFontSize(size) }
+            }),
+            .separator(),
+            item("Bold", symbol: "bold", on: traits.contains(.boldFontMask)) { $0.toggleBold() },
+            item("Underline", symbol: "underline", on: underlined) { $0.toggleUnderline() },
+            item("Italic", symbol: "italic", on: traits.contains(.italicFontMask)) { $0.toggleItalic() },
+            submenu("Highlight", symbol: "highlighter",
+                    NoteHighlightColor.allCases.map { color in
+                        item(color.title) { $0.setHighlight(color.nsColor) }
+                    } + [.separator(), item("None") { $0.setHighlight(nil) }]),
+            .separator(),
+            submenu("Lists", symbol: "list.bullet", [
+                item("Bulleted list", symbol: "list.bullet") { $0.toggleList(.bulletedList) },
+                item("Numbered list", symbol: "list.number") { $0.toggleList(.numberedList) },
+                item("Checklist", symbol: "checklist") { $0.toggleList(.checklist) },
+            ]),
+            submenu("Paragraph", symbol: "paragraphsign",
+                    [item("Body") { $0.setParagraphStyle(.paragraph) }]
+                    + (1...6).map { level in
+                        item("Heading \(level)") { $0.setParagraphStyle(NoteParagraphStyle.allCases[level]) }
+                    }),
+            item("Hyperlink…", symbol: "link") { $0.editLink() },
+            submenu("Tables", symbol: "tablecells", tables),
+        ]
+    }
+
+    /// An address as typed, with `https://` added when it names no scheme.
+    private static func linkURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed), url.scheme != nil { return url }
+        return URL(string: "https://" + trimmed)
+    }
+
+    private func applyLink(_ url: URL?, to range: NSRange) {
+        guard let textView, let storage = textView.textStorage, NSMaxRange(range) <= storage.length else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(range)
+        if range.length == 0 {
+            guard let url else { return }
+            var attributes = textView.typingAttributes
+            attributes[.link] = url
+            attributes.removeValue(forKey: .noteDatabaseLink)
+            attributes.removeValue(forKey: .noteDatabaseValueID)
+            textView.insertText(NSAttributedString(string: url.absoluteString, attributes: attributes),
+                                replacementRange: range)
+            return
+        }
+        applyAttribute(.link, value: url)
+        // Typing goes on after the link; a space there ends it.
+        textView.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
     }
 
     func insertTable(rows: Int = 3, columns: Int = 3) {
@@ -571,16 +766,17 @@ final class NoteEditorController {
     private func applyFont(_ transform: (NSFont) -> NSFont) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = editableRange(in: textView)
-        guard textView.shouldChangeText(in: range, replacementString: nil) else { return }
+        defer { refreshSelectionFont() }
         if range.length == 0 {
             let font = (textView.typingAttributes[.font] as? NSFont)
-                ?? NSFont.systemFont(ofSize: 14)
+                ?? NoteFonts.font(family: nil)
             textView.typingAttributes[.font] = transform(font)
         } else {
+            guard textView.shouldChangeText(in: range, replacementString: nil) else { return }
             storage.enumerateAttribute(.font, in: range) { value, subrange, _ in
                 storage.addAttribute(
                     .font,
-                    value: transform((value as? NSFont) ?? NSFont.systemFont(ofSize: 14)),
+                    value: transform((value as? NSFont) ?? NoteFonts.font(family: nil)),
                     range: subrange
                 )
             }
@@ -670,8 +866,10 @@ struct NoteEditor: NSViewRepresentable {
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.wovenTheme) private var theme
     @Binding var document: NoteDocument
     let controller: NoteEditorController
+    var findSession: NoteFindSession? = nil
     var dictationEditor: DictationEditor? = nil
     var dictationIdentity = ""
 
@@ -687,6 +885,8 @@ struct NoteEditor: NSViewRepresentable {
 
         let textView = NoteTextView(usingTextLayoutManager: true)
         textView.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        textView.formatting = controller
+        controller.theme = theme
         textView.delegate = context.coordinator
         textView.drawsBackground = false
         textView.isRichText = true
@@ -696,11 +896,14 @@ struct NoteEditor: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = true
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
+        // A link shows the arrow pointer, as links in replies do.
+        textView.linkTextAttributes?[.cursor] = NSCursor.arrow
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 0, height: 8)
+        textView.onToggleChecked = { [weak controller] id in controller?.toggleChecked(blockID: id) }
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(
             width: 0,
@@ -713,6 +916,7 @@ struct NoteEditor: NSViewRepresentable {
         textView.checkText(in: NSRange(location: 0, length: textView.string.utf16.count),
                            types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: [:])
         dictationEditor?.bind(textView, identity: dictationIdentity)
+        findSession?.register(textView)
         return scrollView
     }
 
@@ -726,6 +930,8 @@ struct NoteEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         textView.isEditable = isEnabled
         (textView as? NoteTextView)?.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        (textView as? NoteTextView)?.formatting = controller
+        controller.theme = theme
         dictationEditor?.bind(textView, identity: dictationIdentity)
         controller.bind(textView: textView, document: document) { updated in
             context.coordinator.emit(updated)
@@ -736,6 +942,7 @@ struct NoteEditor: NSViewRepresentable {
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         if let textView = scrollView.documentView as? NSTextView {
+            if let findable = textView as? NoteTextView { coordinator.parent.findSession?.unregister(findable) }
             coordinator.parent.controller.unbind(textView)
             textView.delegate = nil
         }
@@ -922,7 +1129,7 @@ struct NoteEditor: NSViewRepresentable {
                 join(deleting: range, in: textView, storage: storage)
                 return false
             }
-            // "- ", "* " and "1. " at the start of body text begin a list. The
+            // "- ", "* ", "1. " and "[] " at the start of body text begin a list. The
             // space goes in as typed and the list follows, so one Undo returns
             // exactly what was typed and a second removes the space.
             guard !restoring, replacementString == " ", range.length == 0 else { return true }
@@ -931,6 +1138,7 @@ struct NoteEditor: NSViewRepresentable {
             let list: NoteParagraphStyle? = switch prefix {
             case "-", "*": .bulletedList
             case "1.": .numberedList
+            case "[]", "[ ]": .checklist
             default: nil
             }
             guard let list, paragraph.location < string.length,
@@ -953,7 +1161,7 @@ struct NoteEditor: NSViewRepresentable {
                   string.substring(with: NSRange(location: location, length: markerLength)) == marker,
                   (textView.textStorage?.attribute(.noteBlockStyle, at: location, effectiveRange: nil) as? String
                     ?? NoteParagraphStyle.paragraph.rawValue) == NoteParagraphStyle.paragraph.rawValue else { return }
-            parent.controller.performEdit(action: list == .numberedList ? "Numbered List" : "Bulleted List") {
+            parent.controller.performEdit(action: list.listActionName) {
                 applying = true
                 // The selection may have moved since the space was typed.
                 let selection = textView.selectedRange()
@@ -994,7 +1202,7 @@ struct NoteEditor: NSViewRepresentable {
                 || string.paragraphRange(for: NSRange(location: NSMaxRange(range), length: 0)).location == NSMaxRange(range)
             let firstIsBlank = string.substring(with: first).trimmingCharacters(in: .newlines).isEmpty
             let everything = range.location == 0 && NSMaxRange(range) == storage.length
-            let blockKeys: [NSAttributedString.Key] = [.noteBlockID, .noteBlockStyle, .paragraphStyle]
+            let blockKeys: [NSAttributedString.Key] = [.noteBlockID, .noteBlockStyle, .noteChecked, .paragraphStyle]
             // The style of the paragraph whose remaining text moves up.
             let movedStyle = NSMaxRange(range) < storage.length
                 ? (storage.attribute(.noteBlockStyle, at: NSMaxRange(range), effectiveRange: nil) as? String)
@@ -1028,7 +1236,7 @@ struct NoteEditor: NSViewRepresentable {
                     let moved = NSRange(location: range.location, length: max(0, NSMaxRange(joined) - range.location))
                     if let headingSize = keptStyle.headingSize {
                         storage.enumerateAttribute(.font, in: joined) { value, subrange, _ in
-                            let font = NSFontManager.shared.convert((value as? NSFont) ?? NSFont.systemFont(ofSize: 14), toSize: headingSize)
+                            let font = NSFontManager.shared.convert((value as? NSFont) ?? NoteFonts.font(family: nil), toSize: headingSize)
                             storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: subrange)
                         }
                     } else if movedStyle.headingSize != nil, moved.length > 0 {
@@ -1117,12 +1325,13 @@ struct NoteEditor: NSViewRepresentable {
                 applying = true
                 let paragraphAttributes = storage.attributes(at: paragraph.location, effectiveRange: nil)
                 var inserted = textView.typingAttributes
-                for key in [NSAttributedString.Key.paragraphStyle, .noteBlockStyle, .noteBlockID] {
+                for key in [NSAttributedString.Key.paragraphStyle, .noteBlockStyle, .noteBlockID, .noteChecked] {
                     inserted[key] = paragraphAttributes[key]
                 }
                 inserted.removeValue(forKey: .link)
                 let newID = UUID().uuidString.lowercased()
-                if atStart { inserted[.noteBlockID] = newID }
+                // A new checklist item starts unchecked.
+                if atStart { inserted[.noteBlockID] = newID; inserted.removeValue(forKey: .noteChecked) }
                 // A last paragraph without its own break gets one, so the new
                 // item is a paragraph rather than the empty line after the text.
                 let terminated = trailingBreakLength(paragraph, in: storage.string as NSString) > 0
@@ -1130,6 +1339,7 @@ struct NoteEditor: NSViewRepresentable {
                 if !terminated && !atStart && location == NSMaxRange(paragraph) {
                     var next = inserted
                     next[.noteBlockID] = newID
+                    next.removeValue(forKey: .noteChecked)
                     breaks.append(NSAttributedString(string: "\n", attributes: next))
                 }
                 let at = NSRange(location: location, length: 0)
@@ -1139,13 +1349,17 @@ struct NoteEditor: NSViewRepresentable {
                 var typing = inserted
                 if !atStart {
                     let next = (storage.string as NSString).paragraphRange(for: NSRange(location: min(location + 1, storage.length), length: 0))
-                    if next.length > 0, next.location == location + 1 { storage.addAttribute(.noteBlockID, value: newID, range: next) }
+                    if next.length > 0, next.location == location + 1 {
+                        storage.addAttribute(.noteBlockID, value: newID, range: next)
+                        storage.removeAttribute(.noteChecked, range: next)
+                    }
                     typing[.noteBlockID] = newID
                     // Split mid-item, typing takes the moved text's formatting;
                     // at the item's end it keeps the formatting being typed.
                     if next.length > 0, trailingBreakLength(next, in: storage.string as NSString) < next.length {
                         typing.merge(storage.attributes(at: location + 1, effectiveRange: nil)) { _, new in new }
                     }
+                    typing.removeValue(forKey: .noteChecked)
                 } else {
                     typing = storage.attributes(at: location + 1, effectiveRange: nil)
                 }
@@ -1187,6 +1401,7 @@ struct NoteEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !applying, let textView = notification.object as? NSTextView else { return }
             restoreTypingAttributes(in: textView)
+            parent.controller.refreshSelectionFont()
         }
 
         private func restoreTypingAttributes(in textView: NSTextView) {
@@ -1210,6 +1425,8 @@ struct NoteEditor: NSViewRepresentable {
             var attributes = storage.attributes(at: location, effectiveRange: nil)
             attributes.removeValue(forKey: .noteDatabaseLink)
             attributes.removeValue(forKey: .noteDatabaseValueID)
+            // Typing before a link that starts a paragraph does not join it.
+            if location == selection.location { attributes.removeValue(forKey: .link) }
             textView.typingAttributes = attributes
         }
 
@@ -1248,7 +1465,10 @@ struct NoteTableActions {
     }
 }
 
-private final class NoteTextView: NSTextView {
+private final class NoteTextView: NSTextView, NoteFindable {
+    var onToggleChecked: ((String) -> Void)?
+    private var checkboxes: [DrawnCheckbox] = []
+    private var checkboxElements: [CheckboxAccessibilityElement] = []
     // Each note owns its editing history; the window's title fields and other
     // editors must not become targets of these toolbar actions.
     private let noteUndoManager = UndoManager()
@@ -1257,6 +1477,7 @@ private final class NoteTextView: NSTextView {
     override var undoManager: UndoManager? { noteUndoManager }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        endLinkBeforeSpace(insertString, replacementRange: replacementRange)
         guard let attributed = insertString as? NSAttributedString else {
             super.insertText(insertString, replacementRange: replacementRange)
             return
@@ -1273,30 +1494,38 @@ private final class NoteTextView: NSTextView {
         super.insertText(copy, replacementRange: replacementRange)
     }
 
+    /// A space or break typed at the end of a link ends the link: it stays on
+    /// its own text, and what follows is typed unlinked.
+    private func endLinkBeforeSpace(_ insertString: Any, replacementRange: NSRange) {
+        guard let typed = insertString as? String, let first = typed.unicodeScalars.first,
+              CharacterSet.whitespacesAndNewlines.contains(first),
+              let link = typingAttributes[.link] as? NSObject, let storage = textStorage else { return }
+        let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let end = NSMaxRange(range)
+        let next = end < storage.length ? storage.attribute(.link, at: end, effectiveRange: nil) : nil
+        guard !link.isEqual(next) else { return }
+        typingAttributes.removeValue(forKey: .link)
+    }
+
+    /// The editor whose toolbar tools the right-click menu offers.
+    weak var formatting: NoteEditorController?
+
+    /// Right-click offers Cut, Copy and Paste, then the note toolbar's tools.
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
-        guard isEditable, tableActions != nil else { return menu }
-        // Additions land at the clicked place unless it is inside the selection.
+        guard isEditable, let formatting else { return super.menu(for: event) }
+        // The menu acts at the clicked place unless it is inside the selection.
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         if !NSLocationInRange(index, selectedRange()) || selectedRange().length == 0 {
             setSelectedRange(NSRange(location: index, length: 0))
         }
-        var items: [NSMenuItem] = []
-        if let tableActions, let storage = textStorage, storage.length > 0,
-           storage.attribute(.noteTableID, at: min(selectedRange().location, storage.length - 1), effectiveRange: nil) != nil {
-            items = [ClosureMenuItem("Insert Row Below", handler: tableActions.addRow),
-                     ClosureMenuItem("Insert Column Right", handler: tableActions.addColumn),
-                     ClosureMenuItem("Delete Row", handler: tableActions.removeRow),
-                     ClosureMenuItem("Delete Column", handler: tableActions.removeColumn),
-                     ClosureMenuItem("Delete Table", handler: tableActions.deleteTable),
-                     .separator()]
-        }
-        guard !items.isEmpty else { return menu }
-        let result = menu ?? NSMenu()
-        result.insertItem(.separator(), at: 0)
-        for item in items.reversed() { result.insertItem(item, at: 0) }
-        return result
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "x")
+        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "c")
+        menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "v")
+        menu.addItem(.separator())
+        for item in formatting.formattingMenuItems() { menu.addItem(item) }
+        return menu
     }
 
     // MARK: Growing a table from its edges
@@ -1328,8 +1557,26 @@ private final class NoteTextView: NSTextView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
+        if !showButtonPointer(for: event) { super.mouseMoved(with: event) }
         showTableEdges(near: convert(event.locationInWindow, from: nil))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !showButtonPointer(for: event) { super.cursorUpdate(with: event) }
+    }
+
+    /// Over a checkbox the pointer is a button's arrow, not the text's I-beam.
+    private func showButtonPointer(for event: NSEvent) -> Bool {
+        guard checkbox(at: event) != nil else { return false }
+        NSCursor.arrow.set()
+        return true
+    }
+
+    /// The checkbox an event's click would toggle.
+    private func checkbox(at event: NSEvent) -> DrawnCheckbox? {
+        guard isEditable else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        return checkboxes.first { $0.frame.insetBy(dx: -4, dy: -4).contains(point) }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1424,14 +1671,165 @@ private final class NoteTextView: NSTextView {
     }
 
     override func drawBackground(in rect: NSRect) {
-        drawHighlights(in: rect)
+        let visible = visibleCharacterRange()
+        if let visible {
+            drawHighlights(in: rect, visible: visible)
+            drawFindMatches(in: rect, visible: visible)
+        }
         super.drawBackground(in: rect)
+        var drawn: [DrawnCheckbox] = []
+        if let visible { drawChecklist(in: visible, into: &drawn) }
+        checkboxes = drawn
+        updateCheckboxElements(drawn)
     }
 
-    private func drawHighlights(in rect: NSRect) {
+    // MARK: Find
+
+    private var findMatches: [NSRange] = []
+    private var currentFindMatch: NSRange?
+
+    func showFindMatches(_ matches: [NSRange], current: NSRange?) {
+        guard matches != findMatches || current != currentFindMatch else { return }
+        findMatches = matches
+        currentFindMatch = current
+        needsDisplay = true
+    }
+
+    func revealFindMatch(_ range: NSRange) {
+        guard NSMaxRange(range) <= (textStorage?.length ?? 0) else { return }
+        scrollRangeToVisible(range)
+    }
+
+    private func drawFindMatches(in rect: NSRect, visible: NSRange) {
+        guard !findMatches.isEmpty, let manager = textLayoutManager else { return }
+        let origin = textContainerOrigin
+        for range in findMatches where NSIntersectionRange(range, visible).length > 0 {
+            guard let textRange = textRange(for: range) else { continue }
+            (range == currentFindMatch ? Self.currentFindColor : Self.findColor).setFill()
+            manager.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
+                let background = frame.offsetBy(dx: origin.x, dy: origin.y)
+                if background.intersects(rect) { NSBezierPath(roundedRect: background, xRadius: 2, yRadius: 2).fill() }
+                return true
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let box = checkbox(at: event) {
+            toggleChecklistItem(box.id)
+            NSCursor.arrow.set()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// Checks or unchecks a checklist item, leaving the caret where it is.
+    @discardableResult fileprivate func toggleChecklistItem(_ id: String) -> Bool {
+        guard isEditable, let onToggleChecked else { return false }
+        window?.makeFirstResponder(self)
+        onToggleChecked(id)
+        return true
+    }
+
+    /// The checkboxes are drawn, so expose each one to VoiceOver as a checkbox
+    /// that names its item and can be pressed.
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren() ?? []
+        return checkboxElements.isEmpty ? children : children + checkboxElements
+    }
+
+    /// A paragraph's text as a checkbox's spoken name.
+    private func checkboxLabel(_ paragraph: NSRange, in storage: NSTextStorage) -> String {
+        let text = (storage.string as NSString).substring(with: paragraph)
+            .replacingOccurrences(of: "\u{2028}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "Checklist item" : String(text.prefix(120))
+    }
+
+    /// Each checklist item's checkbox, in its list marker's place: a rounded
+    /// square like a button's hover shape, filled with a check once checked.
+    private func drawChecklist(in visible: NSRange, into drawn: inout [DrawnCheckbox]) {
+        guard let storage = textStorage, storage.length > 0, let window else { return }
+        let string = storage.string as NSString
+        let checklist = NoteParagraphStyle.checklist.rawValue
+        var paragraphs: [NSRange] = []
+        storage.enumerateAttribute(.noteBlockStyle, in: visible) { value, range, _ in
+            guard value as? String == checklist else { return }
+            var location = range.location
+            while location < NSMaxRange(range) {
+                let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
+                if paragraphs.last.map({ $0.location != paragraph.location }) ?? true { paragraphs.append(paragraph) }
+                guard paragraph.length > 0 else { break }
+                location = NSMaxRange(paragraph)
+            }
+        }
+        for paragraph in paragraphs {
+            let attributes = storage.attributes(at: paragraph.location, effectiveRange: nil)
+            guard attributes[.noteTableID] == nil, let id = attributes[.noteBlockID] as? String else { continue }
+            let checked = attributes[.noteChecked] as? Bool == true
+            let screen = firstRect(forCharacterRange: NSRange(location: paragraph.location, length: 0), actualRange: nil)
+            let line = convert(window.convertFromScreen(screen), from: nil)
+            let size: CGFloat = 14
+            let frame = backingAlignedRect(NSRect(x: line.minX - size - 10, y: line.midY - size / 2, width: size, height: size),
+                                           options: .alignAllEdgesNearest)
+            drawn.append(DrawnCheckbox(id: id, label: checkboxLabel(paragraph, in: storage),
+                                       checked: checked, frame: frame))
+            if checked {
+                WovenColors.primary.setFill()
+                NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
+                let check = NSBezierPath()
+                check.move(to: NSPoint(x: frame.minX + 3.5, y: frame.midY + 0.5))
+                check.line(to: NSPoint(x: frame.minX + 6, y: frame.maxY - 4))
+                check.line(to: NSPoint(x: frame.maxX - 3.5, y: frame.minY + 4))
+                check.lineWidth = 1.75
+                check.lineCapStyle = .round
+                check.lineJoinStyle = .round
+                WovenColors.background.setStroke()
+                check.stroke()
+            } else {
+                let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.625, dy: 0.625), xRadius: 3.5, yRadius: 3.5)
+                outline.lineWidth = 1.25
+                WovenColors.noteForeground().withAlphaComponent(0.55).setStroke()
+                outline.stroke()
+            }
+        }
+    }
+
+    private static let findColor = NSColor.systemOrange.withAlphaComponent(0.25)
+    private static let currentFindColor = NSColor.systemOrange.withAlphaComponent(0.6)
+
+    private func textRange(for range: NSRange) -> NSTextRange? {
+        guard let content = textLayoutManager?.textContentManager,
+              let lower = content.location(content.documentRange.location, offsetBy: range.location),
+              let upper = content.location(lower, offsetBy: range.length) else { return nil }
+        return NSTextRange(location: lower, end: upper)
+    }
+
+    private func updateCheckboxElements(_ boxes: [DrawnCheckbox]) {
+        let changed = boxes.count != checkboxElements.count
+            || zip(boxes, checkboxElements).contains { box, element in
+                box.id != element.itemID
+                    || box.label != element.accessibilityLabel() || box.checked != element.isChecked
+            }
+        if changed {
+            checkboxElements = boxes.map { box in
+                let element = CheckboxAccessibilityElement(itemID: box.id, owner: self)
+                element.setAccessibilityLabel(box.label)
+                element.isChecked = box.checked
+                return element
+            }
+        }
+        for (box, element) in zip(boxes, checkboxElements) {
+            element.setAccessibilityFrameInParentSpace(box.frame.insetBy(dx: -4, dy: -4))
+            element.setAccessibilityEnabled(isEditable)
+        }
+        if changed { NSAccessibility.post(element: self, notification: .layoutChanged) }
+    }
+
+    /// The characters TextKit has laid out for the visible part of the view.
+    private func visibleCharacterRange() -> NSRange? {
         guard let manager = textLayoutManager,
               let content = manager.textContentManager,
-              let storage = textStorage else { return }
+              let storage = textStorage else { return nil }
         let viewport = manager.textViewportLayoutController.viewportRange ?? content.documentRange
         manager.ensureLayout(for: viewport)
         let start = content.documentRange.location
@@ -1439,7 +1837,15 @@ private final class NoteTextView: NSTextView {
             location: content.offset(from: start, to: viewport.location),
             length: content.offset(from: viewport.location, to: viewport.endLocation)
         )
-        guard visibleRange.location >= 0, NSMaxRange(visibleRange) <= storage.length else { return }
+        guard visibleRange.location >= 0, NSMaxRange(visibleRange) <= storage.length else { return nil }
+        return visibleRange
+    }
+
+    private func drawHighlights(in rect: NSRect, visible visibleRange: NSRange) {
+        guard let manager = textLayoutManager,
+              let content = manager.textContentManager,
+              let storage = textStorage else { return }
+        let start = content.documentRange.location
         let origin = textContainerOrigin
         storage.enumerateAttribute(.backgroundColor, in: visibleRange) { value, range, _ in
             guard let color = value as? NSColor,
@@ -1457,6 +1863,39 @@ private final class NoteTextView: NSTextView {
                 return true
             }
         }
+    }
+}
+
+/// A checklist item's checkbox, as the text view draws it.
+private struct DrawnCheckbox {
+    let id: String
+    let label: String
+    let checked: Bool
+    let frame: NSRect
+}
+
+/// A drawn checkbox, as VoiceOver sees it.
+private final class CheckboxAccessibilityElement: NSAccessibilityElement {
+    let itemID: String
+    weak var owner: NoteTextView?
+    var isChecked = false {
+        didSet { setAccessibilityValue(NSNumber(value: isChecked ? 1 : 0)) }
+    }
+
+    init(itemID: String, owner: NoteTextView) {
+        self.itemID = itemID
+        self.owner = owner
+        super.init()
+        setAccessibilityRole(.checkBox)
+        setAccessibilityParent(owner)
+        setAccessibilityValue(NSNumber(value: 0))
+        setAccessibilityHelp("Checks or unchecks this item.")
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        // Accessibility actions arrive on the main thread.
+        let owner = owner, id = itemID
+        return MainActor.assumeIsolated { owner?.toggleChecklistItem(id) ?? false }
     }
 }
 
@@ -1482,10 +1921,9 @@ private struct NoteParseIndex {
 @MainActor
 private enum NoteAttributedDocument {
     static let defaultAttributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 14),
+        .font: NoteFonts.font(family: nil),
         .foregroundColor: WovenColors.noteForeground(),
     ]
-    private static let systemFontFamily = NSFont.systemFont(ofSize: 14).familyName
     private static let defaultForegroundHex = WovenColors.documentColorHex(WovenColors.noteForeground(.labelColor))
 
     static func render(_ document: NoteDocument) -> NSAttributedString {
@@ -1592,6 +2030,16 @@ private enum NoteAttributedDocument {
                     changed = true
                 }
             }
+            // A checklist item is checked or not as a whole, as its first
+            // character says; nothing else is ever checked.
+            var checkedRun = NSRange()
+            let checked = style == .checklist && attributes[.noteChecked] as? Bool == true
+            let current = storage.attribute(.noteChecked, at: paragraph.location, longestEffectiveRange: &checkedRun, in: paragraph) as? Bool == true
+            if current != checked || checkedRun != paragraph {
+                if checked { storage.addAttribute(.noteChecked, value: true, range: paragraph) }
+                else { storage.removeAttribute(.noteChecked, range: paragraph) }
+                changed = true
+            }
         }
         storage.endEditing()
         return changed
@@ -1668,7 +2116,8 @@ private enum NoteAttributedDocument {
                                boldByStyle: style.headingSize != nil),
                     list: captureList(attributes[.paragraphStyle] as? NSParagraphStyle, style: style,
                                       previous: proposedID.flatMap { sourceLists[$0] },
-                                      lists: &nativeLists, usedIDs: &usedListIDs, retained: &retainedLists)
+                                      lists: &nativeLists, usedIDs: &usedListIDs, retained: &retainedLists),
+                    checked: style == .checklist && attributes[.noteChecked] as? Bool == true
                 )))
                 recorded?.record(paragraphEnd: NSMaxRange(paragraphRange), block: blocks.count - 1, isTable: false)
             }
@@ -1761,7 +2210,8 @@ private enum NoteAttributedDocument {
                 runs: runs(in: attributed, range: contentRange, style: style, boldByStyle: style.headingSize != nil),
                 list: captureList(attributes[.paragraphStyle] as? NSParagraphStyle, style: style,
                                   previous: sourceLists[blockID],
-                                  lists: &index.nativeLists, usedIDs: &index.usedListIDs, retained: &index.retainedLists)
+                                  lists: &index.nativeLists, usedIDs: &index.usedListIDs, retained: &index.retainedLists),
+                checked: style == .checklist && attributes[.noteChecked] as? Bool == true
             )).normalized)
             ends.append(NSMaxRange(paragraphRange))
             guard paragraphRange.length > 0 else { return nil }
@@ -1817,11 +2267,12 @@ private enum NoteAttributedDocument {
     }
 
     private static func append(_ block: NoteRichTextBlock, paragraph: NSParagraphStyle, to result: NSMutableAttributedString) {
-        let base: [NSAttributedString.Key: Any] = [
+        var base: [NSAttributedString.Key: Any] = [
             .noteBlockID: block.id,
             .noteBlockStyle: block.style.rawValue,
             .paragraphStyle: paragraph,
         ]
+        if block.checked == true { base[.noteChecked] = true }
         if block.runs.isEmpty {
             result.append(NSAttributedString(string: "\n", attributes: base.merging(defaultAttributes) { first, _ in first }))
             return
@@ -1867,7 +2318,7 @@ private enum NoteAttributedDocument {
                 for run in runs {
                     var attributes = attributes(for: run, style: .paragraph)
                     if rowIndex < table.headerRowCount {
-                        let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
+                        let font = attributes[.font] as? NSFont ?? NoteFonts.font(family: nil)
                         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
                     }
                     result.append(NSAttributedString(string: run.text, attributes: attributes.merging(base) { first, _ in first }))
@@ -1882,8 +2333,7 @@ private enum NoteAttributedDocument {
         style: NoteParagraphStyle
     ) -> [NSAttributedString.Key: Any] {
         let size = run.fontSize ?? style.headingSize ?? 14
-        var font = NSFont(name: run.fontFamily ?? "", size: size)
-            ?? NSFont.systemFont(ofSize: size)
+        var font = NoteFonts.font(family: run.fontFamily, size: size)
         if run.bold || style.headingSize != nil {
             font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
         }
@@ -1918,12 +2368,12 @@ private enum NoteAttributedDocument {
                 try? JSONDecoder().decode(DatabaseArtifactLink.self, from: $0)
             }
             guard !raw.isEmpty || databaseLink != nil else { return }
-            let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
+            let font = attributes[.font] as? NSFont ?? NoteFonts.font(family: nil)
             let traits = NSFontManager.shared.traits(of: font)
             let foreground = WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor)
             result.append(NoteTextRun(
                 text: raw,
-                fontFamily: font.familyName == systemFontFamily ? nil : font.familyName,
+                fontFamily: NoteFonts.family(of: font),
                 fontSize: font.pointSize == defaultSize ? nil : font.pointSize,
                 bold: !boldByStyle && traits.contains(.boldFontMask),
                 italic: traits.contains(.italicFontMask),
@@ -2040,7 +2490,7 @@ private func trailingBreakLength(_ range: NSRange, in string: NSString) -> Int {
 /// Body text's size and weight, keeping the font's family and other traits.
 private func bodyFont(from font: NSFont?) -> NSFont {
     let manager = NSFontManager.shared
-    return manager.convert(manager.convert(font ?? NSFont.systemFont(ofSize: 14), toSize: 14), toNotHaveTrait: .boldFontMask)
+    return manager.convert(manager.convert(font ?? NoteFonts.font(family: nil), toSize: NoteFonts.bodySize), toNotHaveTrait: .boldFontMask)
 }
 
 private extension Array where Element == NSTextList {
@@ -2066,7 +2516,12 @@ private extension NSTextList {
     }
 
     /// Markers change with depth, as in Word and Pages: • ◦ ▪ and 1. a. i.
+    /// A checklist's marker is blank at every depth; its checkbox is drawn.
     convenience init(style: NoteParagraphStyle, depth: Int) {
+        if style == .checklist {
+            self.init(markerFormat: .init(rawValue: NoteTextList.checklistMarkerFormat), options: 0)
+            return
+        }
         let bullets: [NSTextList.MarkerFormat] = [.disc, .circle, .square]
         let numbers = ["{decimal}.", "{lower-alpha}.", "{lower-roman}."].map(NSTextList.MarkerFormat.init(rawValue:))
         let formats = style == .numberedList ? numbers : bullets
@@ -2075,11 +2530,20 @@ private extension NSTextList {
 }
 
 private extension NoteParagraphStyle {
-    var isList: Bool { self == .bulletedList || self == .numberedList }
+    var isList: Bool { self == .bulletedList || self == .numberedList || self == .checklist }
+
+    var listActionName: String {
+        switch self {
+        case .numberedList: "Numbered List"
+        case .checklist: "Checklist"
+        default: "Bulleted List"
+        }
+    }
 
     /// The list style a paragraph's native lists show.
     init(listMarker list: NSTextList) {
         let format = list.markerFormat.rawValue
+        if format == NoteTextList.checklistMarkerFormat { self = .checklist; return }
         let ordered = ["decimal", "alpha", "roman", "octal", "hexadecimal"].contains { format.contains($0) }
         self = ordered ? .numberedList : .bulletedList
     }
@@ -2092,7 +2556,7 @@ private extension NoteParagraphStyle {
         case .heading4: 18
         case .heading5: 16
         case .heading6: 14
-        case .paragraph, .bulletedList, .numberedList: nil
+        case .paragraph, .bulletedList, .numberedList, .checklist: nil
         }
     }
 }
@@ -2121,33 +2585,25 @@ private extension NSTextStorage {
     }
 }
 
+/// The font sizes the toolbar and the right-click menu offer.
+private let noteFontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+
 struct NoteFormattingBar: View {
     let controller: NoteEditorController
-    @State private var fontFamily = "System"
-    @State private var fontSize = 14.0
-    @State private var link = ""
     @State private var highlightColor = NoteHighlightColor.yellow
-    @State private var showsLinkEditor = false
 
-    private let fontFamilies = ["System", "Helvetica Neue", "Avenir Next", "Georgia", "Menlo"]
-    private let fontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+    private let fontFamilies = NoteFonts.families
+    private let fontSizes = noteFontSizes
 
     var body: some View {
         FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             Menu {
                 ForEach(fontFamilies, id: \.self) { family in
-                    Button(family) {
-                        fontFamily = family
-                        controller.setFontFamily(
-                            family == "System"
-                                ? NSFont.systemFont(ofSize: 14).familyName ?? ".AppleSystemUIFont"
-                                : family
-                        )
-                    }
+                    Button(family) { controller.setFontFamily(family) }
                 }
             } label: {
                 NoteFormattingLabel(
-                    title: fontFamily,
+                    title: controller.selectionFontFamily,
                     accessibilityLabel: "Font"
                 )
             }
@@ -2159,14 +2615,11 @@ struct NoteFormattingBar: View {
 
             Menu {
                 ForEach(fontSizes, id: \.self) { size in
-                    Button("\(Int(size)) pt") {
-                        fontSize = size
-                        controller.setFontSize(size)
-                    }
+                    Button("\(Int(size)) pt") { controller.setFontSize(size) }
                 }
             } label: {
                 NoteFormattingLabel(
-                    title: "\(Int(fontSize))",
+                    title: "\(Int(controller.selectionFontSize.rounded()))",
                     accessibilityLabel: "Font size"
                 )
             }
@@ -2195,6 +2648,9 @@ struct NoteFormattingBar: View {
                 }
                 Button("Numbered list", systemImage: "list.number") {
                     controller.toggleList(.numberedList)
+                }
+                Button("Checklist", systemImage: "checklist") {
+                    controller.toggleList(.checklist)
                 }
             } label: {
                 NoteFormattingLabel(
@@ -2228,29 +2684,7 @@ struct NoteFormattingBar: View {
             .help("Heading and style")
 
             formatButton("link", help: "Link") {
-                showsLinkEditor.toggle()
-            }
-
-            if showsLinkEditor {
-                HStack(spacing: 4) {
-                    TextField("https://…", text: $link)
-                        .textFieldStyle(.plain)
-                        .frame(width: 180)
-                        .onSubmit { controller.setLink(link) }
-                    Button("Apply") { controller.setLink(link) }
-                        .buttonStyle(.plain)
-                    Button("Remove") {
-                        controller.setLink(nil)
-                        link = ""
-                    }
-                    .buttonStyle(.plain)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(WovenPalette.background.opacity(0.72))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                controller.editLink()
             }
 
             Menu {
@@ -2292,6 +2726,44 @@ struct NoteFormattingBar: View {
         }
         .buttonStyle(NoteFormattingButtonStyle())
         .help(help)
+    }
+}
+
+/// Returns typing to the note when its link field closes.
+private final class NoteLinkPopoverDelegate: NSObject, NSPopoverDelegate {
+    private weak var textView: NSTextView?
+
+    init(textView: NSTextView) { self.textView = textView }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let textView, let window = textView.window, window.firstResponder !== textView else { return }
+        window.makeFirstResponder(textView)
+    }
+}
+
+/// The link field that opens beside the text being linked.
+private struct NoteLinkEditor: View {
+    @State var address: String
+    let hasLink: Bool
+    let apply: (String) -> Void
+    let remove: () -> Void
+    @FocusState private var focused: Bool
+
+    private var canApply: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("https://…", text: $address)
+                .focused($focused)
+                .quietTextInput()
+                .frame(width: 240)
+                .onSubmit { if canApply { apply(address) } }
+            if hasLink { Button("Remove", action: remove) }
+            Button("Apply") { apply(address) }
+                .disabled(!canApply)
+        }
+        .padding(10)
+        .task { focused = true }
     }
 }
 
@@ -2399,7 +2871,7 @@ private struct NoteFormattingButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed || hovered ? theme.palette.themeSoft : .clear)
+            .background(configuration.isPressed ? theme.palette.themeSoft : hovered ? theme.palette.themeWhisper : .clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .onHover { hovered = $0 }
     }

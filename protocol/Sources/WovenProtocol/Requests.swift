@@ -144,14 +144,18 @@ public struct UpdateSession: Request {
   public var read: Bool?
   /// True settles it until something newer comes; false brings it back.
   public var settled: Bool?
+  /// Pins or unpins it in the Inbox alone. Pinning un-settles it, and settling unpins it.
+  public var inboxPinned: Bool?
+  /// Moves it among those pinned in the Inbox.
+  public var inboxPinOrder: Int64?
   public var folderID: String?
   /// Takes the session out of its folder; wins over `folderID`.
   public var removeFromFolder: Bool?
   /// The groups of Woven tools it may use from now on.
   public var tools: Set<ToolGroup>?
   public init(sessionID: String, title: String? = nil, archived: Bool? = nil, pinned: Bool? = nil, pinOrder: Int64? = nil,
-              read: Bool? = nil, settled: Bool? = nil, folderID: String? = nil, removeFromFolder: Bool? = nil,
-              tools: Set<ToolGroup>? = nil) {
+              read: Bool? = nil, settled: Bool? = nil, inboxPinned: Bool? = nil, inboxPinOrder: Int64? = nil,
+              folderID: String? = nil, removeFromFolder: Bool? = nil, tools: Set<ToolGroup>? = nil) {
     self.sessionID = sessionID
     self.title = title
     self.archived = archived
@@ -159,6 +163,8 @@ public struct UpdateSession: Request {
     self.pinOrder = pinOrder
     self.read = read
     self.settled = settled
+    self.inboxPinned = inboxPinned
+    self.inboxPinOrder = inboxPinOrder
     self.folderID = folderID
     self.removeFromFolder = removeFromFolder
     self.tools = tools
@@ -235,11 +241,46 @@ public struct SubscribeRunStates: Subscription {
   public init() {}
 }
 
+/// The model, thinking level and permission mode the chat's next message
+/// would switch it to `runtime` with (`SendTurn.runtime`), as its owner works
+/// them out: those picked here over what the chat last ran with on that
+/// harness, while it can pick up its native session there, or else over
+/// what a new chat with it starts with. The composer shows them while the
+/// switch waits for Send.
+public struct SwitchChoices: Request {
+  public static let method = "session.switchChoices"
+  public typealias Reply = RuntimeChoices
+  public var sessionID: String
+  public var runtime: RuntimeKind
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
+
+  public init(sessionID: String, runtime: RuntimeKind, model: String? = nil, thinking: String? = nil,
+              permission: String? = nil) {
+    self.sessionID = sessionID
+    self.runtime = runtime
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
+  }
+}
+
 /// Sends a turn. Replies once the message is saved and the runtime took it.
 /// Each attachment's content is already in the server's content store
 /// (`PutContent`). `context` is what the person had open beside the chat
 /// when they sent it: the runtime receives it before the text, and only the
 /// text is saved.
+///
+/// `runtime`, when it is another harness than the chat's, switches the chat
+/// to it before the message goes, as the person picked it in the composer:
+/// the harness this chat used before picks up its own native session and is
+/// given what it missed, and one it has not used starts a new one given the
+/// conversation so far. `model`, `thinking` and `permission` are what the
+/// person picked for it; each one left nil is what the chat last ran with on
+/// that harness, or else what a new chat with it starts with. A switch is
+/// refused with `busy` while a turn runs or a question waits. With the
+/// chat's own harness, or none, they take as `ConfigureSession`'s do.
 public struct SendTurn: Request {
   public static let method = "session.send"
   public typealias Reply = Done
@@ -253,13 +294,22 @@ public struct SendTurn: Request {
   /// The machine whose app the person sent it from: the browser calls of
   /// the turn that answers it use that Mac's window.
   public var fromMachine: String?
+  public var runtime: RuntimeKind?
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
   public init(sessionID: String, text: String, attachments: [Attachment] = [], context: String? = nil,
-              fromMachine: String? = nil) {
+              fromMachine: String? = nil, runtime: RuntimeKind? = nil, model: String? = nil, thinking: String? = nil,
+              permission: String? = nil) {
     self.sessionID = sessionID
     self.text = text
     self.attachments = attachments
     self.context = context
     self.fromMachine = fromMachine
+    self.runtime = runtime
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
   }
 
   public init(from decoder: any Decoder) throws {
@@ -269,6 +319,10 @@ public struct SendTurn: Request {
     attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     context = try container.decodeIfPresent(String.self, forKey: .context)
     fromMachine = try container.decodeIfPresent(String.self, forKey: .fromMachine)
+    runtime = try container.decodeIfPresent(RuntimeKind.self, forKey: .runtime)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    thinking = try container.decodeIfPresent(String.self, forKey: .thinking)
+    permission = try container.decodeIfPresent(String.self, forKey: .permission)
   }
 }
 

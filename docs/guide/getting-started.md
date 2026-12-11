@@ -35,7 +35,7 @@ Installing a harness and signing in are separate steps. See
 Ask your agent to research a question, draft a plan, or summarize a file you
 choose. Agent actions use that harness's permissions and your provider account.
 
-You can also write notes and pages without an agent. Keep them in projects
+You can also write notes without an agent. Keep them in projects
 beside your chats as your work grows.
 
 ## Add more machines

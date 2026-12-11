@@ -28,6 +28,7 @@ enum NoteExportFile {
                     case .heading6: "###### "
                     case .bulletedList: "- "
                     case .numberedList: "1. "
+                    case .checklist: text.checked == true ? "- [x] " : "- [ ] "
                     }
                     return prefix + text.runs.map { run in
                         var value = markdown(run.text)

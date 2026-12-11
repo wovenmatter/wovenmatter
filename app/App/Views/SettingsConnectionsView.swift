@@ -121,9 +121,7 @@ struct SettingsConnectionsView: View {
                     config.searchProvider = provider.id
                     agent.configuration = config
                 } label: {
-                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                        .font(.settingsText)
-                        .foregroundStyle(selected ? WovenPalette.primary : WovenPalette.mutedForeground)
+                    WovenRadioMark(selected: selected)
                         .frame(width: 20, height: SettingsMetrics.rowHeight)
                         .contentShape(Rectangle())
                 }
@@ -187,7 +185,7 @@ struct SettingsConnectionsView: View {
             ForEach(accounts) { account in
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(account.createdAt.map { "Added " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Existing connection")
+                        Text(account.createdAt.map { "Added " + eventTime($0) } ?? "Existing connection")
                             .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                         HStack {
                             Spacer()

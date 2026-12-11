@@ -14,7 +14,8 @@ export const NO_GIT: GitSetup = { publicKey: null, hasToken: false, identity: nu
 
 /**
  * The container's /dev/shm, a tmpfs for the socket and configuration. It is empty after a
- * container start and written again before the agent runs.
+ * container start and written again before the agent runs. Docker mounts it noexec, so its `bin`
+ * (first on the image's PATH) is a link to the helper's launchers, which can run.
  */
 export const CONTAINER_GIT_DIRECTORY = "/dev/shm/woven-github";
 
@@ -33,11 +34,30 @@ const join = (directory: string, name: string) => `${directory.replace(/\/$/, ""
 /** The relay's socket, which github.conf names as github.com's agent. */
 export const gitAgentSocket = (directory = CONTAINER_GIT_DIRECTORY) => join(directory, "agent.sock");
 
-/** File name → contents, or null to remove it. The files contain no private key or token. */
-export function gitFiles(setup: GitSetup, directory = CONTAINER_GIT_DIRECTORY): Record<string, string | null> {
+/** The public halves of GitHub's host keys: the relay offers the key only to connections bound to these. */
+export const GITHUB_HOST_KEYS = GITHUB_KNOWN_HOSTS.trim()
+  .split("\n")
+  .map((line) => line.split(" ")[2] ?? "");
+
+/** The helper's `gh` and `ssh` launchers (helper/bin), which the container's `bin` links to. */
+export const HELPER_BIN = `${HELPER_MOUNT}/bin`;
+
+/** git's HTTPS credential helper: run from the helper, which can run. */
+export const CREDENTIAL_HELPER = `!/usr/local/bin/node ${HELPER_MOUNT}/github-cli.mjs woven-git-credential`;
+
+export type GitFile = string | { readonly link: string } | null;
+
+/**
+ * File name → contents, a link, or null to remove it. The files contain no private key or token.
+ * `agent`: the relay listens. Without it nothing points at its socket, as if access were off.
+ */
+export function gitFiles(setup: GitSetup, agent: boolean, directory = CONTAINER_GIT_DIRECTORY): Record<string, GitFile> {
+  const publicKey = agent ? setup.publicKey : null;
+  const hasToken = agent && setup.hasToken;
   // With a key, github.com gets it alone; every other host keeps the user's own settings.
-  const files: Record<string, string | null> = {
-    ssh_config: setup.publicKey
+  const files: Record<string, GitFile> = {
+    bin: publicKey || hasToken ? { link: HELPER_BIN } : null,
+    ssh_config: publicKey
       ? `# Written by Woven Matter (Settings → GitHub).
 Include ${quoted(join(directory, "github.conf"))}
 Match host "!github.com,*"
@@ -53,10 +73,9 @@ Include /etc/ssh/ssh_config
     "id_github.pub": null,
     "github.conf": null,
     gitconfig: null,
-    "bin/gh": `#!/bin/sh\nexec /usr/local/bin/node ${HELPER_MOUNT}/github-cli.mjs "$@"\n`,
   };
-  if (setup.publicKey) {
-    files["id_github.pub"] = `${setup.publicKey}\n`;
+  if (publicKey) {
+    files["id_github.pub"] = `${publicKey}\n`;
     files["github.conf"] = `Host github.com
   HostName github.com
   User git
@@ -74,11 +93,10 @@ Include /etc/ssh/ssh_config
     if (identity.name) text += `\tname = ${gitQuoted(identity.name)}\n`;
     if (identity.email) text += `\temail = ${gitQuoted(identity.email)}\n`;
   }
-  if (setup.hasToken) {
+  if (hasToken) {
     // Reset other helpers for this host so they cannot persist the Woven token.
-    const launcher = join(directory, "bin/gh").replaceAll("'", "'\\''");
-    text += `[credential "https://github.com"]\n\thelper =\n\thelper = ${gitQuoted(`!'${launcher}' woven-git-credential`)}\n`;
-  } else if (setup.publicKey) {
+    text += `[credential "https://github.com"]\n\thelper =\n\thelper = ${gitQuoted(CREDENTIAL_HELPER)}\n`;
+  } else if (publicKey) {
     text += '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n';
   }
   if (text) files.gitconfig = text;
@@ -89,12 +107,14 @@ Include /etc/ssh/ssh_config
  * The variables every process in a bot's container starts with (the container's own `Env`, and
  * the agent's). Until the files are written (a container that just started), ssh runs as usual
  * rather than failing on a missing `-F` file. git appends ` "$@"` to a command with shell syntax.
+ * `SSH_AUTH_SOCK` is the relay, which lists and uses the key only on connections to GitHub.
  */
 export function gitEnvironment(directory = CONTAINER_GIT_DIRECTORY): Record<string, string> {
   return {
     GIT_SSH_COMMAND: `f='${join(directory, "ssh_config")}'; [ -f "$f" ] && set -- -F "$f" "$@"; exec ssh`,
     GIT_SSH_VARIANT: "ssh",
     WOVEN_GITHUB_SOCKET: gitAgentSocket(directory),
+    SSH_AUTH_SOCK: gitAgentSocket(directory),
     WOVEN_GITHUB_BIN: join(directory, "bin"),
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "include.path",
@@ -102,19 +122,31 @@ export function gitEnvironment(directory = CONTAINER_GIT_DIRECTORY): Record<stri
   };
 }
 
-/** Run as the bot user with the JSON `{directory, files}` on stdin; writes privately, atomically. */
+/** The writer's exit code when the relay's socket does not answer: nothing was written. */
+export const AGENT_NOT_LISTENING = 3;
+
+/**
+ * Run as the bot user with the JSON `{directory, files, socket?}` on stdin; writes privately,
+ * atomically. With `socket`, it first connects to it, and writes nothing if nobody listens there.
+ */
 export const WRITE_GIT_FILES = [
   "node",
   "-e",
   [
-    "const fs=require('fs'),path=require('path');let input='';",
-    "process.stdin.on('data',d=>input+=d).on('end',()=>{",
-    "const {directory,files}=JSON.parse(input);",
+    "const fs=require('fs'),path=require('path'),net=require('net');let input='';",
+    "const listening=(socket)=>new Promise((resolve)=>{const c=net.connect(socket,()=>{c.destroy();resolve(true)});",
+    "c.on('error',()=>resolve(false));c.setTimeout(5000,()=>{c.destroy();resolve(false)})});",
+    "process.stdin.on('data',d=>input+=d).on('end',async()=>{",
+    "const {directory,files,socket}=JSON.parse(input);",
+    `if(socket&&!(await listening(socket))){process.exitCode=${AGENT_NOT_LISTENING};return}`,
     "fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.chmodSync(directory,0o700);",
-    "for(const [name,text] of Object.entries(files)){const file=path.join(directory,name);",
-    "if(text===null){fs.rmSync(file,{force:true});continue}",
-    "fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});",
-    "const temporary=file+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,text,{mode:name==='bin/gh'?0o700:0o600});fs.renameSync(temporary,file)}})",
+    "for(const [name,value] of Object.entries(files)){const file=path.join(directory,name);",
+    "if(value===null){fs.rmSync(file,{recursive:true,force:true});continue}",
+    "const temporary=file+'.'+process.pid+'.tmp';",
+    "if(typeof value==='object'){fs.rmSync(temporary,{force:true});fs.symlinkSync(value.link,temporary);",
+    "try{if(!fs.lstatSync(file).isSymbolicLink())fs.rmSync(file,{recursive:true,force:true})}catch{}",
+    "fs.renameSync(temporary,file);continue}",
+    "fs.writeFileSync(temporary,value,{mode:0o600});fs.renameSync(temporary,file)}})",
   ].join(""),
 ] as const;
 

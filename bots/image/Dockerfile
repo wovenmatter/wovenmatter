@@ -7,7 +7,7 @@
 # that an update repoints in place. So a tool or runtime update keeps the container, and only a
 # change to this file moves bots to a new container.
 # No Docker socket is mounted and no provider credentials ever enter the image or a container.
-FROM ubuntu:26.04
+FROM ubuntu:26.10
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -20,7 +20,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     WOVEN_PLAYWRIGHT_MODULE=/opt/woven-toolchain/playwright/lib/node_modules/playwright
 
 # Chromium's runtime libraries and fonts for the toolchain's Playwright build, from Playwright's
-# own Ubuntu 26.04 list (chromium-packages.txt). An update whose Chromium needs more runs
+# own list for Ubuntu 26.04 and later (chromium-packages.txt). An update whose Chromium needs more runs
 # `playwright install-deps chromium` in the container, so this list changes only with the base.
 COPY chromium-packages.txt /tmp/chromium-packages.txt
 RUN apt-get update \

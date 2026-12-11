@@ -243,7 +243,9 @@ func streamedSessionIsSavedOnceAndALateSubscriberSeesAConsistentView() async thr
   #expect(Set(saved.map(\.id)).count == 4)
   // The turn's end is saved last, so the view that joined mid-turn, the one
   // that watched it and the saved chat all time it the same.
-  #expect(saved.last?.content == .notice(Notice(kind: .turnEnded, text: "")))
+  guard case .notice(let ended)? = saved.last?.content else { Issue.record("no turn end"); return }
+  #expect(ended.kind == .turnEnded && ended.text == "" && ended.ran == RuntimeStamp(runtime: StandInRuntime.kind, model: "stand-in",
+                                                                                     modelName: "Stand-in"))
   #expect(saved.dropLast().allSatisfy { $0.createdAt <= saved.last!.createdAt })
   #expect(assistantTexts(saved) == ["Turn 1: hello"])
   #expect(lateView.items == saved)
@@ -485,7 +487,8 @@ func aStoppedTurnIsSavedAsStopped() async throws {
   while let event = try await events.next() { if event == .runState(.idle) { break } }
 
   let items = try await client.call(SessionItems(sessionID: session.id))
-  #expect(items.last?.content == .notice(Notice(kind: .turnEnded, text: "stopped")))
+  guard case .notice(let ended)? = items.last?.content else { Issue.record("no turn end"); return }
+  #expect(ended.kind == .turnEnded && ended.text == "stopped")
 }
 
 @Test(.timeLimit(.minutes(1)))

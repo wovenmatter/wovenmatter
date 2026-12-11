@@ -173,9 +173,19 @@ public protocol Runtime: Sendable {
   /// Ends a session opened only to read what the runtime offers, leaving
   /// nothing of it in the runtime's own history.
   func discard(_ session: any RuntimeSession) async
+  /// How much each of its permission modes lets through without the person,
+  /// 0 to 3, by mode id; nil when it has no modes, so it asks for nothing.
+  /// The harness catalog's (`harnesses/catalog.json`).
+  var permissionRanks: [String: Int]? { get }
+  /// A message steered into its running turn leaves the tool calls in
+  /// flight running, so a subagent's report may steer the turn rather than
+  /// wait for it to end. The harness catalog's.
+  var steersKeepingTools: Bool { get }
 }
 
 extension Runtime {
+  public var permissionRanks: [String: Int]? { Harness.named(kind)?.permissionRanks }
+  public var steersKeepingTools: Bool { Harness.named(kind)?.steersKeepingTools ?? false }
   public func discard(_ session: any RuntimeSession) async { await session.stop() }
   public func status() async -> RuntimeStatus {
     RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true)

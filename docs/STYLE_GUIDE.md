@@ -24,7 +24,8 @@ when an intentional design change is accepted.
   numeric displays.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
   Markdown links and SwiftUI external-link labels so they stand out against the
-  body text. The shared token supplies lighter green in Dark.
+  body text. The shared token supplies lighter green in Dark. Links in text
+  show the arrow pointer, not the text I-beam.
 - **Composer selectors:** use title-case popout headings, such as `Thinking Level`,
   without all-caps styling or expanded letter spacing. Keep saved-default actions
   out of the conversation selector popouts. Composer model buttons show only the
@@ -33,8 +34,11 @@ when an intentional design change is accepted.
   auto mode under the harness's own name (Codex Approve for me, Claude Code and
   Grok Build Auto). List Full access first; it is the default everywhere. Never
   offer an ask-for-approval mode.
-  Permission buttons use the fullest label that fits, then explicit shorter
-  labels, then an icon. Never ellipsize these labels or collapse distinct modes
+  From left to right the selectors are model, thinking level, permissions, then
+  Tools. Only Codex, Claude Code and Grok Build have a permission selector.
+  Permission buttons have a shield icon and use the fullest label that fits,
+  then explicit shorter labels, then the icon alone. Never ellipsize these
+  labels or collapse distinct modes
   such as Auto and Auto Accept into the same text. Popouts retain full labels
   and descriptions. On iPhone, keep the composer controls on one compact row:
   add, model name, thinking level, permission key, tools icon, and send. Keep
@@ -44,11 +48,18 @@ when an intentional design change is accepted.
   permission, Tools and project controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
-  A new chat picks its harness in the model popout: below the models, a
+  A chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
-  one not ready dimmed with why ("Signed out") and opening its settings,
-  and, once the chat has started, the others dimmed. Its project picker
-  lists All projects, then every project in the sidebar's order; a chat
+  one not ready dimmed with why ("Signed out") and opening its settings.
+  In a chat that has started, picking another harness waits for Send: the
+  composer shows that harness and the choices its next message takes,
+  a "Context handoff pending" row above it names the change
+  ([logo] Model level → [logo] Model level) with a close button that keeps
+  the chat where it is, and Send stays disabled while a turn runs or a
+  question waits. A model or level picked on the chat's own harness applies
+  at once. Its project picker
+  reads No project when none is chosen and lists No project, then every
+  project in the sidebar's order; a chat
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
@@ -67,8 +78,8 @@ when an intentional design change is accepted.
   progress ("Sending to …", "Starting on …"), never a spinner. Home and New Chat list only
   Mac and Linux devices that are reachable now; Settings → Devices keeps
   every saved device with its connection state. Each device's page, this Mac's
-  included, shows its status, then **Appears as**: its name in every Mac's sidebar
-  and composer, which leaves the machine's name as it is. Never add an "Unavailable
+  included, shows its status, then **Appears as**: its name everywhere, which
+  leaves the machine's own name as it is and goes back to it when emptied. Never add an "Unavailable
   device" group: chats whose device is not listed stay in All projects.
   Web search keys (Exa, Brave Search, Firecrawl) live in Settings → Subscriptions & API Keys with
   the model providers. Do not add data-sharing prompts:
@@ -98,7 +109,7 @@ when an intentional design change is accepted.
   OpenCode under **Settings → Agents**. Agent pages return to Agents unless
   opened from a device's page. Spell **OpenCode** as one word throughout
   the app. Order the main Settings page as General, Updates, Permissions & Access,
-  Subscriptions & API Keys, GitHub, Agents, Bots, MCP, Devices, Apple
+  Subscriptions & API Keys, GitHub, Agents, Bots, Browser, MCP, Devices, Apple
   Devices, Background Server, Dictation, then Analytics and Privacy. **MCP** opens
   two pages, Woven MCP and MCP Gateway. Subscriptions & API Keys, Permissions &
   Access, Woven MCP, Bots, and Updates return to the page whose link opened them.
@@ -133,8 +144,11 @@ when an intentional design change is accepted.
   show only a "Versions don't match" link here.
 - **General:** the Woven Matter version first (no heading), as one whole-row link
   that highlights on hover and opens Updates, with one line saying updates live
-  there. Then Appearance, Conversation titles, and Open Links. Open Links defaults
-  to the in-app browser. Other settings live on the page for what they affect.
+  there. Then Appearance and Conversation titles. Other settings live on the page
+  for what they affect.
+- **Browser:** Open Links, then Appearance with one Dark mode switch. Open Links
+  defaults to the in-app browser. Dark mode defaults off and tells every tab's
+  pages, including frames, to prefer dark colors; it does not restyle pages.
   Summary rows whose value would be unclear before opening (Agent icons) show a
   one-line description
   instead. Conversation titles show the Codex account they use and link to its page.
@@ -149,8 +163,11 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row shows only its name and
-  opens its main channel; a chevron reveals its threads, pinned first and then newest
+  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  message's time at the far right, then one line of that message under them. The last message
+  is the newest sent or received in its main channel or, while its threads are hidden, in any
+  of them. It
+  opens its main channel; a chevron inside the row reveals its threads, pinned first and then newest
   created. Thread dropdowns start closed. A bot's row and its thread rows show the working
   sweep and unread dot chat rows show; while its threads are hidden, the bot's row shows
   theirs too. The Forum and its thread rows do the same: a row sweeps while any bot is working on a turn in
@@ -161,7 +178,7 @@ when an intentional design change is accepted.
   bot's context menu is Rename, Move up, Move down, Move to team (not on a manager or the
   orchestrator, which join no team), Move to group (not on team members, who move with
   their manager) and Delete…; Move up or down at the end of a list is disabled. The Forum is a row in the same list, above
-  the bots, with the same chevron and thread rows and "Paused" as its trailing word.
+  the bots, with the same row, chevron and thread rows and "Paused" as its trailing word.
   It opens like a bot's channel: the same transcript, composer and thread-beside
   layout, with the poster's name over each bot's post, a bots button (who is in), a
   scheduled-posts button and one Pause or Resume button in its header, a banner while
@@ -211,6 +228,13 @@ when an intentional design change is accepted.
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
   reachable. Native harnesses sign in on their own agent pages.
+  A local model server's row opens to its URL and last check with Check again,
+  Replace key and Remove…, then its models spaced apart: each model's display
+  name (the server's `name`, else one read from its id) over its exact ID in
+  small selectable monospace with a copy button, and on the right the context
+  window Pi Durable uses with its source (Reported by server, Your override, or
+  Default). One model's Override context window editor opens at a time, on the
+  theme-whisper surface, saying what the number does and when it applies.
 - **GitHub:** one SSH key, access token, and git identity for agents and bots
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
@@ -393,12 +417,25 @@ when an intentional design change is accepted.
   the first message it can be changed to another of the project's devices. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
-  execution owner. Project hover cards match chat previews and show the chat count
-  and each device with its root directory and additional reference directories.
+  execution owner. The number on a project's row counts its chats, notes and apps.
+  Project hover cards match chat previews and show how many of each it has, and
+  each device with its root directory and additional reference directories.
+- **Drag to move:** whatever a Move up, Move down or Move to menu moves can also be
+  dragged there, and the drop makes that menu's move: projects, pinned chats, notes
+  and apps, Inbox pins, bot groups and bots reorder; chats, notes and apps drop onto a
+  project or All projects; bots drop onto a group heading or an existing team's manager. The
+  row lifts and follows the pointer; the rows part where it would land and it settles into
+  that place. Over a row to drop into, that row is shaded, with no outline, and the lifted
+  row shrinks under the pointer. Let go anywhere else, or press Escape, and it goes back; let
+  go where it was picked up, at once, and it is a click. Holding a drag over a page's back
+  button opens the projects. A move shows at once, before it is saved. Only a row that can
+  go somewhere lifts. Add no drag handles or hints.
 - **Navigation rail:** the header shows the cube from the app icon, then **Woven Matter**,
   with no count, level with a content-rail page's title and in its font (13-point
-  semibold). Beside the button that hides the sidebar, New chat and then New note start a
-  chat or a note in All projects, in no project; they are the same button as a page's New.
+  semibold). Beside the button that hides the sidebar, New chat and then New note look
+  like a page's New and open a menu: No project, a separator, then the projects in the
+  Projects section's order. The chat or note starts in the one chosen, and the sidebar
+  stays where it is.
   These New buttons show their names in a small label under them soon after the pointer
   rests on them. The header and the top actions, Projects and Recents
   sections are one section gap apart: 30 points from the center of the row above to the
@@ -409,8 +446,11 @@ when an intentional design change is accepted.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
-  has 8 points above and below. Chat, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. The top actions are Inbox and Bots, which open in the content rail, as
+  has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
+  inside; empty and status rows are at least a row tall. A row's time, like every time
+  something happened, is the time of day today and the weekday for the six days before; older
+  ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
+  the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the
   navigation rail as 32-point icon buttons, their 14-point icons in the text color like New
   chat's, with their names on hover, left to right:
@@ -427,29 +467,34 @@ when an intentional design change is accepted.
   that project, its icon a square, a page or lines with a pen) follow it, and the filter applies only to chats. All projects lists
   every chat, note or app. Pinned items lead the list under a Pinned heading, with a
   line below them and no heading over the rest; with nothing pinned there is no line.
-- **Managed chats:** in a project's list and the Inbox, a chat another chat started
-  (`start_session`) is not a row of its own while the chat that started it is listed:
-  it is a single line under that chat, the row Recents uses with the chat's agent
-  icon, newest first, from any project or device. A thin line runs down from the
-  managing chat's agent icon with an elbow to each line, ending at the last; a chat
-  that manages others in turn has its own lines under it, one step in. A chevron at
-  the managing row's bottom corner hides and shows them, open by default; while they
-  are hidden, its row shows their working sweep and unread dot, and the open one
-  still shows. A pinned chat stays in Pinned. The search and filter keep a row whose
-  chat or any line under it passes. In the Inbox a chat and its lines move together:
-  by the newest of them, Working while any is, and settled only when all are;
-  settling the row settles its lines, and each line settles alone from its menu.
+- **Managed chats:** in a project's list and the Inbox, a subagent (a chat another
+  chat started with `start_session`) is not a row of its own while the chat that
+  started it is listed: it is a single line under that chat, the row Recents uses with
+  the chat's agent icon, newest first, from any project or device. A thin line runs
+  down from the managing chat's agent icon with an elbow to each line, ending at the
+  last; a chat that manages others in turn has its own lines under it, one step in. A
+  chevron at the managing row's bottom corner hides and shows them, open by default;
+  the row's subagent badge shows their work either way, and the open one still shows
+  while they are hidden. A pinned chat stays in Pinned. The search and filter keep a
+  row whose chat or any line under it passes. In the Inbox a chat and its lines move
+  together: by the newest of them the person looks after, Working while any is, and
+  settled when the chat and every line its parent does not look after are; settling
+  the row settles its lines, and each line settles alone from its menu.
 - **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
-  the number of chats in it. At the top, with no heading, are the threads to settle: every
+  the number of chats in it; its New chat opens the navigation rail's project menu. Threads pinned in the Inbox lead
+  the list under a Pinned heading with a line below, as in a project, and stay there
+  while they work. Pin in a row's menu in the Inbox pins it there alone, and a pin in a
+  project does not show in the Inbox. Next, with no heading, are the threads to settle: every
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
-  every project that is not settled and not working, pinned first, then newest first,
-  with the rows chats use. Below them, **Working** lists every thread with a turn running,
+  every project that is not pinned, settled or working, newest first,
+  with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
   marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
   default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
   new in a settled thread brings it back. Settling the open thread opens the next one, and
-  settling a pinned thread unpins it. The filter opens a popover of check rows: chats and
+  settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
+  new in it, does not pin it again. The filter opens a popover of check rows: chats and
   bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group
   and Team for bots, Group and Team hidden when there are none. Its rail row shows the
   unread count only when there is one.
@@ -486,6 +531,10 @@ when an intentional design change is accepted.
   24-point bottom gutter outside the scrolling text, without stacking additional
   editor or footer padding beneath the note. Align the count button's right
   edge with the header controls using the same 12-point side inset.
+  ⌘F opens a Find row under a note's header: the compact search field, the
+  "2 of 5" count, previous and next, and close. Matches are drawn behind the
+  text and never saved into it; the current one is stronger than the rest.
+  Find adds no header button.
 - **Notes and apps:** a project's Notes and Apps
   switch lists the notes and apps filed in it, and New there creates one in that project
   at once. Right-click a note or app for Move to project. Notes and apps are in the
@@ -550,6 +599,39 @@ when an intentional design change is accepted.
   its tool calls have come whole shows that line, a row's height at the rows' text inset, in
   each tool group's place (in a running turn's live list, in each such call's place beside the
   calls already whole), with its commentary and thoughts around it as they will stay.
+- **Chat dividers:** what happened to a chat rather than in it is one
+  `ConversationSystemDivider`: a hairline across the column with a label in
+  its middle, one size below the reply in muted ink, and danger's ink when it
+  failed. A context handoff reads "Context handoff [logo] Model level →
+  [logo] Model level", with the notice's words in its tooltip; a model or
+  thinking change on the same harness shows only what changed ("Low →
+  Medium"). A harness and model are always one `HarnessModelLabel`: the
+  harness's logo, then the model and level, its tooltip "Harness · Model"
+  (a subagent's card, whose ring holds the logo, names the model beside it).
+  Every assistant turn, finished or running, failed or tool-only, starts
+  with the label of what it ran with, always shown, one size below the reply
+  in muted ink; a running turn's shows the chat's live configuration.
+- **Subagents:** a Woven session a chat started shows where it started as
+  one `ConversationSubagentCard`: the harness logo in a thin ring of the
+  status's color (primary while working, warning while it waits, success,
+  danger, or muted), the title, then "Model level · Permission" by the
+  names the composer's menus show, never identifiers, then the newest
+  message on one quiet line. The title row ends with the status word
+  (Working, Done, Failed, Stopped), or a warning capsule (Needs approval,
+  Needs input), and how long its turns have run (12s, 4m, 1.3h, 12h),
+  counting each second only while one runs. No spinner. The whole card
+  opens the subagent; hovering a running one offers Stop. A report is one
+  quiet row per subagent with the branch glyph, "‹title› finished" (failed,
+  stopped, needs input) and Open. A subagent's chat opens with
+  `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
+  opening it. Over the composer, a chat with subagents has one quiet line,
+  "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
+  their whole tree, each row the card's content in two lines
+  (logo ring, title, status, time; then "Model level · Permission · newest
+  message"), the same summary as its footer, and "No subagents yet" once
+  none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
+  input" in warning's ink while a subagent of the chat, however deep, waits
+  (approval first), else show the branch glyph and how many of them are working.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the
@@ -638,7 +720,17 @@ when an intentional design change is accepted.
   an entry gap below the reply. A link in the text to one of those files opens
   it as its chip does, and one to a file without a chip stays plain text.
   In bot chats and the Forum, the pictures and chips of handed-back files
-  follow the bot's words. In reply text,
+  follow the bot's words. In an agent chat, selecting text in a reply shows a
+  small Cite button under the end of the selection, one reply at a time; it
+  opens a popover under it with an optional comment, Cancel and Save. Each
+  saved citation waits as a chip before the composer's attachments (the cited
+  words, then the comment, on one line each); clicking the chip opens the same
+  popover with the cited text above the comment, both editable. It is sent as
+  a quote, with its comment under it, before the message's text. A reply's
+  selection covers only the selected text, line by line, each line as tall as
+  its text with half the line spacing above and below; a press between lines
+  lands on the line whose text is nearer. Over a control drawn on a reply,
+  such as Cite, the pointer is an arrow, not the text's I-beam. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row

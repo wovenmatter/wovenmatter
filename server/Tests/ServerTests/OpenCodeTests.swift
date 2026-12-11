@@ -594,6 +594,8 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
   let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
   _ = try await ui.call(UpdateSession(sessionID: session.id, tools: Set(ToolGroup.allCases)))
   try await namePlannersNativeSession(session.id, in: server)
+  // It runs in OpenCode's build mode, which lets it start a stand-in session (`PermissionRanks`).
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
   let builder = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Builder"))
   let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
   let html = "<!doctype html><title>Plan</title><p>From a file</p>"
@@ -616,7 +618,10 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
   let calls: [(String, JSONValue, Bool)] = [
     ("list_sessions", .object([:]), true),
     ("read_session", .object(["sessionID": .string(session.id)]), true),
-    ("start_session", .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello")]), true),
+    ("start_session", .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello"),
+                               "wake": .bool(false)]), true),
+    ("wait_session", .object(["timeout": .integer(1)]), true),
+    ("answer_session", .object(["sessionID": .string(builder.id), "promptID": .string("missing"), "option": .string("red")]), false),
     ("send_to_session", .object(["sessionID": .string(builder.id), "text": .string("Hi")]), true),
     ("stop_session", .object(["sessionID": .string(builder.id)]), true),
     ("configure_session", .object(["sessionID": .string(builder.id), "reasoning": .string("high")]), false),
@@ -680,6 +685,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
   _ = try await ui.call(UpdateSession(sessionID: session.id, tools: Set(ToolGroup.allCases)))
   try await namePlannersNativeSession(session.id, in: server)
+  // It runs in OpenCode's build mode, which lets it start a stand-in session (`PermissionRanks`).
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
   _ = try await server.library.updateSession(session.id, goal: .some("Plan the week"))
   let builder = try await ui.call(CreateSession(runtime: StandInRuntime.kind, title: "Builder"))
   let page = FileManager.default.temporaryDirectory.appendingPathComponent("woven-\(UUID().uuidString).html")
@@ -717,7 +724,10 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
   // Each call's arguments, from the values before it.
   let calls: [(String, () -> JSONValue)] = [
     ("list_sessions", { .object([:]) }),
-    ("start_session", { .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello")]) }),
+    ("start_session", { .object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Helper"), "message": .string("Hello"),
+                                 "wake": .bool(false)]) }),
+    ("wait_session", { .object(["timeout": .integer(1)]) }),
+    ("answer_session", { .object(["sessionID": .string(builder.id), "promptID": .string("missing"), "option": .string("red")]) }),
     ("send_to_session", { .object(["sessionID": .string(builder.id), "text": .string("Hi")]) }),
     ("stop_session", { .object(["sessionID": .string(builder.id)]) }),
     ("configure_session", { .object(["sessionID": .string(builder.id), "model": .string("Stand-in")]) }),
@@ -758,8 +768,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     let result = try #require(await socket.result(name, arguments(), session: "ses_planner"), "\(name)")
     let content = result["content"]?.array ?? []
     let text = content.first?["text"]?.string ?? ""
-    // Bots run on no machine here.
-    if name == "message_bot" {
+    // Bots run on no machine here, and the builder is no subagent of the planner's.
+    if name == "message_bot" || name == "answer_session" {
       #expect(result["isError"]?.bool == true && result["structuredContent"] == nil && content.count == 1, "\(name): \(text)")
       continue
     }

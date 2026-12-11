@@ -44,6 +44,7 @@ private enum CrossLinkedPage: Hashable {
 private enum SettingsRoute: Equatable {
     case landing
     case general
+    case browser
     case updates
     case permissions
     case accounts(String)
@@ -98,6 +99,8 @@ struct SettingsView: View {
                     onOpenCodex: { route = harnessRoute(.codex, machineID: nil, origin: .general) },
                     onOpenUpdates: { open(.updates, .updates, from: .general) }
                 )
+            case .browser:
+                SettingsBrowserView(reservesRailControlSpace: reservesRailControlSpace, onBack: { route = .landing })
             case .updates:
                 SettingsUpdatesView(
                     model: model,
@@ -331,6 +334,7 @@ struct SettingsView: View {
         switch route {
         case .landing: "Settings"
         case .general: "General"
+        case .browser: "Browser"
         case .updates: "Updates"
         case .permissions: "Permissions & Access"
         case .accounts: "Subscriptions & API Keys"
@@ -430,6 +434,12 @@ struct SettingsView: View {
                     detail: "Where your bots run, their models, and their resources.",
                     icon: { LucideIcon(glyph: .sparkles, size: 15) },
                     action: { open(.bots, .bots, from: .landing) }
+                )
+                SettingsDestinationRow(
+                    title: "Browser",
+                    detail: "Where links open, and dark mode.",
+                    icon: { LucideIcon(glyph: .globe, size: 15) },
+                    action: { route = .browser }
                 )
                 SettingsDestinationRow(
                     title: "MCP",

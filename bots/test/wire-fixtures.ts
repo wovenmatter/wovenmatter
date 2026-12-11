@@ -233,6 +233,7 @@ const catalog = {
           name: "GPT-6 Sol",
           reasoning: true,
           contextWindow: 400_000,
+          contextWindows: [400_000, 1_000_000],
           maxTokens: 128_000,
           input: ["text", "image"],
           unsupportedReasoning: ["minimal"],
@@ -267,7 +268,7 @@ const accounts = {
 const runtimeStatus = {
   environment: "mac-vm",
   bots: 3,
-  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.04", node: "26.14.0", playwright: "1.65.2", staleBots: 1, outdatedBots: 2 },
+  image: { tag: "wovenmatter-bots:0123456789abcdef", base: "ubuntu:26.10", node: "26.15.0", playwright: "1.66.0", staleBots: 1, outdatedBots: 2 },
 } satisfies RuntimeStatus;
 
 const event = (stream: StreamEvent) => ({ type: "event", botId: ADA, conversationId: 4, event: stream }) satisfies ServerMessage;
@@ -335,6 +336,7 @@ const replies = {
   "settings.accounts": accounts,
   "models.catalog": catalog,
   "models.setRoles": { roles: catalog.roles, restartRequired: false },
+  "models.setContextWindow": { saved: true },
   "bots.environment": { environment },
   "bots.rebuild": { rebuilt: true },
   "bots.stop": { stopped: true },

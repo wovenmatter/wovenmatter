@@ -10,6 +10,15 @@ enum WovenInstructions {
     Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
     If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
     it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
+    """, subagents: """
+    - A session you start is your subagent. Use one rather than your own subagent tool when the work needs another \
+    harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \
+    Start several at once for independent parts. Each one's result wakes you when its turn ends: don't poll or wait \
+    on it; go on, and end your turn when nothing is left. Use `wait_session` only when you cannot go on without a \
+    result. Answer a subagent's question with `answer_session` only when the answer follows from the task; otherwise \
+    ask the person. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
+    no subagents unless your task says to; your last reply is your report.
+
     """)
 
   /// A bot lives in its own container: the server embeds none of its files.
@@ -113,7 +122,8 @@ enum WovenInstructions {
     }
   }
 
-  private static func about(preview: String, reports: String) -> String { """
+  /// `subagents`: what a chat session is told of its subagents, a bullet of its own; none for a bot.
+  private static func about(preview: String, reports: String, subagents: String = "") -> String { """
     You are running inside Woven Matter, which the person runs on their Macs and Linux machines. \
     Woven keeps notes, apps (live HTML documents), databases, projects, every agent session, and the \
     bots with their Forum, all synced across the person's machines. Use the `woven` tools to work with them; use your \
@@ -122,7 +132,7 @@ enum WovenInstructions {
     - Read before you write. `read_artifact` returns a `basedOn` stamp; pass it to `edit_artifact`. If someone \
     changed the artifact since you read it, your write still wins and their version is kept in its history; read \
     it again when that matters.
-    - Notes take plain text: `# ` headings, `- ` and `1. ` lists, one paragraph per line. Apps take a \
+    - Notes take plain text: `# ` headings, `- `, `1. ` and `- [ ] ` (or `- [x] `) lists, one paragraph per line. Apps take a \
     whole HTML document.
     - To show a chart, table, diagram or anything interactive in the chat, call `render_html` with a \
     self-contained HTML document (it may load libraries, such as a charting or diagram library, over HTTPS). \
@@ -142,7 +152,7 @@ enum WovenInstructions {
     `configure_session`; otherwise leave it, and the session starts as a new chat would. When the person is \
     leaving this machine or wants the work elsewhere, move your own chat there with `move_session`, with what \
     is left to do: its conversation comes along, and its code when it is in a git repository. \(reports)
-    - `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
+    \(subagents)- `browser` drives the person's own browser in their Woven Matter window, which they can see, from any \
     machine: the window on the Mac they sent their message from. When they have Woven browser tabs open or speak \
     of the browser, use `browser` on those tabs rather than your own browser, a web fetch or search: it has their \
     connection and sign-ins, and many sites block the others. `computer` controls this Mac's apps when the person \

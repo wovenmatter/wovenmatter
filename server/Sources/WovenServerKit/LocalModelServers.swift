@@ -26,14 +26,86 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
     guard let checked = probed["url"]?.string, let models = probed["models"]?.array?.compactMap(\.string) else {
       throw ProtocolError(.failed, "Pi Durable could not check the server.")
     }
+    let reported = reportedContextWindows(probed["contextWindows"], models: models)
+    let names = reportedNames(probed["names"], models: models)
+    let reasoning = reportedReasoning(probed["reasoning"], models: models)
     let server = LocalModelServer(id: existing.map { saved[$0].server.id } ?? "local-server-" + UUID().uuidString.lowercased(),
-                                  url: checked, models: models, verifiedAt: Date())
+                                  url: checked, models: models, verifiedAt: Date(),
+                                  reportedContextWindows: reported.isEmpty ? nil : reported,
+                                  contextWindows: existing.flatMap { saved[$0].server.contextWindows },
+                                  reportedNames: names.isEmpty ? nil : names,
+                                  reportedReasoning: reasoning.isEmpty ? nil : reasoning)
     if let existing { saved[existing] = .init(server: server, key: key) } else { saved.append(.init(server: server, key: key)) }
     try await secrets.setLocalModelServers(saved)
+    await sessions.readAgain(.piDurable)
     return server
+  }
+  router.on(SetLocalModelContextWindow.self) { request, _ in
+    var saved = try await secrets.localModelServers()
+    guard let index = saved.firstIndex(where: { $0.server.id == request.id }) else {
+      throw ProtocolError(.notFound, "That model server is no longer connected.")
+    }
+    guard saved[index].server.models.contains(request.model) else {
+      throw ProtocolError(.notFound, "That server no longer lists \(request.model). Connect it again to check its models.")
+    }
+    if let tokens = request.tokens, !LocalModelServer.contextWindowRange.contains(tokens) {
+      throw ProtocolError(.badRequest, "Enter the context window as a whole number of tokens above zero.")
+    }
+    var windows = saved[index].server.contextWindows ?? [:]
+    windows[request.model] = request.tokens
+    saved[index].server.contextWindows = windows.isEmpty ? nil : windows
+    try await secrets.setLocalModelServers(saved)
+    return saved[index].server
   }
   router.on(RemoveLocalModelServer.self) { request, _ in
     try await secrets.setLocalModelServers(try await secrets.localModelServers().filter { $0.server.id != request.id })
+    await sessions.readAgain(.piDurable)
     return Done()
   }
+}
+
+/// The context windows a server check reported for `models`, each a count of
+/// tokens a person could also set.
+func reportedContextWindows(_ value: JSONValue?, models: [String]) -> [String: Int] {
+  guard case .object(let fields)? = value else { return [:] }
+  var windows: [String: Int] = [:]
+  for model in models {
+    guard let tokens = fields[model]?.int, LocalModelServer.contextWindowRange.contains(tokens) else { continue }
+    windows[model] = tokens
+  }
+  return windows
+}
+
+/// The display names a server check reported for `models`: one line of at most 256
+/// characters each, and none that only repeats the id.
+func reportedNames(_ value: JSONValue?, models: [String]) -> [String: String] {
+  guard case .object(let fields)? = value else { return [:] }
+  var names: [String: String] = [:]
+  for model in models {
+    guard let name = fields[model]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, name != model,
+          name.count <= 256, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { continue }
+    names[model] = name
+  }
+  return names
+}
+
+/// The reasoning a server check reported for `models`: each model's efforts,
+/// at most 16 names of up to 32 letters, digits, `-` or `_`, with a default
+/// that is one of them.
+func reportedReasoning(_ value: JSONValue?, models: [String]) -> [String: LocalModelReasoning] {
+  guard case .object(let fields)? = value else { return [:] }
+  var reasoning: [String: LocalModelReasoning] = [:]
+  for model in models {
+    guard let entry = fields[model] else { continue }
+    var efforts: [String] = []
+    for case .string(let effort) in entry["efforts"]?.array ?? [] where !efforts.contains(effort) && efforts.count < 16
+      && (1...32).contains(effort.count) && effort.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) {
+      efforts.append(effort)
+    }
+    guard !efforts.isEmpty else { continue }
+    func flag(_ key: String) -> Bool? { if case .bool(let value)? = entry[key] { value } else { nil } }
+    reasoning[model] = LocalModelReasoning(efforts: efforts, defaultEffort: entry["defaultEffort"]?.string.flatMap { efforts.contains($0) ? $0 : nil },
+                                           defaultEnabled: flag("defaultEnabled"), mandatory: flag("mandatory"))
+  }
+  return reasoning
 }

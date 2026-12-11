@@ -62,7 +62,11 @@ struct ProviderSignInOutcome: Hashable, Sendable {
 /// An OpenAI Responses-compatible model server on a machine or the tailnet.
 extension LocalModelServer: @retroactive Identifiable {
     static let providerPrefix = "local-server-"
-    var name: String { URL(string: url)?.host ?? "Local Model Server" }
+    /// The server's host, with its port when it has one, so two servers on one machine differ.
+    var name: String {
+        guard let address = URLComponents(string: url), let host = address.host else { return "Local Model Server" }
+        return address.port.map { "\(host):\($0)" } ?? host
+    }
 }
 
 /// Everything Subscriptions & API Keys shows for one machine.
@@ -108,6 +112,8 @@ struct DefaultAgentSettings: Hashable, Sendable {
     var codeMode: BuiltInCodeMode = .on
     /// Active subagents per new conversation, the parent excluded.
     var subagentConcurrency = 8
+    /// `provider/model` → the context window chosen for it.
+    var contextWindows: [String: Int] = [:]
 
     var resolvedCodeMode: BuiltInCodeMode { codeMode }
     var resolvedSubagentConcurrency: Int {
@@ -132,6 +138,9 @@ struct PiDurableModel: Identifiable, Hashable, Sendable {
     let name: String
     let provider: String
     let providerName: String
+    var contextWindow: Int?
+    /// The windows it can run with, when there is a choice.
+    var contextWindows: [Int] = []
 }
 
 /// Router prefixes name the connection; the lab is read from the model itself.

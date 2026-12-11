@@ -171,7 +171,7 @@ function carried(path: string): boolean {
   return !/\.(map|md|ts|mts|cts|tsx)$/i.test(path);
 }
 
-/** The helper's files: its scripts and the package closure they import (no maps or typings). */
+/** The helper's files: its scripts, the `gh` and `ssh` launchers (bin) and the package closure they import (no maps or typings). */
 export async function helperArchive(
   helperDir = HELPER_DIR,
   nodeModules = sdkNodeModules() ?? NODE_MODULES_DIR,
@@ -185,7 +185,7 @@ export async function helperArchive(
     closure.catch(() => closures.delete(key));
   }
   const entries: TarEntry[] = await directoryEntries(helperDir, {
-    include: (path) => !path.includes("/") && path.endsWith(".mjs"),
+    include: (path) => path === "bin" || /^bin\/(gh|ssh)$/.test(path) || (!path.includes("/") && path.endsWith(".mjs")),
   });
   for (const pkg of await closure) {
     entries.push(...(await directoryEntries(join(root, pkg), { into: pkg, include: carried })));

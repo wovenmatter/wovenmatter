@@ -39,6 +39,32 @@ struct PinnedMoveButtons: View {
     }
 }
 
+/// A row's pin where it is listed: a chat's in its project, or a chat's or bot
+/// chat's in the Inbox, which is another.
+struct RowPin {
+    let isPinned: Bool
+    /// Set where the row shows among the pinned ones, which it can move among.
+    var neighbors: PinnedNeighbors? = nil
+    let setPinned: (Bool) -> Void
+    /// Into the place of the pinned row with this id.
+    let move: (String) -> Void
+}
+
+/// Pin or Unpin, and Move up and Move down for a pinned row that can move.
+struct PinMenuButtons: View {
+    let isPinned: Bool
+    let neighbors: PinnedNeighbors?
+    let onSetPinned: (Bool) -> Void
+    let onMove: (String) -> Void
+
+    var body: some View {
+        Button(isPinned ? "Unpin" : "Pin") { onSetPinned(!isPinned) }
+        if isPinned, let neighbors {
+            PinnedMoveButtons(neighbors: neighbors, onMove: onMove)
+        }
+    }
+}
+
 /// AppKit can retain a context menu across SwiftUI updates. Recreate its host
 /// only when an action or target changes, not for new messages, previews or dates.
 struct RowMenuIdentity: Hashable {
@@ -72,6 +98,9 @@ struct ConversationContextMenu: ViewModifier {
     let isRunning: Bool
     /// Settle or Un-settle, where the list offers it (the Inbox).
     var inboxAction: InboxRowAction? = nil
+    /// The chat's pin in the Inbox, which Pin sets there; elsewhere Pin sets its
+    /// pin in its project.
+    var inboxPin: RowPin? = nil
     /// Set where the row shows among the pinned chats, which it can move among.
     var pinnedNeighbors: PinnedNeighbors? = nil
     let onAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
@@ -88,7 +117,7 @@ struct ConversationContextMenu: ViewModifier {
         let own = model.workspace.project(containing: conversation.folderID)
         func device(_ machine: Machine, folderID: String?, in projectID: String?) -> ConversationMoveTarget.Device {
             ConversationMoveTarget.Device(
-                machineID: machine.id, folderID: folderID, name: model.settings.deviceName(of: machine),
+                machineID: machine.id, folderID: folderID, name: machine.name,
                 isCurrent: machine.id == conversation.machineID && own?.id == projectID)
         }
         let (pinned, unpinned) = ProjectRecord.split(model.workspace.projectList)
@@ -105,18 +134,16 @@ struct ConversationContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let targets = moveTargets
+        let pin = inboxPin ?? RowPin(
+            isPinned: conversation.isPinned, neighbors: pinnedNeighbors,
+            setPinned: { onAction(conversation, .setPinned($0)) }, move: { onAction(conversation, .movePin($0)) })
         return content
             .contextMenu {
                 if let inboxAction {
                     Button(inboxAction.title, action: inboxAction.action)
                     Divider()
                 }
-                Button(conversation.isPinned ? "Unpin" : "Pin") {
-                    onAction(conversation, .setPinned(!conversation.isPinned))
-                }
-                if conversation.isPinned, let pinnedNeighbors {
-                    PinnedMoveButtons(neighbors: pinnedNeighbors) { onAction(conversation, .movePin($0)) }
-                }
+                PinMenuButtons(isPinned: pin.isPinned, neighbors: pin.neighbors, onSetPinned: pin.setPinned, onMove: pin.move)
                 Button("Rename") { onAction(conversation, .rename) }
                 if !targets.isEmpty {
                     Menu("Move to") {
@@ -135,8 +162,8 @@ struct ConversationContextMenu: ViewModifier {
                     .help(isRunning ? "Stop this chat before moving it to Trash." : "Move this chat to Trash")
             }
             .id(RowMenuIdentity(
-                id: conversation.id, title: conversation.title, isPinned: conversation.isPinned,
-                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pinnedNeighbors,
+                id: conversation.id, title: conversation.title, isPinned: pin.isPinned,
+                actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pin.neighbors,
                 moveTargets: targets
             ))
     }

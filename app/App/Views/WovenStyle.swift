@@ -429,6 +429,24 @@ extension View {
     func wovenInput() -> some View { modifier(WovenInputModifier()) }
 }
 
+/// The mark beside a one-of-several choice: an empty ring, filled solid when chosen.
+struct WovenRadioMark: View {
+    let selected: Bool
+    var size: CGFloat = 14
+
+    var body: some View {
+        Group {
+            if selected {
+                Circle().fill(WovenPalette.primary)
+            } else {
+                Circle().strokeBorder(WovenPalette.mutedForeground, lineWidth: 1.5)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct WovenSearchField: View {
     @Environment(\.wovenTheme) private var theme
     @Environment(\.sidebarForeground) private var sidebarForeground
@@ -436,15 +454,17 @@ struct WovenSearchField: View {
     let prompt: String
     /// A smaller field for dense filter columns.
     var compact = false
+    var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         HStack(spacing: compact ? 6 : 8) {
             LucideIcon(glyph: .searchControl, size: compact ? 12 : 14)
                 .foregroundStyle(sidebarForeground ?? WovenPalette.mutedForeground)
-            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
+            let field = TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(sidebarForeground ?? Color.secondary))
                 .textFieldStyle(.plain)
                 .font(compact ? .system(size: 12) : WovenControlMetrics.inputFont)
                 .foregroundStyle(WovenPalette.foreground)
+            if let focus { field.focused(focus) } else { field }
             if !text.isEmpty {
                 Button("Clear") { text = "" }
                     .buttonStyle(.plain)

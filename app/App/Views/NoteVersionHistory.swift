@@ -36,7 +36,7 @@ struct NoteVersionHistory: View {
                             Button { selection = version.id } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(version.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                                    Text(version.savedAt.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11))
+                                    Text(eventTime(version.savedAt)).font(.system(size: 11))
                                     Text(version.source.displayName).font(.system(size: 11)).foregroundStyle(WovenPalette.mutedForeground)
                                 }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
                                     .background(selection == version.id ? WovenPalette.foreground.opacity(0.07) : .clear,

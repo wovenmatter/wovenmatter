@@ -150,6 +150,8 @@ struct WorkspaceView: View {
     @State private var noteFocusMode = false
     @State private var draftsByConversationID: [String: String] = [:]
     @State private var attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]] = [:]
+    /// Text cited from each chat's replies, waiting for its next message.
+    @State private var citationsByConversation: [String: [ConversationCitation]] = [:]
     @State private var submittingConversationIDs: Set<String> = []
     @State private var showsAttachmentImporter = false
     @State private var archivedLibrarySource: WorkspaceLibraryItem?
@@ -212,6 +214,7 @@ struct WorkspaceView: View {
 
     var body: some View {
         workspaceWithAttachments
+        .sidebarDragLayer()
         .focusedSceneValue(\.workspaceMenuActions, windowActions.forwarding(WorkspaceMenuActions(
             newChat: createConversation,
             newNote: { createNote() },
@@ -596,7 +599,7 @@ struct WorkspaceView: View {
                 onCollapse: collapseRail,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
-                onNewBrowserTab: openNewBrowserTab,
+                onNewBrowserTab: openExpandedBrowserTab,
                 onOpenUpdates: { model.navigation.pendingConnectionsScope = "updates" },
                 onSelectProject: selectProject,
                 onSelectConversation: selectConversation,
@@ -605,7 +608,6 @@ struct WorkspaceView: View {
                 onCreateAgent: {
                     openUtility(.settings)
                 },
-                onCreateConversation: createConversation,
                 onCreateNote: { createNote(projectID: $0) },
                 onCreateApp: { createNote(kind: .html, projectID: $0) },
                 onCreateProject: createProject,
@@ -681,6 +683,7 @@ struct WorkspaceView: View {
                         assets: assets,
                         draftsByConversationID: $draftsByConversationID,
                         attachmentDraftsByConversation: attachmentDraftsByConversation,
+                        citationsByConversation: citationsByConversation,
                         submittingConversationIDs: submittingConversationIDs,
                         compactPane: $compactWorkspacePane,
                         noteFocusMode: $noteFocusMode,
@@ -701,6 +704,8 @@ struct WorkspaceView: View {
                         onSend: send,
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
+                        onCite: cite,
+                        onChangeCitation: changeCitation,
                         onDropFiles: attachFiles,
                         startingChats: $startingChats,
                         preparedConversationID: preparedConversationID,
@@ -1053,17 +1058,25 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Swaps the project with its neighbour among the pinned or other projects.
-    private func moveProject(id: String, direction: ProjectMoveDirection) {
+    /// Moves the project among the pinned or other projects.
+    private func moveProject(id: String, move: ProjectMove) {
         model.workspace.clearProjectMutationError()
         let ordered = ProjectRecord.split(model.projects)
         guard let project = model.workspace.project(id: id) else { return }
         var group = project.isPinned ? ordered.pinned : ordered.unpinned
-        guard let index = group.firstIndex(where: { $0.id == id }) else { return }
-        let target = direction == .up ? index - 1 : index + 1
-        guard group.indices.contains(target) else { return }
-        group.swapAt(index, target)
+        let ids = group.map(\.id)
+        guard let index = ids.firstIndex(of: id) else { return }
+        let order: [String]? = switch move {
+        case .up: index > 0 ? ids.moving(id, to: ids[index - 1], .before) : nil
+        case .down: index < ids.count - 1 ? ids.moving(id, to: ids[index + 1], .after) : nil
+        case .before(let target): ids.moving(id, to: target, .before)
+        case .after(let target): ids.moving(id, to: target, .after)
+        }
+        guard let order else { return }
+        group = order.compactMap { id in group.first { $0.id == id } }
         let shown = project.isPinned ? group + ordered.unpinned : ordered.pinned + group
+        // Shown in its new place at once; the save follows.
+        model.workspace.showProjectOrder(shown.map(\.id))
         Task {
             guard await model.workspace.setProjectOrder(shown) else {
                 showNotice(model.workspace.projectMutationError ?? "The project could not be moved.")
@@ -1095,8 +1108,8 @@ struct WorkspaceView: View {
         }
     }
 
+    /// A new chat in a project or in none. The sidebar stays where it is.
     private func createChatInProject(_ id: String?) {
-        selectProject(id)
         openNewChat(folderID: model.workspace.project(id: id)?.preferredFolder?.id)
     }
 
@@ -1105,14 +1118,17 @@ struct WorkspaceView: View {
             conversationToRename = conversation
             return
         }
+        if case .movePin(let neighborID) = action {
+            model.workspace.moveConversationPin(id: conversation.id, to: neighborID)
+            return
+        }
         Task {
             do {
                 switch action {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .setPinned(pinned))
-                case .movePin(let neighborID):
-                    try await model.workspace.mutateConversation(id: conversation.id, mutation: .movePin(neighborID))
+                case .movePin: break
                 case .moveToTrash:
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .moveToTrash)
                     for panel in chatPanels.panels where panel.conversationID == conversation.id {
@@ -1157,14 +1173,19 @@ struct WorkspaceView: View {
             noteToRename = note
             return
         }
+        if case .movePin(let neighborID) = action {
+            model.workspace.moveNotePin(id: note.id, to: neighborID)
+            return
+        }
+        // Shown in its new project at once; the save follows.
+        if case .moveToProject(let projectID) = action { model.workspace.showNote(id: note.id, inProject: projectID) }
         Task {
             do {
                 switch action {
                 case .rename: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateNote(id: note.id, mutation: .setPinned(pinned))
-                case .movePin(let neighborID):
-                    try await model.workspace.mutateNote(id: note.id, mutation: .movePin(neighborID))
+                case .movePin: break
                 case .moveToProject(let projectID):
                     try await model.workspace.mutateNote(id: note.id, mutation: .moveToProject(projectID))
                 case .moveToTrash:
@@ -1184,9 +1205,19 @@ struct WorkspaceView: View {
     }
 
     private func openNewBrowserTab() {
+        openNewBrowserTab(expanded: false)
+    }
+
+    /// The sidebar's browser button: a new tab with the browser filling the window.
+    private func openExpandedBrowserTab() {
+        openNewBrowserTab(expanded: true)
+    }
+
+    private func openNewBrowserTab(expanded: Bool) {
         guard assets.openBrowser() != nil else { return }
         destination = .workspace
         compactWorkspacePane = .note
+        if expanded { noteFocusMode = true }
         chatPanels.presentAsset()
     }
 
@@ -1247,11 +1278,11 @@ struct WorkspaceView: View {
             runtimeKind: runtimeKind,
             harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
             settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
-            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime, locked: false),
+            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime),
             projectID: model.workspace.folder(id: draft.folderID)?.projectID,
             projectName: model.projectName(ofFolder: draft.folderID),
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
-            deviceName: model.machines.machine(id: draft.machineID).map { model.settings.deviceName(of: $0) },
+            deviceName: model.machines.machine(id: draft.machineID)?.name,
             devices: newChatDevices(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
@@ -1276,7 +1307,7 @@ struct WorkspaceView: View {
                 switch choice.state {
                 case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
                 case .unavailable: openHarnessSettings(choice.runtimeKind, on: draft.machineID)
-                case .selected, .locked: break
+                case .selected: break
                 }
             },
             onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }
@@ -1289,7 +1320,7 @@ struct WorkspaceView: View {
         let ids = model.workspace.project(containing: draft.folderID)?.machineIDs ?? model.machines.machines.map(\.id)
         return ids.compactMap { id in
             model.machines.machine(id: id).map {
-                ComposerDevice(id: id, name: model.settings.deviceName(of: $0), available: $0.isOnline)
+                ComposerDevice(id: id, name: $0.name, available: $0.isOnline)
             }
         }
     }
@@ -1420,6 +1451,7 @@ struct WorkspaceView: View {
             }
             let content = draftsByConversationID[conversationID, default: ""]
             let submittedAttachments = attachmentDraftsByConversation[conversationID] ?? []
+            let submittedCitations = citationsByConversation[conversationID] ?? []
             let capturedWorkspace = panelID == .primary
                 ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
                 : nil
@@ -1428,7 +1460,7 @@ struct WorkspaceView: View {
                 var sendError: String?
                 do {
                     try await session.send(AgentMessageInput(
-                        text: content,
+                        text: ConversationCitation.message(content, citing: submittedCitations),
                         attachments: submittedAttachments,
                         visibleWorkspace: capturedWorkspace
                     ))
@@ -1440,6 +1472,8 @@ struct WorkspaceView: View {
                     let submittedIDs = Set(submittedAttachments.map(\.id))
                     attachmentDraftsByConversation[conversationID, default: []]
                         .removeAll { submittedIDs.contains($0.id) }
+                    let citedIDs = Set(submittedCitations.map(\.id))
+                    citationsByConversation[conversationID, default: []].removeAll { citedIDs.contains($0.id) }
                 }
                 submittingConversationIDs.remove(conversationID)
                 if !accepted, chatPanels.activeConversationID == conversationID {
@@ -1532,6 +1566,25 @@ struct WorkspaceView: View {
         attachmentDraftsByConversation[conversationID] = current
     }
 
+    /// Adds text cited from a reply to the panel's next message, and puts
+    /// the typing focus in its composer for anything to say with it.
+    private func cite(_ citation: ConversationCitation, from panelID: ChatPanelID) {
+        activatePanel(panelID)
+        citationsByConversation[draftKey(in: panelID), default: []].append(citation)
+        chatPanels.focusComposer(in: panelID)
+    }
+
+    /// Puts an edited citation in the place of the one with its id, or with none removes it.
+    private func changeCitation(_ id: String, to edited: ConversationCitation?, in panelID: ChatPanelID) {
+        let key = draftKey(in: panelID)
+        guard let index = citationsByConversation[key]?.firstIndex(where: { $0.id == id }) else { return }
+        if let edited {
+            citationsByConversation[key]?[index] = edited
+        } else {
+            citationsByConversation[key]?.remove(at: index)
+        }
+    }
+
     private func removeAttachment(
         _ id: String,
         from panelID: ChatPanelID
@@ -1580,6 +1633,7 @@ struct WorkspaceSurface: View {
     @Bindable var assets: WorkspaceAssetSession
     @Binding var draftsByConversationID: [String: String]
     let attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]]
+    let citationsByConversation: [String: [ConversationCitation]]
     let submittingConversationIDs: Set<String>
     @Binding var compactPane: CompactWorkspacePane
     @Binding var noteFocusMode: Bool
@@ -1597,6 +1651,8 @@ struct WorkspaceSurface: View {
     let onSend: (ChatPanelID, String?) -> Void
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String, ChatPanelID) -> Void
+    let onCite: (ConversationCitation, ChatPanelID) -> Void
+    let onChangeCitation: (String, ConversationCitation?, ChatPanelID) -> Void
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
@@ -1832,6 +1888,8 @@ struct WorkspaceSurface: View {
                 actions.send = { onSend(panelID, shownChat?.id) }
                 actions.attachmentAction = { onAttachmentAction(panelID, $0) }
                 actions.removeAttachment = { onRemoveAttachment($0, panelID) }
+                actions.cite = { onCite($0, panelID) }
+                actions.changeCitation = { onChangeCitation($0, $1, panelID) }
                 actions.dropFiles = { onDropFiles($0, panelID) }
                 actions.commandNavigation = handleComposerNavigation
             }, navigate: navigatePanels) { inputs, actions in
@@ -1845,6 +1903,7 @@ struct WorkspaceSurface: View {
                     attachedNoteTitle: inputs.attachedNoteTitle,
                     draft: ConversationDraft(text: inputs.draft, binding: actions.forwardedDraft),
                     attachments: inputs.attachments,
+                    citations: inputs.citations,
                     sendInProgress: inputs.sendInProgress,
                     startsComposerCollapsed: inputs.startsComposerCollapsed,
                     showsClosePanel: inputs.showsClosePanel,
@@ -1857,6 +1916,8 @@ struct WorkspaceSurface: View {
                     onSend: { actions.send() },
                     onAttachmentAction: { actions.attachmentAction($0) },
                     onRemoveAttachment: { actions.removeAttachment($0) },
+                    onCite: { actions.cite($0) },
+                    onChangeCitation: { actions.changeCitation($0, $1) },
                     onDropFiles: { actions.dropFiles($0) },
                     onCommandNavigation: { actions.commandNavigation($0) }
                 )
@@ -1894,6 +1955,7 @@ struct WorkspaceSurface: View {
             attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
+            citations: citationsByConversation[draftKey] ?? [],
             sendInProgress: submittingConversationIDs.contains(draftKey),
             startsComposerCollapsed: panelID != .primary,
             showsClosePanel: chatPanels.canClosePanel(panelID),

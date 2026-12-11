@@ -165,11 +165,19 @@ public enum Schema {
       // The newest item when the person settled it, by its `created_at`; a
       // newer item brings it back. 0 when it is not settled.
       .integer("settled_at", 0),
+      // Its place among those pinned in the Inbox, apart from `pinned`, which is
+      // its pin in its project. Settling clears it.
+      .integer("inbox_pinned", 0),
       .text("goal"),
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")]),
+      // The chat session that started it, whose subagent it is; null for one
+      // the person or a bot started. Written once, at creation.
+      .text("parent_id"),
+      // Whether its parent is woken when a turn the parent asked for ends.
+      .integer("parent_wakes", 0),
+    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),
@@ -405,7 +413,8 @@ public enum Schema {
       .key("machine_id"),
       .integer("received", 0),
     ]),
-    // The runtime's own handle for each session this machine owns.
+    // The runtime's own handle for each session this machine owns: the
+    // native session of the harness the chat runs on now.
     Table("native_sessions", .local, [
       .key("session_id"),
       .text("runtime", ""),
@@ -421,15 +430,43 @@ public enum Schema {
       .text("moved", ""),
       // A turn is running. Still set at start, the server stopped mid-turn.
       .integer("turn_running", 0),
+      // NULL while this native session is level with the chat: it was given
+      // or made every item. Else the highest item it has (0: none), and the
+      // next turn gives it what came after, other than notices: it is new
+      // (`fresh`), the chat went on with another harness, or a turn has not
+      // yet said anything. A turn sets it to the item before its message as
+      // it begins, its first output levels it, and so does an end that is
+      // not a failure or a stop; one that fails, is stopped, or never ends
+      // (the server stopped) leaves it there, so the next turn gives that
+      // message again.
+      .integer("seen"),
+      // It has taken no part in the chat yet: a continued or moved chat's
+      // new one, or one of a harness the chat switched to, until it has every
+      // item before a turn's message. Losing it loses nothing, so it is
+      // replaced unasked, and its first turn is told why it is new.
+      .integer("fresh", 0),
+      // The running turn hands it what it missed and has said nothing yet.
+      // Still set at start with `turn_running`, whether it took that is not
+      // known, so the chat goes on in a new native session. A turn that hands
+      // nothing over is given its message again instead (`seen`).
+      .integer("handoff_pending", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
-    // Native sessions a session had before the chat continued in a new one
-    // (the runtime lost them, or the chat moved), so their usage stays
-    // filed under it.
+    // Native sessions a session had before: the one of each harness the
+    // chat switched away from, which it picks up again when it switches back
+    // (`resumable`, at most one per harness, with the highest item it had and
+    // what it ran with), and those the runtime lost, a move left behind or
+    // the chat took up again. All stay, so their usage stays filed under the
+    // session.
     Table("earlier_native_sessions", .local, [
       .text("session_id", ""),
       .text("runtime", ""),
       .text("handle", ""),
+      .integer("resumable", 0),
+      .integer("seen", 0),
+      .text("model", ""),
+      .text("thinking", ""),
+      .text("permission", ""),
     ], indexes: [["runtime", "handle"], ["session_id"]]),
     // How far the bots runtime's finished entries are saved here: "bot:<id>"
     // for a bot's conversations, "forum" for the Forum. Kept by the library,
@@ -545,8 +582,8 @@ public enum Schema {
   }()
 
   /// Brings the file up to the declaration: creates missing tables, adds
-  /// missing columns and indexes. Removes only what `convertEarlier` and
-  /// `convertFolders` find.
+  /// missing columns and indexes. Changes only what `convertEarlier`,
+  /// `convertFolders` and `convertPagesAndSheets` find.
   static func apply(to connection: Connection) throws {
     try convertEarlier(connection)
     for table in tables {
@@ -566,6 +603,7 @@ public enum Schema {
       }
     }
     try convertFolders(connection)
+    try convertPagesAndSheets(connection)
   }
 
   /// Columns earlier releases kept that are gone now, each found by its

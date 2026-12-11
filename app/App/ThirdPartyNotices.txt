@@ -57,3 +57,10 @@ https://github.com/lucide-icons/lucide
 
 The complete upstream license, including Feather-derived icon notices, is
 included in Resources/LUCIDE_LICENSE.txt.
+
+
+Inter, Geist, Instrument Serif and Cal Sans
+https://github.com/google/fonts
+
+SIL Open Font License 1.1. The copyright notices and the complete license are
+included in Resources/FONT_LICENSES.txt.

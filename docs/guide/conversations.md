@@ -6,10 +6,10 @@ on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
 The composer shows the chat's project and, beside it, its device. Before the
-first message, the project selector lists **All projects** and every
+first message, the project selector lists **No project** and every
 project. The device selector lists the project's devices, or every device
-in **All projects**; the chat keeps its harness where that is ready on the
-new device, and works in the project's folder there. **All projects** gives
+with **No project**; the chat keeps its harness where that is ready on the
+new device, and works in the project's folder there. **No project** gives
 the chat its own empty working directory. The first message fixes the
 project, device and working directory; start a new chat for another one. See
 [Projects and storage](projects.md).
@@ -36,6 +36,18 @@ supports appear:
 
 Pi Durable and OpenCode always run in Full Access. Questions and sign-in steps
 still need your answer in every mode.
+
+To go on with another harness in the same chat, pick it in the model menu's
+row of harnesses, and its model and thinking level if you like. Nothing
+changes until you send your next message: **Context handoff pending** shows
+above the composer, and its close button keeps the chat where it is. Your
+message then goes to the other harness with the conversation so far, and a
+**Context handoff** line in the chat marks the change. Each reply starts
+with the harness and model that answered it. Going back to a
+harness the chat used before picks up its own session there, given only what
+was said since. The switch waits for a running turn to end, and bots' chats
+stay with the bots. Switching away ends background commands the harness was
+running for the chat.
 
 ## Following the work
 
@@ -102,6 +114,18 @@ conversation; the choices come from the harness.
 
 **Recents** in the sidebar returns you to recent work. Right-click a chat to
 **Rename** it.
+
+### Subagents
+
+Ask an agent to hand work to other agents, on any harness, model or machine,
+and it starts them as its subagents. Each shows in the chat as a card with its
+harness, model, status and time; click it to open its chat, or hover to stop
+it. When a subagent finishes, its result goes back to the agent that started
+it, which carries on. Stopping a chat also stops its subagents. A subagent
+never gets more permission than the chat that started it, and permission
+requests always come to you. Subagents stay out of your Inbox unless they need
+your approval; the chat's own row says when one needs your approval or an
+answer.
 
 ## Chats on other machines
 

@@ -25,6 +25,11 @@ export type ObservedResponse = {
 
 /** Without a reset time, a limited model is tried again after this long. */
 export const LIMIT_COOLDOWN_MS = 15 * 60_000;
+/**
+ * The longest a model is left alone, even with a later reset: a new sign-in, a bigger plan or an
+ * early reset all end a limit without saying so. Longer than a session limit, whose reset is close.
+ */
+const LIMIT_RETRY_MS = 6 * 60 * 60_000;
 
 const CREDITS =
   /insufficient[_ ]quota|insufficient[_ ](?:credits|balance|funds)|credit balance|out of credits|exceeded your current quota|spending limit|payment required|billing_error|credits_required/i;
@@ -238,7 +243,7 @@ export type LimitEntry = {
   readonly kind: LimitKind;
   /** When the provider said it resets. */
   readonly resetsAt?: number;
-  /** When it is tried again: the reset, or a cooldown when the reset is unknown. */
+  /** When it is tried again: the reset or some hours, or a cooldown when the reset is unknown. */
   readonly retryAt: number;
   readonly at: number;
 };
@@ -277,9 +282,10 @@ function isLimitEntry(value: unknown): value is LimitEntry {
 
 /**
  * Which main models are out, shared by every bot on the server. With a store, marked limits are
- * saved and `load()` restores the live ones after a restart. An entry ends at its reset, or after
- * the cooldown when the reset is unknown; then the model is tried again and a new limit marks it
- * again. New credentials for a provider clear its limits (`clear`).
+ * saved and `load()` restores the live ones after a restart. An entry ends at its reset (or
+ * some hours before a far-off one), or after the cooldown when the reset is unknown; then the model
+ * is tried again and a new limit marks it again. New credentials for a provider clear its limits
+ * (`clear`).
  */
 export class ModelAvailability {
   readonly #entries = new Map<string, LimitEntry>();
@@ -337,7 +343,7 @@ export class ModelAvailability {
       account: accountLabel(parsed.provider),
       kind: limit.kind,
       ...(resetsAt !== undefined ? { resetsAt } : {}),
-      retryAt: resetsAt ?? now + this.#cooldownMs,
+      retryAt: Math.min(resetsAt ?? now + this.#cooldownMs, now + LIMIT_RETRY_MS),
       at: now,
     };
     const key = limit.kind === "credits" ? `${parsed.provider}/*` : entry.model;

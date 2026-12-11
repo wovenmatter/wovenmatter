@@ -236,7 +236,8 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
 }
 
 @Test func aNoteWrittenAsTextKeepsEachRunOfItemsInOneList() {
-  let document = DocumentText.note("Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+  let text = "Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve\n- [ ] Plate\n- [x] Wash"
+  let document = DocumentText.note(text)
   let lists = document.blocks.map { block -> String? in
     guard case .richText(let text) = block else { return nil }
     return text.list?.levels.first?.id
@@ -246,5 +247,53 @@ func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   #expect(lists[4] != nil && lists[4] == lists[5] && lists[4] != lists[3])
   #expect(lists[6] == nil)
   #expect(lists[7] != nil && lists[7] != lists[1])
-  #expect(DocumentText.text(of: document) == "Steps\n1. Mix\n2. Bake\n3. Cool\n- salt\n- sugar\nThen\n1. Serve")
+  #expect(lists[8] != nil && lists[8] == lists[9] && lists[8] != lists[7])
+  let checked = document.blocks.map { block -> Bool? in
+    guard case .richText(let text) = block else { return nil }
+    return text.checked
+  }
+  #expect(checked[8] == nil && checked[9] == true)
+  #expect(DocumentText.text(of: document) == text)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aStartWhoseRuntimeOpensSlowlyRepliesAtOnceAndARepeatFindsTheSameSession() async throws {
+  let opening = StandInRuntime.Gate()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
+  var options = WovenServer.Options(
+    dataFolder: folder, socketPath: "/tmp/wvt-\(UUID().uuidString.prefix(8)).sock", listen: nil, appVersion: appVersion,
+    machineName: "Studio", tailnet: StandInTailnet(), runtimes: [StandInRuntime(opening: opening)],
+    discoveryInterval: .seconds(3600))
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let server = try await WovenServer.start(options)
+  defer { server.stopLater() }
+  let tools = try #require(await server.bots.toolsForTests)
+  tools.replyLimit.withLock { $0 = .milliseconds(200) }
+  let agent = ToolCaller(machineID: server.machineID)
+  let arguments = JSONValue.object(["runtime": .string(StandInRuntime.kind.rawValue), "title": .string("Builder"),
+                                    "message": .string("Build the page.")])
+
+  // The runtime has not opened: the session exists, and the reply says its first message is still to go in.
+  let started = await tools.call("start_session", arguments: arguments, caller: agent)
+  #expect(started.structuredContent?["pending"] == .bool(true), "\(started)")
+  let id = try #require(started.structuredContent?["sessionID"]?.string)
+
+  // Asked again, as after a lost reply: the same session, not another.
+  let again = await tools.call("start_session", arguments: arguments, caller: agent)
+  #expect(again.structuredContent?["sessionID"] == .string(id) && again.structuredContent?["alreadyStarted"] == .bool(true), "\(again)")
+  #expect(try await server.library.sessions().count == 1)
+
+  // Once the runtime opens, the first message goes in, once.
+  await opening.open()
+  var messages: [SessionItem] = []
+  for _ in 0..<400 {
+    messages = try await server.library.items(sessionID: id, afterSequence: 0).filter {
+      if case .userMessage = $0.content { true } else { false }
+    }
+    if !messages.isEmpty { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(messages.count == 1)
+  let finished = await tools.call("start_session", arguments: arguments, caller: agent)
+  #expect(finished.structuredContent?["sessionID"] == .string(id) && finished.structuredContent?["pending"] == nil, "\(finished)")
 }

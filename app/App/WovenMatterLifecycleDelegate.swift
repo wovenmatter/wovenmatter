@@ -96,4 +96,8 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        WMBrowserRuntime.shared().finishTermination()
+    }
 }
