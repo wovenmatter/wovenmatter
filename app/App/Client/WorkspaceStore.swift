@@ -377,7 +377,7 @@ final class WorkspaceStore {
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
-            subagent: session.subagent)
+            subagent: session.subagent, pullRequests: session.pullRequests ?? [])
     }
 
     /// A runtime's name: the UI's own for the runtimes it offers, else the

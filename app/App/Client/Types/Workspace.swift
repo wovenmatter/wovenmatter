@@ -119,6 +119,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var subagent: SubagentStanding? = nil
     /// A subagent its parent looks after (`WorkspaceStore.quieted`).
     var isQuiet = false
+    /// The pull requests and runs linked to it, first linked first.
+    var pullRequests: [PullRequestLink] = []
 
     /// It shows as unread: something came that the person has not seen, and
     /// no parent looks after it. Set false once the person has seen it.

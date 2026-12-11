@@ -8,6 +8,7 @@ import WovenProtocol
 
 func wovenToolCatalog() -> [WovenTool] {
   sessionTools + sessionManagementTools + visualReplyTools + handedFileTools + artifactTools + databaseTools + placeTools + botTools + uiTools + scheduleTools
+    + pullRequestTools
 }
 
 // MARK: Schema helpers

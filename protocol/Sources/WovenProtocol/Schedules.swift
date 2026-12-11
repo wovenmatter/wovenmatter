@@ -252,8 +252,10 @@ public struct SetGoal: Request {
 /// `subagent`: the server saved it in a parent session for one of its
 /// subagents (a report or a question), which names that subagent as its
 /// author. An item with a source makes its author no manager of the session.
+/// `pullRequest`: news of a pull request or run the session watches, from
+/// GitHub.
 public enum ItemSource: String, Codable, Sendable, Hashable {
-  case goal, timer, wakeUp, scheduledTask, subagent
+  case goal, timer, wakeUp, scheduledTask, subagent, pullRequest
 }
 
 extension Notice.Kind {

@@ -18,6 +18,9 @@ enum WovenInstructions {
     result. Answer a subagent's question with `answer_session` only when the answer follows from the task; otherwise \
     ask the person. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
     no subagents unless your task says to; your last reply is your report.
+    - After `gh pr create`, call `watch_pull_request` with its address, hand the pull request to the person and end \
+    your turn: never wait on CI or poll it. Woven Matter wakes you when it needs you. Watch a GitHub Actions run, \
+    such as a release, the same way. As a subagent, end your report with its address instead.
 
     """)
 

@@ -301,6 +301,9 @@ actor SessionManager {
   /// Told of each session's prompts, for its parent, and asked what its
   /// turns are told of its subagents (`Subagents`).
   nonisolated let subagentEvents = SubagentHook()
+  /// Told when a session's agent ran something that may change the pull
+  /// requests it links (`PullRequestWatcher`).
+  nonisolated let pullRequestEvents = PullRequestHook()
 
   init(library: Library, runtimes: [any Runtime], scratch: URL, worktrees: URL? = nil, foldersRoot: URL? = nil,
        toolKeys: ToolKeys? = nil, gateway: GatewayService? = nil) {
@@ -635,7 +638,8 @@ actor SessionManager {
                            configurations: configurations, tools: toolAccess(sessionID, runtime),
                            firstMessages: firstMessages, historyTurns: historyTurns,
                            seedsLastUsed: createdByPerson.remove(sessionID) != nil,
-                           botReplyConversations: botReplyConversations, subagents: subagentEvents)
+                           botReplyConversations: botReplyConversations, subagents: subagentEvents,
+                           pullRequests: pullRequestEvents)
     hosts[sessionID] = host
     return host
   }
@@ -1191,6 +1195,7 @@ actor SessionHost {
   private let firstMessages: FirstMessageHook?
   private let historyTurns: HistoryTurnHook?
   private let subagents: SubagentHook?
+  private let pullRequests: PullRequestHook?
   /// What its runtime opens with may say what the runtime was last used with
   /// (`RuntimeConfigurations.seed`): only a session the person has just
   /// started, never one another session or a bot started or reopened later.
@@ -1212,8 +1217,10 @@ actor SessionHost {
   init(sessionID: String, library: Library, runtime: any Runtime, gone: Bool, board: RunBoard,
        configurations: RuntimeConfigurations, tools: (@Sendable () async -> ToolAccess?)? = nil, firstMessages: FirstMessageHook? = nil,
        historyTurns: HistoryTurnHook? = nil, seedsLastUsed: Bool = true,
-       botReplyConversations: [String: BotConversation] = [:], subagents: SubagentHook? = nil) {
+       botReplyConversations: [String: BotConversation] = [:], subagents: SubagentHook? = nil,
+       pullRequests: PullRequestHook? = nil) {
     self.subagents = subagents
+    self.pullRequests = pullRequests
     self.botReplyConversations = botReplyConversations
     self.seedsLastUsed = seedsLastUsed
     self.firstMessages = firstMessages
@@ -1919,11 +1926,17 @@ actor SessionHost {
   /// The questions and approvals waiting now, oldest first.
   var openPrompts: [Prompt] { prompts }
 
+  /// No turn runs and nothing waits for an answer.
+  var isIdle: Bool { run == .idle && prompts.isEmpty }
+
   /// The agent said the goal is met: it is cleared, and the chat says so.
   func goalMet(_ evidence: String) async throws {
     await enter()
     defer { leave() }
     guard let goal = try await library.session(sessionID)?.goal else { throw ProtocolError(.notFound, "This session has no goal.") }
+    if let watched = try await library.pullRequestRows(sessionID: sessionID).first(where: \.watching) {
+      throw ProtocolError(.refused, "You still watch \(watched.link.label). The goal is met once that is done, or after `unwatch_pull_request`.")
+    }
     _ = try await library.updateSession(sessionID, goal: .some(nil))
     goalChanged(nil)
     let account = evidence.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1966,10 +1979,29 @@ actor SessionHost {
     guard run == .idle, prompts.isEmpty, !interrupted, !moving,
           let goal = try? await library.session(sessionID)?.goal, !goal.isEmpty else { return }
     if await subagents?.holdsGoal(sessionID) == true { return }
+    // A pull request or run it watches wakes it with news, and that turn continues the goal.
+    if (try? await library.pullRequestRows(sessionID: sessionID))?.contains(where: \.watching) == true { return }
     Task { [weak self] in
       try? await self?.send(Goals.continuedText, attachments: [], author: Goals.author, delivered: Goals.continuation(goal),
                             steers: false, goal: goal)
     }
+  }
+
+  /// A turn that news of a merged pull request started has ended, or a
+  /// pull request it watched was closed: the chat settles, once no goal is
+  /// left to work toward, unless that turn failed or was stopped.
+  private func settleAfterPullRequests(settles: Bool) async {
+    guard run == .idle else { return }
+    let goal = (try? await library.session(sessionID))?.goal
+    _ = try? await library.settleAfterPullRequests(sessionID, settles: settles && goal == nil)
+  }
+
+  /// Watches ended with no turn (a pull request closed, merged by the
+  /// agent, or out of reach): an idle chat settles as news of them asks,
+  /// and its goal goes on.
+  func pullRequestWatchesEnded() async {
+    await settleAfterPullRequests(settles: true)
+    await continueGoal()
   }
 
   /// Changes the session's choices, starting or resuming its runtime first,
@@ -2275,10 +2307,13 @@ actor SessionHost {
         await saving { try await self.finish(.notice(Notice(kind: .interrupted, text: "Stopped by \(stopper).")),
                                              id: UUID().uuidString.lowercased()) }
       }
+      // Neither a failed turn nor a stopped one did what news of its pull requests asked.
+      let did = failure == nil && !stopAsked
       // A stopped turn's harness has its message, said or not.
       await endTurn(taken: failure == nil || stopAsked)
       // Before anything starts the next turn.
       await applyPending()
+      await settleAfterPullRequests(settles: did)
       if runtimeTurn {
         runtimeTurn = false
         return
@@ -2694,7 +2729,10 @@ actor SessionHost {
   private func finish(_ content: ItemContent, id: String, author: ItemAuthor? = nil, endingTurn: Bool = false,
                       taken: Bool = false, beginningTurn: Library.TurnStart? = nil) async throws {
     var content = content
-    if case .toolCall(let call) = content { content = .toolCall(ToolOutput.capped(call)) }
+    if case .toolCall(let call) = content {
+      content = .toolCall(ToolOutput.capped(call))
+      if GitHubCommands.touchesGitHub(call) { pullRequests?.ran(sessionID) }
+    }
     overflow[id] = nil
     do {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,

@@ -619,6 +619,14 @@ when an intentional design change is accepted.
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
   input" in warning's ink while a subagent of the chat, however deep, waits
   (approval first), else show the branch glyph and how many of them are working.
+- **Pull requests:** a chat's linked pull request shows on its sidebar and
+  Inbox rows as the pull-request glyph and its number, in success's ink when
+  checks pass or it merged, danger's when checks fail or it conflicts, muted
+  when closed, else ink; "Waiting on #n" replaces it while the chat is idle
+  and watches it. Over the composer, one quiet line per linked pull request or
+  run that is open or watched, else the newest: the glyph in the same ink, "#n" in medium weight, its title, then how
+  it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
+  News from GitHub is one quiet row with the glyph, what changed and Open.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

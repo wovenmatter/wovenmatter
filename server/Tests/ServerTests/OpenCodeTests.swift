@@ -527,6 +527,9 @@ private func startServer(_ openCode: RecordedOpenCode) async throws -> (server: 
     dataFolder: folder, socketPath: socket, listen: nil, appVersion: "test", machineName: "Studio",
     tailnet: StandInTailnet(), runtimes: [StandInRuntime(), openCode], discoveryInterval: .seconds(3600))
   options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let github = FakeGitHub()
+  github.set("acme/widgets#1", PullRequestRead(title: "Fix it", state: .open))
+  options.gitHubReader = github
   let server = try await WovenServer.start(options)
   let ui = Client(transport: try await connectWebSocket(.unix(path: socket)))
   _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
@@ -573,6 +576,9 @@ func anOpenCodeScriptThatPublishesAVisualReplyIsSavedAsTheVisualReplyAndOneScrip
     #expect(!text.contains("Quarterly sales"))
   }
 }
+
+/// The pull request the tool tests watch, which `startServer`'s GitHub holds.
+private let pullRequest = "https://github.com/acme/widgets/pull/1"
 
 /// Names a new session's native session `ses_planner`, as the scripts below
 /// do, once its runtime, which starts when the session is created, has
@@ -652,6 +658,8 @@ func everyWovenToolAnswersAnOpenCodeScriptAsItsSession() async throws {
     ("set_timer", .object(["afterSeconds": .integer(3600), "instruction": .string("Check")]), true),
     ("set_wake_up", .object(["at": .string(when), "message": .string("Check")]), true),
     ("goal_met", .object(["evidence": .string("Done")]), false),
+    ("watch_pull_request", .object(["url": .string(pullRequest)]), true),
+    ("unwatch_pull_request", .object(["url": .string(pullRequest)]), true),
   ]
   #expect(calls.map(\.0) == catalog.map(\.name))
   for (name, arguments, succeeds) in calls {
@@ -760,6 +768,8 @@ func everyWovenToolAnswersWithAValueItsOutputSchemaDescribes() async throws {
     ("delete_schedule", { .object(["scheduleID": value("create_scheduled_task", "scheduleID")]) }),
     ("set_timer", { .object(["afterSeconds": .integer(3600), "instruction": .string("Check")]) }),
     ("set_wake_up", { .object(["at": .string(when), "message": .string("Check")]) }),
+    ("watch_pull_request", { .object(["url": .string(pullRequest)]) }),
+    ("unwatch_pull_request", { .object(["url": .string(pullRequest)]) }),
     ("goal_met", { .object(["evidence": .string("Done")]) }),
   ]
   #expect(Set(calls.map(\.0)) == Set(catalog.map(\.name)))
