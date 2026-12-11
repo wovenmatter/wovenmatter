@@ -626,7 +626,7 @@ struct CloudConversation: View {
             onDropFiles: onDropFiles,
             onCommandNavigation: onCommandNavigation,
             onSend: { sendFromComposer() },
-            projectLabel: newChat.projectName ?? "All projects",
+            projectLabel: newChat.projectName ?? "No project",
             projectChoices: newChat.projectChoices,
             selectedProjectID: newChat.projectID,
             projectSelectionDisabled: sendInProgress,
@@ -716,8 +716,8 @@ struct CloudConversation: View {
                 return { Task { await session.stop() } }
             },
             projectLabel: conversation.map { current in
-                model.projectName(ofFolder: current.folderID) ?? "All projects"
-            } ?? starting.map { _ in model.projectName(ofFolder: startingFolderID) ?? "All projects" },
+                model.projectName(ofFolder: current.folderID) ?? "No project"
+            } ?? starting.map { _ in model.projectName(ofFolder: startingFolderID) ?? "No project" },
             // The projects with a folder on the chat's device.
             projectChoices: conversation.map { current in
                 model.projects.filter { $0.machineIDs.contains(current.machineID) }
