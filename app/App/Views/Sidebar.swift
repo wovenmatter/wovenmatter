@@ -215,10 +215,17 @@ struct SidebarRail: View, Equatable {
             case .navigation:
                 navigationPage
             case .workspace:
-                switch workspaceContent {
-                case .project: projectPage
-                case .inbox: inboxPage
-                case .bots: botsPage
+                // Single shows a content page in place of navigation, so it keeps
+                // navigation's bottom bar.
+                VStack(spacing: 0) {
+                    switch workspaceContent {
+                    case .project: projectPage
+                    case .inbox: inboxPage
+                    case .bots: botsPage
+                    }
+                    if style == .single {
+                        SidebarUtilityBar(model: model, destination: destination, actions: actions)
+                    }
                 }
             }
         }
@@ -386,7 +393,7 @@ struct SidebarNavigationPage: View {
             .onScrollPhaseChange { _, phase in
                 scrollHoverCoordinator.setScrolling(phase.isScrolling)
             }
-            utilityBar
+            SidebarUtilityBar(model: model, destination: destination, actions: actions)
         }
     }
 
@@ -481,62 +488,6 @@ struct SidebarNavigationPage: View {
     /// Chats and bot chats with a reply the person has not seen.
     private var inboxCount: Int {
         conversations.filter(\.unread).count + model.bots.chatSummaries.filter(\.unread).count
-    }
-
-    /// The pages that fill the window, as icons along the bottom of the rail.
-    private var utilityBar: some View {
-        // No gaps, so Update still fits between the insets beside the other six.
-        HStack(spacing: 0) {
-            utilityButton(.settings, glyph: .settings, title: "Settings")
-            utilityButton(.library, glyph: .libraryBig, title: "Library")
-            utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
-            utilityButton(.databases, glyph: .database, title: "Databases")
-            utilityButton(.usage, glyph: .barChart, title: "Usage")
-            Button(action: actions.onNewBrowserTab) {
-                LucideIcon(glyph: .globe, size: 14)
-                    .foregroundStyle(WovenPalette.foreground)
-                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-            }
-            .buttonStyle(WovenIconButtonStyle())
-            .help("New browser tab")
-            .accessibilityLabel("New browser tab")
-            Spacer(minLength: 0)
-            // Only while the Updates page offers an update, at the bar's other end.
-            if model.updates.updateOffered {
-                Button(action: actions.onOpenUpdates) {
-                    LucideIcon(glyph: .circleArrowUp, size: 14)
-                        .foregroundStyle(WovenPalette.foreground)
-                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help("Update")
-                .accessibilityLabel("Update")
-            }
-        }
-        .task { model.updates.loadIfNeeded() }
-        // The header buttons' inset from the card's side, and the same from its bottom.
-        .padding(.horizontal, SidebarHeaderMetrics.side)
-        .padding(.top, 8)
-        .padding(.bottom, SidebarHeaderMetrics.side)
-    }
-
-    private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
-        Button {
-            actions.onUtility(target)
-        } label: {
-            // The New chat button's size and weight.
-            LucideIcon(glyph: glyph, size: 14)
-                .foregroundStyle(WovenPalette.foreground)
-                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
-                .background(
-                    destination == target ? theme.palette.themeSoft : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-        }
-        .buttonStyle(WovenIconButtonStyle())
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(destination == target ? .isSelected : [])
     }
 
     /// All projects, New project, the projects and Trash, under a Projects heading that collapses like Recents.
@@ -1046,6 +997,69 @@ struct FolderReferencesPopover: View {
 
 /// A project's chats, notes or apps, as its switch shows: a header with New and the
 /// filter, the switch, the search field, then the list.
+/// The pages that fill the window, as icons along the bottom of the rail.
+struct SidebarUtilityBar: View {
+    @Environment(\.wovenTheme) private var theme
+    let model: ApplicationModel
+    let destination: WindowDestination
+    let actions: SidebarActions
+
+    var body: some View {
+        // No gaps, so Update still fits between the insets beside the other six.
+        HStack(spacing: 0) {
+            utilityButton(.settings, glyph: .settings, title: "Settings")
+            utilityButton(.library, glyph: .libraryBig, title: "Library")
+            utilityButton(.scheduledTasks, glyph: .calendarClock, title: "Scheduled tasks")
+            utilityButton(.databases, glyph: .database, title: "Databases")
+            utilityButton(.usage, glyph: .barChart, title: "Usage")
+            Button(action: actions.onNewBrowserTab) {
+                LucideIcon(glyph: .globe, size: 14)
+                    .foregroundStyle(WovenPalette.foreground)
+                    .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+            }
+            .buttonStyle(WovenIconButtonStyle())
+            .help("New browser tab")
+            .accessibilityLabel("New browser tab")
+            Spacer(minLength: 0)
+            // Only while the Updates page offers an update, at the bar's other end.
+            if model.updates.updateOffered {
+                Button(action: actions.onOpenUpdates) {
+                    LucideIcon(glyph: .circleArrowUp, size: 14)
+                        .foregroundStyle(WovenPalette.foreground)
+                        .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                }
+                .buttonStyle(WovenIconButtonStyle())
+                .help("Update")
+                .accessibilityLabel("Update")
+            }
+        }
+        .task { model.updates.loadIfNeeded() }
+        // The header buttons' inset from the card's side, and the same from its bottom.
+        .padding(.horizontal, SidebarHeaderMetrics.side)
+        .padding(.top, 8)
+        .padding(.bottom, SidebarHeaderMetrics.side)
+    }
+
+    private func utilityButton(_ target: WindowDestination, glyph: LucideGlyph, title: String) -> some View {
+        Button {
+            actions.onUtility(target)
+        } label: {
+            // The New chat button's size and weight.
+            LucideIcon(glyph: glyph, size: 14)
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(width: SidebarHeaderMetrics.button, height: SidebarHeaderMetrics.button)
+                .background(
+                    destination == target ? theme.palette.themeSoft : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(destination == target ? .isSelected : [])
+    }
+}
+
 struct SidebarProjectPage: View {
     let model: ApplicationModel
     /// The project shown, nil for All projects.
