@@ -225,9 +225,10 @@ struct InboxContent {
     /// The Inbox as `model` has it now.
     @MainActor
     init(model: MobileModel, query: String = "", filter: InboxFilter = InboxFilter()) {
-        let overview = model.app.workspace.workspaceOverview ?? .empty
+        let workspace = model.app.workspace
+        let overview = workspace.workspaceOverview ?? .empty
         self.init(
-            conversations: overview.conversations,
+            conversations: overview.conversations.filter { !workspace.isQuietSubagent($0) },
             botChats: model.app.bots.chatSummaries,
             bots: model.app.bots.bots,
             folders: overview.folders,

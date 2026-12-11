@@ -12,7 +12,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cache="${WOVENMATTER_IOS_TEST_CACHE_DIR:-${TMPDIR:-/tmp}/wovenmatter-ios-tests}"
 mkdir -p "$cache"
 
-swift test --package-path "$root/ios" --scratch-path "$cache/package" --disable-sandbox
+swift test --package-path "$root/ios" --scratch-path "$cache/package" --disable-sandbox --force-resolved-versions
 [[ "$mode" == --package ]] && exit 0
 
 destination="${WOVENMATTER_IOS_SIMULATOR_DESTINATION:-}"

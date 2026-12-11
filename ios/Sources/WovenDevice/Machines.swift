@@ -135,12 +135,12 @@ actor Machines: Peers {
     for watcher in watchers.values { watcher.yield() }
   }
 
-  /// Fetches a file from whichever linked server has it, a piece at a time,
-  /// checks its digest and stores it.
   func client(for machineID: String) -> Client? {
     clients[machineID]
   }
 
+  /// Fetches a file from whichever linked server has it, a piece at a time,
+  /// checks its digest and stores it.
   func fetchContent(_ digest: String) async -> Bool {
     for client in clients.values {
       guard let file = try? library.incomingFile() else { return false }
@@ -189,10 +189,8 @@ actor Machines: Peers {
   private func keep(_ id: String) async {
     var delay = Duration.seconds(1)
     while !Task.isCancelled, active, !library.isRemoved, let entry = book.entries[id] {
-      do {
-        try await follow(id, entry)
-        delay = .seconds(1)
-      } catch {}
+      // A link that said hello starts the back-off again when it drops.
+      try? await follow(id, entry, linked: { delay = .seconds(1) })
       try? await Task.sleep(for: delay)
       delay = min(delay * 2, .seconds(60))
     }
@@ -201,7 +199,7 @@ actor Machines: Peers {
 
   /// One connection's life: hello, then sync until it closes. Content the
   /// device made goes to the server before the rows that point at it.
-  private func follow(_ id: String, _ entry: AddressBook.Entry) async throws {
+  private func follow(_ id: String, _ entry: AddressBook.Entry, linked: () -> Void) async throws {
     let (client, remote) = try await open(host: entry.host, port: entry.port)
     defer {
       // Only this link's own end says the machine is offline: a newer link may be up already.
@@ -211,13 +209,18 @@ actor Machines: Peers {
       }
       Task { await client.close() }
     }
-    // Another machine answers there now: remember it, and look for this one again.
+    // A link given up while it said hello leaves the machine to the newer one.
+    try Task.checkCancellation()
+    // Another machine answers there now: it replaces the one that was there.
     guard remote.machine.id == id else {
       book.set(remote.machine.id, .init(name: remote.machine.name, host: entry.host, port: entry.port,
                                         appVersion: remote.appVersion))
+      book.remove(id)
+      statuses[id] = nil
       link(remote.machine.id)
       throw ConnectionClosed()
     }
+    linked()
     var reached = entry
     reached.name = remote.machine.name
     reached.appVersion = remote.appVersion
