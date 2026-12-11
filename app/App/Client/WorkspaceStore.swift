@@ -84,6 +84,18 @@ final class WorkspaceStore {
         applyRunStates()
     }
 
+    /// When each session's running turn last showed output, apart from the
+    /// overview, so only the views that show it are drawn again as it moves.
+    @ObservationIgnored private var liveOutputs: [String: LiveOutput] = [:]
+
+    /// When the session's running turn last showed output, as its owner says.
+    func liveOutput(of sessionID: String) -> LiveOutput {
+        if let output = liveOutputs[sessionID] { return output }
+        let output = LiveOutput(at: runState(sessionID)?.lastOutputAt)
+        liveOutputs[sessionID] = output
+        return output
+    }
+
     private func runState(_ sessionID: String) -> SessionRunState? {
         for follower in runStateFollowers.values { if let state = follower.states[sessionID] { return state } }
         return nil
@@ -114,6 +126,11 @@ final class WorkspaceStore {
             let state = runState(overview.conversations[index].id)
             overview.conversations[index].activity = Self.activity(state)
             overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
+            overview.conversations[index].waiting = state?.waiting
+        }
+        for (id, output) in liveOutputs {
+            let at = runState(id)?.lastOutputAt
+            if output.at != at { output.at = at }
         }
         // A subagent that now waits for the person's approval is theirs.
         overview.conversations = Self.quieted(overview.conversations)
@@ -377,6 +394,7 @@ final class WorkspaceStore {
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
+            waiting: runState(session.id)?.waiting,
             subagent: session.subagent)
     }
 

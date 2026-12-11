@@ -923,11 +923,46 @@ public struct SessionRunState: Codable, Sendable, Hashable {
   /// What the turn waits on the person for: an approval, a question or a
   /// form (the oldest open one); nil when nothing waits.
   public var awaiting: Prompt.Kind?
+  /// What it waits on other than the person, so it is not working
+  /// meanwhile: during a turn, its subagents while it waits for them; with
+  /// no turn running, its subagents still working for it, else its next
+  /// timer or wake-up. nil when it waits on nothing.
+  public var waiting: SessionWaiting?
+  /// While a turn runs, when the runtime last said or did anything, or the
+  /// turn started; to within a few seconds.
+  public var lastOutputAt: Date?
 
-  public init(sessionID: String, run: RunState, awaiting: Prompt.Kind? = nil) {
+  public init(sessionID: String, run: RunState, awaiting: Prompt.Kind? = nil, waiting: SessionWaiting? = nil,
+              lastOutputAt: Date? = nil) {
     self.sessionID = sessionID
     self.run = run
     self.awaiting = awaiting
+    self.waiting = waiting
+    self.lastOutputAt = lastOutputAt
+  }
+}
+
+/// Something a session waits on that is not the person. Live state.
+public struct SessionWaiting: Codable, Sendable, Hashable {
+  public enum Kind: String, Codable, Sendable, Hashable {
+    /// Its subagents, the sessions it started whose results wake it.
+    case subagents
+    /// One of its timers.
+    case timer
+    /// One of its wake-ups.
+    case wakeUp
+  }
+
+  public var kind: Kind
+  /// How many subagents it waits on.
+  public var count: Int?
+  /// When the timer or wake-up fires.
+  public var at: Date?
+
+  public init(kind: Kind, count: Int? = nil, at: Date? = nil) {
+    self.kind = kind
+    self.count = count
+    self.at = at
   }
 }
 

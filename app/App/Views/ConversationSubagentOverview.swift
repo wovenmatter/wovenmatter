@@ -128,6 +128,8 @@ struct ConversationSubagentOverview: View {
 struct WorkspaceSubagentBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
+    /// Shows how many are working; off where words already count them.
+    var showsWorking = true
 
     var body: some View {
         let children = model?.workspace.subagentsBelow(sessionID) ?? []
@@ -140,7 +142,7 @@ struct WorkspaceSubagentBadge: View {
                 .foregroundStyle(WovenPalette.warning)
                 .lineLimit(1)
                 .help(approval ? "A subagent waits for your approval" : "A subagent waits for an answer")
-        } else if working > 0 {
+        } else if showsWorking, working > 0 {
             HStack(spacing: 2) {
                 LucideIcon(glyph: .gitBranch, size: 10)
                 Text("\(working)").font(.system(size: 10)).monospacedDigit()

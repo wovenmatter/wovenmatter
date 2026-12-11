@@ -582,6 +582,40 @@ func waitSessionReturnsResultsAndATimeoutStillWakes() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
+func theListsSayWhatAChatWaitsOnAndWhenItLastShowedOutput() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  func state(_ id: String) -> SessionRunState? { machine.server.sessions.board.current.first { $0.sessionID == id } }
+  let lead = try await machine.chat(crew, "Lead")
+
+  // Between turns, it waits on the subagents that still work for it.
+  let child = try await machine.start(crew, from: lead.id, title: "Slow", message: "hold:slow reply:Slow result")
+  #expect(try await eventually { state(lead.id)?.waiting == SessionWaiting(kind: .subagents, count: 1) })
+  #expect(state(lead.id)?.run == .idle && state(lead.id)?.lastOutputAt == nil)
+
+  // A running turn is working, with when it last showed output, until it waits on them.
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead"))
+  #expect(try await eventually { state(lead.id)?.run == .running && state(lead.id)?.waiting == nil })
+  #expect(state(lead.id)?.lastOutputAt != nil)
+  async let waited = machine.call("wait_session", as: lead.id, ["sessionIDs": .array([.string(child)]), "timeout": .integer(5)])
+  #expect(try await eventually { state(lead.id)?.waiting == SessionWaiting(kind: .subagents, count: 1) })
+  await crew.release("slow")
+  _ = try await waited
+  #expect(try await eventually { state(lead.id)?.run == .running && state(lead.id)?.waiting == nil })
+  await crew.release("lead")
+  // Its subagent is done, so it waits on nothing.
+  #expect(try await eventually { state(lead.id) == nil })
+
+  // A timer of its own.
+  let fires = Date().addingTimeInterval(3_600)
+  _ = try await machine.call("set_wake_up", as: lead.id, ["at": .string(ISO8601DateFormatter().string(from: fires)),
+                                                         "message": .string("Check")])
+  #expect(try await eventually { state(lead.id)?.waiting?.kind == .wakeUp })
+  #expect(abs((state(lead.id)?.waiting?.at ?? .distantPast).timeIntervalSince(fires)) < 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
 func aReportPendingAtShutdownIsDeliveredOnceAfterRestart() async throws {
   let crew = Crew("crewA")
   var machine = try await Node.start([crew])

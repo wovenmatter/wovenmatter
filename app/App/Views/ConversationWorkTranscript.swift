@@ -548,9 +548,7 @@ struct ConversationWorkTranscript: View {
                 // Each whole second since the start: the new text and its width
                 // reach the layout together, so the chevron after it never
                 // meets a label drawn wider than its frame.
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text("Working for \(Self.elapsed(context.date.timeIntervalSince(startedAt)))")
-                }
+                RunningTurnLabel(sessionID: run.conversationID, startedAt: startedAt)
             } else {
                 Text("Working")
             }
@@ -573,6 +571,30 @@ struct ConversationWorkTranscript: View {
     /// longer runs use the shared format.
     static func elapsed(_ interval: TimeInterval) -> String {
         interval < 60 ? "\(max(0, Int(interval)))s" : formattedRunDuration(interval.rounded(.down))
+    }
+}
+
+/// A running turn's header: how long it has run, and what it waits on, or how
+/// long it has shown nothing once that is `SessionLiveStatus.quietAfter` or
+/// longer, as the chat's owner says.
+private struct RunningTurnLabel: View {
+    @Environment(\.workspaceApplicationModel) private var model
+    let sessionID: String
+    let startedAt: Date
+
+    var body: some View {
+        let waiting = model?.workspace.conversation(id: sessionID)?.waiting
+        let lastOutput = model?.workspace.liveOutput(of: sessionID).at
+        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+            let ran = ConversationWorkTranscript.elapsed(context.date.timeIntervalSince(startedAt))
+            if let waiting {
+                Text("\(SessionLiveStatus.waitingText(waiting)) · \(ran)")
+            } else if let lastOutput, SessionLiveStatus.isQuiet(lastOutput: lastOutput, now: context.date) {
+                Text("Working for \(ran) · no output for \(ConversationWorkTranscript.elapsed(context.date.timeIntervalSince(lastOutput)))")
+            } else {
+                Text("Working for \(ran)")
+            }
+        }
     }
 }
 
