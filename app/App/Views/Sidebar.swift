@@ -714,7 +714,9 @@ struct SidebarNavigationPage: View {
                             RailRow(
                                 icon: .fileText,
                                 title: note.displayTitle,
-                                hoverID: "recent-note:\(note.id)"
+                                hoverID: "recent-note:\(note.id)",
+                                details: .document(DocumentHoverDetails(document: note, projects: projects)),
+                                presentedDetailsID: $presentedDetailsID
                             ) {
                                 actions.onSelectNote(note.id)
                             }
@@ -1109,6 +1111,8 @@ struct SidebarProjectPage: View {
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var content = RightRailContent.empty
     @State private var conversationDetailCardState = ConversationDetailCardState()
+    /// The note or app whose hover card shows.
+    @State private var presentedDocumentID: String?
     @State private var editingDevices = false
 
     var body: some View {
@@ -1280,6 +1284,8 @@ struct SidebarProjectPage: View {
                     preview: document.updatedAt.map { "Updated \($0.formatted(.relative(presentation: .named)))" } ?? ""
                 )
                 : ListPresentationCache.shared.presentation(for: document),
+            details: DocumentHoverDetails(document: document, projects: projects),
+            presentedDetailsID: $presentedDocumentID,
             selected: selectedNoteID == document.id,
             projectChoices: projects,
             projectID: document.projectID,
