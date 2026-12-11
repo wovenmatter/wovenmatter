@@ -129,7 +129,10 @@ extension Library {
 
   public func session(_ id: String) async throws -> Session? {
     try await read { db in
-      try db.query(Self.sessionSelect + " WHERE s.id = ? AND s.deleted = 0", [.text(id)]).first.map(Self.session)
+      guard var session = try db.query(Self.sessionSelect + " WHERE s.id = ? AND s.deleted = 0", [.text(id)]).first
+        .map(Self.session) else { return nil }
+      session.pullRequests = try Self.pullRequestLinks(of: [id], db)[id]
+      return session
     }
   }
 
@@ -152,8 +155,14 @@ extension Library {
       } else if !includeArchived {
         sql += " AND s.archived = 0"
       }
-      return try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { row in
+      let sessions = try db.query(sql + " ORDER BY active_at DESC, s.id", values).map { row in
         standing ? try Self.standing(Self.session(row), db) : Self.session(row)
+      }
+      let links = try Self.pullRequestLinks(of: sessions.map(\.id), db)
+      return sessions.map { session in
+        var session = session
+        session.pullRequests = links[session.id]
+        return session
       }
     }
   }
@@ -233,6 +242,7 @@ extension Library {
       changes = changes.filter { row[$0.key] != $0.value }
       if changes["archived"] == .integer(1) { changes["archived_at"] = .integer(Self.millis(Self.now())) }
       if !changes.isEmpty { try writer.put("sessions", id: id, changes) }
+      if settled == true { try Self.endWatches(of: id, writer) }
     }
     guard let session = try await session(id) else { throw LibraryError(.notFound, "No session \(id).") }
     return session
@@ -281,6 +291,7 @@ extension Library {
       }
       let sequence = try Self.putItem(id: id, sessionID: sessionID, content: content, body: body, author: author,
                                       createdAt: createdAt, writer)
+      try Self.pullRequestEffects(of: content, in: sessionID, writer)
       if endingTurn {
         try writer.db.run("UPDATE native_sessions SET turn_running = 0, handoff_pending = 0, updated_at = ? WHERE session_id = ?",
                           [.integer(Writer.now()), .text(sessionID)])
@@ -848,6 +859,7 @@ extension Library {
         guard let id = schedule.text("id") else { continue }
         _ = try writer.put("schedules", id: id, ["machine_id": .text(moved.machineID)])
       }
+      try Self.movePullRequests(of: moved.id, from: machineID, to: moved.machineID, writer)
       let changes: [String: SQLValue] = [
         "machine_id": .text(moved.machineID), "folder_id": moved.folderID.map(SQLValue.text) ?? .null,
         "directory": .text(moved.directory),

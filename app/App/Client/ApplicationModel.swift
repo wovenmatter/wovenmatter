@@ -156,7 +156,7 @@ final class ApplicationModel {
         // The machines and the projects and chats under them are read together.
         let readsMachines = any("machines")
         let readsWorkspace = any("machines", "sessions", "projects", "project_joins", "folders", "folder_references",
-                                 "session_items", "artifacts")
+                                 "session_items", "artifacts", "pull_requests")
         let readsOnlyChats = !any("machines", "projects", "project_joins", "folders", "folder_references", "artifacts")
             && sessions != nil
         // Read with them, so a chat opened as soon as they show draws its saved choices.

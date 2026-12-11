@@ -2539,5 +2539,97 @@
       "type" : "object"
     },
     "readOnly" : false
+  },
+  {
+    "description" : "Watch a pull request, or a GitHub Actions run such as a release, so news of it wakes this chat; returns its state and what to do next.\nA pull request wakes you when a check fails, it conflicts with its base, someone else comments or reviews, or someone else merges it; passing checks do not. A run wakes you once, when it finishes. Do not wait on CI or poll with `gh pr checks --watch` or `gh run watch`: end your turn. Pull requests you open with `gh pr create` are linked to this chat already.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "url" : {
+          "description" : "The pull request's address, or a GitHub Actions run's (…/actions/runs/N).",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "url"
+      ],
+      "type" : "object"
+    },
+    "name" : "watch_pull_request",
+    "outputSchema" : {
+      "properties" : {
+        "checks" : {
+          "type" : "string"
+        },
+        "next" : {
+          "type" : "string"
+        },
+        "state" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "url" : {
+          "type" : "string"
+        },
+        "watching" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "url",
+        "state"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
+  },
+  {
+    "description" : "Stop watching a pull request or run; it stays linked to this chat.",
+    "images" : false,
+    "inputSchema" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "url" : {
+          "description" : "The pull request's address, or a GitHub Actions run's (…/actions/runs/N).",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "url"
+      ],
+      "type" : "object"
+    },
+    "name" : "unwatch_pull_request",
+    "outputSchema" : {
+      "properties" : {
+        "checks" : {
+          "type" : "string"
+        },
+        "next" : {
+          "type" : "string"
+        },
+        "state" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "url" : {
+          "type" : "string"
+        },
+        "watching" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "url",
+        "state"
+      ],
+      "type" : "object"
+    },
+    "readOnly" : false
   }
 ]

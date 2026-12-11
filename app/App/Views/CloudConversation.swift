@@ -579,6 +579,7 @@ struct CloudConversation: View {
     @ViewBuilder
     private var notices: some View {
         if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
+        if let conversation, !conversation.isArchived { ConversationPullRequestStrip(sessionID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
             MacAccessNotice(message: "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically.",
@@ -1569,6 +1570,8 @@ struct MessageRow: View, Equatable {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
             ModelChangeDivider(notice: notice)
+        } else if message.role == .system, message.notice?.kind == .pullRequestUpdate, let notice = message.notice {
+            ConversationPullRequestNotice(notice: notice)
         } else if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {
                 Image(systemName: "info.circle")

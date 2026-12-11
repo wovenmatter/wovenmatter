@@ -318,6 +318,54 @@ public enum Schema {
       .integer("parent_conversation_id"),
     ], parents: [Parent(column: "session_id", table: "sessions")]),
 
+    // A pull request linked to a chat, or a GitHub Actions run it watches;
+    // `id` is a digest of the chat and the pull request or run, so every
+    // detection of one link writes one row. Only the chat's machine writes
+    // it: it reads them with its own `gh` and saves what it read, and what
+    // the chat was told of one it watches in the same write as the notice
+    // that told it. A move hands them over with the chat.
+    Table("pull_requests", .newestWins, [
+      .text("session_id", ""),
+      .text("machine_id", ""),
+      // "pullRequest" or "run".
+      .text("kind", "pullRequest"),
+      .text("url", ""),
+      // `owner/name`.
+      .text("repository", ""),
+      // The pull request's number, or the run's id.
+      .integer("number", 0),
+      .integer("watching", 0),
+      .integer("linked_at", 0),
+      // What was last read (`PullRequestRead`); `read_at` is when it was first read, 0 before.
+      .text("title", ""),
+      .text("state", "open"),
+      .text("head", ""),
+      .text("base", ""),
+      // "", "pending", "passing" or "failing".
+      .text("checks", ""),
+      // The failing checks, and the newest comments and reviews by others, as JSON arrays.
+      .text("failing", "[]"),
+      .integer("conflict", 0),
+      .text("remarks", "[]"),
+      .text("merged_by", ""),
+      .text("merge_commit", ""),
+      .integer("read_at", 0),
+      // What the chat was told while it watches: 0 in `told` until the
+      // watch's first read is recorded, then the head, the failing checks,
+      // the conflict and the newest comment told of (ms), and how many
+      // wakes in a row told of comments alone.
+      .integer("told", 0),
+      .text("told_head", ""),
+      .text("told_failing", "[]"),
+      .integer("told_conflict", 0),
+      .integer("told_remarks", 0),
+      .integer("quiet_wakes", 0),
+      // The chat's agent merged or closed it, so no news of that wakes it.
+      .integer("closed_by_agent", 0),
+      // The chat settles once the turn its news started ends.
+      .integer("settles", 0),
+    ], parents: [Parent(column: "session_id", table: "sessions")], indexes: [["machine_id"]]),
+
     // Newest write wins, loser kept: notes and apps.
     Table("artifacts", .newestWinsKeepLoser(history: "artifact_versions"), [
       .text("kind", ""),

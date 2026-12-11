@@ -61,7 +61,7 @@ test('the codemode section says what every Woven tool returns, declares it when 
   const { result: { sessionId } } = await agent.request('session/new', { cwd, mcpServers: woven(log) });
   const prompt = await ask(agent, sessionId, 'prompt?');
   assert.ok(prompt.includes('- mcp__woven: You are running inside Woven Matter'));
-  assert.equal(catalog.length, 34);
+  assert.equal(catalog.length, 36);
   for (const tool of catalog) assert.ok(prompt.includes(`\`tools.mcp__woven__${tool.name}()\``), tool.name);
   assert.ok(prompt.includes('`await tools.mcp__woven__list_sessions({})`'));
   assert.ok(prompt.includes('image(result.images[0])'));

@@ -42,6 +42,8 @@ public final class WovenServer: Sendable {
     var botsHosting: BotsHosting = .standard
     /// The scheduler's clock; tests move it.
     var schedulerClock: @Sendable () -> Date = { Date() }
+    /// How pull requests and runs are read; tests give a stand-in for `gh`.
+    var gitHubReader: any GitHubReading = GitHubCLI()
     /// The runtime that names new chats.
     var titleRuntime: RuntimeKind = .codex
     /// The shape this server says its library has; tests give another.
@@ -142,11 +144,14 @@ public final class WovenServer: Sendable {
     let titles = Titles(library: library, sessions: sessions, runtime: options.titleRuntime,
                         scratch: options.dataFolder.appendingPathComponent("scratch", isDirectory: true))
     let peers = PeerSync(library: library, tailnet: options.tailnet, hello: hello, interval: options.discoveryInterval)
+    let pullRequests = PullRequestWatcher(library: library, sessions: sessions, reader: options.gitHubReader)
     let scheduler = Scheduler(library: library, sessions: sessions, now: options.schedulerClock,
                               online: { await peers.syncingMachineIDs().union([library.machineID]) },
                               settled: { await peers.firstRoundDone },
                               claim: { machineID, scheduleID, due in await peers.claimRun(machineID, scheduleID, due) },
-                              woke: { await peers.newRound() })
+                              woke: { await peers.newRound() }, pullRequests: pullRequests)
+    await pullRequests.setPoke { await scheduler.poke() }
+    sessions.pullRequestEvents.set { sessionID in await pullRequests.readSoon(sessionID) }
     await sessions.settle(on: { await peers.firstRoundDone })
     // A chat moving to another machine is handed to that machine's server.
     @Sendable func callPeer<R: Request>(_ request: R, on machineID: String, timeout: Duration) async throws -> R.Reply {
@@ -190,7 +195,8 @@ public final class WovenServer: Sendable {
     registerBots(&routes, bots: bots, library: library, sessions: sessions)
     registerBotsTransfer(&routes, bots: bots)
     registerBotsEngine(&routes, bots: bots)
-    let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots)
+    let tools = WovenTools(library: library, sessions: sessions, databases: databases, peers: peers, bots: bots,
+                           pullRequests: pullRequests)
     registerTools(&routes, tools: tools)
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
@@ -641,7 +647,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       var last = first
       for await changed in changes {
         let tables = (try? await library.tablesChanged(after: last)) ?? Schema.synced.map(\.name)
-        let named = tables.contains("sessions") || tables.contains("session_items")
+        let named = tables.contains("sessions") || tables.contains("session_items") || tables.contains("pull_requests")
           ? try? await library.sessionsChanged(after: last, limit: LibraryEvent.fewSessions) : []
         last = changed
         deliver(LibraryEvent(changed: changed, tables: tables, sessions: named), to: continuation)

@@ -77,6 +77,7 @@ struct LucideGlyph: Hashable, Sendable {
     static let alertCircle = Self("circle-alert", stroke: "s20")
     static let circleCheck = Self("circle-check", stroke: "s20")
     static let gitBranch = Self("git-branch")
+    static let gitPullRequest = Self("git-pull-request")
     static let messageSquareReply = Self("message-square-reply")
     static let copy = Self("copy")
     static let columns = Self("columns-2", stroke: "s175")
