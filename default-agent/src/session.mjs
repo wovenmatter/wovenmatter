@@ -12,6 +12,7 @@ import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node';
 import { SqliteStorage } from '@earendil-works/pi-durable/storage/sqlite';
 import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
+import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
 import { availableModels, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
@@ -75,6 +76,9 @@ function promptContent(blocks = []) {
 // Code mode, as Settings sets it: `on` offers the model the `codemode` tool beside the others, `only` offers it
 // nothing else (its scripts call every other tool), and `off` leaves code mode out, its prompt section too.
 export const codeModes = ['on', 'only', 'off'];
+// A model running at a million tokens (`applyContextWindows`).
+const wholeWindow = 1000000;
+const wholeWindowReserve = 33000;
 const codeModeOf = settings => codeModes.includes(settings?.codeMode) ? settings.codeMode : 'on';
 // The estimated tokens the `codemode` section may spend declaring the tools the model is not itself offered: enough
 // for every Woven tool and the built-in ones, so with code mode alone a script never has to search for one.
@@ -164,6 +168,7 @@ export class Session {
     const agent = await this.harness.snapshot(AgentDoc, this.conversation.id, context);
     if (agent?.cwd && agent.cwd !== this.cwd) await this.conversation.configure({ cwd: this.cwd }, context);
     await this.applyCodeMode(codeModeOf(this.settings));
+    await this.applyContextWindows(this.settings);
     this.projection = new Projection(this.send);
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
@@ -181,6 +186,16 @@ export class Session {
     if (this.codeModeIn(await this.agentState()) === mode) return;
     const tool = this.codemode.tools.find(item => item.name === CODEMODE_TOOL_NAME);
     await this.conversation.configure({ extensions: mode === 'off' ? { remove: [this.codemode] } : null, modelTools: mode === 'only' ? [tool] : null }, context);
+  }
+  // The context windows chosen in the settings. Claude Code refuses a request within about 23,000 tokens
+  // of a model's whole million, sooner than Pi Durable's usual reserve would compact: a model running at
+  // the million keeps more room free.
+  async applyContextWindows(settings) {
+    this.models.claude?.setContextWindows(settings?.contextWindows);
+    const whole = this.models.runtime.getModels(claudeProvider).filter(model => model.contextWindow >= wholeWindow);
+    const compaction = whole.length ? { modelOverrides: Object.fromEntries(whole.map(model => [`${model.provider}/${model.id}`, { reserveTokens: wholeWindowReserve }])) } : undefined;
+    const { compaction: current } = await this.agentState();
+    if (JSON.stringify(current ?? null) !== JSON.stringify(compaction ?? null)) await this.conversation.configure({ compaction: compaction ?? null }, context);
   }
   async agentState() { return await this.harness.snapshot(AgentDoc, this.conversation.id, context) ?? {}; }
   async currentModel() {
@@ -231,6 +246,7 @@ export class Session {
       const settings = await this.readSettings().catch(() => undefined);
       if (settings) await this.applyCodeMode(codeModeOf(settings));
       await this.ensureModel();
+      if (settings) await this.applyContextWindows(settings);
       if (!await this.currentModel()) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
       const before = usageTotals(await this.harness.snapshot(UsageDoc, this.conversation.id, context));
       const submission = await this.conversation.submit({ type: 'input', content, requestId: randomUUID(), whenBusy: 'reject' }, context);

@@ -384,7 +384,9 @@ export function createBotHarnessOptions(options: BotAgentOptions): BotHarnessOpt
       steeringMode: "all",
       documentRetentionMs: 0,
       // Woven's durable-session settings: SSE transport, no hidden retries, no background compaction.
-      stream: { transport: "sse", maxRetries: 0 },
+      // Bots wake whenever a message or Forum post comes, often minutes apart: the longer cache
+      // lifetime keeps their conversation cached between wakes, as Claude Code's own steps do.
+      stream: { transport: "sse", maxRetries: 0, cacheRetention: "long" },
       compaction: compactionSettings(options.compaction, options.contextWindows),
     },
     attach: (harness) => {

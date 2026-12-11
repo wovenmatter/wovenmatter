@@ -113,7 +113,9 @@ export async function startRuntime(
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
     log,
   });
-  const credentials = new ServerCredentials(host.call);
+  // A new key or sign-in ends what the old one's usage limits said.
+  let limits: ModelAvailability | undefined;
+  const credentials = new ServerCredentials(host.call, (provider) => limits?.clear(provider));
   const git = new HostGitSource((botId) => host.call("git.setup", { botId }));
   const searchProvider = async (): Promise<SearchProviderId | undefined> =>
     (await host.call("credentials", { provider: "web-search" }).catch(() => undefined))?.searchProvider;
@@ -231,6 +233,7 @@ export async function startRuntime(
       store: registry,
       onError: (error) => log(`usage limits: could not save: ${String(error)}`),
     });
+    limits = availability;
     for (const entry of await availability.load()) {
       log(
         `usage limit (from before the restart): ${entry.model} (${entry.account}): ${entry.kind}, retry ${new Date(entry.retryAt).toISOString()}`,

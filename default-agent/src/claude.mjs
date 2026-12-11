@@ -87,27 +87,55 @@ function modelName(model) {
   return number ? `${title} ${number.replace('-', '.')}` : model.displayName;
 }
 
-// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it. A model with
-// room for a million tokens is run at 400,000, as Claude Code runs it. The 4.6 models have that
-// room only as `[1m]`.
-export function contextWindow(model) {
+// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it, as bots read it
+// (bots/src/claude/window.ts). A model with room for a million tokens runs at 400,000, as Claude Code
+// runs it, or at the million when chosen. Opus 4.6 and Sonnet 4.6 run at 200,000 unless Claude Code is
+// asked for their million as `[1m]`. A model newer than the catalog takes what Claude Code reported
+// running it with, until then 200,000.
+const million = 1000000;
+const small = 200000;
+const askedFor = /^claude-(opus|sonnet)-4-6$/;
+const reported = new Map();
+
+// Keep the window and output limit Claude Code reported running a model with (`ModelUsage`).
+export function noteReportedModel(id, usage) {
+  const { contextWindow, maxOutputTokens } = usage ?? {};
+  if (typeof contextWindow !== 'number' || contextWindow <= 0) return;
+  reported.set(id.replace(/\[1m\]$/, ''), { contextWindow, maxTokens: typeof maxOutputTokens === 'number' && maxOutputTokens > 0 ? maxOutputTokens : 32000 });
+}
+
+// The windows a model can run with (the first is its default; one or none means no choice) and its output limit.
+export function claudeWindows(model) {
   const id = (model.resolvedModel ?? model.value).replace(/\[1m\]$/, '');
-  const known = ANTHROPIC_MODELS[id] ?? ANTHROPIC_MODELS[id.replace(/-\d{8}$/, '')];
+  const known = ANTHROPIC_MODELS[id] ?? ANTHROPIC_MODELS[id.replace(/-\d{8}$/, '')] ?? reported.get(id);
   const asked = [model.value, model.resolvedModel].some(name => name?.endsWith('[1m]'));
-  if (!known || (/^claude-(opus|sonnet)-4-6$/.test(id) && !asked)) return 200000;
-  return Math.min(known.contextWindow, 400000);
+  const window = known?.contextWindow ?? small;
+  const choices = askedFor.test(id) && !asked ? [small, million] : window >= million ? [400000, million] : [window];
+  return { choices, maxTokens: known?.maxTokens ?? 32000 };
+}
+
+// The window a model runs at: the one chosen in Pi Durable's settings when it is one of its choices.
+export function contextWindow(model, chosen) {
+  const { choices } = claudeWindows(model);
+  return choices.includes(chosen) ? chosen : choices[0];
+}
+
+// The model name Claude Code runs a model by: `[1m]` where its million must be asked for.
+export function claudeModelName(model) {
+  return askedFor.test(model.id.replace(/-\d{8}$/, '')) && model.contextWindow >= million ? `${model.id}[1m]` : model.id;
 }
 
 export function registerClaude(runtime, { dataDirectory, credentials }) {
   const cacheFile = join(dataDirectory, 'claude-models.json');
   const workspace = join(dataDirectory, 'claude-workspace');
-  const state = { models: [], loading: undefined };
+  const state = { models: [], loading: undefined, windows: {} };
   const definitions = () => state.models.map(model => ({
     id: model.value, name: modelName(model), provider: claudeProvider, api, baseUrl: 'claude-agent-sdk://local',
     reasoning: Boolean(model.supportedEffortLevels?.length), input: ['text', 'image'],
     thinkingLevelMap: Object.fromEntries(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(level => [level,
       level === 'off' || model.supportedEffortLevels?.includes(level) ? level : null])),
-    contextWindow: contextWindow(model), maxTokens: 32000, cost: zeroCost(),
+    contextWindow: contextWindow(model, state.windows[`${claudeProvider}/${model.value}`]), maxTokens: claudeWindows(model).maxTokens,
+    contextWindows: claudeWindows(model).choices, cost: zeroCost(),
   }));
   const signedIn = async () => Boolean(await credentials.current(claudeProvider));
   const stream = (model, context, options = {}) => claudeStream(model, context, options, workspace);
@@ -121,6 +149,8 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     getModels: definitions, getAllModels: definitions, stream, streamSimple: stream,
   });
   return {
+    // The windows chosen in Pi Durable's settings, by `provider/model`.
+    setContextWindows(windows) { state.windows = windows && typeof windows === 'object' ? windows : {}; },
     // The models Claude Code offers this sign-in, cached in the data folder. `refresh` asks
     // Claude Code again; a list it could not give keeps the one there was.
     async loadModels({ refresh = false } = {}) {
@@ -276,7 +306,7 @@ function claudeStream(model, context, options, workspace) {
       }
       resetTimer();
       query = await sdkQuery({ prompt: input(), options: {
-        cwd: workspace, model: model.id, tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
+        cwd: workspace, model: claudeModelName(model), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
         systemPrompt: { type: 'custom', prompt: request.system, snapshot: false },
         maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, abortController: controller, stderr: () => {},
         mcpServers: {},
@@ -286,6 +316,7 @@ function claudeStream(model, context, options, workspace) {
       } });
       for await (const event of query) {
         resetTimer();
+        if (event.type === 'result') for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage);
         if (event.type === 'result' && acknowledge) {
           if (event.is_error || event.num_turns !== 0) throw new Error('Claude could not restore this conversation.');
           const resolve = acknowledge; acknowledge = undefined; resolve();

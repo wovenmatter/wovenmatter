@@ -284,7 +284,8 @@ function isLimitEntry(value: unknown): value is LimitEntry {
  * Which main models are out, shared by every bot on the server. With a store, marked limits are
  * saved and `load()` restores the live ones after a restart. An entry ends at its reset (or
  * some hours before a far-off one), or after the cooldown when the reset is unknown; then the model
- * is tried again and a new limit marks it again.
+ * is tried again and a new limit marks it again. New credentials for a provider clear its limits
+ * (`clear`).
  */
 export class ModelAvailability {
   readonly #entries = new Map<string, LimitEntry>();
@@ -388,6 +389,20 @@ export class ModelAvailability {
 
   available(ref: string | ModelRef): boolean {
     return this.limit(ref) === undefined;
+  }
+
+  /** Forget the limits on one provider (new credentials) or all of them. */
+  clear(provider?: string): void {
+    let changed = false;
+    for (const [key, entry] of this.#entries) {
+      if (provider !== undefined && entry.provider !== provider) continue;
+      this.#entries.delete(key);
+      clearTimeout(this.#timers.get(key));
+      this.#timers.delete(key);
+      this.#write((store) => store.deleteLimit(key));
+      changed = true;
+    }
+    if (changed) this.#emit();
   }
 
   /** Called when a limit is marked or ends. */
