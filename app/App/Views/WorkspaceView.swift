@@ -1278,7 +1278,7 @@ struct WorkspaceView: View {
             runtimeKind: runtimeKind,
             harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
             settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
-            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime, locked: false),
+            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime),
             projectID: model.workspace.folder(id: draft.folderID)?.projectID,
             projectName: model.projectName(ofFolder: draft.folderID),
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
@@ -1307,7 +1307,7 @@ struct WorkspaceView: View {
                 switch choice.state {
                 case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
                 case .unavailable: openHarnessSettings(choice.runtimeKind, on: draft.machineID)
-                case .selected, .locked: break
+                case .selected: break
                 }
             },
             onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }

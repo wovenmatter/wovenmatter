@@ -39,16 +39,20 @@ func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: 
   }
 }
 
-/// The conversation so far, within `budget` characters, for a new native
+/// The conversation so far, within `budget` characters, for a native
 /// session of a chat to pick up from: the person's last message, the
 /// agent's last words, the person's first message and the last tool call
 /// come first, then the other messages newest first, then everything else
 /// newest first; what fits is given in order, and what was left out is
 /// named by sequence numbers. Nil when nothing was said.
-func conversationExcerpt(_ items: [SessionItem], budget: Int = 64_000) -> String? {
-  let lines = items.compactMap { item in
-    transcriptLine(item, toolOutput: 2_000, toolOutputTail: true).map { (item: item, line: $0) }
-  }
+/// `after`: only what was said after that item, without notices, for a
+/// native session that has the items up to it (`native_sessions.seen`).
+/// Every line starts with its item's `#sequence`, so a slash command quoted
+/// from the conversation never opens the turn and runs; no harness Woven
+/// runs acts on a command later in a message, so nothing more is quoted.
+func conversationExcerpt(_ items: [SessionItem], after: Int = 0, budget: Int = 64_000) -> String? {
+  let read = items.filter { $0.sequence > after }
+  let lines = excerptLines(read, after: after)
   guard !lines.isEmpty else { return nil }
   func isMessage(_ item: SessionItem) -> Bool {
     switch item.content {
@@ -86,14 +90,30 @@ func conversationExcerpt(_ items: [SessionItem], budget: Int = 64_000) -> String
     given.append(kept < entry.line.count ? String(entry.line.prefix(kept)) + " […]" : entry.line)
   }
   // Items not read at all, before and between those read, are left out too.
-  var expected = 1
-  for item in items.sorted(by: { $0.sequence < $1.sequence }) {
+  var expected = after + 1
+  for item in read.sorted(by: { $0.sequence < $1.sequence }) {
     if item.sequence > expected { omitted += Array(expected..<item.sequence) }
     expected = max(expected, item.sequence + 1)
   }
   let leftOut = ranges(omitted)
-  return "The conversation so far" + (leftOut.isEmpty ? "" : " (left out here: \(leftOut))") + ":\n"
-    + given.joined(separator: "\n")
+  let title = after == 0 ? "The conversation so far" : "What was said since"
+  return title + (leftOut.isEmpty ? "" : " (left out here: \(leftOut))") + ":\n" + given.joined(separator: "\n")
+}
+
+/// The items `conversationExcerpt` reads, each with its line, in order:
+/// those after `after` that say something, and with `after`, not notices.
+func excerptLines(_ items: [SessionItem], after: Int = 0) -> [(item: SessionItem, line: String)] {
+  items.compactMap { item in
+    guard item.sequence > after else { return nil }
+    if after > 0, case .notice = item.content { return nil }
+    return transcriptLine(item, toolOutput: 2_000, toolOutputTail: true).map { (item: item, line: $0) }
+  }
+}
+
+/// What a native session that has the items up to `after` missed, by the
+/// excerpt's lines: notices alone are nothing it needs to be handed.
+func missedLines(_ items: [SessionItem], after: Int) -> [(item: SessionItem, line: String)] {
+  excerptLines(items, after: after).filter { if case .notice = $0.item.content { false } else { true } }
 }
 
 /// Sequence numbers as ranges: `#3–#9, #12`.

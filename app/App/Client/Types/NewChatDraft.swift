@@ -88,14 +88,13 @@ enum NewChatHarnessMemory {
 /// A harness in a composer's model menu.
 struct ComposerHarness: Identifiable, Equatable {
     enum State: Equatable {
-        /// The chat's harness.
+        /// The chat's harness, or the one picked for its next message.
         case selected
-        /// Ready: choosing it moves the new chat to it.
+        /// Ready: choosing it moves a new chat to it, or picks it for a
+        /// started chat's next message, which hands the context to it.
         case available
         /// Installed but not ready, with why ("Signed out"); choosing it opens its settings.
         case unavailable(String)
-        /// The chat has started with another harness.
-        case locked
 
         var isUnavailable: Bool { if case .unavailable = self { true } else { false } }
     }
@@ -105,12 +104,10 @@ struct ComposerHarness: Identifiable, Equatable {
     var id: String { runtimeKind.rawValue }
 
     /// The harnesses installed on a machine (`agents`), for a chat with `current`.
-    /// `locked`: the chat has its first message, so only its own harness is live.
-    static func list(_ agents: [WorkspaceAgent], current: RuntimeKind?, locked: Bool) -> [ComposerHarness] {
+    static func list(_ agents: [WorkspaceAgent], current: RuntimeKind?) -> [ComposerHarness] {
         agents.sorted { $0.runtimeKind.presentationRank < $1.runtimeKind.presentationRank }.map { agent in
             let state: State
             if agent.runtimeKind.runtime == current { state = .selected }
-            else if locked { state = .locked }
             else {
                 switch agent.status {
                 case .ready, .running: state = .available

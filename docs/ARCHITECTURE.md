@@ -235,7 +235,11 @@ carry that machine's identifier in a column. Ownership is never held in a side t
 
 ## Sessions
 
-A session is one conversation with one runtime on one machine. The runtimes are
+A session is one conversation on one machine, with one runtime at a time: the
+person can switch it to another harness between messages (see Switching
+harness below), and it stays the same session. The runtime keeps the chat's
+native session, its own conversation behind the chat (`native_sessions`); one
+the chat had before is kept in `earlier_native_sessions`. The runtimes are
 Codex, Claude Code, Grok Build, OpenCode, Pi Durable and bots. All six sit
 behind one adapter interface in the server and are treated alike:
 
@@ -400,7 +404,13 @@ and gives the conversation so far within 64,000 characters: the person's last
 message, the agent's last words, the person's first message and the last tool
 call first, then the other messages newest first, then everything else newest
 first, in order, with each tool call's output cut to its last 2,000 characters
-and what was left out named by sequence numbers for `read_session`.
+and what was left out named by sequence numbers for `read_session`. A
+continued chat, a moved one (below) and one switched to a harness with no
+session in it to pick up go the same way: their next message is the first
+input of a new native session, and the native session they had before is set
+aside in `earlier_native_sessions` for good. So is the native session of a
+turn that was handing over what it missed when its server stopped: its next
+message goes to a new native session, given the conversation so far.
 
 The person can move a chat to another device of its project, or to another
 project on any device (or to no project there): into the project's
@@ -495,6 +505,76 @@ interrupted or failed turn, while a question or approval waits, after the
 person dismisses one, and after three goal turns in a row that neither said nor did anything. The person's
 next message resumes it.
 
+### Switching harness
+
+The harness row of an existing chat's model menu lists the harnesses on its
+machine. Picking another one changes nothing yet: the pick stays in the
+composer, which says a context handoff is pending, until the person's next
+message, which carries it (`session.send` with `runtime`, and the model,
+thinking level and permission mode the person picked for it, each left out
+when not picked); meanwhile it shows the choices the switch would run with,
+as the owner works them out (`session.switchChoices`). The owner switches
+inside that send, only when no turn runs and no question waits (else
+`busy`); the UI holds Send meanwhile, and nothing is queued. A bot's chat is refused, as is
+a harness not installed or not signed in on the chat's machine, saying why.
+A chat whose native session is gone is continued first. Picking a model or
+level on the chat's own harness applies at once, as before.
+
+The owner opens the other harness before it writes anything: one that
+cannot start leaves the chat as it was and saves a failed `harnessSwitched`
+notice. The chat can be opened while it starts; one that changed meanwhile
+(a turn its runtime started, a move, a stop) is refused, for the person to
+send again. Then one write sets aside the native session left in
+`earlier_native_sessions` with how far it had the chat, the choices it ran
+with, and whether it can be picked up again (`resumable`, at most one per
+harness, and not one that was gone); marks the other harness's earlier ones
+not resumable; points `native_sessions` at the other harness; writes the
+session's runtime and choices; and saves the `harnessSwitched` notice: from
+and to (runtime, model, thinking level), how the context went, and which items
+it covered. The live session left is stopped, which ends its background
+commands (OpenCode's shared process keeps running for its other chats), and
+the chat's host stays, with its runtime and tool access changed and every
+live view told. A session row replaced by one another machine wrote
+before the switch reached it names the harness left: the owner, whose
+`native_sessions` names the one the chat runs on, writes that again. The
+Woven tool groups follow the new harness's defaults for new chats where
+the chat has no tool choice of its own. The choices are what the chat last
+ran with on that harness, else what a new chat with it takes, with the
+person's picks over them.
+
+The context goes to the other harness in its prompt, never into its native
+history. A harness that can pick up its earlier session in the chat resumes
+it and is given what was said since (strategy `delta`); any other starts a
+new native session given the conversation so far (`full`), as a continued
+chat's does. Both are the one excerpt above; what was said since leaves out
+notices, and when nothing was, nothing is added. `native_sessions.seen` is
+empty while the native session has every item, else the highest item it
+has (0: none): what it missed is what came after. `fresh` marks one that
+has taken no part in the chat yet (a continued or moved chat's, or a
+harness's the chat switched to), which is told why it is new and, lost, is
+replaced unasked. A message is saved in the same write that sets
+`turn_running` for its turn: one that hands over also sets
+`handoff_pending`, one giving again what its last turn left keeps `seen`,
+and any other sets `seen` to the item before it. The first output of the turn
+clears both, and so does a turn that ends without failing, stopped or not
+(a harness has the message it was running): either counts as taken. A turn
+that fails before any output keeps what was missed, and its message, for
+the next message, which gives them again saying so, not as a handover. So
+does one the server stopped in before any output, unless it was handing
+over: that chat goes on in a new native session, given the conversation so
+far.
+A slash command is judged by the new harness's commands, and a command turn
+hands nothing over; the next message does. Only the person's text is saved as
+their message. Images in what was missed are named, not attached. Turning
+back to a harness its earlier session is kept for picks that session up
+again; a move sets every earlier one aside for good. They all stay in
+`earlier_native_sessions`, so their usage stays filed under the chat.
+
+Each `turnEnded` notice says what the turn ran with (`ran`: runtime, model,
+thinking level, with their names), and the UI names it at the start of each
+reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
+turn before saves a `modelChanged` notice first, with only what changed.
+
 ## Usage
 
 Each server counts the usage of every runtime on its own machine, whether the
@@ -515,8 +595,9 @@ page on any machine reads its own library and so shows every machine.
   Woven Matter runs with one of them writes no usage of its own; its usage is
   in that history and is counted from there, once. Woven Matter's own record
   of which native session each of its sessions is (`native_sessions`, and
-  `earlier_native_sessions` for those a continued or moved chat had before) names
-  the session and marks it as made in Woven Matter.
+  `earlier_native_sessions` for those it had before: on a harness it switched
+  away from, or before it was continued or moved) names the session and
+  marks it as made in Woven Matter.
 - **Pi Durable** and the **bots** are counted from their own stores, which
   keep every conversation for good: Pi Durable's `pi-durable/pi-durable.sqlite`
   and, on the bots' host, `bots/bots.sqlite`, both in the server's data
@@ -900,7 +981,8 @@ then records the run in `schedule_runs` before it starts, and every machine
 moves past an occurrence another has run. A server that has just started, or
 woken from sleep, runs no task until it has pulled afresh from every machine it
 can reach. On each device a task continues its own session there, unless it
-starts a new one each run. An entry that came due while the machines that run
+starts a new one each run, or that session now runs another harness than the
+task's (it was switched), when the task starts a new one with its own. An entry that came due while the machines that run
 it were off fires once, late, when one is back. No occurrence fires twice,
 unless the devices that could run it cannot reach each other at that moment.
 The Scheduled tasks page lists every task and lets the person create, edit and

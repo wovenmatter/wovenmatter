@@ -35,7 +35,8 @@ struct CloudConversation: View {
     var startingFolderID: String? = nil
     /// The panel's new chat, shown while it has no chat.
     var newChat: NewChatPresentation? = nil
-    /// The machine and harness whose options the new chat is waiting for.
+    /// The machine and harness whose options the new chat, or a harness
+    /// picked for the chat's next message, is waiting for.
     @State private var newChatOptionsLoading: String?
     let attachedNoteTitle: String?
     /// The panel's draft, where it lives.
@@ -292,6 +293,24 @@ struct CloudConversation: View {
                         guard panelPresence?.isShown != false, isActivePanel, conversation?.id == target else { return }
                         sendFromComposer()
                     }
+                }
+                // `harness:RAW` picks harness RAW for this chat's next message, as its model menu does.
+                .debugCommand("harness:") { raw in
+                    guard isActivePanel, let session, conversation != nil else { return }
+                    session.pick(RuntimeKind(rawValue: raw.trimmingCharacters(in: .whitespaces)))
+                }
+                // `choose:model=ID`, `choose:thinking=ID` or `choose:permission=ID`
+                // chooses as the composer's menus do, in this chat or the new chat.
+                .debugCommand("choose:") { value in
+                    guard isActivePanel else { return }
+                    let parts = value.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count == 2 else { return }
+                    let change = switch parts[0] {
+                    case "model": SessionSettingsChange(model: parts[1])
+                    case "thinking": SessionSettingsChange(thinking: parts[1])
+                    default: SessionSettingsChange(permission: parts[1])
+                    }
+                    if conversation != nil { choose(change) } else { newChat?.onChange(change) }
                 }
                 // `stop` stops this chat's running turn, as the composer's stop button does.
                 .debugRequest("stop") {
@@ -586,6 +605,13 @@ struct CloudConversation: View {
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .help("Open Pi Durable settings")
         }
+        if let conversation, !conversation.isArchived, let session, let pick = session.harnessPick {
+            HarnessHandoffPendingRow(
+                from: session.currentRuntime.map { runtime in session.settings?.stamp(runtime) ?? RuntimeStamp(runtime: runtime) },
+                to: session.pickedSettings(machineID: conversation.machineID, in: model.settings)?.stamp(pick.runtime)
+                    ?? RuntimeStamp(runtime: pick.runtime),
+                onCancel: { session.harnessPick = nil })
+        }
         if let conversation, !conversation.isArchived, WorkspaceGoal.supports(conversation.runtimeKind),
            let session, session.goal != nil {
             ConversationGoalControls(session: session)
@@ -678,14 +704,25 @@ struct CloudConversation: View {
         // A chat being started shows its controls from the start, with what
         // its owner will start it with, until it exists.
         let starting = conversation == nil ? startingAgent : nil
-        let runtimeKind = conversation?.runtimeKind ?? starting?.runtimeKind
+        // The harness it runs on, as its owner last said.
+        let chatRuntime = conversation.map { session?.currentRuntime ?? $0.runtime }
+        // Another harness picked for its next message shows in its place, with
+        // what that message will take, until the message goes.
+        let pick = conversation == nil ? nil : session?.harnessPick
+        let runtimeKind = (pick?.runtime ?? chatRuntime).flatMap { AgentRuntimeKind(runtime: $0) } ?? starting?.runtimeKind
         let hasRuntime = conversation?.isArchived != true && runtimeKind != nil
-        let settings = session?.settings ?? starting.flatMap {
-            model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
+        let settings = if pick != nil, let conversation {
+            session?.pickedSettings(machineID: conversation.machineID, in: model.settings)
+        } else {
+            session?.settings ?? starting.flatMap {
+                model.settings.newSessionSettings(runtime: $0.runtimeKind.runtime, machineID: $0.machineID)
+            }
         }
         let arriving = model.workspace.isArriving(conversation?.id)
+        // A switch waits for the turn, and any question it asks, to end.
+        let switchWaits = pick != nil && (session?.isRunning == true || interaction != nil)
         return ConversationComposer(
-            placeholder: composerPlaceholder(agent: agent, runtimeKind: conversation?.runtimeKind),
+            placeholder: composerPlaceholder(agent: pick == nil ? agent : nil, runtimeKind: runtimeKind),
             draft: draft.binding,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
@@ -698,19 +735,20 @@ struct CloudConversation: View {
             supportsGoals: WorkspaceGoal.supports(runtimeKind),
             showsSessionControls: hasRuntime,
             showsPermissionControl: hasRuntime && runtimeKind?.offersPermissions == true,
-            sessionMetadataLoading: hasRuntime && (settings == nil || session?.optionsLoading == true),
+            sessionMetadataLoading: hasRuntime && (settings == nil
+                || (pick == nil ? session?.optionsLoading == true : newChatOptionsLoading == pickKey)),
             sessionMetadata: hasRuntime ? settings : nil,
             harnessLogo: runtimeKind.map(HarnessLogo.init(runtimeKind:)),
             sessionControlsDisabled: !hasRuntime || (conversation != nil && !canChangeChoices),
             sessionControlsPending: starting != nil,
-            sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)),
+            sendDisabled: sendInProgress || (conversation != nil && (isReadOnly || !hasRuntime)) || switchWaits,
             startsCollapsed: startsComposerCollapsed,
             collapseOverride: $composerCollapseOverride,
             focusRequestGeneration: focusRequestGeneration,
             onActivate: onActivatePanel,
-            onSelectModel: { selection in updateSettings(SessionSettingsChange(model: selection)) },
-            onSelectThinking: { selection in updateSettings(SessionSettingsChange(thinking: selection)) },
-            onSelectPermission: { selection in updateSettings(SessionSettingsChange(permission: selection)) },
+            onSelectModel: { selection in choose(SessionSettingsChange(model: selection)) },
+            onSelectThinking: { selection in choose(SessionSettingsChange(thinking: selection)) },
+            onSelectPermission: { selection in choose(SessionSettingsChange(permission: selection)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in
@@ -754,12 +792,16 @@ struct CloudConversation: View {
                     choosingProject = false
                 }
             },
-            // Its harness is fixed: the others on its machine show dimmed.
+            // Another harness on its machine can be picked for its next
+            // message, which hands the chat's context to it.
             harnesses: conversation.map { current in
-                ComposerHarness.list(model.workspace.agents(on: current.machineID), current: current.runtime, locked: true)
-            } ?? []
+                ComposerHarness.list(model.workspace.agents(on: current.machineID), current: pick?.runtime ?? chatRuntime)
+            } ?? [],
+            onSelectHarness: conversation == nil ? nil : { choice in selectHarness(choice) }
         )
         .disabled(conversation?.isArchived == true)
+        .task(id: pickKey) { await loadPickedOptions() }
+        .task(id: session?.harnessPick?.question) { await session?.readPickedChoices() }
         .alert("Project could not be changed", isPresented: Binding(
             get: { projectSelectionError != nil },
             set: { if !$0 { projectSelectionError = nil } }
@@ -782,6 +824,42 @@ struct CloudConversation: View {
     private func updateSettings(_ change: SessionSettingsChange) {
         guard let session, canChangeChoices else { return }
         Task { await session.updateSettings(change) }
+    }
+
+    /// A choice in the menus: for the harness picked for the next message
+    /// while one is, else for the chat at once.
+    private func choose(_ change: SessionSettingsChange) {
+        guard let session, session.harnessPick != nil else { return updateSettings(change) }
+        if canChangeChoices { session.pick(change) }
+    }
+
+    /// Another harness picked waits for the next message; the chat's own
+    /// takes the pick back; one not ready opens its settings.
+    private func selectHarness(_ choice: ComposerHarness) {
+        guard let session, let conversation, canChangeChoices else { return }
+        switch choice.state {
+        case .available: session.pick(choice.runtimeKind.runtime)
+        case .unavailable:
+            model.navigation.pendingConnectionsScope =
+                SettingsHarnessScope(runtimeKind: choice.runtimeKind, machineID: conversation.machineID).scope
+        case .selected: break
+        }
+    }
+
+    /// The machine and harness picked for the chat's next message.
+    private var pickKey: String? {
+        guard let conversation, let pick = session?.harnessPick else { return nil }
+        return conversation.machineID + " " + pick.runtime.rawValue
+    }
+
+    /// Asks the chat's machine what the harness picked offers there.
+    private func loadPickedOptions() async {
+        guard let key = pickKey, let conversation, let pick = session?.harnessPick else { return }
+        if session?.pickedSettings(machineID: conversation.machineID, in: model.settings)?.modelOptions.isEmpty ?? true {
+            newChatOptionsLoading = key
+        }
+        await model.settings.loadNewChatOptions(runtime: pick.runtime, machineID: conversation.machineID, machines: model.machines)
+        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
     }
 
     private func openAttachment(_ attachment: SessionMessageAttachment) {
@@ -1477,7 +1555,11 @@ struct MessageRow: View, Equatable {
     }
 
     var body: some View {
-        if message.role == .system {
+        if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
+            HarnessHandoffDivider(notice: notice)
+        } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
+            ModelChangeDivider(notice: notice)
+        } else if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {
                 Image(systemName: "info.circle")
                 Text(message.content)
@@ -1539,6 +1621,13 @@ struct MessageRow: View, Equatable {
             // Each part owns the gap above it: the work log ends with the
             // gap to the reply, and the previews and card start with theirs.
             VStack(alignment: .leading, spacing: 0) {
+                // The harness and model the turn ran with, or runs with.
+                if let ran = run?.ran {
+                    HarnessModelLabel(stamp: ran, size: 11)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .padding(.bottom, ConversationMetrics.labelGap)
+                }
                 if let run {
                     ConversationWorkTranscript(
                         run: run,
