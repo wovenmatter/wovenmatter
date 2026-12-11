@@ -242,6 +242,12 @@ export const requestSchema = z.discriminatedUnion("type", [
     titles: modelRefText.optional(),
     titlesReasoning: z.string().max(16).optional(),
   }),
+  z.strictObject({
+    id: requestId,
+    type: z.literal("models.setContextWindow"),
+    model: modelRefText,
+    contextWindow: z.number().int().positive(),
+  }),
   // A bot's container: state, idle status and restart list.
   z.strictObject({ id: requestId, type: z.literal("bots.environment"), botId }),
   // Recreate a bot's container from a clean image, keeping its storage.
@@ -642,6 +648,8 @@ export type ModelOption = {
   name: string;
   reasoning: boolean;
   contextWindow: number;
+  /** The windows it can run with, when there is a choice (`models.setContextWindow`). */
+  contextWindows?: number[];
   maxTokens?: number;
   input?: string[];
   unsupportedReasoning?: string[];
@@ -722,6 +730,7 @@ export type Replies = {
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
   "models.setRoles": { roles: Roles; restartRequired: false };
+  "models.setContextWindow": { saved: true };
   "bots.environment": { environment: EnvironmentSummary };
   "bots.rebuild": { rebuilt: true };
   "bots.stop": { stopped: true };

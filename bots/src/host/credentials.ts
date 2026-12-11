@@ -56,6 +56,16 @@ export function toWire(credential: Credential): HostCredential {
 const expiresSoon = (credential: Credential | undefined) =>
   credential?.type === "oauth" && Number(credential.expires) <= Date.now() + EXPIRY_MARGIN_MS;
 
+/**
+ * What tells one sign-in from another: an API key itself, a subscription's account. A renewed
+ * token is the same sign-in. Unknown for a subscription that names no account.
+ */
+function identity(credential: Credential | undefined): string | undefined {
+  if (credential?.type === "api_key") return `key:${credential.key ?? ""}`;
+  const account = credential?.type === "oauth" ? (credential.accountId ?? credential.email) : undefined;
+  return typeof account === "string" && account ? `account:${account}` : undefined;
+}
+
 type Known = { readonly credential: Credential | undefined; readonly at: number };
 
 /**
@@ -70,8 +80,14 @@ export class ServerCredentials implements CredentialStore {
   readonly #fetching = new Map<string, Promise<Credential | undefined>>();
   readonly #chains = new Map<string, Promise<unknown>>();
 
-  constructor(call: HostCall) {
+  readonly #changed: ((providerId: string) => void) | undefined;
+  /** Whose credential the server last gave each provider, kept through `invalidate`. */
+  readonly #last = new Map<string, string>();
+
+  /** `changed` hears of a provider whose credential the server now gives differently. */
+  constructor(call: HostCall, changed?: (providerId: string) => void) {
     this.#call = call;
+    this.#changed = changed;
   }
 
   /** Forget what the server said (a connection changed in Woven settings). */
@@ -98,6 +114,12 @@ export class ServerCredentials implements CredentialStore {
       )
       .then((credential) => {
         this.#values.set(providerId, { credential, at: Date.now() });
+        const now = identity(credential);
+        if (now !== undefined) {
+          const before = this.#last.get(providerId);
+          this.#last.set(providerId, now);
+          if (before !== undefined && before !== now) this.#changed?.(providerId);
+        }
         return credential;
       })
       .finally(() => this.#fetching.delete(providerId));

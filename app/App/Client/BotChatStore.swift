@@ -135,7 +135,12 @@ final class BotChatStore {
             guard case .event(let botID, let conversationID, let event)? = try? value.decode(BotsWire.Message.self),
                   botID == key.botID, conversationID == viewedID else { return }
             state.apply(event)
-            if case .error(let message) = event { error = message }
+            switch event {
+            case .error(let message): error = message
+            // A retry that got through: its notice has nothing left to say.
+            case .entry(let entry) where entry.role == "assistant": error = nil
+            default: break
+            }
             if case .run(started: false) = event {
                 // Thread titles may have been generated meanwhile.
                 Task { [weak bots] in await bots?.loadThreads(botID: botID) }

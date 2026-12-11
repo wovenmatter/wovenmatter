@@ -176,7 +176,7 @@ export class RuntimeOperations {
     for (const [botId, conversations] of interrupted) {
       const bot = await this.#manager.get(botId).catch(() => undefined);
       for (const conversationId of conversations) {
-        await bot?.send(INTERRUPTED_NOTE, conversationId).catch((error: unknown) =>
+        await bot?.send(INTERRUPTED_NOTE, conversationId, 0, undefined, { hidden: true }).catch((error: unknown) =>
           this.#log(`bot ${botId}: could not tell it about the update: ${String(error)}`),
         );
       }

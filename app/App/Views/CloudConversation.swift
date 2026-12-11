@@ -635,7 +635,7 @@ struct CloudConversation: View {
             onDropFiles: onDropFiles,
             onCommandNavigation: onCommandNavigation,
             onSend: { sendFromComposer() },
-            projectLabel: newChat.projectName ?? "All projects",
+            projectLabel: newChat.projectName ?? "No project",
             projectChoices: newChat.projectChoices,
             selectedProjectID: newChat.projectID,
             projectSelectionDisabled: sendInProgress,
@@ -650,7 +650,15 @@ struct CloudConversation: View {
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
         )
-        .task(id: Self.optionsKey(newChat)) { await loadOptions(of: newChat) }
+        // Again when any machine reports other options, such as a model server connected meanwhile.
+        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
+            await loadOptions(of: newChat)
+        }
+    }
+
+    private struct NewChatOptionsKey: Equatable {
+        let chat: String
+        let options: RuntimeOptions?
     }
 
     private static func optionsKey(_ newChat: NewChatPresentation) -> String {
@@ -719,8 +727,8 @@ struct CloudConversation: View {
                 return { Task { await session.stop() } }
             },
             projectLabel: conversation.map { current in
-                model.projectName(ofFolder: current.folderID) ?? "All projects"
-            } ?? starting.map { _ in model.projectName(ofFolder: startingFolderID) ?? "All projects" },
+                model.projectName(ofFolder: current.folderID) ?? "No project"
+            } ?? starting.map { _ in model.projectName(ofFolder: startingFolderID) ?? "No project" },
             // The projects with a folder on the chat's device.
             projectChoices: conversation.map { current in
                 model.projects.filter { $0.machineIDs.contains(current.machineID) }

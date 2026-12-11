@@ -175,7 +175,7 @@ struct ConversationComposer: View {
             if let projectLabel {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("All projects") { onSelectProject?(nil) }
+                        Button("No project") { onSelectProject?(nil) }
                             .disabled(selectedProjectID == nil)
                         if !projectChoices.isEmpty {
                             Section("Projects") {
