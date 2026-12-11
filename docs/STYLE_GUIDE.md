@@ -221,6 +221,13 @@ when an intentional design change is accepted.
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
   reachable. Native harnesses sign in on their own agent pages.
+  A local model server's row opens to its URL and last check with Check again,
+  Replace key and Remove…, then its models spaced apart: each model's display
+  name (the server's `name`, else one read from its id) over its exact ID in
+  small selectable monospace with a copy button, and on the right the context
+  window Pi Durable uses with its source (Reported by server, Your override, or
+  Default). One model's Override context window editor opens at a time, on the
+  theme-whisper surface, saying what the number does and when it applies.
 - **GitHub:** one SSH key, access token, and git identity for agents and bots
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
