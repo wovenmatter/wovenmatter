@@ -155,6 +155,8 @@ public struct ForkSession: Request {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  /// The groups of Woven tools it may use; nil for the chat's own.
+  public var tools: Set<ToolGroup>?
   public var text: String
   public var attachments: [Attachment]
   /// What the person had open beside the chat, as `SendTurn.context`.
@@ -162,14 +164,15 @@ public struct ForkSession: Request {
   /// The machine whose app the person sent it from, as `SendTurn.fromMachine`.
   public var fromMachine: String?
   public init(sessionID: String, through: String? = nil, sideChat: Bool = false, model: String? = nil, thinking: String? = nil,
-              permission: String? = nil, text: String, attachments: [Attachment] = [], context: String? = nil,
-              fromMachine: String? = nil) {
+              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
+              context: String? = nil, fromMachine: String? = nil) {
     self.sessionID = sessionID
     self.through = through
     self.sideChat = sideChat
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.tools = tools
     self.text = text
     self.attachments = attachments
     self.context = context

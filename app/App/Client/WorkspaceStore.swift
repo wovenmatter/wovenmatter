@@ -203,12 +203,12 @@ final class WorkspaceStore {
     /// Marks the subagents their parents look after: those whose parent is
     /// listed and not archived, unless they wait for the person's approval.
     /// They are never unread. One whose parent is archived or gone is the
-    /// person's again. Side chats are never unread either.
+    /// person's again. So are side chats, unless they wait for approval.
     private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
         let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
         return conversations.map { chat in
             var chat = chat
-            chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval || chat.sideChatOf != nil
+            chat.isQuiet = (chat.parentID.map(parents.contains) == true || chat.sideChatOf != nil) && chat.awaiting != .approval
             return chat
         }
     }
@@ -433,7 +433,7 @@ final class WorkspaceStore {
         let session = try await owner.call(ForkSession(
             sessionID: fork.sessionID, through: fork.through, sideChat: fork.sideChat,
             model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
-            text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
             context: input.visibleWorkspace?.promptContext, fromMachine: server?.remote?.machine.id))
         return started(session)
     }

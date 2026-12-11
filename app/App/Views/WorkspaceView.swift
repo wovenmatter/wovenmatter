@@ -394,6 +394,12 @@ struct WorkspaceView: View {
             if value != .workspace { DictationModel.shared.leaveWorkspace() }
         }
         .onChange(of: allAgents.map(\.id)) { _, _ in selectDefaults() }
+        // A fork is let go once its panel shows a chat: the next new chat there is one of its own.
+        .onChange(of: chatPanels.panels.map(\.conversationID)) { _, _ in
+            for panel in chatPanels.panels where panel.conversationID != nil && newChatDrafts[panel.id]?.fork != nil {
+                newChatDrafts[panel.id] = nil
+            }
+        }
         .onChange(of: workspaceConversationIDs) { oldIDs, ids in
             reconcileConversations(oldIDs: oldIDs, ids: ids)
         }
@@ -1289,7 +1295,10 @@ struct WorkspaceView: View {
             _ = chatPanels.setConversation(nil, in: panelID)
         }
         if sideChat == nil {
-            newChatDrafts[panelID] = NewChatDraft(forking: chat, through: request.through, sideChat: request.sideChat)
+            var draft = NewChatDraft(forking: chat, through: request.through, sideChat: request.sideChat)
+            // It starts with the chat's tools; nil leaves them to the chat's owner.
+            if model.agentTools.hasPolicy(for: chat.id) { draft.tools = model.agentTools.policy(for: chat.id).enabled }
+            newChatDrafts[panelID] = draft
         }
         _ = chatPanels.activatePanel(panelID)
         chatPanels.focusComposer(in: panelID)

@@ -717,16 +717,20 @@ the owner of the chat it forks (`session.fork`), which saves it, starts its
 runtime and sends the message, and removes it while it is still empty if the
 message cannot go. It is in the chat's folder and directory on the chat's
 machine and harness, with the chat's tools and choices, the person's picks
-over them.
+over them; none of them changes what the next new chat starts with.
 
 Nothing of the chat is copied or changed. The fork's synced row names the
 chat (`forked_from`, or `side_chat_of` for a side chat) and the item it
 carries the conversation through (`forked_through`: the end of the chosen
 turn, or of the newest ended turn for a side chat; a turn still running cannot
-be chosen), written once. The harness holds the carried conversation: as each
-turn begins, an ACP runtime names a cursor before it (`cursor_update`), and the
-owner records it locally with the last item saved before that turn and the
-native session it belongs to (`native_fork_points`, never synced). The fork's
+be chosen), written once. A turn ends with its `turnEnded` notice, or, for one
+without (older, or cut short), just before the next message. The harness holds
+the carried conversation: as each turn begins, an ACP runtime names a cursor
+before it (`cursor_update`), and the owner records it locally with the last
+item saved before that turn and the native session it belongs to
+(`native_fork_points`, never synced), for a turn that gives the native session
+only its message: one handed what it missed holds that as text, not as the
+items. The fork's
 first native session is the chat's, forked by its harness before the first
 turn after the chosen one when nothing was said between, or whole when nothing
 was said after it, no turn runs and it has every item. Where neither holds
@@ -738,8 +742,8 @@ loses its native session later.
 
 A side chat's first message tells its agent that it is an aside from the
 chat, which goes on without it, and that nothing it says reaches the chat. It
-is in no list and never unread; the chat's menu opens it beside the chat, and
-it is deleted with the chat. Side chats have none of their own. A fork is an
+is in no list and never unread unless it waits for approval; the chat's menu
+opens it beside the chat, and it is deleted with the chat. Side chats have none of their own. A fork is an
 ordinary chat in the chat's project, and its chat opens with a rule naming the
 chat it was forked from.
 

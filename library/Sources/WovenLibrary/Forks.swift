@@ -27,22 +27,42 @@ extension Library {
   }
 
   /// The end of the turn the item `itemID` lies in, the item a fork carries
-  /// the conversation through: its `turnEnded` notice, by its sequence. Nil
-  /// while that turn runs. Without an item, the newest turn's end, or 0 when
-  /// no turn has ended.
-  public func turnEnd(sessionID: String, containing itemID: String?) async throws -> Int? {
+  /// the conversation through: its `turnEnded` notice, else (a turn from
+  /// before those, or one cut short) the item before the next message the
+  /// person or an agent sent, else, for the newest turn, the newest item.
+  /// Nil while that turn runs (`running`). Without an item, the newest turn
+  /// that ended: the newest item, or while a turn runs, the item before it.
+  public func turnEnd(sessionID: String, containing itemID: String?, running: Bool) async throws -> Int? {
     try await read { db in
-      let ends = "session_id = ? AND deleted = 0 AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded'"
-      guard let itemID else {
-        return try db.query("SELECT MAX(sequence) AS sequence FROM session_items WHERE \(ends)", [.text(sessionID)])
-          .first?.integer("sequence").map(Int.init) ?? 0
+      let live = "session_id = ? AND deleted = 0"
+      func first(_ condition: String, after sequence: Int64) throws -> Int? {
+        try db.query("SELECT MIN(sequence) AS sequence FROM session_items WHERE \(live) AND sequence > ? AND \(condition)",
+                     [.text(sessionID), .integer(sequence)]).first?.integer("sequence").map(Int.init)
       }
-      guard let item = try db.query("SELECT sequence FROM session_items WHERE id = ? AND session_id = ? AND deleted = 0",
+      let newest = try db.query("SELECT MAX(sequence) AS sequence FROM session_items WHERE \(live)", [.text(sessionID)])
+        .first?.integer("sequence").map(Int.init) ?? 0
+      guard let itemID else {
+        guard running else { return newest }
+        // The running turn began with the newest message after the newest turn's end.
+        let ended = try db.query("""
+          SELECT MAX(sequence) AS sequence FROM session_items
+            WHERE \(live) AND kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded'
+          """, [.text(sessionID)]).first?.integer("sequence").map(Int.init) ?? 0
+        let began = try first("kind = 'userMessage'", after: Int64(ended)).map { $0 - 1 }
+        return began.map { max($0, ended) } ?? ended
+      }
+      guard let item = try db.query("SELECT sequence FROM session_items WHERE id = ? AND \(live)",
                                     [.text(itemID), .text(sessionID)]).first?.integer("sequence") else {
         throw LibraryError(.notFound, "No item \(itemID) in session \(sessionID).")
       }
-      return try db.query("SELECT sequence FROM session_items WHERE \(ends) AND sequence >= ? ORDER BY sequence LIMIT 1",
-                          [.text(sessionID), .integer(item)]).first?.integer("sequence").map(Int.init)
+      let ended = try first("kind = 'notice' AND json_extract(body, '$.notice.kind') = 'turnEnded'", after: item - 1)
+      let next = try first("kind = 'userMessage'", after: item)
+      switch (ended, next) {
+      case (let ended?, let next?): return min(ended, next - 1)
+      case (let ended?, nil): return ended
+      case (nil, let next?): return next - 1
+      case (nil, nil): return running ? nil : newest
+      }
     }
   }
 

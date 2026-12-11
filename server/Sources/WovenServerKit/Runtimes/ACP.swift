@@ -259,17 +259,23 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         // Another chat's native session, copied whole or up to a cursor it
         // named, as a new one this process serves.
         guard initialized["agentCapabilities"]?["sessionCapabilities"]?["fork"] != nil else {
-          throw RuntimeError.failed("\(profile.kind.rawValue) cannot fork a session.")
+          throw RuntimeError.forkRefused("\(profile.kind.rawValue) cannot fork a session.")
         }
         var params = sessionParams
         params["sessionId"] = .string(fork.handle)
         if let cursor = fork.cursor { params["cursorId"] = .string(cursor) }
         // Whatever of the copied history it reports is history, as a resumed session's replay is.
         await state.setReplaying(true)
-        let forked = try await connection.request("session/fork", .object(params))
+        let forked: JSONValue
+        do {
+          forked = try await connection.request("session/fork", .object(params))
+        } catch let error as ACPError {
+          await state.setReplaying(false)
+          throw RuntimeError.forkRefused(error.message)
+        }
         await state.setReplaying(false)
         guard let id = forked["sessionId"]?.string, !id.isEmpty else {
-          throw RuntimeError.failed("\(profile.kind.rawValue) did not fork the session.")
+          throw RuntimeError.forkRefused("\(profile.kind.rawValue) did not fork the session.")
         }
         handle = id
         await state.capture(forked)

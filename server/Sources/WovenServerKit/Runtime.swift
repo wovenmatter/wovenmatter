@@ -153,12 +153,15 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
   case nativeSessionGone
   /// The runtime takes this choice only as it starts.
   case takenAtStart
+  /// The harness would not fork the native session asked for (`RuntimeStart.fork`).
+  case forkRefused(String)
   case failed(String)
 
   public var description: String {
     switch self {
     case .nativeSessionGone: "The runtime no longer has this session."
     case .takenAtStart: "The runtime takes this choice only as it starts."
+    case .forkRefused(let message): message
     case .failed(let message): message
     }
   }

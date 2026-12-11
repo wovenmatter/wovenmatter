@@ -698,5 +698,18 @@ func forksCarryTheConversationThroughTheChosenTurn() async throws {
     // A side chat goes with its chat.
     _ = try await client.call(DeleteSession(sessionID: chat.id))
     #expect(try await client.call(ListSessions(ids: [side.id, fork.id])).map(\.id) == [fork.id])
+
+    // A chat from before turns ended with a notice forks through the chosen reply all the same.
+    guard !cursors else { continue }
+    let old = try await client.call(CreateSession(runtime: .codex, title: "Old"))
+    var reply: SessionItem?
+    for text in ["first", "second"] {
+      _ = try await machine.server.library.appendItem(sessionID: old.id, content: .userMessage(text: "old \(text)"))
+      let saved = try await machine.server.library.appendItem(sessionID: old.id, content: .assistantMessage(text: "Old \(text)"))
+      reply = reply ?? saved
+    }
+    let oldFork = try await client.call(ForkSession(sessionID: old.id, through: try #require(reply).id, text: "fork"))
+    let carried = try #require(assistantTexts(try await endedTurn(client, oldFork.id)).first)
+    #expect(carried.contains("person: old first") && !carried.contains("old second"))
   }
 }

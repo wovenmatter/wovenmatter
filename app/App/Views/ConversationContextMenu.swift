@@ -139,10 +139,10 @@ struct ConversationContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let targets = moveTargets
-        // A side chat is offered where the harness forks and the device is online; a side chat has none.
+        // A new side chat is offered where the harness forks and the device is online; a side chat has none.
         let forks = conversation.sideChatOf == nil && !conversation.isArchived
             && model?.machines.forks(conversation.runtime, on: conversation.machineID) == true
-        let sideChats = forks ? model?.workspace.sideChats(of: conversation.id) ?? [] : []
+        let sideChats = model?.workspace.sideChats(of: conversation.id) ?? []
         let pin = inboxPin ?? RowPin(
             isPinned: conversation.isPinned, neighbors: pinnedNeighbors,
             setPinned: { onAction(conversation, .setPinned($0)) }, move: { onAction(conversation, .movePin($0)) })
@@ -162,16 +162,16 @@ struct ConversationContextMenu: ViewModifier {
                     }
                     .help("Move this chat to another project or device")
                 }
-                if forks {
-                    if sideChats.isEmpty {
-                        Button("Side chat") { onAction(conversation, .sideChat(nil)) }
-                    } else {
-                        Menu("Side chat") {
+                if sideChats.isEmpty {
+                    if forks { Button("Side chat") { onAction(conversation, .sideChat(nil)) } }
+                } else {
+                    Menu("Side chat") {
+                        if forks {
                             Button("New side chat") { onAction(conversation, .sideChat(nil)) }
                             Divider()
-                            ForEach(sideChats) { chat in
-                                Button(chat.title) { onAction(conversation, .sideChat(chat.id)) }
-                            }
+                        }
+                        ForEach(sideChats) { chat in
+                            Button(chat.title) { onAction(conversation, .sideChat(chat.id)) }
                         }
                     }
                 }

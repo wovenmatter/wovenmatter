@@ -602,12 +602,13 @@ actor SessionManager {
 
   /// Starts a fork of a chat this machine owns, or a side chat of it
   /// (`ForkSession`), as `start` starts a chat: in the chat's folder and
-  /// directory, on its harness, with its choices and tools and `given` over
-  /// them, carrying its conversation through the end of the turn `item`
-  /// lies in, or of its newest ended turn without one. Its native session
+  /// directory, on its harness, with its choices and tools and `given` and
+  /// `tools` over them, none of which changes what a new chat starts with,
+  /// carrying its conversation through the end of the turn `item` lies in,
+  /// or of its newest ended turn without one. Its native session
   /// forks the chat's as it first opens (`SessionHost.currentOpening`).
   /// `first` says its first message.
-  nonisolated func fork(_ sourceID: String, item: String?, sideChat: Bool, given: SessionChoices,
+  nonisolated func fork(_ sourceID: String, item: String?, sideChat: Bool, given: SessionChoices, tools: Set<ToolGroup>?,
                         first: @escaping @Sendable (SessionHost) async throws -> Void) async throws -> Session {
     guard let source = try await library.session(sourceID) else { throw ProtocolError(.notFound, "No session \(sourceID).") }
     guard source.machineID == library.machineID else {
@@ -617,7 +618,8 @@ actor SessionManager {
       throw ProtocolError(.badRequest, "\(SessionHost.harnessName(source.runtime)) cannot fork a chat.")
     }
     guard !sideChat || source.sideChatOf == nil else { throw ProtocolError(.badRequest, "A side chat has no side chats of its own.") }
-    guard let through = try await library.turnEnd(sessionID: sourceID, containing: item) else {
+    let running = await openHost(for: sourceID)?.isRunning == true
+    guard let through = try await library.turnEnd(sessionID: sourceID, containing: item, running: running) else {
       throw ProtocolError(.busy, "That turn is still running. Fork it once it ends.")
     }
     // A level goes with its model: one picked alone keeps the chat's level only with the chat's model.
@@ -625,7 +627,7 @@ actor SessionManager {
                                  thinking: given.thinking ?? (given.model == nil ? source.thinking : nil),
                                  permission: given.permission ?? source.permission)
     return try await start(runtime: source.runtime, title: ConversationTitles.untitled, folderID: source.folderID,
-                           directory: source.directory, given: choices, tools: source.tools, byPerson: true,
+                           directory: source.directory, given: choices, tools: tools ?? source.tools,
                            fork: (sourceID, through, sideChat), first: first).session
   }
 
@@ -1499,7 +1501,9 @@ actor SessionHost {
     }
     untaken = !isCommand
     turnRan = ran
-    forkPointAfter = isCommand ? nil : before
+    // Only a turn that gives the native session just its message: one
+    // handed what it missed holds that only as text, not the items.
+    forkPointAfter = if case .message(let after) = start { after } else { nil }
     setRun(.running)
     do {
       try await live.send(turn)
@@ -2502,8 +2506,8 @@ actor SessionHost {
     let opening = Opening(number: openings, handle: handle, task: Task {
       do {
         return try await runtime.open(start)
-      } catch _ where start.fork != nil {
-        // The harness could not fork it there after all: a new native
+      } catch RuntimeError.forkRefused {
+        // The harness would not fork it there after all: a new native
         // session, given the conversation it forks.
         try await library.startForkNativeSession(sessionID, runtime: runtime.kind)
         var fresh = start

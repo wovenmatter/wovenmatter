@@ -522,7 +522,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     let delivered = told
     let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
     do {
-      return try await sessions.fork(request.sessionID, item: request.through, sideChat: request.sideChat, given: given) { host in
+      return try await sessions.fork(request.sessionID, item: request.through, sideChat: request.sideChat, given: given,
+                                     tools: request.tools) { host in
         try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine)
       }
     } catch let failure as SessionNotStarted {
