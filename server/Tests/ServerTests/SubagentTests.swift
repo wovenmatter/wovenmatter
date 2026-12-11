@@ -864,38 +864,6 @@ func aSubagentRunsNoBroaderThanTheSessionThatStartsOrChangesIt() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func subagentsNestThreeDeepAndTwentyAtOnce() async throws {
-  let crew = Crew("crewA")
-  let machine = try await Node.start([crew])
-  defer { machine.server.stopLater() }
-  let lead = try await machine.chat(crew, "Lead")
-  var parent = lead.id
-  for depth in 1...3 {
-    parent = try await machine.start(crew, from: parent, title: "Depth \(depth)", message: "Done")
-  }
-  let deep = try await machine.call("start_session", as: parent, [
-    "runtime": .string("crewA"), "title": .string("Too deep"), "message": .string("Done")])
-  #expect(deep.isError && text(deep).contains("3 levels deep"), "\(text(deep))")
-
-  // Started at once, they count each other.
-  let busy = try await machine.chat(crew, "Busy")
-  let started = try await withThrowingTaskGroup(of: Bool.self) { group in
-    for index in 0..<22 {
-      group.addTask {
-        try await !machine.call("start_session", as: busy.id, [
-          "runtime": .string("crewA"), "title": .string("Worker \(index)"), "message": .string("hold:workers")]).isError
-      }
-    }
-    return try await group.reduce(0) { $0 + ($1 ? 1 : 0) }
-  }
-  #expect(started == 20)
-  let more = try await machine.call("start_session", as: busy.id, [
-    "runtime": .string("crewA"), "title": .string("One more"), "message": .string("Done")])
-  #expect(more.isError && text(more).contains("20 of this session's subagents are still working"), "\(text(more))")
-  await crew.release("workers")
-}
-
-@Test(.timeLimit(.minutes(1)))
 func aSubagentGetsNoToolGroupItsParentLacks() async throws {
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])

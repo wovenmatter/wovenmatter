@@ -327,30 +327,20 @@ private let sessionTools: [WovenTool] = [
     groups: [.sessions],
     run: { call in
       let tools = call.tools
-      // A chat session's subagents nest and multiply only so far: decided where its own row is.
+      // A chat session's Stop during the start is checked where its own row is.
       let parentID = call.caller.isChatSession && !call.forwarded ? call.caller.sessionID : nil
-      var underway: Subagents.Underway?
-      if let parentID {
-        if let refused = await tools.subagents.reserve(toStartFrom: parentID) { throw ToolFailure("No session was started. \(refused)") }
-        underway = await tools.subagents.underway(from: parentID, to: nil)
-      }
+      let underway = if let parentID { await tools.subagents.underway(from: parentID, to: nil) } else { Subagents.Underway?.none }
       let started: ToolResult
-      do {
-        let (owner, folderID) = try await tools.place(call)
-        if let forwarded = try await call.forward(to: owner) {
-          // The caller addresses the session next from here: this machine holds it before it hears.
-          if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
-          started = forwarded
-        } else {
-          started = try await tools.startHere(call, folderID: folderID)
-        }
-      } catch {
-        if let parentID { await tools.subagents.release(parentID, started: nil) }
-        throw error
+      let (owner, folderID) = try await tools.place(call)
+      if let forwarded = try await call.forward(to: owner) {
+        // The caller addresses the session next from here: this machine holds it before it hears.
+        if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
+        started = forwarded
+      } else {
+        started = try await tools.startHere(call, folderID: folderID)
       }
       let childID = started.isError ? nil : started.structuredContent?["sessionID"]?.string
       guard let parentID, let underway else { return await tools.subagentStarted(started, call) }
-      await tools.subagents.release(parentID, started: childID)
       let result = await tools.subagentStarted(started, call)
       // Stop on this chat came while it started: it stops too.
       if let childID, let child = try? await tools.library.session(childID),

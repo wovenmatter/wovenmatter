@@ -2,15 +2,13 @@ import SwiftUI
 import WovenProtocol
 
 /// Where a chat's subagents stand, over its composer: "2 working · 1 done ·
-/// 3 subagents", which opens their tree, three levels deep, each row what its
-/// card shows, opening its chat. Absent while the chat has none.
+/// 3 subagents", which opens their whole tree, each row what its card shows,
+/// opening its chat. Absent while the chat has none.
 struct ConversationSubagentOverview: View {
     let parentID: String
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openWorkspaceConversation) private var open
     @State private var shown = false
-
-    static let depth = 3
 
     var body: some View {
         let children = model?.workspace.subagents(of: parentID) ?? []
@@ -65,9 +63,7 @@ struct ConversationSubagentOverview: View {
     private func rows(_ chats: [WorkspaceConversationRecord], level: Int) -> AnyView {
         AnyView(ForEach(chats) { chat in
             row(chat, level: level)
-            if level + 1 < Self.depth {
-                rows(model?.workspace.subagents(of: chat.id) ?? [], level: level + 1)
-            }
+            rows(model?.workspace.subagents(of: chat.id) ?? [], level: level + 1)
         })
     }
 

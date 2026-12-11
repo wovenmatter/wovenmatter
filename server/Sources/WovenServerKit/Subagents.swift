@@ -84,10 +84,6 @@ actor Subagents {
   /// The most a parent's subagents' results take in one report, in UTF-8
   /// bytes; the rest are named for `read_session` (T3's inline budget).
   static let inlineBudget = 16_000
-  /// Subagents nest at most this deep: a session with this many ancestors starts none.
-  static let depthLimit = 3
-  /// A session starts no more subagents while this many of its own work.
-  static let workingLimit = 20
   /// After a report could not be sent, the next try waits this long, and
   /// each one after it twice as long as the one before (`setRetryDelay`).
   private(set) var retryDelay: Duration = .seconds(30)
@@ -127,11 +123,6 @@ actor Subagents {
   /// How often each session here was stopped (`cascade`): a start or
   /// message of its under way as that changed is undone (`stoppedMeanwhile`).
   private var stops: [String: Int] = [:]
-  /// Starts under way, by parent: each holds a place among its working
-  /// subagents, so starts at once count each other (`reserve`).
-  private var reserved: [String: Int] = [:]
-  /// Subagents started here, by parent, until a read of the library has them.
-  private var startedLately: [String: Set<String>] = [:]
   /// Subagents on other machines a parent here sent a message, by parent,
   /// with their newest turn end synced as it went: one with no end synced
   /// since may be working on it though it looks settled here.
@@ -785,34 +776,6 @@ actor Subagents {
     if let host = await sessions.openHost(for: sessionID) { mode = await host.inEffect().configuration.permission ?? mode }
     let ranks = PermissionRanks(await sessions.runtime(session.runtime)?.permissionRanks)
     return (mode, ranks.ceiling(mode))
-  }
-
-  /// Why `sessionID` may start no subagent now: it is nested too deep, or
-  /// too many of its own work, counting the starts under way; nil when it
-  /// may, and then a place is held for this start until `release`.
-  func reserve(toStartFrom sessionID: String) async -> String? {
-    let ancestors = (try? await library.ancestors(of: sessionID)) ?? []
-    if ancestors.count >= Self.depthLimit {
-      return "This session is a subagent \(ancestors.count) levels deep, so it starts no subagents of its own. Do the work yourself."
-    }
-    let children = (try? await library.subagents(of: sessionID)) ?? []
-    // Decided with no wait from here on, so starts at once count each other.
-    let lately = (startedLately[sessionID] ?? []).subtracting(children.map(\.session.id))
-    startedLately[sessionID] = lately.isEmpty ? nil : lately
-    let working = children.filter(\.working).count + lately.count + (reserved[sessionID] ?? 0)
-    if working >= Self.workingLimit {
-      return "\(working) of this session's subagents are still working. Wait for some to finish, or stop those you no longer need."
-    }
-    reserved[sessionID, default: 0] += 1
-    return nil
-  }
-
-  /// A start `reserve` held a place for is over: `started` counts as
-  /// working until the library has it.
-  func release(_ sessionID: String, started: String?) {
-    let left = (reserved[sessionID] ?? 1) - 1
-    reserved[sessionID] = left > 0 ? left : nil
-    if let started { startedLately[sessionID, default: []].insert(started) }
   }
 
   /// Where a start or message from `parentID` to its subagent begins: how

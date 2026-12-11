@@ -606,7 +606,7 @@ when an intentional design change is accepted.
   `ConversationSystemDivider` "Subagent of ‹parent›", the parent's title
   opening it. Over the composer, a chat with subagents has one quiet line,
   "2 working · 1 waiting · 1 failed · 3 done · 7 subagents", that opens
-  their tree three levels deep, each row the card's content in two lines
+  their whole tree, each row the card's content in two lines
   (logo ring, title, status, time; then "Model level · Permission · newest
   message"), the same summary as its footer, and "No subagents yet" once
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs

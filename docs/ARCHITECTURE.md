@@ -519,9 +519,9 @@ person or a bot starts have no parent, and bots get none of what follows.
 A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
-- **Limits.** A chat may start subagents three levels deep, and have at most
-  twenty working at once, counting those it is starting and one whose first
-  message has not synced yet. A subagent never runs with more permission than the
+- **Limits.** Nothing caps how deep subagents nest or how many work at once:
+  Woven's instructions tell a subagent to do the work itself and start no
+  subagents unless its task says to. A subagent never runs with more permission than the
   chat that starts or configures it: each runtime ranks its modes in
   `harnesses/catalog.json` (`permissionRanks`, 0 for read-only or planning to
   3 for full access; a mode without a rank counts as 3 when asked for, and as
@@ -609,8 +609,8 @@ person can open, answer, change and stop.
   (`Session.subagent`), never stored. Reports show as compact
   rows that open the subagent; the subagent's chat opens with a rule naming
   its parent. Over the composer, a chat with subagents shows how many are
-  working, waiting, failed and done, which opens their tree, three levels
-  deep, each row what its card shows. While its parent is listed and not in
+  working, waiting, failed and done, which opens their whole tree, each
+  row what its card shows. While its parent is listed and not in
   Trash, a subagent's chat is neither unread nor in the Inbox unless it
   waits for the person's approval; a pin in the Inbox keeps it there. The
   parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
