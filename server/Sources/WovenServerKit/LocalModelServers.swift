@@ -35,6 +35,7 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
                                   reportedNames: names.isEmpty ? nil : names)
     if let existing { saved[existing] = .init(server: server, key: key) } else { saved.append(.init(server: server, key: key)) }
     try await secrets.setLocalModelServers(saved)
+    Task { await sessions.relearn(.piDurable) }
     return server
   }
   router.on(SetLocalModelContextWindow.self) { request, _ in
@@ -52,10 +53,12 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
     windows[request.model] = request.tokens
     saved[index].server.contextWindows = windows.isEmpty ? nil : windows
     try await secrets.setLocalModelServers(saved)
+    Task { await sessions.relearn(.piDurable) }
     return saved[index].server
   }
   router.on(RemoveLocalModelServer.self) { request, _ in
     try await secrets.setLocalModelServers(try await secrets.localModelServers().filter { $0.server.id != request.id })
+    Task { await sessions.relearn(.piDurable) }
     return Done()
   }
 }

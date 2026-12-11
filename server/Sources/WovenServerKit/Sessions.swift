@@ -329,6 +329,15 @@ actor SessionManager {
     }
   }
 
+  /// Reads `kind` again when what it offers changed here, such as its model
+  /// servers, so a new chat offers the change. One not read yet is read when asked.
+  func relearn(_ kind: RuntimeKind) async {
+    while let running = learning[kind] { _ = await running.value }
+    guard learned.remove(kind) != nil else { return }
+    failed[kind] = nil
+    await learn(kind)
+  }
+
   /// Runtimes read since this server started.
   private var learned: Set<RuntimeKind> = []
 

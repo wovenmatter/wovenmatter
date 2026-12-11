@@ -264,14 +264,16 @@ actor Secrets {
   }
 
   /// The model servers as Pi Durable registers them, without their keys, with
-  /// the context window of each model: the one Settings shows, `unknownContextWindow`
-  /// when none is known.
+  /// each model's name and context window as Settings shows them: the window
+  /// `unknownContextWindow` when none is known.
   func piLocalServers() -> JSONValue {
     .array(((try? localModelServers()) ?? []).map { saved in
       let server = saved.server
       let windows = server.models.map { model in (model, JSONValue.integer(Int64(server.effectiveContextWindow(of: model)))) }
+      let names = server.models.map { model in (model, JSONValue.string(server.displayName(of: model))) }
       return .object(["id": .string(server.id), "url": .string(server.url), "models": .array(server.models.map(JSONValue.string)),
-                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first }))])
+                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first })),
+                      "names": .object(Dictionary(names, uniquingKeysWith: { first, _ in first }))])
     })
   }
 

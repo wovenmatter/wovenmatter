@@ -97,14 +97,16 @@ export const unknownContextWindow = 16384;
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
 // a provider `local-server-<uuid>` whose API key comes with the other credentials.
 // `contextWindows` gives a window per model id: the one the person set, else the one
-// the server's catalog reported.
+// the server's catalog reported. `names` gives the name to show per model id, as Settings shows it.
 export function registerLocalServers(runtime, servers = []) {
   for (const server of Array.isArray(servers) ? servers : []) {
     if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
     const windows = server.contextWindows && typeof server.contextWindows === 'object' ? server.contextWindows : {};
+    const names = server.names && typeof server.names === 'object' ? server.names : {};
+    const nameOf = id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].trim() ? names[id].trim() : id;
     runtime.registerProvider(server.id, {
       name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true,
-      models: server.models.map(id => ({ id, name: id, reasoning: false, input: ['text'],
+      models: server.models.map(id => ({ id, name: nameOf(id), reasoning: false, input: ['text'],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 })),
     });

@@ -66,8 +66,20 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   }
 
   /// The name to show for `model`: the one its catalog entry gave, else one read from its id.
+  /// A reported name's trailing note, such as Magnitude's "(NVFP4)", is left out, unless
+  /// another of this server's models would then show the same name.
   public func displayName(of model: String) -> String {
-    reportedNames?[model] ?? Self.readableName(model)
+    guard let reported = reportedNames?[model] else { return Self.readableName(model) }
+    let name = Self.withoutTrailingNote(reported)
+    let shared = models.contains { $0 != model && reportedNames?[$0].map(Self.withoutTrailingNote) == name }
+    return shared ? reported : name
+  }
+
+  /// `name` without a trailing parenthesized note: "Qwen4 35B-A3B (NVFP4)" → "Qwen4 35B-A3B".
+  static func withoutTrailingNote(_ name: String) -> String {
+    guard name.hasSuffix(")"), let open = name.lastIndex(of: "(") else { return name }
+    let rest = name[..<open].trimmingCharacters(in: .whitespaces)
+    return rest.isEmpty ? name : rest
   }
 
   /// A readable name from a model id alone: a Hugging Face id's repository

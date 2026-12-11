@@ -78,10 +78,11 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
   #expect(connected.contextWindows == ["bare": 32768])
   #expect(connected.reportedNames == ["bare": "Bare Model"])
 
-  // Pi Durable is given each model's window as Settings shows it: the small default for one without any.
+  // Pi Durable is given each model's name and window as Settings shows them: the small default for one without any.
   let pi = await server.secretsForTests.piLocalServers().array ?? []
   #expect(pi.first { $0["id"]?.string == earlier }?["contextWindows"] == .object(["old": .integer(16384)]))
   #expect(pi.first { $0["id"]?.string == connected.id }?["contextWindows"] == .object(["qwen-64k": .integer(131072), "bare": .integer(32768)]))
+  #expect(pi.first { $0["id"]?.string == connected.id }?["names"] == .object(["qwen-64k": .string("qwen 64k"), "bare": .string("Bare Model")]))
 
   // Clearing the window the person set leaves the model without one again.
   connected = try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: nil))
@@ -108,6 +109,15 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
   #expect(server.displayName(of: "hf:a/B-GGUF") == "Model B")
   #expect(server.displayName(of: "c") == "c")
   #expect(server.models == ["hf:a/B-GGUF", "c"])
+
+  // A reported name's trailing note, such as Magnitude's quantization, is left out unless two models would then share a name.
+  let magnitude = LocalModelServer(id: "local-server-y", url: "http://127.0.0.1:1/v1", models: ["flash", "q4", "a", "b"], verifiedAt: Date(),
+                                   reportedNames: ["flash": "Qwen3.8 Flash Next (Q2)", "q4": "Qwen4 35B-A3B (NVFP4)",
+                                                   "a": "Gemma 4 (Q4)", "b": "Gemma 4 (Q8)"])
+  #expect(magnitude.displayName(of: "flash") == "Qwen3.8 Flash Next")
+  #expect(magnitude.displayName(of: "q4") == "Qwen4 35B-A3B")
+  #expect(magnitude.displayName(of: "a") == "Gemma 4 (Q4)")
+  #expect(magnitude.displayName(of: "b") == "Gemma 4 (Q8)")
 }
 
 @Test func onlyOneLineNamesThatAreNotTheIdCountAsReportedNames() {
