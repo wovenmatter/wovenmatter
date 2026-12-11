@@ -81,3 +81,24 @@ func aSleepingLinkRetriedNowLinksAtOnce() async throws {
   #expect(try await next(machines.events, b.machineID) { $0?.online == true } != nil)
   #expect(ContinuousClock.now - asked < .seconds(2))
 }
+
+/// The name a device is given reaches the UI's machine list at once, this
+/// machine's too, and unsetting it brings the machine's own name back.
+@Test(.timeLimit(.minutes(1)))
+func aDeviceGoesByTheNameItIsGiven() async throws {
+  let (server, socket) = try await startServer(name: "Studio", tailnet: StandInTailnet())
+  defer { server.stopLater() }
+  let ui = Client(transport: try await connectWebSocket(.unix(path: socket)))
+  _ = try await ui.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
+  let machines = try await ui.subscribe(SubscribeMachines())
+  #expect(machines.reply.map(\.machine.name) == ["Studio"])
+
+  let key = deviceNameSetting(server.machineID)
+  _ = try await ui.call(SetSetting(key: key, value: .string("Desk")))
+  let named = try await next(machines.events, server.machineID) { $0?.machine.name == "Desk" }
+  #expect(named?.machine.ownName == "Studio")
+
+  _ = try await ui.call(SetSetting(key: key, value: .null))
+  let unnamed = try await next(machines.events, server.machineID) { $0?.machine.name == "Studio" }
+  #expect(unnamed != nil && unnamed?.machine.ownName == nil)
+}

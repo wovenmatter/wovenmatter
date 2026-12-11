@@ -81,23 +81,17 @@ final class SettingsStore {
 
     static let maximumDeviceNameLength = 100
 
-    /// The name another device appears as in every Mac's sidebar and composer; nil while
-    /// it goes by the machine's name.
+    /// The name the person gave a device; nil while it goes by the machine's own name.
+    /// This is for editing it: `Machine.name` is what a device goes by everywhere.
     func customDeviceName(of machineID: String) -> String? {
         string(deviceNameSetting(machineID)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Names a device for every Mac. An empty name, or the machine's own, goes back to the
-    /// machine's name. The machine's name never changes.
+    /// Names a device everywhere. An empty name, or the machine's own, goes back to the
+    /// machine's own name, which never changes.
     func setDeviceName(_ name: String, for machine: Machine) async throws {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumDeviceNameLength))
-        try await set(deviceNameSetting(machine.id), to: name.isEmpty || name == machine.name ? .null : .string(name))
-    }
-
-    /// A device's name in the sidebar and the composer: this Mac's own name, or the
-    /// name the person gave another device.
-    func deviceName(of machine: Machine) -> String {
-        machine.isThisMachine ? machine.name : customDeviceName(of: machine.id) ?? machine.name
+        try await set(deviceNameSetting(machine.id), to: name.isEmpty || name == machine.ownName ? .null : .string(name))
     }
 
     // MARK: Conversation titles

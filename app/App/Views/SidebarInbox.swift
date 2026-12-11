@@ -69,6 +69,8 @@ struct SidebarInboxPage: View {
     let folders: [WorkspaceFolderRecord]
     let selection: SidebarSelection
     let selectedBotTarget: BotTarget?
+    /// Off when the navigation rail's New buttons are beside the page.
+    let showsNew: Bool
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let actions: SidebarActions
@@ -101,7 +103,9 @@ struct SidebarInboxPage: View {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
-                RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
+                if showsNew {
+                    RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
+                }
                 filterMenu
             }
             // New's name shows over what follows.
@@ -389,7 +393,7 @@ struct SidebarInboxPage: View {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
             ForEach(machines) { machine in
-                RailFilterChoice(title: model.settings.deviceName(of: machine), chosen: machineID == machine.id) {
+                RailFilterChoice(title: machine.name, chosen: machineID == machine.id) {
                     chooseChats { machineID = machine.id }
                 }
             }

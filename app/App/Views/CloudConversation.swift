@@ -751,9 +751,7 @@ struct CloudConversation: View {
 
     /// The device the chat runs on.
     private var deviceLabel: String? {
-        guard let machineID = conversation?.machineID ?? startingAgent?.machineID,
-              let machine = model.machines.machine(id: machineID) else { return nil }
-        return model.settings.deviceName(of: machine)
+        (conversation?.machineID ?? startingAgent?.machineID).flatMap { model.machines.machine(id: $0)?.name }
     }
 
     /// The chat's choices can be changed: it is not in Trash or gone, and

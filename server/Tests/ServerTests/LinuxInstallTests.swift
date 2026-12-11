@@ -70,6 +70,8 @@ func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
           == LinuxInstall.Target(host: "workstation-home-1", user: nil, machineID: "workstation-id"))
   let renamed = Machine(id: "workstation-id", name: "Home workstation", platform: .linux)
   #expect(try await sshTarget(of: renamed, library: library, peers: peers) == nil)
+  let named = Machine(id: "workstation-id", name: "Home workstation", ownName: "workstation-home-1", platform: .linux)
+  #expect(try await sshTarget(of: named, library: library, peers: peers)?.host == "workstation-home-1")
 
   try await library.setSSHRoute(of: library.machineID, host: "box.example.ts.net", user: "person")
   let recorded = Machine(id: library.machineID, name: "Home workstation", platform: .linux)
