@@ -11,6 +11,8 @@ enum ConversationMenuAction {
     /// To a device, in the project's folder there, or in no project with a nil folder.
     case move(machineID: String, folderID: String?)
     case moveToTrash
+    /// Opens a new side chat of it beside it, or the side chat with this id.
+    case sideChat(String?)
 }
 
 /// The pinned rows just above and below a pinned row in the list it shows in,
@@ -75,6 +77,9 @@ struct RowMenuIdentity: Hashable {
     var settles: String? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
     var moveTargets: [ConversationMoveTarget] = []
+    /// Whether it offers a side chat, and its side chats, by id and title.
+    var forks = false
+    var sideChats: [String] = []
 }
 
 /// A project a chat can move to, or no project, with the devices it can run on there.
@@ -134,6 +139,10 @@ struct ConversationContextMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let targets = moveTargets
+        // A side chat is offered where the harness forks and the device is online; a side chat has none.
+        let forks = conversation.sideChatOf == nil && !conversation.isArchived
+            && model?.machines.forks(conversation.runtime, on: conversation.machineID) == true
+        let sideChats = forks ? model?.workspace.sideChats(of: conversation.id) ?? [] : []
         let pin = inboxPin ?? RowPin(
             isPinned: conversation.isPinned, neighbors: pinnedNeighbors,
             setPinned: { onAction(conversation, .setPinned($0)) }, move: { onAction(conversation, .movePin($0)) })
@@ -153,6 +162,19 @@ struct ConversationContextMenu: ViewModifier {
                     }
                     .help("Move this chat to another project or device")
                 }
+                if forks {
+                    if sideChats.isEmpty {
+                        Button("Side chat") { onAction(conversation, .sideChat(nil)) }
+                    } else {
+                        Menu("Side chat") {
+                            Button("New side chat") { onAction(conversation, .sideChat(nil)) }
+                            Divider()
+                            ForEach(sideChats) { chat in
+                                Button(chat.title) { onAction(conversation, .sideChat(chat.id)) }
+                            }
+                        }
+                    }
+                }
                 Divider()
                 Button("Export messages") { onAction(conversation, .export(.messages)) }
                 Button("Export full run") { onAction(conversation, .export(.fullRun)) }
@@ -164,7 +186,7 @@ struct ConversationContextMenu: ViewModifier {
             .id(RowMenuIdentity(
                 id: conversation.id, title: conversation.title, isPinned: pin.isPinned,
                 actionsRestricted: isRunning, settles: inboxAction?.title, pinnedNeighbors: pin.neighbors,
-                moveTargets: targets
+                moveTargets: targets, forks: forks, sideChats: sideChats.map { $0.id + " " + $0.title }
             ))
     }
 }

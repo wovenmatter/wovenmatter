@@ -80,16 +80,21 @@ extension Library {
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
   /// `parentID`: the chat session whose subagent it is, woken when a turn it
-  /// asked for ends if `wakesParent`.
+  /// asked for ends if `wakesParent`. `fork`: the chat it forks, the item it
+  /// carries that chat's conversation through, and whether it is a side chat
+  /// of it (`Session.forkedFrom`, `sideChatOf`).
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
-                            wakesParent: Bool = false) async throws -> Session {
+                            wakesParent: Bool = false,
+                            fork: (from: String, through: Int, sideChat: Bool)? = nil) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
                           directory: directory, model: model, thinking: thinking, permission: permission,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
-                          parentID: parentID, wakesParent: parentID != nil && wakesParent)
+                          parentID: parentID, wakesParent: parentID != nil && wakesParent,
+                          forkedFrom: fork.flatMap { $0.sideChat ? nil : $0.from }, forkedThrough: fork?.through,
+                          sideChatOf: fork.flatMap { $0.sideChat ? $0.from : nil })
     let toolsValue: SQLValue = try tools.map {
       .text(String(decoding: try Wire.encoder.encode($0.map(\.rawValue).sorted()), as: UTF8.self))
     } ?? .null
@@ -104,6 +109,13 @@ extension Library {
       if let parentID {
         values["parent_id"] = .text(parentID)
         values["parent_wakes"] = .integer(session.wakesParent ? 1 : 0)
+      }
+      if let fork {
+        guard let origin = try writer.row("sessions", fork.from), !origin.bool("deleted") else {
+          throw LibraryError(.notFound, "No session \(fork.from).")
+        }
+        values[fork.sideChat ? "side_chat_of" : "forked_from"] = .text(fork.from)
+        values["forked_through"] = .integer(Int64(fork.through))
       }
       try writer.put("sessions", id: session.id, values)
     }
@@ -1024,7 +1036,9 @@ extension Library {
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,
-                   parentID: row.text("parent_id"), wakesParent: row.bool("parent_wakes"))
+                   parentID: row.text("parent_id"), wakesParent: row.bool("parent_wakes"),
+                   forkedFrom: row.text("forked_from"), forkedThrough: row.integer("forked_through").map(Int.init),
+                   sideChatOf: row.text("side_chat_of"))
   }
 
   private static func toolGroups(_ json: String) -> Set<ToolGroup>? {

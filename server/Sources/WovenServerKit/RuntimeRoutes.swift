@@ -27,6 +27,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
             return status
           }
           if request.checkForUpdates { status.latestVersion = await latest }
+          status.forks = runtime.forks
           return status
         }
       }

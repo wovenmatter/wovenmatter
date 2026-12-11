@@ -19,6 +19,9 @@ struct NewChatDraft: Equatable {
     /// Whether it starts in a new worktree, as chosen in it; nil for its project's
     /// setting. Moving it to another project drops it.
     var worktree: Bool?
+    /// The chat it forks, for a fork or a side chat, which keeps that chat's
+    /// machine, folder and harness.
+    var fork: NewChatFork?
 
     /// Where its text and attachments are kept among the chats' drafts.
     static func draftKey(_ panelID: ChatPanelID) -> String { "new-chat:" + panelID.rawValue }
@@ -30,6 +33,17 @@ struct NewChatDraft: Equatable {
         folderID = folder?.id
         projectID = folder?.projectID
         runtime = harness(machineID)
+    }
+
+    /// A fork of `chat` after the turn of the item `through` (its newest
+    /// ended turn without one), or a side chat of it, starting with the
+    /// chat's own model, thinking level and permission mode.
+    init(forking chat: WorkspaceConversationRecord, through: String?, sideChat: Bool) {
+        machineID = chat.machineID
+        folderID = chat.folderID
+        runtime = chat.runtime
+        chosen = SessionSettingsChange(model: chat.model, thinking: chat.thinking, permission: chat.permission)
+        fork = NewChatFork(sessionID: chat.id, through: through, sideChat: sideChat)
     }
 
     /// Moves it to `folder`, else to `thisMachineID` without a folder. On
@@ -61,6 +75,14 @@ struct NewChatDraft: Equatable {
         chosen = SessionSettingsChange()
         tools = nil
     }
+}
+
+/// The chat a new chat forks (`ForkSession`).
+struct NewChatFork: Equatable {
+    let sessionID: String
+    /// An item of the turn it forks after; nil for the chat's newest ended turn.
+    let through: String?
+    let sideChat: Bool
 }
 
 /// The harness each new chat was last started with, on each machine and on

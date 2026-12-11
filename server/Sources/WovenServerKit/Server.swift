@@ -511,6 +511,27 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
       throw ProtocolError(.failed, "The chat was not started. \(failure.reason)")
     }
   }
+  router.on(ForkSession.self) { request, _ in
+    var told = try deliveredText(request.text, context: request.context)
+    if request.sideChat {
+      let title = try await library.session(request.sessionID)?.title ?? ConversationTitles.untitled
+      told = "This is a side chat: an aside from the chat “\(title)” (Woven session \(request.sessionID)), which goes on "
+        + "without it. You have that chat's context. Answer here, and do not continue or redo that chat's work: "
+        + "nothing said here reaches it.\n\n" + (told ?? request.text)
+    }
+    let delivered = told
+    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    do {
+      return try await sessions.fork(request.sessionID, item: request.through, sideChat: request.sideChat, given: given) { host in
+        try await host.send(request.text, attachments: request.attachments, delivered: delivered, fromMachine: request.fromMachine)
+      }
+    } catch let failure as SessionNotStarted {
+      if failure.kept != nil {
+        throw ProtocolError(.failed, "The chat was kept, since a message reached it. \(failure.reason)")
+      }
+      throw ProtocolError(.failed, "The chat was not forked. \(failure.reason)")
+    }
+  }
   router.on(UpdateSession.self) { request, _ in
     let folder: String?? = request.removeFromFolder == true ? .some(nil) : request.folderID.map { .some($0) }
     return try await library.updateSession(request.sessionID, title: request.title, archived: request.archived,

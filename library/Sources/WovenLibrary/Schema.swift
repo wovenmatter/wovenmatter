@@ -177,7 +177,14 @@ public enum Schema {
       .text("parent_id"),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
-    ], parents: [Parent(column: "machine_id", table: "machines")], indexes: [["parent_id"]]),
+      // The chat it was forked from, and the item of that chat its native
+      // session carries the conversation through. Written once, at creation.
+      .text("forked_from"),
+      .integer("forked_through"),
+      // The chat it is a side chat of, which it is removed with. Written once.
+      .text("side_chat_of"),
+    ], parents: [Parent(column: "machine_id", table: "machines"), Parent(column: "side_chat_of", table: "sessions")],
+       indexes: [["parent_id"]]),
     // A project: one name in the sidebar, linked to a folder on each of its devices.
     Table("projects", .newestWins, [
       .text("name", ""),
@@ -452,6 +459,16 @@ public enum Schema {
       .integer("handoff_pending", 0),
       .integer("updated_at", 0),
     ], indexes: [["runtime", "handle"]]),
+    // Where a session's native session can be forked: a point the runtime
+    // named as a turn began (an ACP cursor), before which its native session
+    // holds the session's items through `after`, the last saved before that
+    // turn. Each belongs to the native session `handle`.
+    Table("native_fork_points", .local, [
+      .text("session_id", ""),
+      .text("handle", ""),
+      .integer("after", 0),
+      .text("cursor", ""),
+    ], indexes: [["session_id", "after"]]),
     // Native sessions a session had before: the one of each harness the
     // chat switched away from, which it picks up again when it switches back
     // (`resumable`, at most one per harness, with the highest item it had and

@@ -80,6 +80,9 @@ struct Harness: Decodable, Sendable {
   /// A message steered into a running turn leaves the tool calls in flight
   /// running (Codex's `turn/steer`), so a subagent's report may steer it.
   var steersKeepingTools: Bool?
+  /// It forks a native session, whole or before a turn it named as the
+  /// turn began (ACP's `session/fork` with a cursor), so a chat can be forked.
+  var forks: Bool?
 
   static func catalog() -> [Harness] {
     struct File: Decodable { var harnesses: [Harness] }

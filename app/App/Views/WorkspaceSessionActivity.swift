@@ -3,6 +3,16 @@ import SwiftUI
 extension EnvironmentValues {
     @Entry var workspaceApplicationModel: ApplicationModel? = nil
     @Entry var openWorkspaceConversation: (String) -> Void = { _ in }
+    /// Opens a new fork of a chat, or a side chat of it, for its first message.
+    @Entry var forkWorkspaceConversation: (ConversationForkRequest) -> Void = { _ in }
+}
+
+/// A fork of a chat, or a side chat of it, to open for its first message.
+struct ConversationForkRequest: Hashable {
+    let conversationID: String
+    /// An item of the turn to fork after; nil for the chat's newest ended turn.
+    let through: String?
+    let sideChat: Bool
 }
 
 struct WorkspaceSessionIndicators: View {

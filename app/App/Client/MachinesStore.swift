@@ -280,6 +280,13 @@ final class MachinesStore {
         return machine.isOnline && machine.canRun(runtime) && harness(runtime, on: machineID)?.needsAdapter != true
     }
 
+    /// Whether a chat with `runtime` on `machineID` can be forked there now:
+    /// the machine is online and its server says the harness forks.
+    func forks(_ runtime: RuntimeKind, on machineID: String) -> Bool {
+        machine(id: machineID)?.isOnline == true
+            && machineRuntimes[machineID]?.contains { $0.runtime == runtime && $0.forks } == true
+    }
+
     /// The machines a settings scope covers: every machine for "global", else the one
     /// with that id ("local" is this Mac).
     func machines(inScope scope: String) -> [Machine] {

@@ -27,8 +27,10 @@ struct ConversationMessageActions: View {
     let text: String?
     let createdAt: Date
     var startThread: (() -> Void)?
+    /// Forks the chat after this reply.
+    var fork: (() -> Void)?
 
-    private enum Action: Hashable { case copy, startThread }
+    private enum Action: Hashable { case copy, startThread, fork }
     @Environment(\.conversationMessageHovered) private var hovering
     @Environment(\.conversationCopyLead) private var copyLead
     @Environment(\.locale) private var locale
@@ -52,6 +54,17 @@ struct ConversationMessageActions: View {
             .focused($focusedAction, equals: .copy)
             .help("Copy message")
             .accessibilityLabel(copied ? "Message copied" : "Copy message")
+            if let fork {
+                Button(action: fork) {
+                    LucideIcon(glyph: .gitBranch, size: 13)
+                        .frame(width: ConversationMetrics.actionRowHeight, height: ConversationMetrics.actionRowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(WovenIconButtonStyle())
+                .focused($focusedAction, equals: .fork)
+                .help("Fork from here")
+                .accessibilityLabel("Fork from here")
+            }
             if let startThread {
                 Button(action: startThread) {
                     HStack(spacing: 5) {

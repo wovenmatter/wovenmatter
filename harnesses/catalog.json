@@ -59,7 +59,8 @@
         "agent": 2,
         "agent-full-access": 3
       },
-      "steersKeepingTools": true
+      "steersKeepingTools": true,
+      "forks": true
     },
     {
       "id": "claude_code",
@@ -123,7 +124,8 @@
         "auto": 2,
         "bypassPermissions": 3
       },
-      "steersKeepingTools": false
+      "steersKeepingTools": false,
+      "forks": true
     },
     {
       "id": "grok_build",

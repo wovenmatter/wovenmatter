@@ -26,10 +26,12 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
   public var detail: String?
   /// The newest release, when the request asked for it and it could be found.
   public var latestVersion: String?
+  /// It forks a chat's native session (`ForkSession`).
+  public var forks: Bool
 
   public init(runtime: RuntimeKind, name: String, installed: Bool, adapterInstalled: Bool? = nil,
               adapterVersion: String? = nil, installingAdapter: Bool = false, version: String? = nil, signedIn: Bool? = nil,
-              accounts: [RuntimeAccount] = [], detail: String? = nil, latestVersion: String? = nil) {
+              accounts: [RuntimeAccount] = [], detail: String? = nil, latestVersion: String? = nil, forks: Bool = false) {
     self.runtime = runtime
     self.name = name
     self.installed = installed
@@ -41,6 +43,7 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
     self.accounts = accounts
     self.detail = detail
     self.latestVersion = latestVersion
+    self.forks = forks
   }
 
   /// A session can start with it: the CLI and, where it has one, the adapter are here.

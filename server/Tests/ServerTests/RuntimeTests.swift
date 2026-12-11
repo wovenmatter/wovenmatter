@@ -648,3 +648,55 @@ func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
     #expect(told.withLock { $0 } == 2)
   }
 }
+
+/// The items of a session once its newest turn has ended and replied.
+private func endedTurn(_ client: Client, _ sessionID: String) async throws -> [SessionItem] {
+  while true {
+    let items = try await client.call(SessionItems(sessionID: sessionID))
+    if items.contains(where: { if case .notice(let notice) = $0.content { notice.kind == .turnEnded } else { false } }) {
+      return items
+    }
+    try await Task.sleep(for: .milliseconds(50))
+  }
+}
+
+/// A fork's native session is the chat's, forked by its harness before the
+/// turn after the chosen one; a side chat's is the whole of it. Neither
+/// changes the chat. Where the harness named no point to fork at, the fork's
+/// new native session is given the conversation it forks instead.
+@Test(.timeLimit(.minutes(1)))
+func forksCarryTheConversationThroughTheChosenTurn() async throws {
+  for cursors in [true, false] {
+    let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    let capabilities: JSONValue? = cursors ? nil : .object(["session": .object(["compaction": .object([:])])])
+    let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store, capabilities: capabilities))
+    defer { machine.server.stopLater() }
+    let client = try await machine.connect()
+    let chat = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
+    for text in ["one", "two", "three"] { try await turn(client, chat.id, text) }
+    let before = try await client.call(SessionItems(sessionID: chat.id))
+    let firstReply = try #require(before.first { if case .assistantMessage = $0.content { true } else { false } })
+
+    let fork = try await client.call(ForkSession(sessionID: chat.id, through: firstReply.id, text: "fork"))
+    #expect(fork.forkedFrom == chat.id && fork.sideChatOf == nil && fork.directory == chat.directory)
+    let forked = try #require(assistantTexts(try await endedTurn(client, fork.id)).first)
+    if cursors {
+      #expect(forked.hasSuffix("turn 2: fork"))
+    } else {
+      // A new native session, told what it forks: the chat through its first turn, and nothing after.
+      #expect(forked.contains("turn 1: This chat is a fork of the chat “Chat”") && forked.contains("person: one")
+                && !forked.contains("person: two") && forked.hasSuffix("fork"))
+    }
+
+    let side = try await client.call(ForkSession(sessionID: chat.id, sideChat: true, text: "aside"))
+    #expect(side.sideChatOf == chat.id && side.forkedFrom == nil)
+    let aside = try #require(assistantTexts(try await endedTurn(client, side.id)).first)
+    #expect(aside.contains("turn 4: This is a side chat") && aside.hasSuffix("aside"))
+    #expect(try await client.call(SessionItems(sessionID: chat.id)) == before)
+
+    // A side chat goes with its chat.
+    _ = try await client.call(DeleteSession(sessionID: chat.id))
+    #expect(try await client.call(ListSessions(ids: [side.id, fork.id])).map(\.id) == [fork.id])
+  }
+}
