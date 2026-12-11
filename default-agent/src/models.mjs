@@ -189,12 +189,16 @@ export async function probeLocalServer(address, key) {
   url.pathname = url.pathname.replace(/\/+$/, '') || '/v1';
   const base = url.href.replace(/\/$/, '');
   if (typeof key !== 'string' || !key.trim() || /[\r\n]/.test(key)) throw new Error('Enter the server API key.');
+  // The Responses turn may wait while the server loads its model, as Magnitude does for one not loaded.
   async function request(path, body) {
     let response;
     try {
-      response = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
+      response = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(body ? 180000 : 20000),
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    } catch { throw new Error('The server could not be reached. Check the URL, server, and Tailscale connection. Redirects are not followed.'); }
+    } catch (error) {
+      if (body && error?.name === 'TimeoutError') throw new Error('The server listed its models but did not answer within 3 minutes. Check that its model can load.');
+      throw new Error('The server could not be reached. Check the URL, server, and Tailscale connection. Redirects are not followed.');
+    }
     if ([401, 403].includes(response.status)) throw new Error('The server rejected this API key. Check the key and its permissions.');
     if (response.status === 404) throw new Error(`The server does not expose ${path}. Use an OpenAI Responses-compatible server URL ending in /v1.`);
     if (!response.ok) throw new Error(`The server returned HTTP ${response.status} for ${path}. Check that its model is loaded and the Responses API is enabled.`);
