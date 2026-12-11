@@ -26,7 +26,7 @@ import {
   type ClaudeSdkFrame,
 } from "./runtime.ts";
 import { NATIVE_KEY } from "../host/credentials.ts";
-import { claudeFacts } from "./window.ts";
+import { claudeFacts, claudeModelName, noteReportedModel } from "./window.ts";
 
 /**
  * Claude through the Claude Agent SDK (Claude Code), so a Claude subscription works, after Woven
@@ -464,7 +464,7 @@ export class ClaudeAgentStream {
             CLAUDE_CODE_EXTRA_BODY: request.extraBody,
             CLAUDE_CODE_PROMPT_CACHE_TTL: CACHE_TTL,
           },
-          model: model.id,
+          model: claudeModelName(model),
           tools: [],
           skills: [],
           settingSources: [],
@@ -505,6 +505,7 @@ export class ClaudeAgentStream {
           resolve();
         } else if (event.type === "result") {
           resultUsage = queryUsage(event.modelUsage);
+          for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage as object);
           if (!replyUsage && compact !== undefined) message.usage = usageOf(resultUsage);
           // A tool call ends the only allowed turn: Pi, not Claude Code, runs the tool.
           if (event.is_error && event.subtype !== "error_max_turns") {

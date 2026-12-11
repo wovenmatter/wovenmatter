@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { claudeExecutable, claudeRequest, claudeStatus } from '../src/claude.mjs';
+import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
 import { newestFirst } from '../src/models.mjs';
 import { startAgent } from './fixtures/client.mjs';
 
@@ -179,6 +179,18 @@ test("Claude repeats a chat up to the last request's cache breakpoint, and keeps
   assert.ok(second.frames.includes(`"text":"Hello."${mark}}`));
   assert.match(second.frames, /likes tea.*and now\?/);
   assert.equal(second.system, first.system);
+});
+
+test('a Claude model runs at a window it offers, the million asked for as [1m] where it must be', () => {
+  const opus = { value: 'opus', resolvedModel: 'claude-opus-5-5' }, older = { value: 'claude-opus-4-6' };
+  assert.deepEqual(claudeWindows(opus).choices, [400000, 1000000]);
+  assert.equal(contextWindow(opus), 400000);
+  assert.equal(contextWindow(opus, 1000000), 1000000);
+  assert.equal(contextWindow(opus, 123), 400000);
+  assert.deepEqual(claudeWindows(older).choices, [200000, 1000000]);
+  assert.equal(claudeModelName({ id: 'claude-opus-4-6', contextWindow: contextWindow(older) }), 'claude-opus-4-6');
+  assert.equal(claudeModelName({ id: 'claude-opus-4-6', contextWindow: contextWindow(older, 1000000) }), 'claude-opus-4-6[1m]');
+  assert.equal(claudeModelName({ id: 'opus', contextWindow: 1000000 }), 'opus');
 });
 
 test('the catalog lists each provider newest first, Default on top', () => {

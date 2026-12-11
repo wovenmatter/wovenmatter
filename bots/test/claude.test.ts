@@ -6,6 +6,7 @@ import { claudeAgentProvider, claudeRequest, MAX_EXTRA_BODY } from "../src/claud
 import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../src/claude/runtime.ts";
 import { NATIVE_KEY, ServerCredentials } from "../src/host/credentials.ts";
 import { FileModelsStore, newestFirst } from "../src/model-catalog.ts";
+import { claudeFacts, claudeModelName } from "../src/claude/window.ts";
 import { SettingsStore } from "../src/settings/store.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -243,23 +244,47 @@ describe("bots' Claude subscription", () => {
     expect(() => claudeRequest(messages(MAX_EXTRA_BODY / 2), model)).toThrow(/too large to send through Claude Code/);
   });
 
-  it("moves saved Anthropic model ids to Claude Code's model of the same family", async () => {
+  it("keeps saved model choices as they are, and drops a title model saved before the server titled threads", async () => {
     const path = join(dir.path, "settings.json");
-    const opened = async (model: string) => {
-      // A title model saved before the server titled threads is dropped.
-      await writeFile(path, JSON.stringify({ profiles: { default: { name: "Default", main: model } }, titles: { model } }));
-      const settings = await SettingsStore.open(path);
-      const saved = JSON.parse(await readFile(path, "utf8"));
-      expect(saved.titles).toBeUndefined();
-      expect(saved.profiles.default.main).toBe(settings.current.profiles.default?.main);
-      return settings.current.profiles.default?.main;
+    const profiles = { default: { name: "Default", main: "claude-subscription/claude-opus-4-7" } };
+    await writeFile(path, JSON.stringify({ profiles, titles: { model: "claude-subscription/haiku" } }));
+    const settings = await SettingsStore.open(path);
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.titles).toBeUndefined();
+    expect(saved.profiles.default.main).toBe("claude-subscription/claude-opus-4-7");
+    expect(settings.current.profiles.default?.main).toBe("claude-subscription/claude-opus-4-7");
+  });
+});
+
+describe("Claude's context windows", () => {
+  it("offer every window a model has, and ask Claude Code for a 4.6 model's million by name", () => {
+    const windows = (value: string, resolvedModel?: string) => {
+      const { contextWindow, contextWindows } = claudeFacts({ value, ...(resolvedModel ? { resolvedModel } : {}) });
+      return [contextWindow, contextWindows];
     };
-    expect(await opened("claude-subscription/claude-haiku-4-5")).toBe("claude-subscription/haiku");
-    expect(await opened("claude-subscription/claude-opus-5-5")).toBe("claude-subscription/opus");
-    expect(await opened("claude-subscription/claude-fable-5-2")).toBe("claude-subscription/claude-fable-5-2[1m]");
-    expect(await opened("claude-subscription/claude-fable-5-2[1m]")).toBe("claude-subscription/claude-fable-5-2[1m]");
-    expect(await opened("claude-subscription/opus")).toBe("claude-subscription/opus");
-    expect(await opened("anthropic/claude-opus-5-5")).toBe("anthropic/claude-opus-5-5");
+    expect(windows("opus", "claude-opus-5-5")).toEqual([400_000, [400_000, 1_000_000]]);
+    expect(windows("claude-opus-4-6")).toEqual([200_000, [200_000, 1_000_000]]);
+    expect(windows("claude-haiku-4-5-20251001")).toEqual([200_000, []]);
+    expect(claudeModelName({ id: "claude-opus-4-6", contextWindow: 1_000_000 })).toBe("claude-opus-4-6[1m]");
+    expect(claudeModelName({ id: "claude-opus-4-6", contextWindow: 200_000 })).toBe("claude-opus-4-6");
+    expect(claudeModelName({ id: "opus", contextWindow: 1_000_000 })).toBe("opus");
+  });
+
+  it("clears a provider's usage limits when its credential changes", async () => {
+    let key = "first";
+    const changed: string[] = [];
+    const credentials = new ServerCredentials(
+      async () => ({ credential: { type: "apiKey", key } }),
+      (provider) => changed.push(provider),
+    );
+    await credentials.read("anthropic");
+    credentials.invalidate("anthropic");
+    await credentials.read("anthropic");
+    expect(changed).toEqual([]);
+    key = "second";
+    credentials.invalidate("anthropic");
+    await credentials.read("anthropic");
+    expect(changed).toEqual(["anthropic"]);
   });
 });
 
