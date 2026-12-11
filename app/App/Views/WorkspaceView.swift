@@ -150,6 +150,8 @@ struct WorkspaceView: View {
     @State private var noteFocusMode = false
     @State private var draftsByConversationID: [String: String] = [:]
     @State private var attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]] = [:]
+    /// Text cited from each chat's replies, waiting for its next message.
+    @State private var citationsByConversation: [String: [ConversationCitation]] = [:]
     @State private var submittingConversationIDs: Set<String> = []
     @State private var showsAttachmentImporter = false
     @State private var archivedLibrarySource: WorkspaceLibraryItem?
@@ -681,6 +683,7 @@ struct WorkspaceView: View {
                         assets: assets,
                         draftsByConversationID: $draftsByConversationID,
                         attachmentDraftsByConversation: attachmentDraftsByConversation,
+                        citationsByConversation: citationsByConversation,
                         submittingConversationIDs: submittingConversationIDs,
                         compactPane: $compactWorkspacePane,
                         noteFocusMode: $noteFocusMode,
@@ -701,6 +704,8 @@ struct WorkspaceView: View {
                         onSend: send,
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
+                        onCite: cite,
+                        onChangeCitation: changeCitation,
                         onDropFiles: attachFiles,
                         startingChats: $startingChats,
                         preparedConversationID: preparedConversationID,
@@ -1446,6 +1451,7 @@ struct WorkspaceView: View {
             }
             let content = draftsByConversationID[conversationID, default: ""]
             let submittedAttachments = attachmentDraftsByConversation[conversationID] ?? []
+            let submittedCitations = citationsByConversation[conversationID] ?? []
             let capturedWorkspace = panelID == .primary
                 ? assets.snapshot(notes: overview?.notes ?? [], title: \.title)
                 : nil
@@ -1454,7 +1460,7 @@ struct WorkspaceView: View {
                 var sendError: String?
                 do {
                     try await session.send(AgentMessageInput(
-                        text: content,
+                        text: ConversationCitation.message(content, citing: submittedCitations),
                         attachments: submittedAttachments,
                         visibleWorkspace: capturedWorkspace
                     ))
@@ -1466,6 +1472,8 @@ struct WorkspaceView: View {
                     let submittedIDs = Set(submittedAttachments.map(\.id))
                     attachmentDraftsByConversation[conversationID, default: []]
                         .removeAll { submittedIDs.contains($0.id) }
+                    let citedIDs = Set(submittedCitations.map(\.id))
+                    citationsByConversation[conversationID, default: []].removeAll { citedIDs.contains($0.id) }
                 }
                 submittingConversationIDs.remove(conversationID)
                 if !accepted, chatPanels.activeConversationID == conversationID {
@@ -1558,6 +1566,25 @@ struct WorkspaceView: View {
         attachmentDraftsByConversation[conversationID] = current
     }
 
+    /// Adds text cited from a reply to the panel's next message, and puts
+    /// the typing focus in its composer for anything to say with it.
+    private func cite(_ citation: ConversationCitation, from panelID: ChatPanelID) {
+        activatePanel(panelID)
+        citationsByConversation[draftKey(in: panelID), default: []].append(citation)
+        chatPanels.focusComposer(in: panelID)
+    }
+
+    /// Puts an edited citation in the place of the one with its id, or with none removes it.
+    private func changeCitation(_ id: String, to edited: ConversationCitation?, in panelID: ChatPanelID) {
+        let key = draftKey(in: panelID)
+        guard let index = citationsByConversation[key]?.firstIndex(where: { $0.id == id }) else { return }
+        if let edited {
+            citationsByConversation[key]?[index] = edited
+        } else {
+            citationsByConversation[key]?.remove(at: index)
+        }
+    }
+
     private func removeAttachment(
         _ id: String,
         from panelID: ChatPanelID
@@ -1606,6 +1633,7 @@ struct WorkspaceSurface: View {
     @Bindable var assets: WorkspaceAssetSession
     @Binding var draftsByConversationID: [String: String]
     let attachmentDraftsByConversation: [String: [AgentMessageAttachmentDraft]]
+    let citationsByConversation: [String: [ConversationCitation]]
     let submittingConversationIDs: Set<String>
     @Binding var compactPane: CompactWorkspacePane
     @Binding var noteFocusMode: Bool
@@ -1623,6 +1651,8 @@ struct WorkspaceSurface: View {
     let onSend: (ChatPanelID, String?) -> Void
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String, ChatPanelID) -> Void
+    let onCite: (ConversationCitation, ChatPanelID) -> Void
+    let onChangeCitation: (String, ConversationCitation?, ChatPanelID) -> Void
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
@@ -1858,6 +1888,8 @@ struct WorkspaceSurface: View {
                 actions.send = { onSend(panelID, shownChat?.id) }
                 actions.attachmentAction = { onAttachmentAction(panelID, $0) }
                 actions.removeAttachment = { onRemoveAttachment($0, panelID) }
+                actions.cite = { onCite($0, panelID) }
+                actions.changeCitation = { onChangeCitation($0, $1, panelID) }
                 actions.dropFiles = { onDropFiles($0, panelID) }
                 actions.commandNavigation = handleComposerNavigation
             }, navigate: navigatePanels) { inputs, actions in
@@ -1871,6 +1903,7 @@ struct WorkspaceSurface: View {
                     attachedNoteTitle: inputs.attachedNoteTitle,
                     draft: ConversationDraft(text: inputs.draft, binding: actions.forwardedDraft),
                     attachments: inputs.attachments,
+                    citations: inputs.citations,
                     sendInProgress: inputs.sendInProgress,
                     startsComposerCollapsed: inputs.startsComposerCollapsed,
                     showsClosePanel: inputs.showsClosePanel,
@@ -1883,6 +1916,8 @@ struct WorkspaceSurface: View {
                     onSend: { actions.send() },
                     onAttachmentAction: { actions.attachmentAction($0) },
                     onRemoveAttachment: { actions.removeAttachment($0) },
+                    onCite: { actions.cite($0) },
+                    onChangeCitation: { actions.changeCitation($0, $1) },
                     onDropFiles: { actions.dropFiles($0) },
                     onCommandNavigation: { actions.commandNavigation($0) }
                 )
@@ -1920,6 +1955,7 @@ struct WorkspaceSurface: View {
             attachedNoteTitle: panelID == .primary && assets.tabs.isPresented ? workspaceContextLabel : nil,
             draft: draftsByConversationID[draftKey, default: ""],
             attachments: attachmentDraftsByConversation[draftKey] ?? [],
+            citations: citationsByConversation[draftKey] ?? [],
             sendInProgress: submittingConversationIDs.contains(draftKey),
             startsComposerCollapsed: panelID != .primary,
             showsClosePanel: chatPanels.canClosePanel(panelID),
