@@ -61,10 +61,11 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `bots/` | The bots runtime, run by the server as a Node child process. | |
 | `harnesses/` | The harness catalog and adapters. | |
-| `ios/` | The old phone app. Untouched and not built. | |
+| `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Quick Chat in the app. | `protocol/`; `library/` and the server's core only in that host |
 
 The build enforces the dependency column. View code cannot reach the library
-because nothing it can import exposes it.
+because nothing it can import exposes it; on a device only the in-app host
+(`ios/Sources/WovenDevice/`) imports the library and the core.
 
 Node is used only for the two child processes. There is no Node server.
 

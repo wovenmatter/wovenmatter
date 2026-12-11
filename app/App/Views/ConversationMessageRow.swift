@@ -21,7 +21,9 @@ final class ConversationRowActions {
     /// The row held in place while older rows are laid out above it moved to this top.
     var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
+    #if os(macOS)
     var cite: @MainActor (ConversationCitation) -> Void = { _ in }
+    #endif
     var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
     /// The view is not shown: its actions are let go, and none are set until it shows again.
     private(set) var isRetired = false
@@ -32,7 +34,9 @@ final class ConversationRowActions {
         continueSession = {}
         heldRowMoved = { _ in }
         transcriptInteraction = {}
+        #if os(macOS)
         cite = { _ in }
+        #endif
         activityDetails = { _, _ in nil }
     }
 
@@ -43,9 +47,11 @@ final class ConversationRowActions {
     private(set) lazy var forwardedInteraction: @MainActor () -> Void = { [weak self] in
         self?.transcriptInteraction()
     }
+    #if os(macOS)
     private(set) lazy var forwardedCite: @MainActor (ConversationCitation) -> Void = { [weak self] citation in
         self?.cite(citation)
     }
+    #endif
     private(set) lazy var forwardedActivityDetails: @MainActor (_ runID: String, _ activityID: String) async throws
         -> AgentRunActivity? = { [weak self] runID, activityID in
             try await self?.activityDetails(runID, activityID)
@@ -90,13 +96,24 @@ struct MessageRow: View, Equatable {
     }
 
     var body: some View {
+        #if os(macOS)
         if message.notice?.subagents?.isEmpty == false {
             ConversationSubagentNotice(message: message)
         } else if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
             ModelChangeDivider(notice: notice)
-        } else if message.role == .system {
+        } else {
+            row
+        }
+        #else
+        row
+        #endif
+    }
+
+    @ViewBuilder
+    private var row: some View {
+        if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {
                 Image(systemName: "info.circle")
                 Text(message.content)
@@ -166,6 +183,7 @@ struct MessageRow: View, Equatable {
             // Each part owns the gap above it: the work log ends with the
             // gap to the reply, and the previews and card start with theirs.
             VStack(alignment: .leading, spacing: 0) {
+                #if os(macOS)
                 // The harness and model the turn ran with, or runs with.
                 if let ran = run?.ran {
                     HarnessModelLabel(stamp: ran, size: 11)
@@ -173,6 +191,7 @@ struct MessageRow: View, Equatable {
                         .foregroundStyle(WovenPalette.mutedForeground)
                         .padding(.bottom, ConversationMetrics.labelGap)
                 }
+                #endif
                 if let run {
                     ConversationWorkTranscript(
                         run: run,

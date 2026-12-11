@@ -1602,6 +1602,7 @@ private enum ResponseTableRows {
 }
 #endif
 
+#if os(macOS)
 /// Lays out a reply for its text view. The reader's selection covers the
 /// selected text line by line, not the room around it, and a point finds the
 /// line whose text it is nearest, not the line whose spacing it is in.
@@ -1690,6 +1691,7 @@ private final class ResponseLayoutManager: NSLayoutManager {
         return NSRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
     }
 }
+#endif
 
 /// How short inline code keeps together: whole (in a table cell); on one
 /// line when a line can hold it, else between its spaces (short code in
