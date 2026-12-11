@@ -596,7 +596,7 @@ struct WorkspaceView: View {
                 onCollapse: collapseRail,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
-                onNewBrowserTab: openNewBrowserTab,
+                onNewBrowserTab: openExpandedBrowserTab,
                 onOpenUpdates: { model.navigation.pendingConnectionsScope = "updates" },
                 onSelectProject: selectProject,
                 onSelectConversation: selectConversation,
@@ -1183,9 +1183,19 @@ struct WorkspaceView: View {
     }
 
     private func openNewBrowserTab() {
+        openNewBrowserTab(expanded: false)
+    }
+
+    /// The sidebar's browser button: a new tab with the browser filling the window.
+    private func openExpandedBrowserTab() {
+        openNewBrowserTab(expanded: true)
+    }
+
+    private func openNewBrowserTab(expanded: Bool) {
         guard assets.openBrowser() != nil else { return }
         destination = .workspace
         compactWorkspacePane = .note
+        if expanded { noteFocusMode = true }
         chatPanels.presentAsset()
     }
 
