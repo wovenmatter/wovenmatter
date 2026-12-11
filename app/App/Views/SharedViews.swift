@@ -216,7 +216,7 @@ struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
-    @State private var projectHoverTask: Task<Void, Never>?
+    @State private var detailsHoverTask: Task<Void, Never>?
     @State private var readAheadTask: Task<Void, Never>?
     let icon: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
@@ -246,8 +246,10 @@ struct RailRow: View {
     var onManageReferences: (() -> Void)? = nil
     var destructiveMenuTitle: String? = nil
     var onDelete: (() -> Void)? = nil
-    var projectDetails: ProjectHoverDetails? = nil
-    var presentedProjectID: Binding<String?> = .constant(nil)
+    /// The pop-out the row shows after the pointer rests on it.
+    var details: RailRowDetails? = nil
+    /// The row whose pop-out shows, by its details' id; one at a time.
+    var presentedDetailsID: Binding<String?> = .constant(nil)
     /// The row is pressed (true), before it is let go and acts, or let go (false).
     var onPress: ((Bool) -> Void)? = nil
     let action: () -> Void
@@ -263,7 +265,7 @@ struct RailRow: View {
             reduceMotion: reduceMotion
         )
         Button {
-            dismissProjectDetails()
+            dismissDetails()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -309,7 +311,7 @@ struct RailRow: View {
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityValue(projectDetails?.accessibilityValue ?? "")
+        .accessibilityValue(details?.accessibilityValue ?? "")
         .onChange(of: hovered) { _, isHovered in
             readAheadTask?.cancel()
             readAheadTask = nil
@@ -317,30 +319,33 @@ struct RailRow: View {
                 // So the chat shows the moment it is chosen.
                 readAheadTask = Task { @MainActor in await appModel?.sessions.readAheadAfterHover(conversationID) }
             }
-            projectHoverTask?.cancel()
-            if isHovered, let projectDetails {
-                projectHoverTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
+            detailsHoverTask?.cancel()
+            if isHovered, let details {
+                detailsHoverTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(440))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedProjectID.wrappedValue = projectDetails.id
+                    presentedDetailsID.wrappedValue = details.id
                 }
             } else {
-                dismissProjectDetails()
+                dismissDetails()
             }
         }
         .background {
-            if let projectDetails {
+            if let details {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedProjectID.wrappedValue == projectDetails.id },
-                    set: { if !$0 { dismissProjectDetails() } }
+                    get: { presentedDetailsID.wrappedValue == details.id },
+                    set: { if !$0 { dismissDetails() } }
                 )) {
-                    ProjectHoverCard(details: projectDetails)
+                    switch details {
+                    case .project(let project): ProjectHoverCard(details: project)
+                    case .conversation(let presentation): ConversationHoverCard(presentation: presentation)
+                    }
                 }
             }
         }
         .onDisappear {
             readAheadTask?.cancel()
-            dismissProjectDetails()
+            dismissDetails()
         }
         .contextMenu {
             if hasContextMenu {
@@ -384,11 +389,31 @@ struct RailRow: View {
             }
         }
     }
-    private func dismissProjectDetails() {
-        projectHoverTask?.cancel()
-        projectHoverTask = nil
-        if let projectDetails, presentedProjectID.wrappedValue == projectDetails.id {
-            presentedProjectID.wrappedValue = nil
+    private func dismissDetails() {
+        detailsHoverTask?.cancel()
+        detailsHoverTask = nil
+        if let details, presentedDetailsID.wrappedValue == details.id {
+            presentedDetailsID.wrappedValue = nil
+        }
+    }
+}
+
+/// What a rail row's hover pop-out shows: a project, or a chat as chat rows show it.
+enum RailRowDetails {
+    case project(ProjectHoverDetails)
+    case conversation(ConversationRowPresentation)
+
+    var id: String {
+        switch self {
+        case .project(let details): "project:\(details.id)"
+        case .conversation(let presentation): "conversation:\(presentation.id)"
+        }
+    }
+
+    var accessibilityValue: String {
+        switch self {
+        case .project(let details): details.accessibilityValue
+        case .conversation: ""
         }
     }
 }
