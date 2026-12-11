@@ -461,7 +461,7 @@ actor SessionManager {
     }
     let changes = library.changes()
     watcher = Task { [weak self] in
-      for await _ in changes { await self?.closeDeleted(); await self?.closeTaken() }
+      for await _ in changes { await self?.closeDeleted(); await self?.closeTaken(); await self?.restoreHarnesses() }
     }
   }
 
@@ -615,6 +615,7 @@ actor SessionManager {
 
   func host(for sessionID: String) async throws -> SessionHost {
     if let host = hosts[sessionID] { return host }
+    await restoreHarnesses(sessionID)
     guard let session = try await library.session(sessionID) else {
       throw ProtocolError(.notFound, "No session \(sessionID).")
     }
@@ -1065,6 +1066,24 @@ actor SessionManager {
     }
   }
 
+  /// A chat this machine owns runs on its native session's harness. A row
+  /// another machine wrote before a switch reached it names the harness the
+  /// chat left, and replaces the row whole, so the harness is written again,
+  /// with what the chat runs with there now, else a new chat's choices.
+  private func restoreHarnesses(_ sessionID: String? = nil) async {
+    for (id, kind) in (try? await library.sessionsOffTheirHarness(sessionID)) ?? [] {
+      var choices = await newSessionChoices(kind)
+      if let host = hosts[id], await host.runtimeKind == kind {
+        let now = await host.inEffect()
+        if now.running {
+          choices = RuntimeChoices(model: now.configuration.model, thinking: now.configuration.thinking,
+                                   permission: now.configuration.permission)
+        }
+      }
+      try? await library.restoreRuntime(id, to: kind, choices: choices)
+    }
+  }
+
   private func closeDeleted() async {
     for sessionID in hosts.keys {
       if (try? await library.session(sessionID)) == nil {
@@ -1393,17 +1412,22 @@ actor SessionHost {
     let word = text.hasPrefix("/") ? String(text.dropFirst().prefix { !$0.isWhitespace }) : nil
     let commands = shown.commands.isEmpty ? configurations.configuration(runtime.kind)?.commands ?? [] : shown.commands
     let isCommand = word.map { word in commands.contains { $0.name == word } } ?? false
-    let note = isCommand ? nil : try await handover()
+    let handed = isCommand ? nil : try await handover()
+    let note = handed?.note
     let turn = Turn(text: ([note, told].compactMap { $0 } + [delivered]).joined(separator: "\n\n"), attachments: files)
     let ran = stamp()
     await noteModelChange(to: ran)
     let before = lastSequence ?? 0
+    // A slash command's turn leaves the native session as far behind as it
+    // was, and so does one giving again what its last turn left.
+    let start: Library.TurnStart = isCommand ? .asBefore : handed.map { $0.again ? .asBefore : .missed } ?? .message(after: before)
     if saves {
+      // Saved with the turn's start, so a message saved is never one no turn gives.
       try await finish(record ?? .userMessage(text: text, attachments: attachments), id: UUID().uuidString.lowercased(),
-                       author: author)
+                       author: author, beginningTurn: start)
+    } else {
+      try? await library.beginTurn(sessionID, giving: start)
     }
-    // A slash command's turn leaves the native session as far behind as it was.
-    try? await library.beginTurn(sessionID, giving: isCommand ? .asBefore : note == nil ? .message(after: before) : .missed)
     untaken = !isCommand
     turnRan = ran
     setRun(.running)
@@ -1425,12 +1449,20 @@ actor SessionHost {
   /// without notices. One level with the chat, or that missed nothing worth
   /// a line, is given nothing. When what it missed cannot be read, the
   /// message does not go.
-  private func handover() async throws -> String? {
+  private func handover() async throws -> (note: String, again: Bool)? {
     guard let native = try await library.nativeSession(for: sessionID), let after = native.seen else { return nil }
     let missed = try await missed(after: after)
     guard !missedLines(missed, after: after).isEmpty, let excerpt = conversationExcerpt(missed, after: after) else { return nil }
     let readable = if tools != nil { await WovenTools.enabledGroups(sessionID: sessionID, in: library).contains(.history) } else { false }
-    let why = if !native.fresh {
+    // One that took part all along and missed only what its own last turn
+    // left (it failed, or the server stopped, before it said anything):
+    // no switch away since, and all of it read.
+    let switchedAway = missed.contains { if case .notice(let notice) = $0.content { notice.kind == .harnessSwitched } else { false } }
+    let again = !native.fresh && !switchedAway && missed.first.map { $0.sequence == after + 1 } ?? true
+    let why = if again {
+      "Your last turn ended before you answered (it failed, or the server stopped), so what was said from there is given again: "
+        + "you may have some of it already."
+    } else if !native.fresh {
       "This chat went on since you last took part in it."
     } else if let moved = native.moved {
       moved
@@ -1444,8 +1476,8 @@ actor SessionHost {
       : ", but this chat's Woven tools for conversation history are turned off, so you cannot read more of it. "
         + "Ask the person for anything you need from it."
     let note = why + " The conversation so far is saved in Woven Matter as session \(sessionID)" + reading
-      + " It is context, not a new request.\n\n" + excerpt
-    return note
+      + (again ? "" : " It is context, not a new request.") + "\n\n" + excerpt
+    return (note, again)
   }
 
   /// The items a native session missed after `after`: the newest 400, and
@@ -2125,7 +2157,8 @@ actor SessionHost {
       try? await finish(.notice(Notice(kind: .interrupted, text: "The session was stopped while this reply was being written.")),
                         id: UUID().uuidString.lowercased())
     }
-    await endTurn()
+    // As by Stop: its harness has the turn's message.
+    await endTurn(taken: wasRunning)
   }
 
   /// The session was deleted: stop the process and end every subscription.
@@ -2239,7 +2272,8 @@ actor SessionHost {
         await saving { try await self.finish(.notice(Notice(kind: .interrupted, text: "Stopped by \(stopper).")),
                                              id: UUID().uuidString.lowercased()) }
       }
-      await endTurn(taken: failure == nil && !stopAsked)
+      // A stopped turn's harness has its message, said or not.
+      await endTurn(taken: failure == nil || stopAsked)
       // Before anything starts the next turn.
       await applyPending()
       if runtimeTurn {
@@ -2655,13 +2689,13 @@ actor SessionHost {
   /// Writes a finished item to the library, then announces it. A tool
   /// call's input and output are capped first.
   private func finish(_ content: ItemContent, id: String, author: ItemAuthor? = nil, endingTurn: Bool = false,
-                      taken: Bool = false) async throws {
+                      taken: Bool = false, beginningTurn: Library.TurnStart? = nil) async throws {
     var content = content
     if case .toolCall(let call) = content { content = .toolCall(ToolOutput.capped(call)) }
     overflow[id] = nil
     do {
       let item = try await library.appendItem(sessionID: sessionID, id: id, content: content, author: author,
-                                              endingTurn: endingTurn, taken: taken)
+                                              endingTurn: endingTurn, taken: taken, beginningTurn: beginningTurn)
       lastSequence = item.sequence
       if case .userMessage = content, let botID = author?.botID {
         botReplyConversations[botID] = author?.botConversation
