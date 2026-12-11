@@ -1200,39 +1200,6 @@ func listPreview(_ content: String, limit: Int) -> String {
     return preview.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// When something happened, as a row shows it: the time today, the weekday for the six days
-/// before, then the date.
-func shortTime(_ date: Date?) -> String {
-    guard let date else { return "" }
-    let style = Date.FormatStyle()
-    return switch daysAgo(date, calendar: .current) {
-    case 0: date.formatted(style.hour().minute())
-    case 1...6: date.formatted(style.weekday(.wide))
-    default: date.formatted(style.month(.abbreviated).day())
-    }
-}
-
-/// When something happened, with its time kept: the time today, the weekday and time for the six
-/// days before, then the date and time.
-func eventTime(_ date: Date, locale: Locale = .current, calendar: Calendar = .current,
-               timeZone: TimeZone = .current) -> String {
-    var calendar = calendar
-    calendar.timeZone = timeZone
-    let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
-    return switch daysAgo(date, calendar: calendar) {
-    case 0: date.formatted(style.hour().minute())
-    case 1...6: date.formatted(style.weekday(.wide).hour().minute())
-    default: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale,
-                                             calendar: calendar, timeZone: timeZone))
-    }
-}
-
-/// Calendar days from `date` to today; negative for a later day.
-private func daysAgo(_ date: Date, calendar: Calendar) -> Int {
-    calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
-                            to: calendar.startOfDay(for: .now)).day ?? 0
-}
-
 /// The chats, notes and apps in a project: its row shows the total, its hover card each kind it has.
 struct ProjectContentCounts: Equatable {
     var chats = 0
@@ -1411,32 +1378,5 @@ struct FlowLayout: Layout {
         let size = subview.sizeThatFits(.unspecified)
         guard width.isFinite, size.width > width else { return size }
         return subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-    }
-}
-
-/// The Woven Matter cube, as on the app icon.
-struct WovenMark: View {
-    let height: CGFloat
-
-    var body: some View {
-        Canvas { context, size in
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: x * size.width, y: y * size.height)
-            }
-            let top = point(0.5, 0), upperRight = point(1, 0.255), lowerRight = point(1, 0.711)
-            let bottom = point(0.5, 1), lowerLeft = point(0, 0.711), upperLeft = point(0, 0.255)
-            let center = point(0.5, 0.447)
-            func face(_ corners: [CGPoint], _ color: Color) {
-                var path = Path()
-                path.addLines(corners)
-                path.closeSubpath()
-                context.fill(path, with: .color(color))
-            }
-            face([top, upperLeft, lowerLeft, center], Color(red: 0.937, green: 0.961, blue: 0.937))
-            face([top, upperRight, lowerRight, center], Color(red: 0.361, green: 0.580, blue: 0.467))
-            face([center, lowerRight, bottom, lowerLeft], Color(red: 0, green: 0.369, blue: 0.235))
-        }
-        .frame(width: height * 0.79, height: height)
-        .accessibilityHidden(true)
     }
 }
