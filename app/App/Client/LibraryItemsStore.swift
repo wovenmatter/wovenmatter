@@ -1,8 +1,4 @@
-#if os(macOS)
 import AppKit
-#else
-import UIKit
-#endif
 import Foundation
 import Observation
 import UniformTypeIdentifiers
@@ -107,11 +103,7 @@ final class LibraryItemsStore {
     /// Opens a link in the browser, or an image or file in the preview.
     func open(_ item: WorkspaceLibraryItem, onOpenFile: @escaping @MainActor (URL, String?) -> Void) {
         if let url = item.webURL {
-            #if os(macOS)
             NSWorkspace.shared.open(url)
-            #else
-            UIApplication.shared.open(url)
-            #endif
             return
         }
         Task {
@@ -120,7 +112,6 @@ final class LibraryItemsStore {
         }
     }
 
-    #if os(macOS)
     /// Saves a copy of an image or file where the person chooses, Downloads first.
     func download(_ item: WorkspaceLibraryItem) {
         Task {
@@ -145,7 +136,6 @@ final class LibraryItemsStore {
             }
         }
     }
-    #endif
 
     /// A local copy of an image's or file's content, fetched through this Mac's
     /// server (which fetches it from another machine when it lacks it), or nil

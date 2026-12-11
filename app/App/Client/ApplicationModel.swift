@@ -53,18 +53,15 @@ final class ApplicationModel {
     let settings = SettingsStore()
     let agentTools = AgentToolsStore()
     let connections = AgentSettingsStore()
-    #if os(macOS)
     let updates = UpdatesStore()
 
     /// The browser and document tabs of the asset pane. UI only.
     let workspaceAssets = WorkspaceAssetSession()
     /// Carries out this Mac's server's browser and computer calls.
     @ObservationIgnored private var uiTools: UIToolsStore?
-    #endif
 
     init() {}
 
-    #if os(macOS)
     func retry() {
         state = .ready
         Task { await connect() }
@@ -83,23 +80,7 @@ final class ApplicationModel {
             state = .failed(error.localizedDescription)
             return
         }
-        attach(ServerConnection(endpoint: .unix(path: ThisMachineServer.socketPath)))
-    }
-    #else
-    /// Connects to the device's own core, the UI's server on an iPhone or
-    /// iPad, and keeps the stores level with its library for as long as the app runs.
-    func connect(_ server: ServerConnection) {
-        guard self.server == nil else { return }
-        attach(server)
-    }
-
-    /// Records that the device's own core could not start.
-    func fail(_ message: String) {
-        state = .failed(message)
-    }
-    #endif
-
-    private func attach(_ server: ServerConnection) {
+        let server = ServerConnection(endpoint: .unix(path: ThisMachineServer.socketPath))
         self.server = server
         let machineConnections = MachineConnections(local: server)
         self.machineConnections = machineConnections
@@ -117,10 +98,7 @@ final class ApplicationModel {
         usage.attach(server, machines: machines, devices: devices)
         workspace.attach(server, machines: machines)
         machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
-        settings.attach(server); connections.attach(machines, settings: settings)
-        #if os(macOS)
-        updates.attach(machines, bots: bots)
-        #endif
+        settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
         sessions.attach(server, workspace: workspace, settings: settings)
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
@@ -129,18 +107,14 @@ final class ApplicationModel {
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
-        #if os(macOS)
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
         DesktopUpdater.shared.report = { [weak server] event, version in
             _ = try? await server?.call(RecordAppEvent(event, targetVersion: version))
         }
-        #endif
         following = Task { [weak self] in
             await server.follow(SubscribeLibrary(), reply: { [weak self] event in
-                #if os(macOS)
                 self?.restartIfAnotherRelease(server.remote)
                 self?.reportOpened(server)
-                #endif
                 self?.requestReload(event.tables, sessions: event.sessions)
             }, event: { [weak self] event in
                 self?.requestReload(event.tables, sessions: event.sessions)
@@ -205,7 +179,6 @@ final class ApplicationModel {
         if any("sessions", "session_items", "projects", "project_joins", "folders", "bot_chats") { library.libraryChanged() }
     }
 
-    #if os(macOS)
     /// A server left running by another release of the app is restarted once,
     /// so this Mac's server is always the app's own program.
     private func restartIfAnotherRelease(_ remote: Hello?) {
@@ -227,5 +200,4 @@ final class ApplicationModel {
     }
 
     @ObservationIgnored private var reportedOpening = false
-    #endif
 }

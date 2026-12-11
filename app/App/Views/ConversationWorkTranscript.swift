@@ -1,7 +1,5 @@
 import SwiftUI
-#if os(macOS)
 import AppKit
-#endif
 
 /// Display-only run values shared by the desktop and the machine's runtime.
 struct ConversationWorkRun {
@@ -539,12 +537,7 @@ struct ConversationWorkTranscript: View {
     private var elapsedLabel: some View {
         elapsedText
             // The same size and digits while the turn runs and once it ends.
-            #if os(macOS)
             .font(.system(size: NSFont.systemFontSize).monospacedDigit())
-            #else
-            // Quieter than the reply's text, as the Mac's 13 points are beside its 15.
-            .font(.footnote.monospacedDigit())
-            #endif
     }
 
     @ViewBuilder

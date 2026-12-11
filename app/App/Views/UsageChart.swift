@@ -222,14 +222,6 @@ struct UsageChart: View {
                     hoveredIndex = nil
                 }
             }
-            #if os(iOS)
-            // Without a pointer, a tap shows a period's values and a second tap hides them.
-            .onTapGesture(coordinateSpace: .local) { location in
-                guard periodWidth > 0, !data.columns.isEmpty else { return }
-                let index = min(max(0, Int(location.x / periodWidth)), data.columns.count - 1)
-                hoveredIndex = hoveredIndex == index ? nil : index
-            }
-            #endif
         }
         .scrollIndicators(.never)
         .scrollPosition($position)
@@ -238,10 +230,6 @@ struct UsageChart: View {
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { viewportWidth = $0 }
         .onChange(of: data.columns.count) { _, _ in position.scrollTo(edge: .trailing) }
-        #if os(iOS)
-        // A page pushed on a phone can lay the chart out narrower first; open on the latest period at its final width.
-        .onChange(of: viewportWidth) { _, _ in position.scrollTo(edge: .trailing) }
-        #endif
         .frame(maxWidth: .infinity)
         .frame(height: Self.topInset + Self.plotHeight + Self.axisHeight)
         .overlay { edgeFades }

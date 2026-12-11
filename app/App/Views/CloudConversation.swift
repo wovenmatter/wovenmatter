@@ -581,9 +581,7 @@ struct CloudConversation: View {
         if let conversation, !conversation.isArchived { ConversationSubagentOverview(parentID: conversation.id) }
         if let conversation, !conversation.isArchived, session?.isOwnerDisconnected == true {
             // Its saved history shows; controls return when its owner reconnects.
-            // A machine never reaches a device: its Quick Chat continues there.
-            MacAccessNotice(message: model.devices.device(id: conversation.machineID).map { "Continue this Quick Chat on \($0.device.name)." }
-                ?? "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically.",
+            MacAccessNotice(message: "\(model.machines.machine(id: conversation.machineID)?.name ?? "Its machine") is not connected. Woven Matter reconnects automatically.",
                 openSettings: nil)
                 .accessibilityIdentifier("remote-conversation-offline")
         }
@@ -1327,6 +1325,58 @@ struct CloudConversation: View {
 
 }
 
+func nonemptyString(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !trimmed.isEmpty else { return nil }
+    return trimmed
+}
+
+/// What a transcript's rows and views ask its chat to do. One object for the
+/// chat view's life, so rows compare equal from pass to pass; the chat sets
+/// its actions again on every pass, so each acts for the chat as it is then.
+/// Rows pass what is theirs (the item a file belongs to) as arguments.
+/// The actions hold the chat view, whose state holds this object, so they
+/// are let go while the view is not shown (`retire`).
+@MainActor
+final class ConversationRowActions {
+    var openAttachment: (SessionMessageAttachment) -> Void = { _ in }
+    /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
+    var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
+    var continueSession: () -> Void = {}
+    /// The row held in place while older rows are laid out above it moved to this top.
+    var heldRowMoved: (CGFloat) -> Void = { _ in }
+    var transcriptInteraction: @MainActor () -> Void = {}
+    var cite: @MainActor (ConversationCitation) -> Void = { _ in }
+    var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
+    /// The view is not shown: its actions are let go, and none are set until it shows again.
+    private(set) var isRetired = false
+
+    func retire() {
+        isRetired = true
+        openAttachment = { _ in }
+        continueSession = {}
+        heldRowMoved = { _ in }
+        transcriptInteraction = {}
+        cite = { _ in }
+        activityDetails = { _, _ in nil }
+    }
+
+    func reinstate() { isRetired = false }
+
+    /// The two the transcript's environment carries, each made once, so the
+    /// views reading them see the same closure on every pass.
+    private(set) lazy var forwardedInteraction: @MainActor () -> Void = { [weak self] in
+        self?.transcriptInteraction()
+    }
+    private(set) lazy var forwardedCite: @MainActor (ConversationCitation) -> Void = { [weak self] citation in
+        self?.cite(citation)
+    }
+    private(set) lazy var forwardedActivityDetails: @MainActor (_ runID: String, _ activityID: String) async throws
+        -> AgentRunActivity? = { [weak self] runID, activityID in
+            try await self?.activityDetails(runID, activityID)
+        }
+}
+
 /// A chat's rows from the first drawn on, laid out eagerly; those far from
 /// what shows stand in at their height (`ConversationRowBand`). Its own view,
 /// equal while the chat, the first drawn, held and highlighted rows and the
@@ -1472,6 +1522,243 @@ private struct ConversationTranscriptRow: View, Equatable {
         }
         .background(highlight ?? Color.clear)
         .padding(.top, gap)
+    }
+}
+
+struct MessageRow: View, Equatable {
+    /// What Copy puts before a reply's text: its visual replies' text, if any.
+    static func copyLead(_ keys: [String]) -> (@MainActor @Sendable () async -> String?)? {
+        guard !keys.isEmpty else { return nil }
+        return { @MainActor @Sendable in await ConversationVisualReplyText.text(of: keys) }
+    }
+
+    let message: WorkspaceMessageRecord
+    let run: WorkspaceRunRecord?
+    let activities: [WorkspaceRunActivityRecord]
+    let layout: ConversationMessageLayout.Row
+    /// The notice that the chat's native session is gone offers to continue it.
+    let offersContinue: Bool
+    let actions: ConversationRowActions
+    @Environment(\.conversationCopyScope) private var copyScope
+    @Environment(\.conversationTranscriptState) private var transcriptState
+
+    /// The same data draws the same row: a pass of the transcript for its
+    /// scroll or layout leaves the row as it is.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message && lhs.run == rhs.run && lhs.activities == rhs.activities && lhs.layout == rhs.layout
+            && lhs.offersContinue == rhs.offersContinue && lhs.actions === rhs.actions
+    }
+
+    private var isStreaming: Bool {
+        AssistantStreamingText.isStreaming(messageStatus: message.status, runStatus: run?.status)
+    }
+
+    /// While its turn runs with its work folded, the agent's newest note stays
+    /// where the reply goes until the next one takes its place. With the work
+    /// open, the note shows in its place in the work instead.
+    private var keepsLatestNote: Bool {
+        guard let run, run.status == .running else { return false }
+        let key = ConversationTranscriptState.disclosureKey(runID: run.id, itemID: "turn:running")
+        return transcriptState?.isExpanded(key) != true
+    }
+
+    var body: some View {
+        if message.notice?.subagents?.isEmpty == false {
+            ConversationSubagentNotice(message: message)
+        } else if message.role == .system, message.notice?.kind == .harnessSwitched, let notice = message.notice {
+            HarnessHandoffDivider(notice: notice)
+        } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
+            ModelChangeDivider(notice: notice)
+        } else if message.role == .system {
+            HStack(spacing: ConversationMetrics.labelGap) {
+                Image(systemName: "info.circle")
+                Text(message.content)
+                    .lineLimit(1)
+                if offersContinue {
+                    ConversationTextButton("Continue") { actions.continueSession() }
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(WovenPalette.mutedForeground)
+        } else if layout.content == .fileChanges {
+            HStack {
+                ConversationChangedFilesCard(records: activities)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else if message.role == .user {
+            let text = message.senderKind == .goal ? "Continuing toward the goal." : message.content
+            ConversationMessageRowLayout {
+                VStack(alignment: .trailing, spacing: ConversationMetrics.labelGap) {
+                    WorkspaceIncomingAgentHeader(message: message)
+                    ConversationUserMessage(
+                        content: text,
+                        attachments: message.attachments,
+                        references: message.references,
+                        onOpenAttachment: { actions.openAttachment($0) }
+                    )
+                    ConversationMessageActions(text: text, createdAt: message.createdAt)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .conversationMessageHover()
+        } else {
+            assistantTurn(AssistantTurnDisplays.display(
+                sessionID: message.conversationID, messageID: message.id, content: message.content,
+                isStreaming: isStreaming, keepsLatestNote: keepsLatestNote, records: activities))
+        }
+    }
+
+    /// The display is worked out once for each change of the reply or its
+    /// run's records, and shared by every part.
+    @ViewBuilder
+    private func assistantTurn(_ display: AssistantTurnDisplay) -> some View {
+        let reply = display.reply
+        // Text the work transcript leaves to the response below it.
+        let hasResponseText = display.hasResponseText
+        // The files the agent handed back show with the reply, even one with no words.
+        let handedFiles = message.attachments.compactMap(\.attachment)
+        let showsReply = ConversationMessageLayout.showsAssistantBody(
+            content: message.content,
+            displayedBody: reply,
+            failedRunError: run?.status == .failed ? run?.error : nil
+        ) || !handedFiles.isEmpty
+        // This answer's visual replies, in the order they show, as Copy reads them.
+        let visualKeys: [String] = activities.compactMap(\.activity.htmlRender)
+            .map { ConversationVisualReplyText.key(scope: copyScope, item: $0.id) }
+        HStack {
+            // Each part owns the gap above it: the work log ends with the
+            // gap to the reply, and the previews and card start with theirs.
+            VStack(alignment: .leading, spacing: 0) {
+                // The harness and model the turn ran with, or runs with.
+                if let ran = run?.ran {
+                    HarnessModelLabel(stamp: ran, size: 11)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WovenPalette.mutedForeground)
+                        .padding(.bottom, ConversationMetrics.labelGap)
+                }
+                if let run {
+                    ConversationWorkTranscript(
+                        run: run,
+                        records: activities,
+                        commentaryIDs: display.commentaryIDs,
+                        hasFollowingResponse: hasResponseText && showsReply,
+                        replyStartsWithBox: display.replyStartsWithBox,
+                        timeline: display.timeline,
+                        orderedActivities: display.orderedActivities
+                    )
+                }
+                if showsReply {
+                    ConversationResponse(
+                        content: reply,
+                        isStreaming: isStreaming,
+                        isCut: !isStreaming && (run?.status == .cancelled || run?.status == .failed),
+                        // The running turn's dots, under the text it is writing.
+                        showsRunningDots: run?.status == .running && hasResponseText,
+                        fileRow: ConversationFileRow(messageID: message.libraryItemID) { [actions, libraryItemID = message.libraryItemID] source in
+                            try await actions.resolveFile(libraryItemID, source)
+                        },
+                        handedFiles: handedFiles,
+                        createdAt: message.createdAt
+                    )
+                    // Copy takes the whole answer: the visual replies' text above the reply's.
+                    .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
+                } else if !hasResponseText, let run, run.status != .running, !visualKeys.isEmpty {
+                    // An answer that is only a visual reply can be copied too:
+                    // the page's readable text, from the same action row.
+                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                        .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
+                        .padding(.top, ConversationMetrics.entryGap)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .conversationMessageHover()
+    }
+}
+
+struct ConversationUserMessage: View {
+    let content: String
+    let attachments: [SessionMessageAttachment]
+    let references: [SessionMessageReference]
+    var onOpenAttachment: ((SessionMessageAttachment) -> Void)? = nil
+    /// Images show as pictures; other files, and images this Mac cannot fetch, as chips.
+    private var images: [Attachment] {
+        attachments.compactMap { attachment in
+            guard attachment.kind == .image, let digest = attachment.contentHash else { return nil }
+            return Attachment(name: attachment.fileName, mimeType: attachment.mimeType, digest: digest, size: attachment.sizeBytes)
+        }
+    }
+
+    private var files: [SessionMessageAttachment] {
+        attachments.filter { $0.kind != .image || $0.contentHash == nil }
+    }
+
+    var body: some View {
+        ConversationUserBubble(content: content, hasAttachments: !attachments.isEmpty || !references.isEmpty) {
+            if !images.isEmpty { ConversationAttachmentImages(images: images) }
+            if !files.isEmpty || !references.isEmpty {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 150), spacing: ConversationMetrics.labelGap)],
+                    spacing: ConversationMetrics.labelGap
+                ) {
+                    ForEach(files) { attachment in
+                        Button { onOpenAttachment?(attachment) } label: {
+                            PersistedAttachmentChip(
+                                icon: attachment.kind == .image ? "photo" : "doc",
+                                title: attachment.fileName,
+                                detail: ByteCountFormatter.string(
+                                    fromByteCount: attachment.sizeBytes,
+                                    countStyle: .file
+                                )
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(onOpenAttachment == nil)
+                        .accessibilityLabel("Open \(attachment.fileName)")
+                        .help("Open \(attachment.fileName)")
+                    }
+                    ForEach(references) { reference in
+                        PersistedAttachmentChip(
+                            icon: reference.kind == .note ? "note.text" : "bubble.left.and.bubble.right",
+                            title: reference.title,
+                            detail: reference.kind == .note ? "Note" : "Conversation"
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+struct PersistedAttachmentChip: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(WovenPalette.primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(WovenPalette.background.opacity(0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 

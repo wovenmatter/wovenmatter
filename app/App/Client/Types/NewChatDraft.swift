@@ -15,10 +15,8 @@ struct NewChatDraft: Equatable {
     /// The Woven tools chosen in it; nil for its runtime's defaults for new chats.
     var tools: Set<WorkspaceToolGroup>?
 
-    #if os(macOS)
     /// Where its text and attachments are kept among the chats' drafts.
     static func draftKey(_ panelID: ChatPanelID) -> String { "new-chat:" + panelID.rawValue }
-    #endif
 
     /// A new chat in `folderID` (on its machine), else on `thisMachineID`,
     /// with the harness `harness` picks there.
@@ -125,7 +123,6 @@ struct ComposerHarness: Identifiable, Equatable {
     }
 }
 
-#if os(macOS)
 /// What a panel's new chat shows, and what changing it does.
 struct NewChatPresentation {
     let draft: NewChatDraft
@@ -159,4 +156,3 @@ extension NewChatPresentation: Equatable {
             && lhs.tools.enabled == rhs.tools.enabled
     }
 }
-#endif

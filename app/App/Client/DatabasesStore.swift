@@ -4,9 +4,7 @@ import WovenProtocol
 
 /// Databases on every machine, as this Mac's server lists them. Writes for
 /// another machine's database are forwarded by this Mac's server to the owner;
-/// reads of one come from the owner's latest published copy. An iPhone or iPad
-/// holds no databases and its core serves none, so there the store asks a
-/// connected machine's server instead, which lists and forwards the same way.
+/// reads of one come from the owner's latest published copy.
 @MainActor
 @Observable
 final class DatabasesStore {
@@ -36,7 +34,6 @@ final class DatabasesStore {
         while refreshAgain {
             refreshAgain = false
             let known = machines?.machines ?? []
-            let server = reader()
             do {
                 guard let server, server.isConnected else { throw ClientError.notConnected }
                 snapshot = Self.snapshot(databases: try await server.call(ListDatabases()), machines: known,
@@ -49,19 +46,6 @@ final class DatabasesStore {
     }
 
     @ObservationIgnored private var refreshAgain = false
-
-    /// The server database requests go to: this Mac's own. On an iPhone or
-    /// iPad, the owner's server when `owner` names a machine the device is
-    /// connected to, otherwise any online machine's; nil while none is online.
-    private func reader(owner: String? = nil) -> ServerConnection? {
-        #if os(macOS)
-        return server
-        #else
-        guard let machines else { return nil }
-        if let owner, let connection = machines.connection(for: owner) { return connection }
-        return machines.machines.lazy.compactMap { machines.connection(for: $0.id) }.first
-        #endif
-    }
 
     /// One source per machine, this Mac first, then any owner the machine list does not know.
     private static func snapshot(databases: [Database], machines: [Machine], thisMachine: WovenProtocol.Machine?,
@@ -114,7 +98,7 @@ final class DatabasesStore {
     private func make(_ request: CreateDatabase) async -> String? {
         error = nil
         do {
-            guard let server = reader(), server.isConnected else { throw ClientError.notConnected }
+            guard let server, server.isConnected else { throw ClientError.notConnected }
             let database = try await server.call(request)
             await refresh()
             return AgentDatabase(machineID: database.machineID, databaseID: database.id, name: database.name).id
@@ -128,8 +112,7 @@ final class DatabasesStore {
     /// its path names.
     func rows(for link: DatabaseArtifactLink) async throws -> DatabaseTabularData {
         do {
-            guard let server = reader(owner: snapshot.databases.first { $0.databaseID == link.databaseID }?.machineID),
-                  server.isConnected else { throw ClientError.notConnected }
+            guard let server, server.isConnected else { throw ClientError.notConnected }
             var sql = link.sqliteQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if sql.isEmpty {
                 let table = link.relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -143,27 +126,6 @@ final class DatabasesStore {
             return DatabaseTabularData(columns: result.columns, rows: result.rows, json: result.json)
         } catch let failure as DatabaseFailure {
             throw failure
-        } catch {
-            throw DatabaseFailure(message: Self.message(error))
-        }
-    }
-
-    /// A database's tables, from the owner's file or the latest copy.
-    func describe(_ database: AgentDatabase) async throws -> DatabaseDescription {
-        try await read(database) { try await $0.call(DescribeDatabase(databaseID: database.databaseID)) }
-    }
-
-    /// Up to `limit` rows of one table after the first `offset`, read-only.
-    func rows(of database: AgentDatabase, table: String, limit: Int, offset: Int) async throws -> DatabaseRows {
-        let name = "\"\(table.replacingOccurrences(of: "\"", with: "\"\""))\""
-        let sql = "SELECT * FROM \(name) LIMIT \(max(1, limit)) OFFSET \(max(0, offset))"
-        return try await read(database) { try await $0.call(QueryDatabase(databaseID: database.databaseID, sql: sql)) }
-    }
-
-    private func read<T: Sendable>(_ database: AgentDatabase, _ call: (ServerConnection) async throws -> T) async throws -> T {
-        do {
-            guard let server = reader(owner: database.machineID), server.isConnected else { throw ClientError.notConnected }
-            return try await call(server)
         } catch {
             throw DatabaseFailure(message: Self.message(error))
         }
