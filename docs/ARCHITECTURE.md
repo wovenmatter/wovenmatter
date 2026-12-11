@@ -534,10 +534,13 @@ and to (runtime, model, thinking level), how the context went, and which items
 it covered. The live session left is stopped, which ends its background
 commands (OpenCode's shared process keeps running for its other chats), and
 the chat's host stays, with its runtime and tool access changed and every
-live view told. The Woven tool groups follow the new harness's defaults for
-new chats where the chat has no tool choice of its own. The choices are what
-the chat last ran with on that harness, else what a new chat with it takes,
-with the person's picks over them.
+live view told. A session row replaced by one another machine wrote
+before the switch reached it names the harness left: the owner, whose
+`native_sessions` names the one the chat runs on, writes that again. The
+Woven tool groups follow the new harness's defaults for new chats where
+the chat has no tool choice of its own. The choices are what the chat last
+ran with on that harness, else what a new chat with it takes, with the
+person's picks over them.
 
 The context goes to the other harness in its prompt, never into its native
 history. A harness that can pick up its earlier session in the chat resumes
@@ -549,14 +552,17 @@ empty while the native session has every item, else the highest item it
 has (0: none): what it missed is what came after. `fresh` marks one that
 has taken no part in the chat yet (a continued or moved chat's, or a
 harness's the chat switched to), which is told why it is new and, lost, is
-replaced unasked. A turn that hands over sets `handoff_pending` in the same
-write as `turn_running`; any other message sets `seen` to the item before
-it there. The first output of the turn clears both, and so does a turn that
-ends neither failed nor stopped: either counts as taken. A turn that fails
-or is stopped before any output keeps what was missed, and its message, for
-the next message. So does one the server stopped in before any output,
-unless it was handing over: that chat goes on in a new native session,
-given the conversation so far.
+replaced unasked. A message is saved in the same write that sets
+`turn_running` for its turn: one that hands over also sets
+`handoff_pending`, one giving again what its last turn left keeps `seen`,
+and any other sets `seen` to the item before it. The first output of the turn
+clears both, and so does a turn that ends without failing, stopped or not
+(a harness has the message it was running): either counts as taken. A turn
+that fails before any output keeps what was missed, and its message, for
+the next message, which gives them again saying so, not as a handover. So
+does one the server stopped in before any output, unless it was handing
+over: that chat goes on in a new native session, given the conversation so
+far.
 A slash command is judged by the new harness's commands, and a command turn
 hands nothing over; the next message does. Only the person's text is saved as
 their message. Images in what was missed are named, not attached. Turning

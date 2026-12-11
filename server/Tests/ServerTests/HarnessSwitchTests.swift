@@ -139,7 +139,8 @@ func aChatSwitchesHarnessAndBackHandingEachWhatItMissed() async throws {
 }
 
 /// A turn that hands a harness what it missed and fails before saying
-/// anything leaves it to the next turn, which hands it over again.
+/// anything leaves it to the next turn, which hands it over again; one
+/// stopped, or that ends as it should, having said nothing, took it.
 @Test(.timeLimit(.minutes(1)))
 func aHandoverThatFailsBeforeAnyOutputGoesAgainWithTheNextMessage() async throws {
   let storeB = StandInRuntime.NativeStore()
@@ -151,30 +152,33 @@ func aHandoverThatFailsBeforeAnyOutputGoesAgainWithTheNextMessage() async throws
   try await turn(client, session.id, "refuse this one", on: kindB)
   #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == 0)
 
-  // Stopped before it says anything, a turn has not taken it either.
-  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
-  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold this one"))
-  _ = try await client.call(InterruptTurn(sessionID: session.id))
-  for try await event in subscription.events where event == .runState(.idle) { break }
-  try await client.unsubscribe(subscription.id)
-  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == 0)
-
   try await turn(client, session.id, "pears")
   let items = try await client.call(SessionItems(sessionID: session.id))
   let reply = try #require(replies(items).last)
-  // Its first turn: the refused and stopped ones never counted, and it is
-  // given everything again, their messages too.
+  // Its first turn: the refused one never counted, and it is given
+  // everything again, its message too.
   #expect(reply.hasPrefix("Turn 1: Until now standIn answered"))
-  #expect(reply.contains("#1 person: apples") && reply.contains("person: refuse this one")
-            && reply.contains("person: hold this one") && reply.hasSuffix("\n\npears"))
+  #expect(reply.contains("#1 person: apples") && reply.contains("person: refuse this one") && reply.hasSuffix("\n\npears"))
   #expect(storeB.started == 1)
   #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == nil)
 
   // A handover whose turn ends as it should, having said nothing, was taken.
   try await turn(client, session.id, "quiet now", on: StandInRuntime.kind)
   #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == nil)
+
+  // So was one stopped before it said anything: its harness has it.
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: session.id))
+  var events = subscription.events.makeAsyncIterator()
+  _ = try await client.call(SendTurn(sessionID: session.id, text: "hold this one", runtime: kindB))
+  while let event = try await events.next(), event != .runState(.running) {}
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.handoffPending == true)
+  _ = try await client.call(InterruptTurn(sessionID: session.id))
+  while let event = try await events.next(), event != .runState(.idle) {}
+  try await client.unsubscribe(subscription.id)
+  #expect(try await machine.server.library.nativeSession(for: session.id)?.seen == nil)
   try await turn(client, session.id, "figs")
-  #expect(replies(try await client.call(SessionItems(sessionID: session.id))).last == "Turn 3: figs")
+  #expect(replies(try await client.call(SessionItems(sessionID: session.id))).last == "Turn 2: figs")
+  #expect(storeB.started == 1 && storeB.resumed == 1)
 }
 
 /// A server that stopped while a turn handed its native session what it
@@ -219,12 +223,13 @@ func aRestartWhileHandingOverGoesOnInANewNativeSessionGivenTheConversationSoFar(
   #expect(try await second.server.library.nativeSession(for: session.id)?.seen == nil)
 }
 
-/// A turn that fails or is stopped before it says anything, its native
-/// session level with the chat, leaves its message, and any steered into
-/// it, to the next turn, which gives them again with what was said since;
-/// one that ends otherwise with nothing said took its message.
+/// A turn that fails before it says anything, its native session level with
+/// the chat, leaves its message to the next turn, which gives it again with
+/// what was said since, and as no handover, which a restart would set the
+/// native session aside for. One stopped, or that ends as it should, with
+/// nothing said, took its message and any steered into it: its harness has them.
 @Test(.timeLimit(.minutes(1)))
-func aTurnThatFailsOrIsStoppedBeforeSayingAnythingLeavesItsMessageToTheNextOne() async throws {
+func aTurnThatFailsBeforeSayingAnythingLeavesItsMessageToTheNextOne() async throws {
   let store = StandInRuntime.NativeStore()
   let machine = try await TestServer.start(runtimes: [StandInRuntime(store: store)])
   defer { machine.server.stopLater() }
@@ -254,35 +259,31 @@ func aTurnThatFailsOrIsStoppedBeforeSayingAnythingLeavesItsMessageToTheNextOne()
   try await turn(client, session.id, "refuse this one")
   #expect(try await library.nativeSession(for: session.id)?.seen == before)
   try await turn(client, session.id, "pears")
-  var said = try await reply()
-  #expect(said.hasPrefix("Turn 2: This chat went on since you last took part in it."))
+  let said = try await reply()
+  #expect(said.hasPrefix("Turn 2: Your last turn ended before you answered"))
   #expect(said.contains("person: refuse this one") && said.hasSuffix("\n\npears") && !said.contains("person: apples"))
   #expect(try await library.nativeSession(for: session.id)?.seen == nil)
 
-  // Stopped: while it runs and says nothing, it is put where it began.
+  // Given again, it is no handover.
   before = try await last()
-  let running = try #require(try await stopped("hold plums"))
-  #expect(running.seen == before && !running.handoffPending)
-  #expect(try await library.nativeSession(for: session.id)?.seen == before)
-  try await turn(client, session.id, "figs")
-  said = try await reply()
-  #expect(said.hasPrefix("Turn 3: This chat went on since you last took part in it."))
-  #expect(said.contains("person: hold plums") && said.hasSuffix("\n\nfigs") && !said.contains("person: refuse this one"))
+  try await turn(client, session.id, "refuse that one")
+  let giving = try #require(try await stopped("hold plums"))
+  #expect(giving.seen == before && !giving.handoffPending)
 
-  // A message steered into it before it said anything goes again with it.
+  // Stopped before it said anything, it took its message, and one steered into it.
+  #expect(try await library.nativeSession(for: session.id)?.seen == nil)
   before = try await last()
-  _ = try await stopped("hold kiwis", steering: ["and limes"])
-  #expect(try await library.nativeSession(for: session.id)?.seen == before)
-  try await turn(client, session.id, "mangoes")
-  said = try await reply()
-  #expect(said.hasPrefix("Turn 4: This chat went on since you last took part in it."))
-  #expect(said.contains("person: hold kiwis") && said.contains("person: and limes") && said.hasSuffix("\n\nmangoes"))
+  let running = try #require(try await stopped("hold kiwis", steering: ["and limes"]))
+  #expect(running.seen == before && !running.handoffPending)
+  #expect(try await library.nativeSession(for: session.id)?.seen == nil)
+  try await turn(client, session.id, "figs")
+  #expect(try await reply() == "Turn 3: figs")
 
   // Ended as it should, a turn that said nothing took its message.
   try await turn(client, session.id, "quiet please")
   #expect(try await library.nativeSession(for: session.id)?.seen == nil)
   try await turn(client, session.id, "nuts")
-  #expect(try await reply() == "Turn 6: nuts")
+  #expect(try await reply() == "Turn 5: nuts")
   #expect(store.started == 1)
 }
 
@@ -303,7 +304,7 @@ func aChatsFirstMessageThatSaysNothingGoesAgainInANativeSessionThatTookPart() as
   #expect(native.seen == 0 && !native.fresh)
   try await turn(client, chat.id, "again")
   let reply = try #require(replies(try await client.call(SessionItems(sessionID: chat.id))).last)
-  #expect(reply.hasPrefix("Turn 1: This chat went on since you last took part in it."))
+  #expect(reply.hasPrefix("Turn 1: Your last turn ended before you answered"))
   #expect(reply.contains("#1 person: refuse hello") && reply.hasSuffix("\n\nagain") && !reply.contains("answered in this chat"))
   #expect(store.started == 1)
 
@@ -357,7 +358,7 @@ func aRestartBeforeATurnSaysAnythingGivesItsMessageAgainInTheSameNativeSession()
   try await turn(again, session.id, "plums")
   items = try await again.call(SessionItems(sessionID: session.id))
   let reply = try #require(replies(items).last)
-  #expect(reply.hasPrefix("Turn 2: This chat went on since you last took part in it."))
+  #expect(reply.hasPrefix("Turn 2: Your last turn ended before you answered"))
   #expect(reply.contains("person: hold pears") && reply.hasSuffix("\n\nplums") && !reply.contains("person: apples"))
   #expect(store.started == 1 && store.resumed == 1)
   #expect(try await second.server.library.nativeSession(for: session.id)?.seen == nil)
@@ -662,4 +663,42 @@ func aSwitchIsRefusedWhileAQuestionWaits() async throws {
   #expect(try await machine.server.library.session(session.id)?.runtime == StandInRuntime.kind)
   let items = try await client.call(SessionItems(sessionID: session.id))
   #expect(notices(items, .harnessSwitched).isEmpty && !items.contains { $0.content == .userMessage(text: "pears") })
+}
+
+/// Waits until `check` holds, for up to ten seconds.
+private func eventually(_ check: () async throws -> Bool) async throws -> Bool {
+  for _ in 0..<400 {
+    if try await check() { return true }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  return false
+}
+
+/// A row another machine wrote before a switch reached it (a rename) names
+/// the harness the chat left, and replaces the row whole: the owner writes
+/// the harness the chat runs on again, and the rename stays.
+@Test(.timeLimit(.minutes(1)))
+func aRowWrittenElsewhereBeforeASwitchReachedItDoesNotTakeTheChatBack() async throws {
+  let storeB = StandInRuntime.NativeStore()
+  let machine = try await TestServer.start(runtimes: [StandInRuntime(), StandInRuntime(kind: kindB, store: storeB)])
+  defer { machine.server.stopLater() }
+  let library = machine.server.library
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Chat"))
+  try await turn(client, session.id, "apples")
+  let stale = try #require(try await library.pull(after: 0).rows.last { $0.table == "sessions" && $0.id == session.id })
+  try await turn(client, session.id, "pears", on: kindB)
+
+  let other = UUID().uuidString.lowercased()
+  let later = String(Int64(Date().timeIntervalSince1970 * 1000) + 60_000, radix: 16)
+  let stamp = String(repeating: "0", count: 12 - later.count) + later + ".000000." + other
+  var values = stale.values
+  values["title"] = .text("Renamed")
+  _ = try await library.apply(SyncPage(rows: [SyncRow(table: "sessions", id: session.id, stamp: stamp, deleted: false, values: values)],
+                                       next: 0, more: false), from: other)
+  #expect(try await eventually { try await library.session(session.id)?.runtime == kindB })
+  #expect(try await library.session(session.id)?.title == "Renamed")
+  try await turn(client, session.id, "plums")
+  #expect(replies(try await client.call(SessionItems(sessionID: session.id))).last == "Turn 2: plums")
+  #expect(storeB.started == 1)
 }

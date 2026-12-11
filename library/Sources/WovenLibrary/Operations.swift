@@ -249,9 +249,12 @@ extension Library {
   /// so a turn's saved end and its flag are never apart. `taken`, with it:
   /// the turn ended neither failed nor stopped, so its native session took
   /// its message and anything it was handed, said or not (`turnTaken`).
+  /// `beginningTurn`: the item is a message whose turn starts as it is
+  /// saved, in the same write (`beginTurn`).
   public func appendItem(sessionID: String, id: String = UUID().uuidString.lowercased(),
                          content: ItemContent, author: ItemAuthor? = nil, createdAt: Date = Date(),
-                         endingTurn: Bool = false, taken: Bool = false) async throws -> SessionItem {
+                         endingTurn: Bool = false, taken: Bool = false,
+                         beginningTurn: TurnStart? = nil) async throws -> SessionItem {
     let body = String(decoding: try Wire.encoder.encode(content), as: UTF8.self)
     let machineID = machineID
     // Stored to the millisecond, so the item announced equals the item read back.
@@ -270,6 +273,7 @@ extension Library {
                           [.integer(Writer.now()), .text(sessionID)])
         if taken { try Self.level(sessionID, writer) }
       }
+      if let beginningTurn { try Self.beginTurn(sessionID, giving: beginningTurn, writer) }
       return SessionItem(id: id, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: content,
                          author: author)
     }
@@ -670,18 +674,22 @@ extension Library {
   ///   `after` or misses nothing worth saying before it: it has those, and
   ///   until the turn takes the message, nothing after (`seen`);
   /// - `.asBefore`: something that leaves it as far behind as it was, as a
-  ///   slash command does, or a turn the runtime started by itself.
+  ///   slash command does, or a turn the runtime started by itself; or
+  ///   what its own last turn left, given again, which its first output
+  ///   levels as any turn's does.
   public func beginTurn(_ sessionID: String, giving given: TurnStart) async throws {
-    try await write { writer in
-      if case .message(let after) = given {
-        try writer.db.run("""
-          UPDATE native_sessions SET turn_running = 1, handoff_pending = 0, seen = ?, fresh = 0, continued = 0, moved = '',
-            updated_at = ? WHERE session_id = ?
-          """, [.integer(Int64(after)), .integer(Writer.now()), .text(sessionID)])
-      } else {
-        try writer.db.run("UPDATE native_sessions SET turn_running = 1, handoff_pending = ?, updated_at = ? WHERE session_id = ?",
-                          [.integer(given == .missed ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
-      }
+    try await write { writer in try Self.beginTurn(sessionID, giving: given, writer) }
+  }
+
+  private static func beginTurn(_ sessionID: String, giving given: TurnStart, _ writer: Writer) throws {
+    if case .message(let after) = given {
+      try writer.db.run("""
+        UPDATE native_sessions SET turn_running = 1, handoff_pending = 0, seen = ?, fresh = 0, continued = 0, moved = '',
+          updated_at = ? WHERE session_id = ?
+        """, [.integer(Int64(after)), .integer(Writer.now()), .text(sessionID)])
+    } else {
+      try writer.db.run("UPDATE native_sessions SET turn_running = 1, handoff_pending = ?, updated_at = ? WHERE session_id = ?",
+                        [.integer(given == .missed ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
     }
   }
 
@@ -930,6 +938,40 @@ extension Library {
                                       createdAt: createdAt, writer)
       return SessionItem(id: itemID, sessionID: sessionID, sequence: sequence, createdAt: createdAt, content: .notice(notice),
                          author: nil)
+    }
+  }
+
+  /// Sessions this machine owns whose synced row names another harness than
+  /// their native session here, with that native session's harness. A row
+  /// is replaced whole by a newer one, so one another machine wrote (a
+  /// rename, a read) before a switch reached it names the harness the chat
+  /// left. The native session is the harness it runs on (`restoreRuntime`).
+  public func sessionsOffTheirHarness(_ sessionID: String? = nil) async throws -> [(sessionID: String, runtime: RuntimeKind)] {
+    let machineID = machineID
+    return try await read { db in
+      try db.query("""
+        SELECT s.id AS id, n.runtime AS runtime FROM sessions s JOIN native_sessions n ON n.session_id = s.id
+        WHERE s.deleted = 0 AND s.machine_id = ? AND n.runtime != '' AND n.runtime != s.runtime
+        """ + (sessionID == nil ? "" : " AND s.id = ?"), [.text(machineID)] + (sessionID.map { [.text($0)] } ?? []))
+        .compactMap { row in row.text("id").map { ($0, RuntimeKind(rawValue: row.text("runtime") ?? "")) } }
+    }
+  }
+
+  /// Writes again the harness a session this machine owns runs on, with
+  /// `choices`, over a row from another machine that named the one it left,
+  /// while its native session here is still on `runtime`.
+  public func restoreRuntime(_ sessionID: String, to runtime: RuntimeKind, choices: RuntimeChoices) async throws {
+    let machineID = machineID
+    try await write { writer in
+      guard let session = try writer.row("sessions", sessionID), !session.bool("deleted"),
+            session.text("machine_id") == machineID, session.text("runtime") != runtime.rawValue,
+            try !writer.db.query("SELECT 1 AS here FROM native_sessions WHERE session_id = ? AND runtime = ?",
+                                 [.text(sessionID), .text(runtime.rawValue)]).isEmpty else { return }
+      let changes: [String: SQLValue] = [
+        "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
+        "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+      ].filter { session[$0.key] != $0.value }
+      try writer.put("sessions", id: sessionID, changes)
     }
   }
 
