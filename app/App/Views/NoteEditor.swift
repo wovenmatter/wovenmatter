@@ -41,6 +41,10 @@ final class NoteEditorController {
     @ObservationIgnored private var onChange: ((NoteDocument) -> Void)?
     @ObservationIgnored private var documentText: NSAttributedString?
     @ObservationIgnored private var undoObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var linkPopover: NSPopover?
+    /// The note's theme, for the link field it opens.
+    @ObservationIgnored var theme = WovenTheme.green
+    @ObservationIgnored private var linkPopoverDelegate: NoteLinkPopoverDelegate?
     private(set) var canUndo = false
     private(set) var canRedo = false
     /// The font where the selection starts, or the caret's typing font.
@@ -523,6 +527,11 @@ final class NoteEditorController {
         applyAttribute(.backgroundColor, value: isFullyHighlighted ? nil : WovenColors.noteBackground(color))
     }
 
+    /// Highlights the selection in a color, or with `nil` removes its highlight.
+    func setHighlight(_ color: NSColor?) {
+        applyAttribute(.backgroundColor, value: color.map(WovenColors.noteBackground))
+    }
+
     func recolorSelectedHighlights(_ color: NSColor) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = editableRange(in: textView)
@@ -542,9 +551,154 @@ final class NoteEditorController {
         textView.didChangeText()
     }
 
-    func setLink(_ value: String?) {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        applyAttribute(.link, value: trimmed.flatMap(URL.init(string:)))
+    /// Opens the link field beside the selected text, or beside the link the
+    /// caret is in. With nothing selected, the address becomes the linked text.
+    func editLink() {
+        guard let textView, textView.isEditable, let storage = textView.textStorage,
+              let window = textView.window else { return }
+        var range = editableRange(in: textView)
+        var current: Any?
+        if range.length > 0 {
+            current = storage.attribute(.link, at: range.location, effectiveRange: nil)
+        } else {
+            // The caret at either end of a link edits that link.
+            let full = NSRange(location: 0, length: storage.length)
+            for location in [range.location, range.location - 1] where location >= 0 && location < storage.length {
+                var linkRange = NSRange(location: NSNotFound, length: 0)
+                if let value = storage.attribute(.link, at: location, longestEffectiveRange: &linkRange, in: full) {
+                    current = value
+                    range = linkRange
+                    break
+                }
+            }
+        }
+        let address = (current as? URL)?.absoluteString ?? current as? String ?? ""
+
+        linkPopover?.close()
+        let popover = NSPopover()
+        let delegate = NoteLinkPopoverDelegate(textView: textView)
+        popover.behavior = .transient
+        popover.delegate = delegate
+        popover.appearance = textView.effectiveAppearance
+        let editor = NoteLinkEditor(
+            address: address,
+            hasLink: current != nil,
+            apply: { [weak self, weak popover] value in
+                popover?.close()
+                self?.applyLink(Self.linkURL(value), to: range)
+            },
+            remove: { [weak self, weak popover] in
+                popover?.close()
+                self?.applyLink(nil, to: range)
+            }
+        )
+        let host = NSHostingController(rootView: editor.environment(\.wovenTheme, theme))
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        let selection = textView.firstRect(forCharacterRange: range, actualRange: nil)
+        var anchor = textView.convert(window.convertFromScreen(selection), from: nil)
+        anchor.size.width = max(anchor.width, 1)
+        popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
+        linkPopover = popover
+        linkPopoverDelegate = delegate
+    }
+
+    /// The note toolbar's tools, for the text's right-click menu.
+    fileprivate func formattingMenuItems() -> [NSMenuItem] {
+        guard let textView, let storage = textView.textStorage else { return [] }
+        refreshSelectionFont()
+        let range = editableRange(in: textView)
+        let attributes = range.length > 0 && range.location < storage.length
+            ? storage.attributes(at: range.location, effectiveRange: nil)
+            : textView.typingAttributes
+        let traits = (attributes[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+        let underlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+        let inTable = storage.length > 0
+            && storage.attribute(.noteTableID, at: min(range.location, storage.length - 1), effectiveRange: nil) != nil
+
+        func item(_ title: String, symbol: String? = nil, on: Bool = false,
+                  _ action: @escaping (NoteEditorController) -> Void) -> NSMenuItem {
+            let item = ClosureMenuItem(title) { [weak self] in if let self { action(self) } }
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            item.state = on ? .on : .off
+            return item
+        }
+        func submenu(_ title: String, symbol: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            let menu = NSMenu(title: title)
+            for child in items { menu.addItem(child) }
+            item.submenu = menu
+            return item
+        }
+
+        var tables = [item("Insert 3 × 3 Table") { $0.insertTable() }]
+        if inTable {
+            tables += [.separator(),
+                       item("Add Row") { $0.addTableRow() },
+                       item("Remove Row") { $0.removeTableRow() },
+                       .separator(),
+                       item("Add Column") { $0.addTableColumn() },
+                       item("Remove Column") { $0.removeTableColumn() },
+                       .separator(),
+                       item("Delete Table") { $0.deleteTable() }]
+        }
+        return [
+            submenu("Font", symbol: "textformat", NoteFonts.families.map { family in
+                item(family, on: family == selectionFontFamily) { $0.setFontFamily(family) }
+            }),
+            submenu("Font Size", symbol: "textformat.size", noteFontSizes.map { size in
+                item("\(Int(size)) pt", on: Int(size) == Int(selectionFontSize.rounded())) { $0.setFontSize(size) }
+            }),
+            .separator(),
+            item("Bold", symbol: "bold", on: traits.contains(.boldFontMask)) { $0.toggleBold() },
+            item("Underline", symbol: "underline", on: underlined) { $0.toggleUnderline() },
+            item("Italic", symbol: "italic", on: traits.contains(.italicFontMask)) { $0.toggleItalic() },
+            submenu("Highlight", symbol: "highlighter",
+                    NoteHighlightColor.allCases.map { color in
+                        item(color.title) { $0.setHighlight(color.nsColor) }
+                    } + [.separator(), item("None") { $0.setHighlight(nil) }]),
+            .separator(),
+            submenu("Lists", symbol: "list.bullet", [
+                item("Bulleted list", symbol: "list.bullet") { $0.toggleList(.bulletedList) },
+                item("Numbered list", symbol: "list.number") { $0.toggleList(.numberedList) },
+                item("Checklist", symbol: "checklist") { $0.toggleList(.checklist) },
+            ]),
+            submenu("Paragraph", symbol: "paragraphsign",
+                    [item("Body") { $0.setParagraphStyle(.paragraph) }]
+                    + (1...6).map { level in
+                        item("Heading \(level)") { $0.setParagraphStyle(NoteParagraphStyle.allCases[level]) }
+                    }),
+            item("Hyperlink…", symbol: "link") { $0.editLink() },
+            submenu("Tables", symbol: "tablecells", tables),
+        ]
+    }
+
+    /// An address as typed, with `https://` added when it names no scheme.
+    private static func linkURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed), url.scheme != nil { return url }
+        return URL(string: "https://" + trimmed)
+    }
+
+    private func applyLink(_ url: URL?, to range: NSRange) {
+        guard let textView, let storage = textView.textStorage, NSMaxRange(range) <= storage.length else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(range)
+        if range.length == 0 {
+            guard let url else { return }
+            var attributes = textView.typingAttributes
+            attributes[.link] = url
+            attributes.removeValue(forKey: .noteDatabaseLink)
+            attributes.removeValue(forKey: .noteDatabaseValueID)
+            textView.insertText(NSAttributedString(string: url.absoluteString, attributes: attributes),
+                                replacementRange: range)
+            return
+        }
+        applyAttribute(.link, value: url)
+        // Typing goes on after the link; a space there ends it.
+        textView.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
     }
 
     func insertTable(rows: Int = 3, columns: Int = 3) {
@@ -712,6 +866,7 @@ struct NoteEditor: NSViewRepresentable {
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.wovenTheme) private var theme
     @Binding var document: NoteDocument
     let controller: NoteEditorController
     var findSession: NoteFindSession? = nil
@@ -730,6 +885,8 @@ struct NoteEditor: NSViewRepresentable {
 
         let textView = NoteTextView(usingTextLayoutManager: true)
         textView.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        textView.formatting = controller
+        controller.theme = theme
         textView.delegate = context.coordinator
         textView.drawsBackground = false
         textView.isRichText = true
@@ -739,6 +896,8 @@ struct NoteEditor: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = true
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = true
+        // A link shows the arrow pointer, as links in replies do.
+        textView.linkTextAttributes?[.cursor] = NSCursor.arrow
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -771,6 +930,8 @@ struct NoteEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         textView.isEditable = isEnabled
         (textView as? NoteTextView)?.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        (textView as? NoteTextView)?.formatting = controller
+        controller.theme = theme
         dictationEditor?.bind(textView, identity: dictationIdentity)
         controller.bind(textView: textView, document: document) { updated in
             context.coordinator.emit(updated)
@@ -1264,6 +1425,8 @@ struct NoteEditor: NSViewRepresentable {
             var attributes = storage.attributes(at: location, effectiveRange: nil)
             attributes.removeValue(forKey: .noteDatabaseLink)
             attributes.removeValue(forKey: .noteDatabaseValueID)
+            // Typing before a link that starts a paragraph does not join it.
+            if location == selection.location { attributes.removeValue(forKey: .link) }
             textView.typingAttributes = attributes
         }
 
@@ -1314,6 +1477,7 @@ private final class NoteTextView: NSTextView, NoteFindable {
     override var undoManager: UndoManager? { noteUndoManager }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        endLinkBeforeSpace(insertString, replacementRange: replacementRange)
         guard let attributed = insertString as? NSAttributedString else {
             super.insertText(insertString, replacementRange: replacementRange)
             return
@@ -1330,30 +1494,38 @@ private final class NoteTextView: NSTextView, NoteFindable {
         super.insertText(copy, replacementRange: replacementRange)
     }
 
+    /// A space or break typed at the end of a link ends the link: it stays on
+    /// its own text, and what follows is typed unlinked.
+    private func endLinkBeforeSpace(_ insertString: Any, replacementRange: NSRange) {
+        guard let typed = insertString as? String, let first = typed.unicodeScalars.first,
+              CharacterSet.whitespacesAndNewlines.contains(first),
+              let link = typingAttributes[.link] as? NSObject, let storage = textStorage else { return }
+        let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let end = NSMaxRange(range)
+        let next = end < storage.length ? storage.attribute(.link, at: end, effectiveRange: nil) : nil
+        guard !link.isEqual(next) else { return }
+        typingAttributes.removeValue(forKey: .link)
+    }
+
+    /// The editor whose toolbar tools the right-click menu offers.
+    weak var formatting: NoteEditorController?
+
+    /// Right-click offers Cut, Copy and Paste, then the note toolbar's tools.
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
-        guard isEditable, tableActions != nil else { return menu }
-        // Additions land at the clicked place unless it is inside the selection.
+        guard isEditable, let formatting else { return super.menu(for: event) }
+        // The menu acts at the clicked place unless it is inside the selection.
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         if !NSLocationInRange(index, selectedRange()) || selectedRange().length == 0 {
             setSelectedRange(NSRange(location: index, length: 0))
         }
-        var items: [NSMenuItem] = []
-        if let tableActions, let storage = textStorage, storage.length > 0,
-           storage.attribute(.noteTableID, at: min(selectedRange().location, storage.length - 1), effectiveRange: nil) != nil {
-            items = [ClosureMenuItem("Insert Row Below", handler: tableActions.addRow),
-                     ClosureMenuItem("Insert Column Right", handler: tableActions.addColumn),
-                     ClosureMenuItem("Delete Row", handler: tableActions.removeRow),
-                     ClosureMenuItem("Delete Column", handler: tableActions.removeColumn),
-                     ClosureMenuItem("Delete Table", handler: tableActions.deleteTable),
-                     .separator()]
-        }
-        guard !items.isEmpty else { return menu }
-        let result = menu ?? NSMenu()
-        result.insertItem(.separator(), at: 0)
-        for item in items.reversed() { result.insertItem(item, at: 0) }
-        return result
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "x")
+        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "c")
+        menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "v")
+        menu.addItem(.separator())
+        for item in formatting.formattingMenuItems() { menu.addItem(item) }
+        return menu
     }
 
     // MARK: Growing a table from its edges
@@ -2413,14 +2585,15 @@ private extension NSTextStorage {
     }
 }
 
+/// The font sizes the toolbar and the right-click menu offer.
+private let noteFontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+
 struct NoteFormattingBar: View {
     let controller: NoteEditorController
-    @State private var link = ""
     @State private var highlightColor = NoteHighlightColor.yellow
-    @State private var showsLinkEditor = false
 
     private let fontFamilies = NoteFonts.families
-    private let fontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+    private let fontSizes = noteFontSizes
 
     var body: some View {
         FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -2511,29 +2684,7 @@ struct NoteFormattingBar: View {
             .help("Heading and style")
 
             formatButton("link", help: "Link") {
-                showsLinkEditor.toggle()
-            }
-
-            if showsLinkEditor {
-                HStack(spacing: 4) {
-                    TextField("https://…", text: $link)
-                        .textFieldStyle(.plain)
-                        .frame(width: 180)
-                        .onSubmit { controller.setLink(link) }
-                    Button("Apply") { controller.setLink(link) }
-                        .buttonStyle(.plain)
-                    Button("Remove") {
-                        controller.setLink(nil)
-                        link = ""
-                    }
-                    .buttonStyle(.plain)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(WovenPalette.background.opacity(0.72))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                controller.editLink()
             }
 
             Menu {
@@ -2575,6 +2726,44 @@ struct NoteFormattingBar: View {
         }
         .buttonStyle(NoteFormattingButtonStyle())
         .help(help)
+    }
+}
+
+/// Returns typing to the note when its link field closes.
+private final class NoteLinkPopoverDelegate: NSObject, NSPopoverDelegate {
+    private weak var textView: NSTextView?
+
+    init(textView: NSTextView) { self.textView = textView }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let textView, let window = textView.window, window.firstResponder !== textView else { return }
+        window.makeFirstResponder(textView)
+    }
+}
+
+/// The link field that opens beside the text being linked.
+private struct NoteLinkEditor: View {
+    @State var address: String
+    let hasLink: Bool
+    let apply: (String) -> Void
+    let remove: () -> Void
+    @FocusState private var focused: Bool
+
+    private var canApply: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("https://…", text: $address)
+                .focused($focused)
+                .quietTextInput()
+                .frame(width: 240)
+                .onSubmit { if canApply { apply(address) } }
+            if hasLink { Button("Remove", action: remove) }
+            Button("Apply") { apply(address) }
+                .disabled(!canApply)
+        }
+        .padding(10)
+        .task { focused = true }
     }
 }
 

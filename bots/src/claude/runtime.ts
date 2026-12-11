@@ -39,6 +39,8 @@ export type ClaudeAgentOptions = {
   readonly directory: string;
   /** Replace the SDK's `query` (tests inject a fake; no Claude Code process starts). */
   readonly query?: ClaudeSdkQuery;
+  /** The context window chosen for a model, if one was. */
+  readonly contextWindow?: (modelId: string) => number | undefined;
   /** Idle timeout per SDK request. Default 180 s, like Woven. */
   readonly timeoutMs?: number;
 };
@@ -84,8 +86,8 @@ export class ClaudeAgentRuntime {
 
   /**
    * The SDK process environment: the parent's, without anything that would switch Claude Code
-   * away from its own sign-in (the filter Pi Durable uses), and with no telemetry or SDK-side
-   * retries (Pi Durable owns retries).
+   * away from its own sign-in (the filter Pi Durable uses), and with no telemetry, SDK-side
+   * retries or compaction of its own (Pi Durable owns retries and decides when to compact).
    */
   environment(source = process.env): Record<string, string> {
     const env: Record<string, string> = {};
@@ -103,6 +105,7 @@ export class ClaudeAgentRuntime {
       ENABLE_TOOL_SEARCH: "false",
       CLAUDE_CODE_MAX_RETRIES: "0",
       CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off",
+      DISABLE_AUTO_COMPACT: "1",
     };
   }
 

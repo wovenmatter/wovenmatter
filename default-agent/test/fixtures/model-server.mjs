@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 // `/v1/models` lists `catalog` as given. `/v1/responses` answers the connection check with
 // JSON and a turn with a streamed "ok", reporting the tokens it was sent. A request from Pi Durable's summariser waits
 // `summaryDelay` milliseconds before its answer. `events` records, in order, each turn
-// (`turn`) and each summary's start and end (`summary-start`, `summary-end`).
+// (`turn`) and each summary's start and end (`summary-start`, `summary-end`). `turns` keeps each
+// turn's request body, as sent.
 export async function startModelServer(t, { catalog, key = 'server-key', summaryDelay = 0 }) {
-  const events = [];
+  const events = [], turns = [];
   const server = createServer(async (request, response) => {
     const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
     if (request.headers.authorization !== `Bearer ${key}`) return send(401, { error: { message: 'bad key' } });
@@ -21,6 +22,7 @@ export async function startModelServer(t, { catalog, key = 'server-key', summary
     if (!body.stream) return send(200, { id: 'resp-check', object: 'response', status: 'completed', output: [], usage });
     const summary = text.includes('You are a context summarization assistant.');
     events.push(summary ? 'summary-start' : 'turn');
+    if (!summary) turns.push(body);
     if (summary) await new Promise(resolve => setTimeout(resolve, summaryDelay));
     const reply = summary ? 'Summary of the earlier conversation.' : 'ok';
     const item = { type: 'message', id: 'msg-1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: reply, annotations: [] }] };
@@ -37,5 +39,5 @@ export async function startModelServer(t, { catalog, key = 'server-key', summary
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  return { url: `http://127.0.0.1:${server.address().port}/v1`, key, events };
+  return { url: `http://127.0.0.1:${server.address().port}/v1`, key, events, turns };
 }

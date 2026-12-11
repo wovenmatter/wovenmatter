@@ -147,8 +147,8 @@ struct BotsSidebarSection: View {
         newBotRow
         statusRow
         forumRow
-        ForEach(layout.pinned) { row in botRow(row) }
-        ForEach(layout.ungrouped) { row in botRow(row) }
+        ForEach(BotBlock.blocks(layout.pinned)) { block in botBlock(block) }
+        ForEach(BotBlock.blocks(layout.ungrouped)) { block in botBlock(block) }
         // Groups come last: no space between groups, and 8 points between them and the rows above.
         if !layout.groups.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
@@ -190,32 +190,24 @@ struct BotsSidebarSection: View {
         let unread = bots.isUnread(.forum(machineID: machineID))
             || (!expanded && bots.isAnyThreadUnread(botID: BotTarget.forumBotID))
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                RailRow(
-                    icon: .messageSquareReply,
-                    title: "Forum",
-                    hoverID: "bots:forum",
-                    trailing: paused ? "Paused" : nil,
-                    selected: onForum,
-                    isRunningConversation: running,
-                    isUnread: unread
-                ) {
-                    onSelect(.forum(machineID: machineID))
-                }
-                .contextMenu {
-                    Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
-                        .disabled(!bots.isConnected || bots.forum == nil)
-                    Button("Bot settings…", action: onOpenSettings)
-                }
-                Button { setExpanded(BotTarget.forumBotID, !expanded) } label: {
-                    LucideIcon(glyph: .chevronDown, size: 12)
-                        .rotationEffect(.degrees(expanded ? 0 : -90))
-                        .frame(width: 24, height: WovenMetrics.rowHeight)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help(expanded ? "Hide threads" : "Show threads")
-                .accessibilityLabel(expanded ? "Hide Forum threads" : "Show Forum threads")
-                .accessibilityAddTraits(.isButton)
+            BotListRow(
+                icon: .messageSquareReply,
+                name: "Forum",
+                hoverID: "bots:forum",
+                lastMessage: bots.lastMessage(botID: BotTarget.forumBotID, includingThreads: !expanded),
+                status: paused ? "Paused" : nil,
+                selected: onForum,
+                isRunning: running,
+                isUnread: unread,
+                threadsExpanded: expanded,
+                onToggleThreads: { setExpanded(BotTarget.forumBotID, !expanded) }
+            ) {
+                onSelect(.forum(machineID: machineID))
+            }
+            .contextMenu {
+                Button(paused ? "Resume Forum" : "Pause Forum") { Task { await bots.setForumPaused(!paused) } }
+                    .disabled(!bots.isConnected || bots.forum == nil)
+                Button("Bot settings…", action: onOpenSettings)
             }
             if expanded { forumThreadRows }
         }
@@ -250,7 +242,6 @@ struct BotsSidebarSection: View {
             }
         }
         .padding(.leading, 8)
-        .padding(.trailing, 24)
     }
 
     private var statusText: String? {
@@ -282,12 +273,33 @@ struct BotsSidebarSection: View {
         }
     }
 
-    @ViewBuilder private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
+    /// A group moves as its heading and its bots together.
+    private func groupSection(_ item: PiBotSidebarLayout.Group) -> some View {
         let key = "bots:group:" + item.group.id
         let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+        return VStack(alignment: .leading, spacing: 0) {
+            groupHeading(item, key: key, expanded: expanded)
+            if expanded {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(BotBlock.blocks(item.rows)) { block in botBlock(block) }
+                    if item.rows.isEmpty {
+                        Text("No bots in this group")
+                            .font(.system(size: 11))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .dragContainer(.botGroup(item.group.id), target: groupTarget(item.group))
+    }
+
+    @ViewBuilder private func groupHeading(_ item: PiBotSidebarLayout.Group, key: String, expanded: Bool) -> some View {
         DisclosureHeading(title: item.group.name, expanded: expanded) {
             AgentDisclosureStore.toggle(key, in: &disclosureRaw)
         }
+        .dragHandle(.botGroup(item.group.id))
+        .dropTarget(groupHeadingTarget(item.group))
         .contextMenu { groupMenu(item.group) }
         .popover(isPresented: Binding(get: { renamingGroupID == item.group.id },
                                       set: { if !$0, renamingGroupID == item.group.id { renamingGroupID = nil } }), arrowEdge: .trailing) {
@@ -309,17 +321,71 @@ struct BotsSidebarSection: View {
         } message: {
             Text("Its bots stay and move back to the main list.")
         }
-        if expanded {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(item.rows) { row in botRow(row) }
-                if item.rows.isEmpty {
-                    Text("No bots in this group")
-                        .font(.system(size: 11))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                }
+    }
+
+    /// Another group reorders around this one.
+    private func groupTarget(_ group: PiBotGroup) -> DropTarget {
+        DropTarget { dropped in
+            if case .botGroup(let id) = dropped, id != group.id { .reorder } else { nil }
+        } resolve: { dropped, placement in
+            guard case .botGroup(let id) = dropped, bots.canMoveGroup(id: id, to: group.id, placement) else { return nil }
+            return { bots.moveGroup(id: id, to: group.id, placement); return nil }
+        }
+    }
+
+    /// A bot that can change group, as Move to group allows, moves into it.
+    private func groupHeadingTarget(_ group: PiBotGroup) -> DropTarget {
+        func movable(_ dropped: MovableItem) -> String? {
+            guard case .bot(let id) = dropped, let bot = bots.bots.first(where: { $0.id == id }),
+                  bot.managerId == nil, bot.groupId != group.id else { return nil }
+            return id
+        }
+        return DropTarget { dropped in movable(dropped) == nil ? nil : .into } resolve: { dropped, _ in
+            guard let id = movable(dropped) else { return nil }
+            return { bots.setGroup(botID: id, groupID: group.id); return nil }
+        }
+    }
+
+    /// Another bot reorders around it, moving to its list first when it can; dropped onto a
+    /// team's manager, a bot that can join that team joins it, as Move to team does.
+    private func botTarget(_ target: PiBotSummary) -> DropTarget {
+        func joins(_ id: String) -> Bool {
+            guard let bot = bots.bots.first(where: { $0.id == id }) else { return false }
+            return (target.manager || target.orchestrator) && bot.managerId != target.id
+                && bot.teamLeads(in: bots.bots).contains { $0.id == target.id }
+        }
+        func reorders(_ id: String, _ placement: DropPlacement) -> Bool {
+            layout.order(moving: id, to: target.id, placement) != nil || layout.dropGroup(moving: id, beside: target.id) != nil
+        }
+        return DropTarget { dropped in
+            guard case .bot(let id) = dropped, id != target.id else { return nil }
+            switch (reorders(id, .before) || reorders(id, .after), joins(id)) {
+            case (true, true): return .reorderOrInto
+            case (true, false): return .reorder
+            case (false, true): return .into
+            case (false, false): return nil
+            }
+        } resolve: { dropped, placement in
+            guard case .bot(let id) = dropped else { return nil }
+            if placement == .into {
+                guard joins(id) else { return nil }
+                return { Task { await bots.moveToTeam(botID: id, managerID: target.id) } }
+            }
+            guard reorders(id, placement) else { return nil }
+            return { bots.moveBot(id: id, to: target.id, placement); return nil }
+        }
+    }
+
+    /// A bot and its team under it, which move together.
+    private func botBlock(_ block: BotBlock) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            botRow(block.head)
+            ForEach(block.members) { member in
+                botRow(member)
+                    .dragContainer(.bot(member.id), target: botTarget(member.bot))
             }
         }
+        .dragContainer(.bot(block.head.id), target: botTarget(block.head.bot))
     }
 
     @ViewBuilder private func groupMenu(_ group: PiBotGroup) -> some View {
@@ -327,8 +393,8 @@ struct BotsSidebarSection: View {
             renamedGroupName = group.name
             renamingGroupID = group.id
         }
-        Button("Move up") { Task { await bots.moveGroup(id: group.id, by: -1) } }
-        Button("Move down") { Task { await bots.moveGroup(id: group.id, by: 1) } }
+        Button("Move up") { bots.moveGroup(id: group.id, by: -1) }
+        Button("Move down") { bots.moveGroup(id: group.id, by: 1) }
         Divider()
         Button("Remove group…", role: .destructive) { deletingGroup = group }
     }
@@ -342,29 +408,22 @@ struct BotsSidebarSection: View {
         let running = bots.isRunning(main) || (!expanded && bots.isAnyThreadRunning(botID: bot.id))
         let unread = bots.isUnread(main) || (!expanded && bots.isAnyThreadUnread(botID: bot.id))
         return AnyView(VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                RailRow(
-                    icon: bot.manager ? .circleUser : .bot,
-                    title: bot.name,
-                    hoverID: "bot:" + bot.id,
-                    trailing: statusLabel(bot),
-                    selected: onMain,
-                    isRunningConversation: running,
-                    isUnread: unread
-                ) {
-                    onSelect(main)
-                }
-                .contextMenu { botMenu(bot) }
-                Button { toggleThreads(bot.id) } label: {
-                    LucideIcon(glyph: .chevronDown, size: 12)
-                        .rotationEffect(.degrees(expanded ? 0 : -90))
-                        .frame(width: 24, height: WovenMetrics.rowHeight)
-                }
-                .buttonStyle(WovenIconButtonStyle())
-                .help(expanded ? "Hide threads" : "Show threads")
-                .accessibilityLabel(expanded ? "Hide \(bot.name) threads" : "Show \(bot.name) threads")
-                .accessibilityAddTraits(.isButton)
+            BotListRow(
+                icon: bot.manager ? .circleUser : .bot,
+                name: bot.name,
+                hoverID: "bot:" + bot.id,
+                lastMessage: bots.lastMessage(botID: bot.id, includingThreads: !expanded),
+                status: statusLabel(bot),
+                selected: onMain,
+                isRunning: running,
+                isUnread: unread,
+                threadsExpanded: expanded,
+                onToggleThreads: { toggleThreads(bot.id) }
+            ) {
+                onSelect(main)
             }
+            .contextMenu { botMenu(bot) }
+            .dragHandle(.bot(bot.id))
             .popover(isPresented: Binding(get: { renamingBotID == bot.id },
                                           set: { if !$0, renamingBotID == bot.id { renamingBotID = nil } }), arrowEdge: .trailing) {
                 BotNamePopover(title: "Rename bot", placeholder: "Bot name", actionTitle: "Rename", name: $renamedBotName,
@@ -428,7 +487,6 @@ struct BotsSidebarSection: View {
             }
         }
         .padding(.leading, 8)
-        .padding(.trailing, 24)
     }
 
     @ViewBuilder private func botMenu(_ bot: PiBotSummary) -> some View {
@@ -436,9 +494,9 @@ struct BotsSidebarSection: View {
             renamedBotName = bot.name
             renamingBotID = bot.id
         }
-        Button("Move up") { Task { await bots.moveBot(id: bot.id, by: -1) } }
+        Button("Move up") { bots.moveBot(id: bot.id, by: -1) }
             .disabled(layout.order(moving: bot.id, by: -1) == nil)
-        Button("Move down") { Task { await bots.moveBot(id: bot.id, by: 1) } }
+        Button("Move down") { bots.moveBot(id: bot.id, by: 1) }
             .disabled(layout.order(moving: bot.id, by: 1) == nil)
         Divider()
         teamMenu(bot)
@@ -469,7 +527,7 @@ struct BotsSidebarSection: View {
     @ViewBuilder private func moveToGroupMenu(_ bot: PiBotSummary) -> some View {
         Menu("Move to group") {
             ForEach(bots.groups.sorted { ($0.position, $0.id) < ($1.position, $1.id) }) { group in
-                Button(group.name) { Task { await bots.setGroup(botID: bot.id, groupID: group.id) } }
+                Button(group.name) { bots.setGroup(botID: bot.id, groupID: group.id) }
                     .disabled(bot.groupId == group.id)
             }
             if !bots.groups.isEmpty { Divider() }
@@ -479,7 +537,7 @@ struct BotsSidebarSection: View {
             }
             if bot.groupId != nil {
                 Divider()
-                Button("Remove from group") { Task { await bots.setGroup(botID: bot.id, groupID: nil) } }
+                Button("Remove from group") { bots.setGroup(botID: bot.id, groupID: nil) }
             }
         }
     }
@@ -514,6 +572,107 @@ struct BotsSidebarSection: View {
     }
 
     private func trimmed(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// A bot's or the Forum's row, the size of a chat's: its icon and name, then the last
+/// message under them, with a chevron on the right for its threads.
+private struct BotListRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    let icon: LucideGlyph
+    let name: String
+    let hoverID: String
+    let lastMessage: BotsStore.LastMessage?
+    /// A word on the name's line, before the time.
+    let status: String?
+    let selected: Bool
+    let isRunning: Bool
+    let isUnread: Bool
+    let threadsExpanded: Bool
+    let onToggleThreads: () -> Void
+    let action: () -> Void
+
+    private static let chevronWidth: CGFloat = 24
+
+    var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(RailButtonStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(name)
+            .accessibilityValue([isUnread ? "Unread" : nil, status, lastMessage.map { "Last message \($0.text)" }, lastMessage?.at.map { shortTime($0) }]
+                .compactMap { $0 }.joined(separator: ". "))
+            .overlay(alignment: .trailing) { chevron }
+            .scrollAwareHover($hovered, token: hoverID)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                LucideIcon(glyph: icon, size: 13)
+                    .frame(width: 15, height: 15)
+                Text(name)
+                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isUnread { UnreadDot() }
+                if let status {
+                    Text(status)
+                        .font(.system(size: 10))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if let at = lastMessage?.at {
+                    Text(shortTime(at))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            if let lastMessage {
+                Text(lastMessage.text)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.trailing, Self.chevronWidth - 4)
+        .conversationRowFrame(
+            selected: selected,
+            hovered: hovered,
+            activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion)
+        )
+    }
+
+    private var chevron: some View {
+        Button(action: onToggleThreads) {
+            LucideIcon(glyph: .chevronDown, size: 12)
+                .rotationEffect(.degrees(threadsExpanded ? 0 : -90))
+                .frame(width: Self.chevronWidth, height: WovenMetrics.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(WovenIconButtonStyle())
+        .padding(.trailing, 4)
+        .help(threadsExpanded ? "Hide threads" : "Show threads")
+        .accessibilityLabel(threadsExpanded ? "Hide \(name) threads" : "Show \(name) threads")
+    }
+}
+
+/// A bot with its team members under it, as the sidebar lists them together.
+struct BotBlock: Identifiable {
+    let head: PiBotSidebarLayout.Row
+    var members: [PiBotSidebarLayout.Row] = []
+    var id: String { head.id }
+
+    static func blocks(_ rows: [PiBotSidebarLayout.Row]) -> [BotBlock] {
+        var blocks: [BotBlock] = []
+        for row in rows {
+            if row.isTeamMember, !blocks.isEmpty { blocks[blocks.count - 1].members.append(row) }
+            else { blocks.append(BotBlock(head: row)) }
+        }
+        return blocks
+    }
 }
 
 private struct BotNamePopover: View {

@@ -216,7 +216,7 @@ struct RailRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workspaceApplicationModel) private var appModel
     @State private var hovered = false
-    @State private var projectHoverTask: Task<Void, Never>?
+    @State private var detailsHoverTask: Task<Void, Never>?
     @State private var readAheadTask: Task<Void, Never>?
     let icon: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
@@ -246,8 +246,10 @@ struct RailRow: View {
     var onManageReferences: (() -> Void)? = nil
     var destructiveMenuTitle: String? = nil
     var onDelete: (() -> Void)? = nil
-    var projectDetails: ProjectHoverDetails? = nil
-    var presentedProjectID: Binding<String?> = .constant(nil)
+    /// The pop-out the row shows after the pointer rests on it.
+    var details: RailRowDetails? = nil
+    /// The row whose pop-out shows, by its details' id; one at a time.
+    var presentedDetailsID: Binding<String?> = .constant(nil)
     /// The row is pressed (true), before it is let go and acts, or let go (false).
     var onPress: ((Bool) -> Void)? = nil
     let action: () -> Void
@@ -263,7 +265,7 @@ struct RailRow: View {
             reduceMotion: reduceMotion
         )
         Button {
-            dismissProjectDetails()
+            dismissDetails()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -309,7 +311,7 @@ struct RailRow: View {
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .scrollAwareHover($hovered, token: hoverID)
-        .accessibilityValue(projectDetails?.accessibilityValue ?? "")
+        .accessibilityValue(details?.accessibilityValue ?? "")
         .onChange(of: hovered) { _, isHovered in
             readAheadTask?.cancel()
             readAheadTask = nil
@@ -317,31 +319,36 @@ struct RailRow: View {
                 // So the chat shows the moment it is chosen.
                 readAheadTask = Task { @MainActor in await appModel?.sessions.readAheadAfterHover(conversationID) }
             }
-            projectHoverTask?.cancel()
-            if isHovered, let projectDetails {
-                projectHoverTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(500))
+            detailsHoverTask?.cancel()
+            if isHovered, let details {
+                detailsHoverTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(440))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
-                    presentedProjectID.wrappedValue = projectDetails.id
+                    presentedDetailsID.wrappedValue = details.id
                 }
             } else {
-                dismissProjectDetails()
+                dismissDetails()
             }
         }
         .background {
-            if let projectDetails {
+            if let details {
                 ConversationPopover(isPresented: Binding(
-                    get: { presentedProjectID.wrappedValue == projectDetails.id },
-                    set: { if !$0 { dismissProjectDetails() } }
+                    get: { presentedDetailsID.wrappedValue == details.id },
+                    set: { if !$0 { dismissDetails() } }
                 )) {
-                    ProjectHoverCard(details: projectDetails)
+                    switch details {
+                    case .project(let project): ProjectHoverCard(details: project)
+                    case .conversation(let presentation): ConversationHoverCard(presentation: presentation)
+                    case .document(let document): DocumentHoverCard(details: document)
+                    }
                 }
             }
         }
         .onDisappear {
             readAheadTask?.cancel()
-            dismissProjectDetails()
+            dismissDetails()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in dismissDetails() }
         .contextMenu {
             if hasContextMenu {
                 if let pinMenuTitle, let onTogglePin {
@@ -384,11 +391,34 @@ struct RailRow: View {
             }
         }
     }
-    private func dismissProjectDetails() {
-        projectHoverTask?.cancel()
-        projectHoverTask = nil
-        if let projectDetails, presentedProjectID.wrappedValue == projectDetails.id {
-            presentedProjectID.wrappedValue = nil
+    private func dismissDetails() {
+        detailsHoverTask?.cancel()
+        detailsHoverTask = nil
+        if let details, presentedDetailsID.wrappedValue == details.id {
+            presentedDetailsID.wrappedValue = nil
+        }
+    }
+}
+
+/// What a rail row's hover pop-out shows: a project, or a chat, note or app as their rows show it.
+enum RailRowDetails {
+    case project(ProjectHoverDetails)
+    case conversation(ConversationRowPresentation)
+    case document(DocumentHoverDetails)
+
+    var id: String {
+        switch self {
+        case .project(let details): "project:\(details.id)"
+        case .conversation(let presentation): "conversation:\(presentation.id)"
+        case .document(let details): "document:\(details.id)"
+        }
+    }
+
+    var accessibilityValue: String {
+        switch self {
+        case .project(let details): details.accessibilityValue
+        case .conversation: ""
+        case .document(let details): details.accessibilityValue
         }
     }
 }
@@ -540,6 +570,11 @@ struct ConversationRow: View {
             hoverCardTask?.cancel()
             detailCardState.remove(conversationID: conversation.id)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in
+            hoverCardTask?.cancel()
+            hoverCardTask = nil
+            if detailCardState.presentedConversationID == conversation.id { detailCardState.dismiss() }
+        }
     }
 
     private var agentGlyph: LucideGlyph {
@@ -635,19 +670,26 @@ struct ConversationRowLabel: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 54)
-        .background {
-            ActiveConversationRowBackground(
-                presentation: activity,
-                selected: selected,
-                hovered: hovered,
-                cornerRadius: WovenMetrics.controlRadius
-            )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
+    }
+}
+
+extension View {
+    /// The size and background of a chat row, which a bot's row in the bot list shares.
+    func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 54)
+            .background {
+                ActiveConversationRowBackground(
+                    presentation: activity,
+                    selected: selected,
+                    hovered: hovered,
+                    cornerRadius: WovenMetrics.controlRadius
+                )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
     }
 }
 
@@ -759,12 +801,12 @@ struct ConversationHoverCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 7) {
-                hoverRow(icon: .folder, text: meta.projectLabel)
+                HoverCardRow(icon: .folder, text: meta.projectLabel)
                 if let agent = presentation.agent, agent.runtimeKind == .opencode {
-                    hoverRow(icon: .bot, text: agentDisplayName(agent))
+                    HoverCardRow(icon: .bot, text: agentDisplayName(agent))
                 }
                 if let runtime = meta.runtimeLabel {
-                    hoverRow(
+                    HoverCardRow(
                         icon: .terminal,
                         harnessLogo: meta.runtimeKind.map {
                             HarnessLogo(runtimeKind: $0)
@@ -772,7 +814,7 @@ struct ConversationHoverCard: View {
                         text: runtime
                     )
                 }
-                hoverRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
+                HoverCardRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
                 if presentation.conversation.isScheduledTask {
                     Text("Scheduled task")
                         .font(.system(size: 12))
@@ -798,12 +840,15 @@ struct ConversationHoverCard: View {
         .padding(14)
         .frame(width: 260, alignment: .leading)
     }
+}
 
-    private func hoverRow(
-        icon: LucideGlyph,
-        harnessLogo: HarnessLogo? = nil,
-        text: String
-    ) -> some View {
+/// One line of a hover card: an icon, or a harness's logo, then its text.
+struct HoverCardRow: View {
+    let icon: LucideGlyph
+    var harnessLogo: HarnessLogo? = nil
+    let text: String
+
+    var body: some View {
         HStack(spacing: 8) {
             Group {
                 if let harnessLogo {
@@ -823,10 +868,75 @@ struct ConversationHoverCard: View {
     }
 }
 
+/// What a note's or app's hover card shows, as a chat's does: its title, project,
+/// the start of its text and when it last changed.
+struct DocumentHoverDetails: Equatable {
+    let id: String
+    let title: String
+    let projectLabel: String
+    let preview: String
+    let time: String
+
+    init(document: WorkspaceNoteRecord, projects: [ProjectRecord]) {
+        id = document.id
+        title = listPreview(document.displayTitle, limit: 160)
+        if let projectID = document.projectID, let project = projects.first(where: { $0.id == projectID }) {
+            let name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            projectLabel = name.isEmpty ? "Untitled project" : name
+        } else {
+            projectLabel = "All projects"
+        }
+        preview = document.kind == .note ? listPreview(document.preview, limit: 180) : ""
+        time = shortTime(document.updatedAt ?? document.createdAt)
+    }
+
+    var accessibilityValue: String {
+        "Project \(projectLabel)"
+    }
+}
+
+struct DocumentHoverCard: View {
+    let details: DocumentHoverDetails
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(details.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(WovenPalette.foreground)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HoverCardRow(icon: .folder, text: details.projectLabel)
+
+            if !details.preview.isEmpty {
+                Divider().opacity(0.35)
+                Text(details.preview)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WovenPalette.mutedForeground)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !details.time.isEmpty {
+                Text(details.time)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(WovenPalette.mutedForeground.opacity(0.9))
+            }
+        }
+        .padding(14)
+        .frame(width: 260, alignment: .leading)
+    }
+}
+
 struct NoteRow: View {
     @Environment(\.wovenTheme) private var theme
     @State private var hovered = false
+    @State private var detailsHoverTask: Task<Void, Never>?
     let presentation: NoteRowPresentation
+    /// The pop-out the row shows after the pointer rests on it.
+    let details: DocumentHoverDetails
+    /// The row whose pop-out shows, by its note's id; one at a time.
+    @Binding var presentedDetailsID: String?
     let selected: Bool
     /// The projects Move to project offers.
     var projectChoices: [ProjectRecord] = []
@@ -839,7 +949,10 @@ struct NoteRow: View {
     var body: some View {
         let note = presentation.note
 
-        Button(action: action) {
+        Button {
+            dismissDetails()
+            action()
+        } label: {
             HStack(spacing: 10) {
                 Group {
                     switch presentation.kind {
@@ -873,9 +986,39 @@ struct NoteRow: View {
         }
         .buttonStyle(RailButtonStyle())
         .scrollAwareHover($hovered, token: "note:\(note.id)")
+        .accessibilityValue(details.accessibilityValue)
+        .onChange(of: hovered) { _, isHovered in
+            detailsHoverTask?.cancel()
+            if isHovered {
+                detailsHoverTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(440))
+                    guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
+                    presentedDetailsID = details.id
+                }
+            } else {
+                dismissDetails()
+            }
+        }
+        .background {
+            ConversationPopover(isPresented: Binding(
+                get: { presentedDetailsID == details.id },
+                set: { if !$0 { dismissDetails() } }
+            )) {
+                DocumentHoverCard(details: details)
+            }
+        }
+        .onDisappear { dismissDetails() }
         .modifier(NoteContextMenu(note: note, projectChoices: projectChoices, projectID: projectID,
                                   onMoveToProject: onMoveToProject, pinnedNeighbors: pinnedNeighbors,
                                   onAction: onNoteAction))
+    }
+
+    private func dismissDetails() {
+        detailsHoverTask?.cancel()
+        detailsHoverTask = nil
+        if presentedDetailsID == details.id {
+            presentedDetailsID = nil
+        }
     }
 }
 
@@ -884,8 +1027,19 @@ struct RailButtonStyle: ButtonStyle {
     var onPress: ((Bool) -> Void)? = nil
 
     func makeBody(configuration: Configuration) -> some View {
+        RailButtonLabel(configuration: configuration, onPress: onPress)
+    }
+}
+
+private struct RailButtonLabel: View {
+    @Environment(\.isDragLifted) private var lifted
+    let configuration: ButtonStyleConfiguration
+    let onPress: ((Bool) -> Void)?
+
+    var body: some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.78 : 1)
+            // A row lifted to be dragged is pictured as it was before it was pressed.
+            .opacity(configuration.isPressed && !lifted ? 0.78 : 1)
             .onChange(of: configuration.isPressed) { _, pressed in onPress?(pressed) }
     }
 }
@@ -1046,12 +1200,37 @@ func listPreview(_ content: String, limit: Int) -> String {
     return preview.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// When something happened, as a row shows it: the time today, the weekday for the six days
+/// before, then the date.
 func shortTime(_ date: Date?) -> String {
     guard let date else { return "" }
-    if Calendar.current.isDateInToday(date) {
-        return date.formatted(date: .omitted, time: .shortened)
+    let style = Date.FormatStyle()
+    return switch daysAgo(date, calendar: .current) {
+    case 0: date.formatted(style.hour().minute())
+    case 1...6: date.formatted(style.weekday(.wide))
+    default: date.formatted(style.month(.abbreviated).day())
     }
-    return date.formatted(.dateTime.month(.abbreviated).day())
+}
+
+/// When something happened, with its time kept: the time today, the weekday and time for the six
+/// days before, then the date and time.
+func eventTime(_ date: Date, locale: Locale = .current, calendar: Calendar = .current,
+               timeZone: TimeZone = .current) -> String {
+    var calendar = calendar
+    calendar.timeZone = timeZone
+    let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+    return switch daysAgo(date, calendar: calendar) {
+    case 0: date.formatted(style.hour().minute())
+    case 1...6: date.formatted(style.weekday(.wide).hour().minute())
+    default: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale,
+                                             calendar: calendar, timeZone: timeZone))
+    }
+}
+
+/// Calendar days from `date` to today; negative for a later day.
+private func daysAgo(_ date: Date, calendar: Calendar) -> Int {
+    calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                            to: calendar.startOfDay(for: .now)).day ?? 0
 }
 
 /// The chats, notes and apps in a project: its row shows the total, its hover card each kind it has.
@@ -1082,7 +1261,7 @@ struct ProjectHoverDetails {
     let counts: ProjectContentCounts
 
     @MainActor
-    init(project: ProjectRecord, machines: [Machine], settings: SettingsStore, counts: ProjectContentCounts) {
+    init(project: ProjectRecord, machines: [Machine], counts: ProjectContentCounts) {
         id = project.id
         name = project.name
         self.counts = counts
@@ -1090,7 +1269,7 @@ struct ProjectHoverDetails {
         devices = project.machineIDs.map { machineID in
             let directory = project.current(on: machineID)
             return Device(
-                name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
+                name: machines.first { $0.id == machineID }?.name ?? "Removed device",
                 rootPath: directory?.rootPath,
                 referencePaths: directory?.referencePaths ?? [],
                 isDefault: multiple && project.defaultMachine == machineID

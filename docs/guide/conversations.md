@@ -6,10 +6,10 @@ on its agent's machine. Select a model and thinking level where the harness
 offers them.
 
 The composer shows the chat's project and, beside it, its device. Before the
-first message, the project selector lists **All projects** and every
+first message, the project selector lists **No project** and every
 project. The device selector lists the project's devices, or every device
-in **All projects**; the chat keeps its harness where that is ready on the
-new device, and works in the project's folder there. **All projects** gives
+with **No project**; the chat keeps its harness where that is ready on the
+new device, and works in the project's folder there. **No project** gives
 the chat its own empty working directory. The first message fixes the
 project, device and working directory; start a new chat for another one. See
 [Projects and storage](projects.md).

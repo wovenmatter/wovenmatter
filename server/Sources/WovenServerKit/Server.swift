@@ -426,7 +426,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // removed keeps its deleted row and stays out.
     var linkedOnly: [Machine] = []
     for (id, status) in statuses where status.online && !known.contains(where: { $0.id == id }) {
-      if try await library.row("machines", id: id) == nil { linkedOnly.append(status.described) }
+      if try await library.row("machines", id: id) == nil { linkedOnly.append(try await library.named(status.described)) }
     }
     linkedOnly.sort { $0.name < $1.name }
     // Where this machine listens for the others now: nowhere while it follows

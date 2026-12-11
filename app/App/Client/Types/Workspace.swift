@@ -58,9 +58,13 @@ struct WorkspaceFolderRecord: Identifiable, Hashable, Sendable {
     var isCurrent: Bool
 }
 
-enum ProjectMoveDirection: Sendable {
+/// Where a project moves among the pinned or other projects: one place, or to
+/// the other side of a project it was dragged onto.
+enum ProjectMove: Sendable {
     case up
     case down
+    case before(String)
+    case after(String)
 }
 
 /// What a session is doing, as the sidebar and activity rows show it.
@@ -169,6 +173,13 @@ enum PinnedOrder {
             let order = Int64(index + 1)
             return current[id] == order ? nil : (id, order)
         }
+    }
+
+    /// The pinned row, of `ids` in the order shown, whose place `id` takes when dropped
+    /// before or after `targetID`: what Move up and Move down pass. Nil when nothing moves.
+    static func neighbor(moving id: String, to targetID: String, _ placement: DropPlacement, in ids: [String]) -> String? {
+        guard let order = ids.moving(id, to: targetID, placement), let index = order.firstIndex(of: id) else { return nil }
+        return ids[index]
     }
 }
 

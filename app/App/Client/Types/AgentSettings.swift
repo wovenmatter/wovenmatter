@@ -108,6 +108,8 @@ struct DefaultAgentSettings: Hashable, Sendable {
     var codeMode: BuiltInCodeMode = .on
     /// Active subagents per new conversation, the parent excluded.
     var subagentConcurrency = 8
+    /// `provider/model` → the context window chosen for it.
+    var contextWindows: [String: Int] = [:]
 
     var resolvedCodeMode: BuiltInCodeMode { codeMode }
     var resolvedSubagentConcurrency: Int {
@@ -132,6 +134,9 @@ struct PiDurableModel: Identifiable, Hashable, Sendable {
     let name: String
     let provider: String
     let providerName: String
+    var contextWindow: Int?
+    /// The windows it can run with, when there is a choice.
+    var contextWindows: [Int] = []
 }
 
 /// Router prefixes name the connection; the lab is read from the model itself.

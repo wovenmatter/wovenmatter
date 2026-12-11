@@ -858,7 +858,9 @@ preferred device, and runs in the project's current folder on the device
 that runs it.
 
 Devices go by what Settings → Devices sets as "Appears as", a setting that
-syncs, or else the machine's name.
+syncs, or else the machine's own name. The library names every machine it reads
+that way, this one included, so a device has one name everywhere: in every page
+of the UI and in what agents read. Only SSH uses the machine's own name.
 
 Notes and apps are filed under a project: they are in the library, not on a
 device.

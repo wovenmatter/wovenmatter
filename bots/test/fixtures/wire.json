@@ -330,6 +330,10 @@
             "name": "GPT-6 Sol",
             "reasoning": true,
             "contextWindow": 400000,
+            "contextWindows": [
+              400000,
+              1000000
+            ],
             "maxTokens": 128000,
             "input": [
               "text",
@@ -1232,6 +1236,10 @@
             "name": "GPT-6 Sol",
             "reasoning": true,
             "contextWindow": 400000,
+            "contextWindows": [
+              400000,
+              1000000
+            ],
             "maxTokens": 128000,
             "input": [
               "text",
@@ -1307,6 +1315,9 @@
       "titlesReasoning": "high"
     },
     "restartRequired": false
+  },
+  "reply.models.setContextWindow": {
+    "saved": true
   },
   "reply.bots.environment": {
     "environment": {
