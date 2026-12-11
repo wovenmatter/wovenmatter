@@ -960,6 +960,13 @@ window holds, and returns a screenshot; it saves nothing.
   identifiers belong to that window, so after the window changes an agent
   lists the tabs again.
 - `computer` and `preview_html` are carried out on the caller's own machine.
+- `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
+  own Xcode (`xcrun simctl`). The server carries it out as the person, so a
+  runtime's sandbox does not stand in its way: it lists, boots (shown on the
+  Mac's screen in Xcode's Device Hub, or the Simulator app), installs,
+  launches, opens a URL and takes screenshots. A screenshot goes to the agent
+  and, as with `send_file`, into its chat as an attachment on its message.
+  Taps and typing go through `computer`. Bots are not offered it.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,
   that speaks MCP over standard input and output and passes it to the server's
@@ -977,7 +984,7 @@ window holds, and returns a screenshot; it saves nothing.
   object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
-  `send_file`) is always offered to sessions. Bots are offered only the tools meant for them,
+  `send_file`, `simulator`) is always offered to sessions. Bots are offered only the tools meant for them,
   and a call to any other is refused. Bots have the same groups, in the synced
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's

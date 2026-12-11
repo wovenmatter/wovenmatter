@@ -297,3 +297,31 @@ func aStartWhoseRuntimeOpensSlowlyRepliesAtOnceAndARepeatFindsTheSameSession() a
   let finished = await tools.call("start_session", arguments: arguments, caller: agent)
   #expect(finished.structuredContent?["sessionID"] == .string(id) && finished.structuredContent?["pending"] == nil, "\(finished)")
 }
+
+/// `simulator` acts on the device named, by id or name, else on the one
+/// booted simulator, and never guesses between several.
+@Test
+func theSimulatorToolActsOnTheDeviceNamedElseTheOneBooted() throws {
+  let listed = """
+    {"devices": {
+      "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+        {"udid": "A1", "name": "iPhone 17", "state": "Shutdown", "isAvailable": true},
+        {"udid": "B2", "name": "iPhone Air", "state": "Booted", "isAvailable": true},
+        {"udid": "C3", "name": "iPhone 17e", "state": "Shutdown", "isAvailable": false}
+      ],
+      "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+        {"udid": "D4", "name": "iPhone 17", "state": "Shutdown", "isAvailable": true}
+      ]
+    }}
+    """
+  let devices = try Simulators.parse(listed)
+  #expect(devices.map(\.id) == ["B2", "D4", "A1"])
+  #expect(devices.first?.runtime == "iOS 27.2")
+  #expect(try Simulators.device(nil, in: devices).id == "B2")
+  #expect(try Simulators.device("a1", in: devices).id == "A1")
+  #expect(try Simulators.device("iPhone Air", in: devices).id == "B2")
+  #expect(throws: ToolFailure.self) { try Simulators.device("iPhone 17", in: devices) }
+  var bothBooted = devices
+  bothBooted[2].booted = true
+  #expect(throws: ToolFailure.self) { try Simulators.device(nil, in: bothBooted) }
+}

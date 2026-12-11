@@ -7,7 +7,7 @@ import WovenProtocol
 // entries like these.
 
 func wovenToolCatalog() -> [WovenTool] {
-  sessionTools + sessionManagementTools + visualReplyTools + handedFileTools + artifactTools + databaseTools + placeTools + botTools + uiTools + scheduleTools
+  sessionTools + sessionManagementTools + visualReplyTools + handedFileTools + artifactTools + databaseTools + placeTools + botTools + simulatorTools + uiTools + scheduleTools
 }
 
 // MARK: Schema helpers
@@ -1467,6 +1467,106 @@ private let botTools: [WovenTool] = [
       }
       let reply = try await tools.bots.call(.object(request), caller: tools.localCaller)
       return botMessageShape.result(["botID": .string(botID), "conversationID": reply["conversationId"]])
+    }),
+]
+
+// MARK: Simulators
+
+private let simulatorActions = ["devices", "boot", "install", "launch", "terminate", "open_url", "screenshot", "shutdown"]
+
+/// A simulator as `simulator` shows it.
+private let simulatorDevice = Shape(["id": Field.string, "name": Field.string, "runtime": Field.string, "booted": Field.boolean],
+                                    required: ["id", "name"])
+
+private func shown(_ device: Simulators.Device) -> JSONValue {
+  simulatorDevice(["id": .string(device.id), "name": .string(device.name), "runtime": .string(device.runtime),
+                   "booted": .bool(device.booted)])
+}
+
+/// What `simulator` returns: the devices, or the device it acted on with
+/// what the action gave (the bundle id an install found, a launched app's
+/// process id, a screenshot's size beside its image).
+private let simulatorShape = Shape([
+  "devices": Field.list(simulatorDevice), "device": simulatorDevice.schema, "bundleID": Field.string, "pid": Field.integer,
+  "width": Field.integer, "height": Field.integer, "shownInChat": Field.boolean,
+])
+
+private let simulatorTools: [WovenTool] = [
+  WovenTool(
+    name: "simulator",
+    description: """
+      Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). \
+      Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with \
+      `-destination 'id=<device id>'`), then install the .app it made and launch it. Every screenshot also shows in \
+      this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's \
+      window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a \
+      .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), \
+      screenshot (caption), shutdown. Without `device`, an action uses the one booted simulator.
+      """,
+    input: schema(["action": choice(simulatorActions, "What to do."),
+                   "device": text("A simulator's id from devices, or its name; default the booted one."),
+                   "path": text("For install: the absolute path of the .app bundle."),
+                   "bundleID": text("For launch and terminate: the app's bundle id."),
+                   "arguments": .object(["type": .string("array"), "items": .object(["type": .string("string")]),
+                                         "description": .string("For launch: arguments passed to the app.")]),
+                   "url": text("For open_url: a web address or the app's own URL scheme."),
+                   "caption": text("For screenshot: a short line shown with it in the chat.")],
+                  required: ["action"]),
+    output: simulatorShape.schema,
+    images: true,
+    forBots: false,
+    run: { call in
+      let action = try call.arguments.string("action")
+      let devices = try await Simulators.devices()
+      if action == "devices" { return simulatorShape.result(["devices": .array(devices.map(shown))]) }
+      guard simulatorActions.contains(action) else { throw ToolFailure("Choose an action: \(simulatorActions.joined(separator: ", ")).") }
+      var device = try Simulators.device(call.arguments.optionalString("device"), in: devices)
+      if action == "boot" {
+        try await Simulators.boot(device)
+        device.booted = true
+        return simulatorShape.result(["device": shown(device)])
+      }
+      if action == "shutdown" {
+        if device.booted { try await Simulators.simctl(["shutdown", device.id]) }
+        device.booted = false
+        return simulatorShape.result(["device": shown(device)])
+      }
+      guard device.booted else { throw ToolFailure("\(device.name) is not booted; `boot` it first.") }
+      switch action {
+      case "install":
+        let path = try call.arguments.string("path")
+        guard path.hasPrefix("/") else { throw ToolFailure("Give `path` as an absolute path; \(path) is not one.") }
+        try await Simulators.simctl(["install", device.id, path], timeout: .seconds(180))
+        return simulatorShape.result(["device": shown(device), "bundleID": .text(Simulators.bundleID(ofApp: path))])
+      case "launch":
+        let bundleID = try call.arguments.string("bundleID")
+        let arguments = (call.arguments["arguments"]?.array ?? []).compactMap(\.string)
+        let output = try await Simulators.simctl(["launch", "--terminate-running-process", device.id, bundleID] + arguments)
+        // "com.example.app: 4321"
+        let pid = output.split(separator: ":").last.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return simulatorShape.result(["device": shown(device), "bundleID": .string(bundleID), "pid": pid.map(JSONValue.count)])
+      case "terminate":
+        let bundleID = try call.arguments.string("bundleID")
+        try await Simulators.simctl(["terminate", device.id, bundleID])
+        return simulatorShape.result(["device": shown(device), "bundleID": .string(bundleID)])
+      case "open_url":
+        try await Simulators.simctl(["openurl", device.id, try call.arguments.string("url")])
+        return simulatorShape.result(["device": shown(device)])
+      default:
+        let caption = call.arguments.optionalString("caption")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard caption.count <= 2_000 else { throw ToolFailure("Give a `caption` of at most 2,000 characters.") }
+        let shot = try await Simulators.screenshot(device)
+        var inChat = false
+        if let sessionID = call.caller.sessionID {
+          let attachment = Attachment(name: "\(device.name) screenshot.png", mimeType: "image/png",
+                                      digest: try await call.tools.library.storeContent(shot.png), size: Int64(shot.png.count))
+          try await call.tools.sessions.host(for: sessionID).hand(attachment, caption: caption)
+          inChat = true
+        }
+        let value = simulatorShape(["device": shown(device), "width": .count(shot.width), "height": .count(shot.height),
+                                    "shownInChat": .bool(inChat)])
+        return .structured(value, images: [.image(data: shot.png.base64EncodedString(), mimeType: "image/png")])
+      }
     }),
 ]
 
