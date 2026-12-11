@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
@@ -38,18 +38,25 @@ const notSignedInMessage = 'Claude Code is not signed in on this machine. Sign i
 // Claude's reasons Fast mode cannot serve that are the account's, not the model's or the moment's.
 const accountRefusals = new Set(['free', 'extra_usage_disabled', 'preference', 'not_first_party', 'disabled_by_env']);
 
-// Claude's own account of Fast mode on a request (`system` init and `result`): an account that cannot
-// use it is not offered it again, in any chat, until Claude Code's models are read again.
+// How long an account Claude said cannot use Fast mode goes without being offered it, in any chat,
+// before Claude is asked again: the account may have changed, or its settings.
+const fastModeRefusalLasts = 60 * 60 * 1000;
+export const fastModeRefused = state => Date.now() - state.fastModeRefusedAt < fastModeRefusalLasts;
+
+// Claude's own account of Fast mode on a request (`system` init and `result`): true when it said
+// whether the account can use it.
 export function noteFastMode(state, event) {
-  if (!event || !['system', 'result'].includes(event.type) || (event.type === 'system' && event.subtype !== 'init')) return;
-  if (event.fast_mode_state === 'on' || event.fast_mode_state === 'cooldown') state.fastModeRefused = false;
-  else if (accountRefusals.has(event.fast_mode_disabled_reason)) state.fastModeRefused = true;
+  if (!event || !['system', 'result'].includes(event.type) || (event.type === 'system' && event.subtype !== 'init')) return false;
+  if (event.fast_mode_state === 'on' || event.fast_mode_state === 'cooldown') state.fastModeRefusedAt = 0;
+  else if (accountRefusals.has(event.fast_mode_disabled_reason)) state.fastModeRefusedAt = Date.now();
+  else return false;
+  return true;
 }
 
-// Keeps the refusal in the data folder, where every chat's process reads it.
+// Keeps the refusal in the data folder, where every chat's process reads it, as the file's time.
 async function saveFastModeRefusal(state) {
   if (!state.refusalFile) return;
-  if (state.fastModeRefused) await writeFile(state.refusalFile, '', { mode: 0o600 });
+  if (state.fastModeRefusedAt) await writeFile(state.refusalFile, '', { mode: 0o600 });
   else await rm(state.refusalFile, { force: true });
 }
 
@@ -145,7 +152,7 @@ export function claudeModelName(model) {
 export function registerClaude(runtime, { dataDirectory, credentials }) {
   const cacheFile = join(dataDirectory, 'claude-models.json');
   const workspace = join(dataDirectory, 'claude-workspace');
-  const state = { models: [], loading: undefined, windows: {}, fastModeRefused: false,
+  const state = { models: [], loading: undefined, windows: {}, fastModeRefusedAt: 0,
     refusalFile: join(dataDirectory, 'claude-fast-mode-refused') };
   const definitions = () => state.models.map(model => ({
     id: model.value, name: modelName(model), provider: claudeProvider, api, baseUrl: 'claude-agent-sdk://local',
@@ -168,7 +175,7 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
   });
   return {
     // Claude Code runs the model in Fast mode for this sign-in, as far as Claude has said.
-    supportsFastMode: id => !state.fastModeRefused && state.models.some(model => model.value === id && model.supportsFastMode === true),
+    supportsFastMode: id => !fastModeRefused(state) && state.models.some(model => model.value === id && model.supportsFastMode === true),
     // The windows chosen in Pi Durable's settings, by `provider/model`.
     setContextWindows(windows) { state.windows = windows && typeof windows === 'object' ? windows : {}; },
     // The models Claude Code offers this sign-in, cached in the data folder. `refresh` asks
@@ -179,8 +186,8 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
       if (state.models.length && !refresh) return;
       state.loading ??= (async () => {
         // Reading Claude Code's models again offers Fast mode again, and Claude says anew whether it serves.
-        if (refresh) { state.fastModeRefused = false; await saveFastModeRefusal(state).catch(() => {}); }
-        else state.fastModeRefused = await readFile(state.refusalFile).then(() => true, () => false);
+        if (refresh) { state.fastModeRefusedAt = 0; await saveFastModeRefusal(state).catch(() => {}); }
+        else state.fastModeRefusedAt = await stat(state.refusalFile).then(file => file.mtimeMs, () => 0);
         if (!refresh) {
           try {
             const saved = JSON.parse(await readFile(cacheFile, 'utf8'));
@@ -341,11 +348,7 @@ function claudeStream(model, context, options, workspace, state) {
       } });
       for await (const event of query) {
         resetTimer();
-        if (options.fastMode) {
-          const refused = state.fastModeRefused;
-          noteFastMode(state, event);
-          if (state.fastModeRefused !== refused) await saveFastModeRefusal(state).catch(() => {});
-        }
+        if (options.fastMode && noteFastMode(state, event)) await saveFastModeRefusal(state).catch(() => {});
         if (event.type === 'result') for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage);
         if (event.type === 'result' && acknowledge) {
           if (event.is_error || event.num_turns !== 0) throw new Error('Claude could not restore this conversation.');

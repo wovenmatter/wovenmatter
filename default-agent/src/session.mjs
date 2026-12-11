@@ -190,7 +190,7 @@ export class Session {
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
     this.harness.resume();
-    await this.models.speeds?.ready();
+    await this.models.speeds?.ready(await this.currentModel());
     void Promise.all([refreshCatalogs(this.models), this.models.speeds?.refresh()]).then(async changed => {
       if (changed.some(Boolean)) await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});

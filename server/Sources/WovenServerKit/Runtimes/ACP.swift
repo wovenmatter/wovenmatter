@@ -333,10 +333,9 @@ actor ACPState {
   private var usesSetModel = false
   private var usesSetMode = false
   /// How the speed is changed: one option whose values are the speeds, or a
-  /// switch per faster speed (Fast mode, Ultrafast mode) by option id, with
-  /// whether it takes a boolean rather than "on" and "off".
+  /// switch per faster speed (Fast mode, Ultrafast mode), by option id.
   private var speedOption: String?
-  private var speedSwitches: [String: Bool] = [:]
+  private var speedSwitches: Set<String> = []
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -634,10 +633,8 @@ actor ACPState {
         "sessionId": .string(sessionID), "configId": .string(id), "value": value])))
     }
     if let id = speedOption { return try await set(id, .string(speed)) }
-    if let boolean = speedSwitches[speed] { return try await set(speed, boolean ? .bool(true) : .string("on")) }
-    for (id, boolean) in speedSwitches where configuration.speed == id {
-      try await set(id, boolean ? .bool(false) : .string("off"))
-    }
+    if speedSwitches.contains(speed) { return try await set(speed, .string("on")) }
+    if let id = configuration.speed, speedSwitches.contains(id) { try await set(id, .string("off")) }
   }
 
   /// The speed and speeds the `speed` options say. An option whose values
@@ -646,29 +643,27 @@ actor ACPState {
   /// With `saysRefusals` (Claude Code), a switch that reads off with the
   /// reason it cannot serve this account ("Faster responses on supported
   /// models — not available on the free plan") is left out.
-  static func speeds(_ options: [JSONValue], saysRefusals: Bool) -> (speed: String?, speeds: [SessionOption], select: String?, switches: [String: Bool]) {
-    let isSwitch = { (option: JSONValue) in
-      option["type"]?.string == "boolean" || Set(choices(option["options"]).map(\.id)) == ["off", "on"]
-    }
+  static func speeds(_ options: [JSONValue], saysRefusals: Bool) -> (speed: String?, speeds: [SessionOption], select: String?, switches: Set<String>) {
+    let isSwitch = { (option: JSONValue) in Set(choices(option["options"]).map(\.id)) == ["off", "on"] }
     if let select = options.first(where: { !isSwitch($0) }), let id = select["id"]?.string {
       let speeds = choices(select["options"])
-      return speeds.count > 1 ? (select["currentValue"]?.string, speeds, id, [:]) : (nil, [], nil, [:])
+      return speeds.count > 1 ? (select["currentValue"]?.string, speeds, id, []) : (nil, [], nil, [])
     }
     var speed = standardSpeed.id
     var speeds = [standardSpeed]
-    var switches: [String: Bool] = [:]
+    var switches: Set<String> = []
     for option in options {
       guard let id = option["id"]?.string else { continue }
-      let on = option["currentValue"]?.bool ?? (option["currentValue"]?.string == "on")
+      let on = option["currentValue"]?.string == "on"
       let detail = option["description"]?.string
       if saysRefusals, !on, detail?.contains(" — ") == true { continue }
       if on { speed = id }
       var name = option["name"]?.string ?? id
       if name.hasSuffix(" mode") { name.removeLast(" mode".count) }
       speeds.append(SessionOption(id: id, name: name, detail: detail))
-      switches[id] = option["type"]?.string == "boolean"
+      switches.insert(id)
     }
-    return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [:])
+    return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [])
   }
 
   static let standardSpeed = SessionOption(id: "standard", name: "Standard")
