@@ -93,8 +93,7 @@ func registerProjects(_ router: inout Router, library: Library, peers: PeerSync,
     guard folder.machineID == library.machineID else {
       throw ProtocolError(.notOwner, "That folder is on another machine.", machineID: folder.machineID)
     }
-    let git = Git(folder.path)
-    return FolderRepository(isRepository: await git?.line("rev-parse", "--verify", "-q", "HEAD^{commit}") != nil)
+    return FolderRepository(isRepository: await CodeMove.offersWorktree(folder.path))
   }
 }
 

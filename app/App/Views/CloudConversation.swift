@@ -691,7 +691,8 @@ struct CloudConversation: View {
         .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
             await loadOptions(of: newChat)
         }
-        .task(id: newChat.draft.folderID) {
+        // Again when its device comes online.
+        .task(id: [newChat.draft.folderID, model.machines.machine(id: newChat.draft.machineID)?.isOnline.description]) {
             guard let folderID = newChat.draft.folderID else { return }
             await model.workspace.loadFolderRepository(folderID, machineID: newChat.draft.machineID)
         }

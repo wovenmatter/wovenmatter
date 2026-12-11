@@ -1187,8 +1187,12 @@ func aNewChatInANewWorktreeStartsFromOriginsDefaultBranchWhereverTheFolderIs() a
   let client = try await a.connect()
   let folder = try await client.call(CreateFolder(name: "Repo", path: repo.appendingPathComponent("app").path))
   let other = try await client.call(CreateFolder(name: "Plain", path: plain.path))
+  // A directory in the repository that no commit holds is no place for a worktree either.
+  try FileManager.default.createDirectory(at: repo.appendingPathComponent("scratch"), withIntermediateDirectories: true)
+  let untracked = try await client.call(CreateFolder(name: "Scratch", path: repo.appendingPathComponent("scratch").path))
   #expect(try await client.call(CheckFolderRepository(folderID: folder.id)).isRepository)
   #expect(try await !client.call(CheckFolderRepository(folderID: other.id)).isRepository)
+  #expect(try await !client.call(CheckFolderRepository(folderID: untracked.id)).isRepository)
 
   let session = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id,
                                                    text: "Hi.", worktree: true))

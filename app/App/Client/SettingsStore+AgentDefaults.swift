@@ -218,8 +218,8 @@ struct RuntimeOptionsUnknown: LocalizedError {
 
 /// Whether a new chat in a project works in a new worktree of its git
 /// repository: the synced setting `newChat.worktree.<projectID>`, the
-/// choice its last new chat was started with. Without one, it works in the
-/// folder itself.
+/// choice last made in a new chat's composer there. Without one, it works
+/// in the folder itself.
 extension SettingsStore {
     private static func newChatWorktreeKey(_ projectID: String) -> String { "newChat.worktree." + projectID }
 
