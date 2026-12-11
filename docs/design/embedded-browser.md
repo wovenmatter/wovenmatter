@@ -61,7 +61,10 @@ seconds and refuses results over 1 MiB.
   each action the app runs the bundled Node with `browser-runtime.mjs` from
   `default-agent/`, which drives the one page with Playwright over CDP that the
   app relays to CEF. The helper gets only that page. Agent downloads go to a
-  private temporary folder under opaque identifiers.
+  private temporary folder under opaque identifiers. A localhost page an
+  agent on another machine serves, such as a dev server, opens at that
+  machine's tailnet address, and so does a localhost link in a chat that runs
+  there.
 - **computer** controls the Mac's apps through the bundled Cua Driver
   (`app/Automation/cua-version.json` records its release and checksums). The
   app starts the driver itself so macOS credits its grants to Woven Matter,

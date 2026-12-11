@@ -959,6 +959,14 @@ window holds, and returns a screenshot; it saves nothing.
   out by that Mac's UI; with the app open on none, it fails and says so. Tab
   identifiers belong to that window, so after the window changes an agent
   lists the tabs again.
+
+  A page an agent serves on its own machine's loopback (`localhost`,
+  `127.0.0.1`, `0.0.0.0`, `::1`) and opens in a window on another Mac is
+  opened at the agent's machine's tailnet address, where that window reaches
+  it, and `note` says so; the page's server answers there only when it listens
+  on all addresses. A bot's loopback is its container's, so its addresses are
+  left as given. A loopback link the person follows in a chat that runs on
+  another device opens the same way.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,

@@ -870,9 +870,10 @@ struct WorkspaceView: View {
             return .handled
         }
 
-        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser,
-              assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
-            return .systemAction
+        let target = reachable(url, from: panel)
+        guard WebLinkDestination.accepts(target), WebLinkDestination.current == .inAppBrowser,
+              assets.openBrowser(url: target.absoluteString, fallback: target) != nil else {
+            return target == url ? .systemAction : .systemAction(target)
         }
         // The browser sits beside the primary panel. Keep the chat the link came from beside it.
         if let panel, panel.id != .primary {
@@ -886,6 +887,17 @@ struct WorkspaceView: View {
         destination = .workspace
         compactWorkspacePane = .note
         return .handled
+    }
+
+    /// A localhost link in a chat that runs on another device names that
+    /// device's own loopback, so it opens at the device's tailnet address.
+    private func reachable(_ url: URL, from panel: ChatPanel?) -> URL {
+        guard let id = panel?.conversationID,
+              let machineID = overview?.conversations.first(where: { $0.id == id })?.machineID,
+              model.machines.machine(id: machineID)?.isThisMachine == false,
+              let host = model.machines.address(of: machineID),
+              let reached = loopbackURL(url.absoluteString, reachedAt: host).flatMap(URL.init(string:)) else { return url }
+        return reached
     }
 
     private func selectProject(_ id: String?) {

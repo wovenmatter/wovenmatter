@@ -198,6 +198,27 @@ func aBrowserCallUsesTheWindowOfTheMacThePersonSentFrom() async throws {
   #expect(closed.output?.contains("Woven Matter is not open on Laptop") == true, "\(closed.output ?? "")")
 }
 
+/// A page the agent serves on its own localhost opens in a window on another
+/// Mac at the agent's machine's tailnet address; any other page as given.
+@Test(.timeLimit(.minutes(1)))
+func aLocalhostPageOpensInAnotherMacsWindowAtTheTailnetAddress() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let windowA = try await StandInWindow(try await a.connect(), as: "Laptop")
+  let onB = try await b.connect()
+  let session = try await onB.call(CreateSession(runtime: StandInRuntime.kind, title: "Dev server"))
+
+  let local = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"http://localhost:5173/app?x=1"}"#)
+  #expect(local.output?.contains("listens on all addresses") == true, "\(local.output ?? "")")
+  let away = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"http://[::1]:3000/"}"#)
+  #expect(away.output?.contains("note") == true, "\(away.output ?? "")")
+  let site = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"https://localhost.example.com/"}"#)
+  #expect(site.output?.contains("note") == false, "\(site.output ?? "")")
+  // The linked machines reach each other at 127.0.0.1.
+  #expect(windowA.calls.map { $0.arguments["url"]?.string } ==
+            ["http://127.0.0.1:5173/app?x=1", "http://127.0.0.1:3000/", "https://localhost.example.com/"])
+}
+
 @Test(.timeLimit(.minutes(1)))
 func aPreviewIsCarriedOutByThisMacsUIAndFailsPlainlyWithoutIt() async throws {
   let machine = try await TestServer.start(name: "Studio")
