@@ -108,7 +108,9 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
   let refused = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: stranger)
   #expect(refused.isError && text(refused).contains("only a session you started"), "\(text(refused))")
   let stopped = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot)
-  #expect(stopped.structuredContent == .object(["sessionID": .string(sessionID), "stopped": .bool(true)]), "\(text(stopped))")
+  // The reply comes once the turn has ended, and says so.
+  #expect(stopped.structuredContent == .object(["sessionID": .string(sessionID), "stopped": .bool(true), "state": .string("idle")]),
+          "\(text(stopped))")
   #expect(try await eventually {
     try await onB.call(SessionItems(sessionID: sessionID)).contains { $0.content == .notice(Notice(kind: .interrupted, text: "Stopped by Scout.")) }
   })
@@ -128,7 +130,7 @@ func aBotStartsSteersAndFollowsASessionOnAnotherMachine() async throws {
                               caller: bot).structuredContent
   #expect(last?["text"]?.string?.hasPrefix("#") == true, "\(String(describing: last))")
   let idle = await tools.call("stop_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot)
-  #expect(idle.structuredContent == .object(["sessionID": .string(sessionID)]), "\(text(idle))")
+  #expect(idle.structuredContent == .object(["sessionID": .string(sessionID), "state": .string("idle")]), "\(text(idle))")
   let messages = try await onB.call(SessionItems(sessionID: sessionID)).filter {
     if case .userMessage = $0.content { true } else { false }
   }

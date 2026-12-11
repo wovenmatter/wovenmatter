@@ -199,7 +199,10 @@ private let sessionListing = Listing(name: "sessions", item: sessionShape)
 private let transcriptShape = sessionShape.adding(["text": Field.string, "lastSequence": Field.integer])
 
 /// What `start_session` returns: the new session, the machine it runs on and what it runs with.
-private let startedShape = Shape(["sessionID": Field.string, "machineID": Field.string].merging(choiceFields) { first, _ in first },
+/// `pending`: its runtime is still opening, and the first message goes in once it has.
+/// `alreadyStarted`: an earlier call with the same title and message started it.
+private let startedShape = Shape(["sessionID": Field.string, "machineID": Field.string, "pending": Field.boolean,
+                                  "alreadyStarted": Field.boolean].merging(choiceFields) { first, _ in first },
                                  required: ["sessionID"])
 /// What `configure_session` returns: what the session runs with now, and
 /// whether a turn was running, which goes on as it started.
@@ -223,9 +226,11 @@ private let modelsShape = Shape([
 private func option(_ option: SessionOption) -> JSONValue {
   optionShape(["id": .string(option.id), "name": .text(option.name), "detail": .text(option.detail)])
 }
-private let sentShape = Shape(["sessionID": Field.string], required: ["sessionID"])
-/// What `stop_session` returns: `stopped` says a turn was running.
-private let stoppedShape = Shape(["sessionID": Field.string, "stopped": Field.boolean], required: ["sessionID"])
+/// What `send_to_session` returns. `pending`: the session's runtime is still opening, and the message goes in once it has.
+private let sentShape = Shape(["sessionID": Field.string, "pending": Field.boolean], required: ["sessionID"])
+/// What `stop_session` returns: `stopped` says a turn was running, and `state` what the session does now.
+private let stoppedShape = Shape(["sessionID": Field.string, "stopped": Field.boolean].merging(runStateFields) { first, _ in first },
+                                 required: ["sessionID", "state"])
 
 /// Whether the person agreed to move the caller's chat, and what to do now.
 private let movingShape = Shape(["moving": Field.boolean, "note": Field.string], required: ["note"])
@@ -235,7 +240,7 @@ private let movingShape = Shape(["moving": Field.boolean, "note": Field.string],
 private let sessionTools: [WovenTool] = [
   WovenTool(
     name: "list_sessions",
-    description: "List agent sessions (chats) on every machine, newest first: id, title, runtime, machine, last activity, and whether a turn is running.\nFilter by machine or by words in the title. `you` marks your own session.",
+    description: "List agent sessions (chats) on every machine, newest first: id, title, runtime, machine, last activity, and whether a turn is running.\nFilter by machine or by words in the title; a machine named is asked for its own sessions, which includes those it started a moment ago. `you` marks your own session.",
     input: schema(["machineID": text("Only this machine's sessions."), "query": text("Words the title contains."),
                    "includeArchived": flag("Include archived sessions.")]),
     output: sessionListing.shape.schema,
@@ -243,6 +248,10 @@ private let sessionTools: [WovenTool] = [
     groups: [.history],
     run: { call in
       let tools = call.tools
+      // The owner knows its sessions at once; the copy here waits on sync. One that does not answer has the copy.
+      if let owner = call.arguments.optionalString("machineID"), let forwarded = try? await call.forward(to: owner, timeout: .seconds(5)) {
+        return forwarded
+      }
       var sessions = try await tools.library.sessions(machineID: call.arguments.optionalString("machineID"),
                                                       includeArchived: call.arguments.bool("includeArchived") ?? false)
       if let query = call.arguments.optionalString("query")?.lowercased(), !query.isEmpty {
@@ -281,7 +290,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "start_session",
-    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
+    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "projectID": text("Work in this project, in its folder on the machine."),
@@ -302,13 +311,37 @@ private let sessionTools: [WovenTool] = [
       let runtime = RuntimeKind(rawValue: try call.arguments.string("runtime"))
       guard await tools.sessions.supports(runtime) else { throw ToolFailure(await tools.sessions.missing(runtime.rawValue)) }
       let title = try call.arguments.string("title"), message = try call.arguments.string("message")
+      let given = try call.arguments.sessionChoices()
       let author = try await tools.author(call.caller)
-      let session: Session, shown: SessionConfiguration?
-      do {
-        (session, shown) = try await tools.sessions.start(runtime: runtime, title: title, folderID: folderID,
-                                                          given: try call.arguments.sessionChoices()) { host in
+      let caller = call.caller.sessionID ?? call.caller.botID.map { "bot:\($0)" } ?? "machine:\(call.caller.machineID)"
+      let key = SessionStarts.Key(caller: caller, runtime: runtime.rawValue, folderID: folderID, title: title, message: message)
+      let sessions = tools.sessions
+      // Carried out apart from this call, so a caller that stops waiting leaves it going.
+      let begin: @Sendable (SessionStart) async throws -> (session: Session, shown: SessionConfiguration?) = { start in
+        try await sessions.start(runtime: runtime, title: title, folderID: folderID, given: given,
+                                 created: { start.created($0) }) { host in
           try await host.send(message, attachments: [], author: author)
         }
+      }
+      var (start, again) = await tools.starts.start(key, begin: begin)
+      // A session started before and since removed is started again.
+      if again, let earlier = start.session, try await tools.library.session(earlier.id) == nil {
+        await tools.starts.forget(key, start)
+        (start, again) = await tools.starts.start(key, begin: begin)
+      }
+      guard let work = start.work else { throw ToolFailure("No session was started.") }
+      // Waits for the start, then, once the limit is past, only for the session to exist.
+      var outcome = await result(of: work, within: tools.replyLimit.withLock { $0 })
+      while outcome == nil, start.session == nil { outcome = await result(of: work, within: .milliseconds(100)) }
+      guard let outcome else {
+        let session = start.session!
+        return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID),
+                                    "pending": .bool(true), "alreadyStarted": .bool(again)]
+          .merging(choiceValues(session.model, session.thinking, session.permission)) { first, _ in first })
+      }
+      let session: Session, shown: SessionConfiguration?
+      do {
+        (session, shown) = try outcome.get()
       } catch let failure as SessionNotStarted {
         if let kept = failure.kept {
           throw ToolFailure("The first message was not sent. \(failure.reason) Session \(kept) was kept: a message reached it meanwhile.")
@@ -319,12 +352,13 @@ private let sessionTools: [WovenTool] = [
       // What it runs with, as its runtime said, else as saved while it cannot start.
       let fields = shown.map { choiceValues($0.model, $0.thinking, $0.permission) }
         ?? choiceValues(session.model, session.thinking, session.permission)
-      return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID)]
+      return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID),
+                                  "alreadyStarted": .bool(again)]
         .merging(fields) { first, _ in first })
     }),
   WovenTool(
     name: "send_to_session",
-    description: "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
+    description: "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it, or with `pending` while its runtime takes long to open: the message goes in once it is open; do not send it again. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to send to."), "text": text("The message.")], required: ["sessionID", "text"]),
     output: sentShape.schema,
     groups: [.sessions],
@@ -335,13 +369,18 @@ private let sessionTools: [WovenTool] = [
         throw ToolFailure(call.caller.botID == nil ? "That is a bot chat; use `message_bot`." : "That is a bot chat, not an agent session.")
       }
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
-      try await call.tools.sessions.host(for: session.id).send(try call.arguments.string("text"), attachments: [],
-                                                              author: try await call.tools.author(call.caller))
+      let host = try await call.tools.sessions.host(for: session.id)
+      let text = try call.arguments.string("text"), author = try await call.tools.author(call.caller)
+      let sending = Task { try await host.send(text, attachments: [], author: author) }
+      guard let sent = await result(of: sending, within: call.tools.replyLimit.withLock { $0 }) else {
+        return sentShape.result(["sessionID": .string(session.id), "pending": .bool(true)])
+      }
+      try sent.get()
       return sentShape.result(["sessionID": .string(session.id)])
     }),
   WovenTool(
     name: "stop_session",
-    description: "Stop the running turn of an agent session you manage (one you started or sent a message to), on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
+    description: "Stop the running turn of an agent session you manage (one you started or sent a message to), on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running, and `state` what the session does once the turn has ended, or `running` while it is still ending. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
     input: schema(["sessionID": text("The session to stop.")], required: ["sessionID"]),
     output: stoppedShape.schema,
     forBots: true,
@@ -353,7 +392,14 @@ private let sessionTools: [WovenTool] = [
       if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
       let author = try await call.tools.manager(of: session, call.caller, "stop")
       let running = try await call.tools.sessions.host(for: session.id).interrupt(by: author.name)
-      return stoppedShape.result(["sessionID": .string(session.id), "stopped": .bool(running)])
+      // The turn ends as the runtime stops it: the reply says the state after that, waiting a few seconds at most.
+      var states = await call.tools.runStates(of: [session.machineID])
+      for _ in 0..<100 where (runState(session, in: states)["state"] ?? nil) == .string("running") {
+        try? await Task.sleep(for: .milliseconds(100))
+        states = await call.tools.runStates(of: [session.machineID])
+      }
+      return stoppedShape.result(["sessionID": .string(session.id), "stopped": .bool(running)]
+        .merging(runState(session, in: states)) { first, _ in first })
     }),
   WovenTool(
     name: "configure_session",

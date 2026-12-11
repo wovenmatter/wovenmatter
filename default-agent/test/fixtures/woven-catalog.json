@@ -1,6 +1,6 @@
 [
   {
-    "description" : "List agent sessions (chats) on every machine, newest first: id, title, runtime, machine, last activity, and whether a turn is running.\nFilter by machine or by words in the title. `you` marks your own session.",
+    "description" : "List agent sessions (chats) on every machine, newest first: id, title, runtime, machine, last activity, and whether a turn is running.\nFilter by machine or by words in the title; a machine named is asked for its own sessions, which includes those it started a moment ago. `you` marks your own session.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -177,7 +177,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. Use `read_session` to check on it. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -233,11 +233,17 @@
     "name" : "start_session",
     "outputSchema" : {
       "properties" : {
+        "alreadyStarted" : {
+          "type" : "boolean"
+        },
         "machineID" : {
           "type" : "string"
         },
         "model" : {
           "type" : "string"
+        },
+        "pending" : {
+          "type" : "boolean"
         },
         "permission" : {
           "type" : "string"
@@ -257,7 +263,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
+    "description" : "Send a message to another agent session, on any machine: it starts a turn there, or joins the one running.\nIt returns once that session took it, or with `pending` while its runtime takes long to open: the message goes in once it is open; do not send it again. The message is marked as coming from you. For a bot, it also records the originating chat when there is one, updating the default destination for session replies. Fails while its machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -280,6 +286,9 @@
     "name" : "send_to_session",
     "outputSchema" : {
       "properties" : {
+        "pending" : {
+          "type" : "boolean"
+        },
         "sessionID" : {
           "type" : "string"
         }
@@ -292,7 +301,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Stop the running turn of an agent session you manage (one you started or sent a message to), on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
+    "description" : "Stop the running turn of an agent session you manage (one you started or sent a message to), on any machine.\nIt stops as the person's Stop does; `stopped` says a turn was running, and `state` what the session does once the turn has ended, or `running` while it is still ending. Never your own. The session stays, says you stopped it, and goes on with `send_to_session`. Fails while its machine is offline.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -310,7 +319,19 @@
     "name" : "stop_session",
     "outputSchema" : {
       "properties" : {
+        "awaitingPerson" : {
+          "type" : "boolean"
+        },
         "sessionID" : {
+          "type" : "string"
+        },
+        "state" : {
+          "enum" : [
+            "idle",
+            "running",
+            "ended",
+            "unknown"
+          ],
           "type" : "string"
         },
         "stopped" : {
@@ -318,7 +339,8 @@
         }
       },
       "required" : [
-        "sessionID"
+        "sessionID",
+        "state"
       ],
       "type" : "object"
     },

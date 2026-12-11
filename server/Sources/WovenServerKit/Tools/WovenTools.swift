@@ -39,8 +39,8 @@ struct ToolRequest: Sendable {
   /// Sends this same call to `machineID`'s server when it is not this
   /// machine, and returns its result; nil means carry it out here. A call
   /// that came from another server is never sent on again.
-  func forward(to machineID: String) async throws -> ToolResult? {
-    try await tools.forward(self, to: machineID)
+  func forward(to machineID: String, timeout: Duration? = nil) async throws -> ToolResult? {
+    try await tools.forward(self, to: machineID, timeout: timeout)
   }
 }
 
@@ -75,6 +75,10 @@ final class WovenTools: Sendable {
   let peers: PeerSync
   let bots: BotsHost
   let ui = UIToolBroker()
+  let starts = SessionStarts()
+  /// How long `start_session` and `send_to_session` wait for a session's
+  /// runtime before they reply that it is still opening.
+  let replyLimit = Mutex(Duration.seconds(30))
   let catalog: [WovenTool]
   private let byName: [String: WovenTool]
 
@@ -186,7 +190,9 @@ final class WovenTools: Sendable {
     Set(names.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) })
   }
 
-  func forward(_ call: ToolRequest, to owner: String) async throws -> ToolResult? {
+  /// With `timeout`, an owner that does not answer within it fails the call,
+  /// which it may still carry out.
+  func forward(_ call: ToolRequest, to owner: String, timeout: Duration? = nil) async throws -> ToolResult? {
     guard owner != machineID else { return nil }
     let name = (try? await library.machine(owner))?.name ?? "That machine"
     guard !call.forwarded else {
@@ -196,7 +202,9 @@ final class WovenTools: Sendable {
       throw ToolFailure("\(name) is not reachable right now, so this cannot be done until it is back.")
     }
     do {
-      return try await client.call(CallTool(name: call.name, arguments: call.arguments.value, caller: call.caller))
+      return try await client.call(CallTool(name: call.name, arguments: call.arguments.value, caller: call.caller), timeout: timeout)
+    } catch is CallTimedOut {
+      throw ToolFailure("\(name) did not answer in time.")
     } catch let error as ProtocolError {
       throw ToolFailure(error.message)
     } catch {
