@@ -641,7 +641,15 @@ struct CloudConversation: View {
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
         )
-        .task(id: Self.optionsKey(newChat)) { await loadOptions(of: newChat) }
+        // Again when any machine reports other options, such as a model server connected meanwhile.
+        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
+            await loadOptions(of: newChat)
+        }
+    }
+
+    private struct NewChatOptionsKey: Equatable {
+        let chat: String
+        let options: RuntimeOptions?
     }
 
     private static func optionsKey(_ newChat: NewChatPresentation) -> String {
