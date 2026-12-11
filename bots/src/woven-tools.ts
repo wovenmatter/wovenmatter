@@ -18,6 +18,8 @@ type CatalogTool = {
 };
 
 const WOVEN = "woven";
+/** Longer than the server lets a tool run (`UITools.answerLimit`), so the server gives up first. */
+const CALL_TIMEOUT_MS = 100_000;
 
 /**
  * Where the Woven tools go in a bot's extensions until the server lists them: conversations select
@@ -172,7 +174,7 @@ function extension(
               ...(forum ? { forum } : { conversation }),
               ...(file ? { file } : {}),
               ...(fromMachine ? { fromMachine } : {}),
-            });
+            }, { timeoutMs: CALL_TIMEOUT_MS });
             const visualReply = result.isError ? undefined : result._meta?.wovenVisualReply;
             if (forum && visualReply) await seats.publish(conversationId, visualReply);
             const attachment = result.isError ? undefined : result._meta?.wovenAttachment;

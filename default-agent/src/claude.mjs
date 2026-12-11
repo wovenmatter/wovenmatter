@@ -5,7 +5,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
-import { getCurrentSystemPrompt, getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
+import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
+import { getSystemMessageText, renderSystemMessageUpdate } from '@earendil-works/pi-ai/utils/text';
+import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
 import { humanMessage } from './rpc.mjs';
 
 // The Claude subscription is the Claude Code sign-in on this machine, used
@@ -21,6 +23,13 @@ export const claudeProvider = 'claude-subscription';
 // 128 KiB limit for one environment string. A chat's tools are about 31 KB.
 export const maxExtraBody = 120 * 1024;
 const api = 'claude-agent-sdk';
+// The cache lifetime of a chat: Claude Code's own for a subscription. One request's breakpoints must not
+// put a shorter lifetime before a longer one, so Claude Code is told to use this one too.
+const cacheTTL = '1h';
+// The content blocks that can carry a cache breakpoint (thinking blocks cannot).
+const cacheable = new Set(['text', 'tool_use']);
+// Follows every turn's tool results, to carry the cache breakpoint (see `markCache`).
+const resultsEnd = '<system-reminder>End of tool results.</system-reminder>';
 const execute = promisify(execFile);
 const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
 // Claude Code's own failure when it has no sign-in ("Not logged in · Please run /login").
@@ -78,16 +87,55 @@ function modelName(model) {
   return number ? `${title} ${number.replace('-', '.')}` : model.displayName;
 }
 
+// Claude Code's list leaves the window out; Pi's catalog of Claude's models has it, as bots read it
+// (bots/src/claude/window.ts). A model with room for a million tokens runs at 400,000, as Claude Code
+// runs it, or at the million when chosen. Opus 4.6 and Sonnet 4.6 run at 200,000 unless Claude Code is
+// asked for their million as `[1m]`. A model newer than the catalog takes what Claude Code reported
+// running it with, until then 200,000.
+const million = 1000000;
+const small = 200000;
+const askedFor = /^claude-(opus|sonnet)-4-6$/;
+const reported = new Map();
+
+// Keep the window and output limit Claude Code reported running a model with (`ModelUsage`).
+export function noteReportedModel(id, usage) {
+  const { contextWindow, maxOutputTokens } = usage ?? {};
+  if (typeof contextWindow !== 'number' || contextWindow <= 0) return;
+  reported.set(id.replace(/\[1m\]$/, ''), { contextWindow, maxTokens: typeof maxOutputTokens === 'number' && maxOutputTokens > 0 ? maxOutputTokens : 32000 });
+}
+
+// The windows a model can run with (the first is its default; one or none means no choice) and its output limit.
+export function claudeWindows(model) {
+  const id = (model.resolvedModel ?? model.value).replace(/\[1m\]$/, '');
+  const known = ANTHROPIC_MODELS[id] ?? ANTHROPIC_MODELS[id.replace(/-\d{8}$/, '')] ?? reported.get(id);
+  const asked = [model.value, model.resolvedModel].some(name => name?.endsWith('[1m]'));
+  const window = known?.contextWindow ?? small;
+  const choices = askedFor.test(id) && !asked ? [small, million] : window >= million ? [400000, million] : [window];
+  return { choices, maxTokens: known?.maxTokens ?? 32000 };
+}
+
+// The window a model runs at: the one chosen in Pi Durable's settings when it is one of its choices.
+export function contextWindow(model, chosen) {
+  const { choices } = claudeWindows(model);
+  return choices.includes(chosen) ? chosen : choices[0];
+}
+
+// The model name Claude Code runs a model by: `[1m]` where its million must be asked for.
+export function claudeModelName(model) {
+  return askedFor.test(model.id.replace(/-\d{8}$/, '')) && model.contextWindow >= million ? `${model.id}[1m]` : model.id;
+}
+
 export function registerClaude(runtime, { dataDirectory, credentials }) {
   const cacheFile = join(dataDirectory, 'claude-models.json');
   const workspace = join(dataDirectory, 'claude-workspace');
-  const state = { models: [], loading: undefined };
+  const state = { models: [], loading: undefined, windows: {} };
   const definitions = () => state.models.map(model => ({
     id: model.value, name: modelName(model), provider: claudeProvider, api, baseUrl: 'claude-agent-sdk://local',
     reasoning: Boolean(model.supportedEffortLevels?.length), input: ['text', 'image'],
     thinkingLevelMap: Object.fromEntries(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(level => [level,
       level === 'off' || model.supportedEffortLevels?.includes(level) ? level : null])),
-    contextWindow: 200000, maxTokens: 32000, cost: zeroCost(),
+    contextWindow: contextWindow(model, state.windows[`${claudeProvider}/${model.value}`]), maxTokens: claudeWindows(model).maxTokens,
+    contextWindows: claudeWindows(model).choices, cost: zeroCost(),
   }));
   const signedIn = async () => Boolean(await credentials.current(claudeProvider));
   const stream = (model, context, options = {}) => claudeStream(model, context, options, workspace);
@@ -101,6 +149,8 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     getModels: definitions, getAllModels: definitions, stream, streamSimple: stream,
   });
   return {
+    // The windows chosen in Pi Durable's settings, by `provider/model`.
+    setContextWindows(windows) { state.windows = windows && typeof windows === 'object' ? windows : {}; },
     // The models Claude Code offers this sign-in, cached in the data folder. `refresh` asks
     // Claude Code again; a list it could not give keeps the one there was.
     async loadModels({ refresh = false } = {}) {
@@ -153,10 +203,19 @@ function contentBlocks(content) {
 export function claudeRequest(context, model) {
   const inventory = getCurrentTools(context.messages).map(tool => ({ name: tool.name, description: tool.description, inputSchema: JSON.parse(JSON.stringify(tool.parameters)) }));
   const frames = [];
+  // The prompt is the chat's first system message. A later one stays where it happened, as Pi keeps it
+  // for an API that takes system messages mid-conversation: folded into the prompt, it would change the
+  // head of the request, and the whole conversation after it would be written to the cache again.
+  let system;
   for (const message of context.messages) {
     let role = message.role, content;
-    if (role === 'system') continue;
-    if (role === 'assistant') {
+    if (role === 'system') {
+      if (system === undefined) { system = getSystemMessageText(message); continue; }
+      const update = renderSystemMessageUpdate(message);
+      if (!update) continue;
+      role = 'user';
+      content = [{ type: 'text', text: `<system-reminder>\n${update}\n</system-reminder>` }];
+    } else if (role === 'assistant') {
       content = message.content.flatMap(block => {
         if (block.type === 'text') return block.text ? [{ type: 'text', text: block.text }] : [];
         if (block.type === 'toolCall') return [{ type: 'tool_use', id: toolID(block.id), name: block.name, input: block.arguments }];
@@ -175,7 +234,27 @@ export function claudeRequest(context, model) {
     else frames.push({ type: role, message: { role, content }, parent_tool_use_id: null, session_id: '' });
   }
   if (frames.at(-1)?.type !== 'user') throw new Error('Claude needs a user message or tool result to answer.');
-  return { frames, inventory, system: getCurrentSystemPrompt(context.messages) };
+  markCache(frames);
+  return { frames, inventory, system: system ?? '' };
+}
+
+// Claude Code ends each request with a message of its own (its environment and the date) and puts the
+// conversation's only cache breakpoint on it. The next request is a new process that replays the history
+// without that message, so nothing after the system prompt would ever be read from the cache. This adds a
+// breakpoint on the conversation itself. That message also changes how the API reads the turn just before
+// it: a breakpoint on a tool result or on the user's message there is never read back. One on a text after
+// the tool results is, and so is one on the reply before a user's message (measured against the API).
+function markCache(frames) {
+  for (const { message: { content } } of frames) {
+    const results = content.filter(block => block.type === 'tool_result');
+    if (!results.length) continue;
+    const rest = content.filter(block => block.type !== 'tool_result');
+    content.splice(0, content.length, ...results, { type: 'text', text: resultsEnd }, ...rest);
+  }
+  const results = frames.at(-1).message.content.findLast(block => block.text === resultsEnd);
+  const reply = frames.findLast(frame => frame.type === 'assistant');
+  const at = results ?? reply?.message.content.findLast(block => cacheable.has(block.type));
+  if (at) at.cache_control = { type: 'ephemeral', ttl: cacheTTL };
 }
 
 function claudeStream(model, context, options, workspace) {
@@ -227,16 +306,17 @@ function claudeStream(model, context, options, workspace) {
       }
       resetTimer();
       query = await sdkQuery({ prompt: input(), options: {
-        cwd: workspace, model: model.id, tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
+        cwd: workspace, model: claudeModelName(model), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
         systemPrompt: { type: 'custom', prompt: request.system, snapshot: false },
         maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, abortController: controller, stderr: () => {},
         mcpServers: {},
         env: claudeEnvironment({ CLAUDE_CODE_EXTRA_BODY: extraBody, ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_MAX_RETRIES: '0',
-          CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1',
+          CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1', CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTTL,
           ...(options.maxTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(options.maxTokens) } : {}) }),
       } });
       for await (const event of query) {
         resetTimer();
+        if (event.type === 'result') for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage);
         if (event.type === 'result' && acknowledge) {
           if (event.is_error || event.num_turns !== 0) throw new Error('Claude could not restore this conversation.');
           const resolve = acknowledge; acknowledge = undefined; resolve();

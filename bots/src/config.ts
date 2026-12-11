@@ -185,6 +185,8 @@ export const settingsSchema = z.strictObject({
       reasoning: z.enum(REASONING).default(DEFAULT_REASONING),
     })
     .prefault({}),
+  /** The context window chosen for a model that has a choice; without one, its first. */
+  contextWindows: z.record(modelRef, z.number().int().positive()).default({}),
   extraction: z
     .strictObject({
       enabled: z.boolean().default(true),

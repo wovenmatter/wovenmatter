@@ -232,6 +232,8 @@ export async function catalog(models, { refresh = false } = {}) {
   return (await availableModels(models)).map(model => ({
     id: modelReference(model), name: model.name ?? model.id, provider: model.provider,
     providerName: models.runtime.getProvider(model.provider)?.name ?? model.provider,
+    ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
+    ...(model.contextWindows?.length > 1 ? { contextWindows: model.contextWindows } : {}),
   }));
 }
 export const thinkingLevels = model => model ? getSupportedThinkingLevels(model) : [];
