@@ -159,12 +159,7 @@ struct BotOnboardingView: View {
         let selected = selection == ref || (selection == nil && catalog.map(selectedModel) == ref)
         return Button { selection = ref } label: {
             HStack(spacing: 10) {
-                ZStack {
-                    Circle().strokeBorder(selected ? WovenPalette.primary : WovenPalette.mutedForeground, lineWidth: 1.5)
-                    if selected { Circle().fill(WovenPalette.primary).padding(3.5) }
-                }
-                .frame(width: 14, height: 14)
-                .accessibilityHidden(true)
+                WovenRadioMark(selected: selected)
                 Text(name).font(.settingsBody.weight(.medium))
                 Spacer(minLength: 0)
             }
