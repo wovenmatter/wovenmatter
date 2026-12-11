@@ -526,11 +526,12 @@ struct ConversationRow: View {
                 selected: selected,
                 hovered: hovered,
                 activity: activityPresentation,
-                showsSettle: hovered && inboxAction != nil
+                showsSettle: hovered && inboxAction != nil,
+                leavesChevronRoom: managedChats != nil
             )
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
-        .overlay {
+        .overlay(alignment: .bottom) {
             if let managedChats { ManagedChatsDisclosureOverlay(disclosure: managedChats, title: presentation.title) }
         }
         .overlay(alignment: .topTrailing) {
@@ -645,6 +646,9 @@ struct ConversationRowLabel: View {
     let activity: ConversationActivityPresentation
     /// The time gives its place to the settle button laid over the row.
     var showsSettle = false
+    /// The second line stops short of the chevron laid over its end
+    /// (`ManagedChatsDisclosureOverlay`).
+    var leavesChevronRoom = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -677,6 +681,7 @@ struct ConversationRowLabel: View {
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
             }
+            .padding(.trailing, leavesChevronRoom ? 20 : 0)
         }
         .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
     }

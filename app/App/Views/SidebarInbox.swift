@@ -307,7 +307,7 @@ struct SidebarInboxPage: View {
 
     private func isSelected(_ item: InboxItem) -> Bool {
         switch item {
-        case .chat(let chat, _): selection.isSelected(chat.id)
+        case .chat: item.chats.contains { selection.isSelected($0.id) }
         case .bot(let chat):
             selectedBotTarget?.botID == chat.target.botID && selectedBotTarget?.conversationID == chat.target.conversationID
         }
@@ -332,11 +332,21 @@ struct SidebarInboxPage: View {
             : .settle { settle(item, order: order) }
     }
 
-    /// A line's own Settle or Un-settle, from its menu.
-    private func inboxAction(_ line: ManagedChatLine) -> InboxRowAction {
-        line.conversation.isSettled
+    /// A line's own Settle or Un-settle, from its menu; none for one its parent
+    /// looks after, which never places its row.
+    private func inboxAction(_ line: ManagedChatLine) -> InboxRowAction? {
+        guard !line.conversation.isQuiet else { return nil }
+        return line.conversation.isSettled
             ? .unsettle { model.workspace.setSettled(id: line.id, settled: false) }
             : .settle { model.workspace.setSettled(id: line.id, settled: true) }
+    }
+
+    /// A line's pin in the Inbox: pinned, it is a row of its own there.
+    private func pin(_ line: ManagedChatLine) -> RowPin {
+        RowPin(
+            isPinned: line.conversation.inboxPinOrder != 0,
+            setPinned: { model.workspace.setInboxPinned(id: line.id, pinned: $0) },
+            move: { model.workspace.moveInboxPin(id: line.id, to: $0) })
     }
 
     private func pin(_ item: InboxItem, neighbors: PinnedNeighbors?) -> RowPin {
@@ -361,7 +371,8 @@ struct SidebarInboxPage: View {
         case .chat(let chat, let lines):
             let agent = agents.first { $0.id == chat.agentID }
             let key = ManagedChatsDisclosure.key(chat.id)
-            let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+            // A search shows the lines it kept.
+            let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw) || !query.isEmpty
             VStack(alignment: .leading, spacing: 0) {
                 SidebarSelectedRow(selection: selection, conversationID: chat.id) { selected in
                     ConversationRow(
@@ -392,6 +403,7 @@ struct SidebarInboxPage: View {
                         selection: selection,
                         isRunning: activity(line.conversation) != nil,
                         inboxAction: inboxAction(line),
+                        inboxPin: pin(line),
                         onConversationAction: actions.onConversationAction,
                         onPress: { actions.onPrepareConversation($0 ? line.id : nil) }
                     ) {

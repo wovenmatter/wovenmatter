@@ -707,13 +707,14 @@ public extension AgentRunActivity {
   /// The name of the task it delegated, once known: its input's
   /// `description`, or the adapter's title, which is that description (or
   /// "Task" before it is known); a Codex subagent's has none, and its
-  /// prompt's first line stands for it.
+  /// prompt's first line stands for it, or the last part of its agent path.
   var workTimelineDelegatedTask: String? {
     guard workTimelineIsDelegation else { return nil }
     if let name = (workTimelineInput?["description"] as? String)?.workTimelineSingleLine { return name }
     guard toolName == "think" else {
       return (workTimelineInput?["prompt"] as? String)?.split(whereSeparator: \.isNewline).first
         .flatMap { String($0).workTimelineSingleLine }
+        ?? (workTimelineInput?["agentPath"] as? String)?.split(separator: "/").last.flatMap { String($0).workTimelineSingleLine }
     }
     guard let title = title?.workTimelineSingleLine, title != "Task" else { return nil }
     return title

@@ -1400,7 +1400,8 @@ struct SidebarProjectPage: View {
                              pinnedNeighbors: PinnedNeighbors? = nil, target: DropTarget? = nil) -> some View {
         let lines = content.managedLines[presentation.id] ?? []
         let key = ManagedChatsDisclosure.key(presentation.id)
-        let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw)
+        // A search shows the lines it kept.
+        let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw) || !query.isEmpty
         let disclosure = lines.isEmpty ? nil : ManagedChatsDisclosure(expanded: expanded) { AgentDisclosureStore.toggle(key, in: &disclosureRaw) }
         return VStack(alignment: .leading, spacing: 0) {
             conversationRow(presentation, pinnedNeighbors: pinnedNeighbors, target: target, managedChats: disclosure)

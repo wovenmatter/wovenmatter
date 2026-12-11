@@ -154,6 +154,8 @@ struct ManagedChatLineRow: View {
     let isRunning: Bool
     /// Settle or Un-settle, in the Inbox.
     var inboxAction: InboxRowAction? = nil
+    /// Its pin in the Inbox, in the Inbox; elsewhere its pin in its project.
+    var inboxPin: RowPin? = nil
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
     let onPress: (Bool) -> Void
     let action: () -> Void
@@ -168,7 +170,7 @@ struct ManagedChatLineRow: View {
                     harnessLogo: chat.runtimeKind.map { HarnessLogo(runtimeKind: $0) },
                     title: listPreview(chat.title, limit: 160),
                     hoverID: "managed-conversation:\(chat.id)",
-                    showsPin: chat.isPinned,
+                    showsPin: inboxPin?.isPinned ?? chat.isPinned,
                     selected: selected,
                     isRunningConversation: isRunning,
                     conversationID: chat.id,
@@ -180,6 +182,7 @@ struct ManagedChatLineRow: View {
                     conversation: chat,
                     isRunning: isRunning,
                     inboxAction: inboxAction,
+                    inboxPin: inboxPin,
                     onAction: onConversationAction
                 ))
             }

@@ -44,18 +44,26 @@ extension AgentRunActivity {
     /// The harness and model the subagent it delegated to runs on: the turn's
     /// harness (`ran`), as a harness's own subagent runs on it, and the model
     /// and effort its input names (Claude's `model` and `effort`, Codex's
-    /// `model` and `reasoningEffort`), else the turn's model. Claude's model
-    /// aliases (`opus`, `sonnet`, `haiku`) are named as the family. While its
-    /// input has not come whole (an abridged call), only the harness is known.
+    /// `model` and `reasoningEffort`); a model alias (`opus`, `haiku`) is
+    /// named as the family. One that names none and says "inherit", or names
+    /// no agent of its own (Claude's `subagent_type`, other than its general
+    /// one), runs on the turn's model, once its prompt has come; an agent of
+    /// its own may run on another, so then, as while its input has not come
+    /// whole (an abridged call), only the harness is known.
     func workTimelineDelegateStamp(ran: RuntimeStamp?) -> RuntimeStamp? {
         guard workTimelineIsDelegation, let ran else { return nil }
-        guard let input = workTimelineInput else { return RuntimeStamp(runtime: ran.runtime) }
+        let harnessOnly = RuntimeStamp(runtime: ran.runtime)
+        guard let input = workTimelineInput else { return harnessOnly }
         let effort = ((input["effort"] ?? input["reasoningEffort"]) as? String)?.nonempty
-        guard let model = (input["model"] as? String)?.nonempty?.trimmingCharacters(in: .whitespaces),
-              model != "inherit" else {
-            return RuntimeStamp(runtime: ran.runtime, model: ran.model, modelName: ran.modelName, thinking: effort)
+        let named = (input["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let model = named?.nonempty, model != "inherit" {
+            let alias = model.allSatisfy(\.isLetter)
+            return RuntimeStamp(runtime: ran.runtime, model: model, modelName: alias ? model.capitalized : nil, thinking: effort)
         }
-        let alias = ["opus", "sonnet", "haiku"].contains(model.lowercased())
-        return RuntimeStamp(runtime: ran.runtime, model: model, modelName: alias ? model.capitalized : nil, thinking: effort)
+        let agent = (input["subagent_type"] as? String)?.nonempty
+        guard named == "inherit" || input["prompt"] is String && (agent == nil || agent == "general-purpose") else {
+            return harnessOnly
+        }
+        return RuntimeStamp(runtime: ran.runtime, model: ran.model, modelName: ran.modelName, thinking: effort)
     }
 }
