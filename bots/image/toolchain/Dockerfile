@@ -29,7 +29,7 @@ RUN set -eu; \
     /opt/woven-toolchain/bin/node --version
 
 # Playwright with Chromium.
-ARG PLAYWRIGHT_VERSION=1.65.2
+ARG PLAYWRIGHT_VERSION=1.66.0
 # Node's archive npm is bootstrap-only. Use the same integrity-verified private
 # npm and locked vendor repairs as managed CLI installs and SDK updates. Its
 # builtin npmrc sends root's global installs to /usr/local in the bot container

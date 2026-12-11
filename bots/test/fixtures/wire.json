@@ -433,7 +433,7 @@
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.10",
       "node": "26.15.0",
-      "playwright": "1.65.2",
+      "playwright": "1.66.0",
       "staleBots": 1,
       "outdatedBots": 2
     }
@@ -1359,7 +1359,7 @@
       "tag": "wovenmatter-bots:0123456789abcdef",
       "base": "ubuntu:26.10",
       "node": "26.15.0",
-      "playwright": "1.65.2",
+      "playwright": "1.66.0",
       "staleBots": 1,
       "outdatedBots": 2
     }
