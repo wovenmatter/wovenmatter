@@ -125,9 +125,22 @@ if [ "$signing_identity" != - ]; then
   printf '%s\n' "$signing_identity" > "$identity_file"
 fi
 
+# Open the app from a one-shot launchd job, not from this shell: an app opened
+# here quits when the process that started the launcher (an agent) exits.
+launch_job="${bundle_id}.open"
+launch_plist="${cache_root}/${launch_job}.plist"
 launch_app() {
-  /usr/bin/open -n "$app"
-  if ! swift "$repo_root/scripts/stop-development.swift" "$executable" --wait; then
+  python3 -c 'import plistlib, sys
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump({"Label": sys.argv[2], "ProgramArguments": ["/usr/bin/open", "-n", sys.argv[3]], "RunAtLoad": True}, f)' \
+    "$launch_plist" "$launch_job" "$app"
+  launchctl bootout "gui/$(id -u)/${launch_job}" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$launch_plist"
+  local started=true
+  swift "$repo_root/scripts/stop-development.swift" "$executable" --wait || started=false
+  launchctl bootout "gui/$(id -u)/${launch_job}" 2>/dev/null || true
+  rm -f "$launch_plist"
+  if ! "$started"; then
     printf 'Dev launch failed: %s\n' "$app" >&2
     printf 'Inspect startup errors with: /usr/bin/log show --last 2m --predicate %q\n' "process == \"$product_name\"" >&2
     return 1

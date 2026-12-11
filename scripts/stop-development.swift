@@ -50,8 +50,13 @@ for application in applications {
         exit(75)
     }
 }
+/// AppKit may never mark an app opened from a launchd job as terminated, so a
+/// process that no longer exists counts as quit too.
+func hasQuit(_ application: NSRunningApplication) -> Bool {
+    application.isTerminated || (kill(application.processIdentifier, 0) != 0 && errno == ESRCH)
+}
 for _ in 0..<100 {
-    if applications.allSatisfy(\.isTerminated) { exit(0) }
+    if applications.allSatisfy(hasQuit) { exit(0) }
     RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 }
 fputs("The development instance is still open. Finish its active work before rebuilding.\n", stderr)
