@@ -218,6 +218,8 @@ public enum BotsWire {
     public var name: String
     public var reasoning: Bool
     public var contextWindow: Double
+    /// The windows it can run with, when there is a choice.
+    public var contextWindows: [Double]?
     public var maxTokens: Double?
     public var input: [String]?
     public var unsupportedReasoning: [String]?

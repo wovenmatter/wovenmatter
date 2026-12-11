@@ -39,9 +39,7 @@ struct ConversationMessageActions: View {
     @State private var copyPress: Int?
 
     var body: some View {
-        let isToday = calendar.isDateInToday(createdAt)
-        let shortFormat = Date.FormatStyle(date: isToday ? .omitted : .abbreviated, time: .shortened, locale: locale,
-                                           calendar: calendar, timeZone: timeZone)
+        let timeLabel = eventTime(createdAt, locale: locale, calendar: calendar, timeZone: timeZone)
         let fullFormat = Date.FormatStyle(date: .complete, time: .standard, locale: locale,
                                           calendar: calendar, timeZone: timeZone)
         HStack(spacing: ConversationMetrics.tight) {
@@ -67,7 +65,7 @@ struct ConversationMessageActions: View {
                 .buttonStyle(WovenIconButtonStyle())
                 .focused($focusedAction, equals: .startThread)
             }
-            Text(createdAt, format: shortFormat)
+            Text(timeLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(WovenPalette.mutedForeground)
                 .lineLimit(1)

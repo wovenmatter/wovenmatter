@@ -18,18 +18,22 @@ public enum MachinePlatform: String, Codable, Sendable, Hashable {
 /// A Mac or Linux machine on the person's tailnet that runs the server.
 public struct Machine: Codable, Sendable, Hashable, Identifiable {
   public var id: String
+  /// What it goes by everywhere: the name Settings → Devices gives it, or else its own.
   public var name: String
+  /// Its own name, while it goes by another.
+  public var ownName: String?
   public var platform: MachinePlatform
 
-  public init(id: String, name: String, platform: MachinePlatform = .current) {
+  public init(id: String, name: String, ownName: String? = nil, platform: MachinePlatform = .current) {
     self.id = id
     self.name = name
+    self.ownName = ownName
     self.platform = platform
   }
 }
 
-/// The setting that holds the name another device appears as in every Mac's sidebar
-/// and composer. Unset, it goes by the machine's name, which stays as it is.
+/// The setting that holds the name a device appears as everywhere. Unset, it goes
+/// by the machine's own name, which stays as it is.
 public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
 /// A machine as one server sees it right now.

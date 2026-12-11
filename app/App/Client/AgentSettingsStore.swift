@@ -73,6 +73,7 @@ final class AgentSettingsStore {
             "searchProvider": .string(value.searchProvider),
             "codeMode": .string(value.codeMode.rawValue),
             "subagentConcurrency": .integer(Int64(value.subagentConcurrency)),
+            "contextWindows": .object(value.contextWindows.mapValues { .integer(Int64($0)) }),
         ])
     }
 
@@ -90,6 +91,9 @@ final class AgentSettingsStore {
         if case .string(let search)? = fields["searchProvider"] { result.searchProvider = search }
         if case .string(let mode)? = fields["codeMode"], let codeMode = BuiltInCodeMode(rawValue: mode) { result.codeMode = codeMode }
         if case .integer(let count)? = fields["subagentConcurrency"] { result.subagentConcurrency = Int(count) }
+        if case .object(let windows)? = fields["contextWindows"] {
+            result.contextWindows = windows.compactMapValues { if case .integer(let tokens) = $0 { Int(tokens) } else { nil } }
+        }
         return result
     }
 
@@ -180,7 +184,10 @@ final class AgentSettingsStore {
         do {
             let models = try await server.call(ListProviderModels(refresh: refresh))
             guard scope == requested else { return }
-            catalog = models.map { PiDurableModel(id: $0.id, name: $0.name, provider: $0.provider, providerName: $0.providerName) }
+            catalog = models.map {
+                PiDurableModel(id: $0.id, name: $0.name, provider: $0.provider, providerName: $0.providerName,
+                               contextWindow: $0.contextWindow, contextWindows: $0.contextWindows ?? [])
+            }
             catalogIncludesAllModels = true
             if browsingProvider.isEmpty || !catalog.contains(where: { $0.provider == browsingProvider }) {
                 browsingProvider = catalog.first?.provider ?? ""

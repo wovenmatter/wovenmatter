@@ -65,7 +65,7 @@ func sshTarget(of machine: Machine, library: Library, peers: PeerSync) async thr
   if let route = try await library.sshRoute(of: machine.id) {
     return LinuxInstall.Target(host: route.host, user: route.user, machineID: machine.id)
   }
-  let names = [await peers.address(of: machine.id)?.name, machine.name].compactMap { $0 }
+  let names = [await peers.address(of: machine.id)?.name, machine.ownName ?? machine.name].compactMap { $0 }
   return names.first(where: LinuxInstall.isPlainHost).map { LinuxInstall.Target(host: $0, user: nil, machineID: machine.id) }
 }
 

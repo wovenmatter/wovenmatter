@@ -222,14 +222,13 @@ struct SettingsDevicesView: View {
         return (running ? "Ready" : starting ? "Starting" : "Setup required", running ? .good : starting ? .neutral : .warning)
     }
 
-    /// This Mac's page: its status, then how it appears on the other Macs.
+    /// This Mac's page: its status, then the name it appears as.
     private func localSection(_ machine: Machine) -> some View {
         SettingsSection {
             SettingsRow(title: "Status") {
                 SettingsStatus(localStatus.label, tone: localStatus.tone)
             }
-            DeviceNameRow(settings: application.settings, machine: machine,
-                             detail: "How this device is named in the sidebar and chats on your other Macs.")
+            DeviceNameRow(settings: application.settings, machine: machine)
         }
     }
 
@@ -291,8 +290,7 @@ struct SettingsDevicesView: View {
                 .buttonStyle(SettingsQuietButtonStyle())
                 .disabled(busy)
             }
-            DeviceNameRow(settings: application.settings, machine: machine,
-                             detail: "How this device is named in the sidebar and chats.")
+            DeviceNameRow(settings: application.settings, machine: machine)
             if maintaining {
                 SettingsNote("Harnesses are installing or updating. Stopping, updating or removing this device waits until they finish.")
             }
@@ -501,12 +499,11 @@ struct SettingsDevicesView: View {
     }
 }
 
-/// What another device is called in every Mac's sidebar and chats. The machine
-/// keeps its own name; an empty field goes back to it.
+/// What a device is called everywhere. The machine keeps its own name; an empty
+/// field goes back to it.
 private struct DeviceNameRow: View {
     let settings: SettingsStore
     let machine: Machine
-    let detail: String
     /// The field's text while it differs from what is saved.
     @State private var draft: String?
     @State private var saving = false
@@ -519,13 +516,13 @@ private struct DeviceNameRow: View {
     /// What saving `text` stores: nothing for an empty field or the machine's own name.
     private func stored(_ text: String) -> String {
         let name = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SettingsStore.maximumDeviceNameLength))
-        return name == machine.name ? "" : name
+        return name == machine.ownName ? "" : name
     }
 
     var body: some View {
-        SettingsRow(title: "Appears as", detail: error ?? detail) {
+        SettingsRow(title: "Appears as", detail: error ?? "How this device is named everywhere.") {
             TextField(text: Binding(get: { text }, set: { draft = $0 }),
-                      prompt: Text(verbatim: machine.name)) { Text("Appears as") }
+                      prompt: Text(verbatim: machine.ownName)) { Text("Appears as") }
                 .labelsHidden()
                 .wovenInput()
                 .frame(width: 220)

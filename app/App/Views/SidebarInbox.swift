@@ -26,6 +26,11 @@ private enum InboxItem: Identifiable {
         }
     }
 
+    /// Dragged onto a project, it moves there: an agent's chat, not a bot's.
+    var movesToProject: Bool {
+        if case .chat(let chat) = self { chat.runtimeKind != nil } else { false }
+    }
+
     var date: Date {
         switch self {
         case .chat(let chat): chat.lastMessageAt ?? .distantPast
@@ -69,6 +74,8 @@ struct SidebarInboxPage: View {
     let folders: [WorkspaceFolderRecord]
     let selection: SidebarSelection
     let selectedBotTarget: BotTarget?
+    /// Off when the navigation rail's New buttons are beside the page.
+    let showsNew: Bool
     let onCollapse: () -> Void
     let onBack: (() -> Void)?
     let actions: SidebarActions
@@ -101,7 +108,9 @@ struct SidebarInboxPage: View {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
                 SidebarPageTitle(title: "Inbox", subtitle: order.count == 1 ? "1 chat" : "\(order.count) chats")
             } accessory: {
-                RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
+                if showsNew {
+                    RailHeaderNewButton(help: "New chat", projects: projects, choose: actions.onCreateChatInProject)
+                }
                 filterMenu
             }
             // New's name shows over what follows.
@@ -120,7 +129,10 @@ struct SidebarInboxPage: View {
                         if pinnedOpen {
                             let ids = pinned.map(\.sessionID)
                             ForEach(pinned) { item in
-                                row(item, order: order, pinnedNeighbors: PinnedNeighbors(item.sessionID, in: ids))
+                                row(item, order: order, pinnedNeighbors: PinnedNeighbors(item.sessionID, in: ids),
+                                    target: pinnedDropTarget(item.sessionID, in: ids, as: MovableItem.conversation) { id, neighbor in
+                                        model.workspace.moveInboxPin(id: id, to: neighbor)
+                                    })
                             }
                         }
                         PinnedSeparator()
@@ -274,8 +286,15 @@ struct SidebarInboxPage: View {
         }
     }
 
+    private func row(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors? = nil,
+                     target: DropTarget? = nil) -> some View {
+        rowContent(item, order: order, pinnedNeighbors: pinnedNeighbors)
+            .movable(.conversation(item.sessionID), target: target, draggable: target != nil || item.movesToProject)
+            .transition(.opacity)
+    }
+
     @ViewBuilder
-    private func row(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors? = nil) -> some View {
+    private func rowContent(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors?) -> some View {
         switch item {
         case .chat(let chat):
             let agent = agents.first { $0.id == chat.agentID }
@@ -299,7 +318,6 @@ struct SidebarInboxPage: View {
                     actions.onSelectConversation(chat.id)
                 }
             }
-            .transition(.opacity)
         case .bot(let chat):
             BotChatRow(
                 chat: chat,
@@ -310,7 +328,6 @@ struct SidebarInboxPage: View {
             ) {
                 actions.onSelectBot(chat.target)
             }
-            .transition(.opacity)
         }
     }
 
@@ -389,7 +406,7 @@ struct SidebarInboxPage: View {
             RailFilterSection(title: "Device")
             RailFilterChoice(title: "All devices", chosen: machineID == nil) { machineID = nil }
             ForEach(machines) { machine in
-                RailFilterChoice(title: model.settings.deviceName(of: machine), chosen: machineID == machine.id) {
+                RailFilterChoice(title: machine.name, chosen: machineID == machine.id) {
                     chooseChats { machineID = machine.id }
                 }
             }

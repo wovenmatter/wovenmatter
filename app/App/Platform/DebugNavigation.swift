@@ -137,6 +137,18 @@ enum DebugNavigationSignal {
                     frame.size = CGSize(width: size[0], height: size[1])
                     window.setFrame(frame, display: true)
                 }
+            } else if request.hasPrefix("mouse:") {
+                // `mouse:down X Y`, `mouse:drag X Y MS` (there over MS milliseconds) and
+                // `mouse:up X Y`: the left button, in points from the window's top left; `mouse:escape 0 0`.
+                if let window = mainWindow { DebugMouse.handle(String(request.dropFirst(6)), in: window) }
+            } else if request.hasPrefix("drag-log:") {
+                // The sidebar drag's rows, state and frame timing, as JSON.
+                let report = SidebarDragController.debugCurrent?.debugReport() ?? [:]
+                if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                    try? data.write(to: URL(fileURLWithPath: String(request.dropFirst(9))), options: .atomic)
+                }
+            } else if request == "drag-stats-reset" {
+                SidebarDragController.debugCurrent?.debugResetStats()
             } else {
                 NotificationCenter.default.post(name: name, object: request)
             }
@@ -310,6 +322,55 @@ enum DebugNavigationSignal {
                 if let cropped = image.cropping(to: crop.integral) { output = NSBitmapImageRep(cgImage: cropped) }
             }
             try? output.representation(using: .png, properties: [:])?.write(to: path, options: .atomic)
+        }
+    }
+
+    /// Mouse events posted to the window as the hardware would send them.
+    @MainActor private enum DebugMouse {
+        static var number = 0
+        static var last = CGPoint.zero
+
+        static func handle(_ command: String, in window: NSWindow) {
+            let parts = command.split(separator: " ")
+            guard parts.count >= 3, let x = Double(parts[1]), let y = Double(parts[2]) else { return }
+            let point = CGPoint(x: x, y: y)
+            switch parts[0] {
+            case "down":
+                post(.leftMouseDown, at: point, in: window)
+            case "up":
+                post(.leftMouseUp, at: point, in: window)
+            case "escape":
+                if let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                    isARepeat: false, keyCode: 53) { NSApp.postEvent(event, atStart: false) }
+                return
+            case "drag":
+                let milliseconds = parts.count > 3 ? Double(parts[3]) ?? 0 : 0
+                let steps = max(1, Int(milliseconds / 8))
+                let from = last
+                for step in 1...steps {
+                    let fraction = Double(step) / Double(steps)
+                    let at = CGPoint(x: from.x + (point.x - from.x) * fraction, y: from.y + (point.y - from.y) * fraction)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(step * 8)) {
+                        post(.leftMouseDragged, at: at, in: window)
+                    }
+                }
+            default:
+                return
+            }
+            last = point
+        }
+
+        static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
+            guard let content = window.contentView else { return }
+            let local = NSPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
+            number += 1
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: content.convert(local, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: number, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            NSApp.postEvent(event, atStart: false)
         }
     }
 

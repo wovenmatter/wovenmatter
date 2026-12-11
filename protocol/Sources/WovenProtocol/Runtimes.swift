@@ -369,12 +369,19 @@ public struct ProviderModel: Codable, Sendable, Hashable {
   public var name: String
   public var provider: String
   public var providerName: String
+  /// The window it runs at unless another of `contextWindows` is chosen.
+  public var contextWindow: Int?
+  /// The windows it can run with, when there is a choice.
+  public var contextWindows: [Int]?
 
-  public init(id: String, name: String, provider: String, providerName: String) {
+  public init(id: String, name: String, provider: String, providerName: String, contextWindow: Int? = nil,
+              contextWindows: [Int]? = nil) {
     self.id = id
     self.name = name
     self.provider = provider
     self.providerName = providerName
+    self.contextWindow = contextWindow
+    self.contextWindows = contextWindows
   }
 }
 

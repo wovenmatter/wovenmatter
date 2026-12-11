@@ -104,9 +104,11 @@ public final class PiDurableRuntime: Runtime {
             .compactMap({ (try? JSONDecoder().decode([String: JSONValue].self, from: $0))?["version"]?.string }).first else {
       return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK is not installed.")
     }
+    // A model server's models need no sign-in.
+    let servers = (try? await credentials.current?.localModelServers()) ?? []
     let signIns = await self.signIns()
     return RuntimeStatus(runtime: kind, name: name, installed: true, version: version,
-                         signedIn: signIns.map { $0.contains { $0.connected } })
+                         signedIn: servers.isEmpty ? signIns.map { $0.contains { $0.connected } } : true)
   }
 
   /// Installs Pi Durable's packages when they are missing, or the latest SDK

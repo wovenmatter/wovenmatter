@@ -97,18 +97,47 @@ export const unknownContextWindow = 16384;
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
 // a provider `local-server-<uuid>` whose API key comes with the other credentials.
 // `contextWindows` gives a window per model id: the one the person set, else the one
-// the server's catalog reported.
+// the server's catalog reported. `reasoning` gives what each model's catalog entry
+// reported about reasoning (`reportedReasoning`); a model without it does not reason
+// as far as Pi Durable knows, so its requests name no effort and the server uses its own.
 export function registerLocalServers(runtime, servers = []) {
   for (const server of Array.isArray(servers) ? servers : []) {
     if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
     const windows = server.contextWindows && typeof server.contextWindows === 'object' ? server.contextWindows : {};
+    const reasoning = server.reasoning && typeof server.reasoning === 'object' ? server.reasoning : {};
     runtime.registerProvider(server.id, {
       name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true,
-      models: server.models.map(id => ({ id, name: id, reasoning: false, input: ['text'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 })),
+      models: server.models.map(id => {
+        const thinking = localThinking(Object.hasOwn(reasoning, id) ? reasoning[id] : undefined);
+        return { id, name: id, reasoning: Boolean(thinking), ...thinking, input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 };
+      }),
     });
   }
+}
+
+// Pi Durable's thinking levels, lowest first, each with the reasoning effort an OpenAI
+// Responses-compatible server takes for it. Off is `none`.
+const levelEfforts = { off: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
+
+// How Pi Durable reasons with a model whose server reported `reported` (`reportedReasoning`):
+// each level the server takes, sent with the effort's name as the server spells it, and
+// every other level left out. The levels need not be contiguous. Off is offered only when
+// the server takes `none` and reasoning is not mandatory. A chat starts on the server's own
+// default (Off when the model does not reason unasked). Efforts with no matching level are
+// left out. Undefined when no level remains.
+export function localThinking(reported) {
+  const efforts = Array.isArray(reported?.efforts) ? reported.efforts.filter(effort => typeof effort === 'string') : [];
+  const thinkingLevelMap = Object.fromEntries(Object.entries(levelEfforts)
+    .map(([level, effort]) => [level, efforts.find(name => name.toLowerCase() === effort) ?? null]));
+  if (reported?.mandatory === true) thinkingLevelMap.off = null;
+  const levels = Object.keys(thinkingLevelMap).filter(level => thinkingLevelMap[level] !== null);
+  if (!levels.length) return undefined;
+  const named = levels.find(level => thinkingLevelMap[level] === reported.defaultEffort);
+  const defaultThinkingLevel = reported.defaultEnabled === false && levels.includes('off') ? 'off'
+    : named ?? (levels.includes('medium') ? 'medium' : levels.find(level => level !== 'off') ?? levels[0]);
+  return { thinkingLevelMap, defaultThinkingLevel };
 }
 
 // The context window a model server's catalog entry reports: the smallest of the windows it
@@ -123,8 +152,24 @@ export function reportedContextWindow(entry) {
   return windows.length ? Math.min(...windows) : undefined;
 }
 
-// Checks a model server: its catalog, with the context window of each model that reports
-// one, then a tiny unsaved Responses turn.
+// The reasoning a model server's catalog entry reports, in the top-level `reasoning` that
+// Magnitude gives: the efforts the model takes (`supported_efforts`), by the server's own
+// names, the one it uses when a request names none (`default_effort`), whether it reasons
+// unasked (`default_enabled`), and whether it always reasons (`mandatory`). Undefined for an
+// entry that names no efforts, as OpenAI's catalog and most servers give none.
+export function reportedReasoning(entry) {
+  const reasoning = entry?.reasoning;
+  if (!reasoning || typeof reasoning !== 'object' || !Array.isArray(reasoning.supported_efforts)) return undefined;
+  const efforts = [...new Set(reasoning.supported_efforts.filter(effort => typeof effort === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(effort)))].slice(0, 16);
+  if (!efforts.length) return undefined;
+  return { efforts,
+    ...(efforts.includes(reasoning.default_effort) ? { defaultEffort: reasoning.default_effort } : {}),
+    ...(typeof reasoning.default_enabled === 'boolean' ? { defaultEnabled: reasoning.default_enabled } : {}),
+    ...(typeof reasoning.mandatory === 'boolean' ? { mandatory: reasoning.mandatory } : {}) };
+}
+
+// Checks a model server: its catalog, with the context window and reasoning of each model
+// that reports them, then a tiny unsaved Responses turn.
 export async function probeLocalServer(address, key) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
@@ -150,15 +195,18 @@ export async function probeLocalServer(address, key) {
   const models = [...new Set(entries.map(model => model.id))];
   if (!models.length || models.length > 1000) throw new Error('The server did not return a usable model catalog. Load a model and reconnect.');
   const contextWindows = {};
+  const reasoning = {};
   for (const entry of entries) {
     const window = reportedContextWindow(entry);
     if (window && !Object.hasOwn(contextWindows, entry.id)) contextWindows[entry.id] = window;
+    const reported = reportedReasoning(entry);
+    if (reported && !Object.hasOwn(reasoning, entry.id)) reasoning[entry.id] = reported;
   }
   const reply = await request('/responses', { model: models[0], input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');
   }
-  return { url: base, models, contextWindows };
+  return { url: base, models, contextWindows, reasoning };
 }
 
 export const modelReference = model => `${model.provider}/${model.id}`;
@@ -184,6 +232,16 @@ export async function catalog(models, { refresh = false } = {}) {
   return (await availableModels(models)).map(model => ({
     id: modelReference(model), name: model.name ?? model.id, provider: model.provider,
     providerName: models.runtime.getProvider(model.provider)?.name ?? model.provider,
+    ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}),
+    ...(model.contextWindows?.length > 1 ? { contextWindows: model.contextWindows } : {}),
   }));
 }
 export const thinkingLevels = model => model ? getSupportedThinkingLevels(model) : [];
+
+// The thinking level a chat on `model` starts on, and goes to when its own is not one the
+// model offers: a model server's default, else medium where the model has it.
+export function defaultThinkingLevel(model) {
+  const levels = thinkingLevels(model);
+  if (levels.includes(model?.defaultThinkingLevel)) return model.defaultThinkingLevel;
+  return levels.includes('medium') ? 'medium' : undefined;
+}
