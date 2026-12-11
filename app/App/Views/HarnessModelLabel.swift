@@ -39,3 +39,23 @@ struct HarnessModelLabel: View {
         .accessibilityLabel("\(harnessName), \(thinkingName.map { "\(modelName) \($0)" } ?? modelName)")
     }
 }
+
+extension AgentRunActivity {
+    /// The harness and model the subagent it delegated to runs on: the turn's
+    /// harness (`ran`), as a harness's own subagent runs on it, and the model
+    /// and effort its input names (Claude's `model` and `effort`, Codex's
+    /// `model` and `reasoningEffort`), else the turn's model. Claude's model
+    /// aliases (`opus`, `sonnet`, `haiku`) are named as the family. While its
+    /// input has not come whole (an abridged call), only the harness is known.
+    func workTimelineDelegateStamp(ran: RuntimeStamp?) -> RuntimeStamp? {
+        guard workTimelineIsDelegation, let ran else { return nil }
+        guard let input = workTimelineInput else { return RuntimeStamp(runtime: ran.runtime) }
+        let effort = ((input["effort"] ?? input["reasoningEffort"]) as? String)?.nonempty
+        guard let model = (input["model"] as? String)?.nonempty?.trimmingCharacters(in: .whitespaces),
+              model != "inherit" else {
+            return RuntimeStamp(runtime: ran.runtime, model: ran.model, modelName: ran.modelName, thinking: effort)
+        }
+        let alias = ["opus", "sonnet", "haiku"].contains(model.lowercased())
+        return RuntimeStamp(runtime: ran.runtime, model: model, modelName: alias ? model.capitalized : nil, thinking: effort)
+    }
+}

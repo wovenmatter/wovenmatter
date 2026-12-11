@@ -477,9 +477,9 @@ when an intentional design change is accepted.
   the row's subagent badge shows their work either way, and the open one still shows
   while they are hidden. A pinned chat stays in Pinned. The search and filter keep a
   row whose chat or any line under it passes. In the Inbox a chat and its lines move
-  together: by the newest of them the person looks after, Working while any is, and
-  settled when the chat and every line its parent does not look after are; settling
-  the row settles its lines, and each line settles alone from its menu.
+  together, placed by the chat and the lines its parent does not look after: by the
+  newest of them, Working while any is, and settled once all are; settling the row
+  settles its lines, and each line settles alone from its menu.
 - **Inbox:** opens in the content rail as a project does. Its header reads **Inbox** and
   the number of chats in it; its New chat opens the navigation rail's project menu. Threads pinned in the Inbox lead
   the list under a Pinned heading with a line below, as in a project, and stay there
@@ -685,7 +685,10 @@ when an intentional design change is accepted.
   known, "Running a command", never a tool's name. A harness's own helper is
   named for what it does ("Looked up tools", "Loaded the dataviz skill"), a
   delegated task is one row named by its task ("Delegated “Fetch release
-  notes”"); any other tool keeps its name. Verbs are past tense once done.
+  notes”"; a Codex `spawnAgent`, which names none, by its prompt's first line),
+  followed in muted ink by the `HarnessModelLabel` of the subagent: the turn's
+  harness, and the model and effort the call names, else the turn's model;
+  any other tool keeps its name. Verbs are past tense once done.
   Woven's visual tools have one label each, previewed or shown (shown only once
   the chat shows it), and a group
   names every kind of step in the rows' words ("Listed 1 folder and read 2

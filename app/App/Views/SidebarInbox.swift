@@ -37,8 +37,10 @@ private enum InboxItem: Identifiable {
     }
 
     /// The chat and the chats under it the person looks after: not those their
-    /// parent does (`WorkspaceStore.quieted`).
-    private var ownChats: [WorkspaceConversationRecord] {
+    /// parent does (`WorkspaceStore.quieted`), whose work its row's subagent
+    /// badge shows. They place it: by the newest, Working while any is, and
+    /// settled once all are.
+    var ownChats: [WorkspaceConversationRecord] {
         switch self {
         case .chat(let chat, let lines): [chat] + lines.map(\.conversation).filter { !$0.isQuiet }
         case .bot: []
@@ -196,11 +198,11 @@ struct SidebarInboxPage: View {
     }
 
     /// A thread's running turn, waiting on the person or not; nil while none runs.
-    /// A chat's is also the chats' under it.
+    /// A chat's is also that of the chats under it the person looks after.
     private func activity(_ item: InboxItem) -> SessionActivity? {
         switch item {
         case .chat:
-            let activities = item.chats.map(activity)
+            let activities = item.ownChats.map(activity)
             if activities.contains(.blocked) { return .blocked }
             return activities.contains(.working) ? .working : nil
         case .bot(let chat):

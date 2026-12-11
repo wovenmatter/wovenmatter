@@ -813,7 +813,7 @@ final class SessionStore {
             let updated = WorkspaceRunActivityRecord(
                 id: record.id, runID: record.runID, conversationID: record.conversationID,
                 activity: Self.activity(call, id: itemID, live: true, position: record.activity.position ?? 0,
-                                        claudeCode: newestHarness == .claudeCode),
+                                        harness: newestHarness),
                 createdAt: record.createdAt, sequence: record.sequence)
             runActivities[shown] = updated
             // The same record in its run's group, as grouping again would place it.
@@ -836,7 +836,8 @@ final class SessionStore {
         return end > drawn
     }
 
-    private static func activity(_ call: ToolCall, id: String, live: Bool, position: Int, claudeCode: Bool) -> AgentRunActivity {
+    private static func activity(_ call: ToolCall, id: String, live: Bool, position: Int, harness: RuntimeKind?) -> AgentRunActivity {
+        let claudeCode = harness == .claudeCode
         let script = call.kind == .code
         let calls = script ? codeCalls(call.calls ?? [], live: live) : nil
         let questions = call.kind == .question
@@ -849,6 +850,7 @@ final class SessionStore {
         // rest, the prompt last; and any call with a prompt and a
         // description. Another runtime's tool of that name is its own, so
         // only a Claude Code call's input is read.
+        // In Codex's, its collab tool that starts a subagent, `spawnAgent`.
         // A context compaction is neither: ACP's own report of one, or, saved
         // before Woven took those, the adapter's stand-in call of kind `think`
         // titled "Compact conversation", with no input.
@@ -858,7 +860,7 @@ final class SessionStore {
             let input = (try? JSONSerialization.jsonObject(with: Data(call.input.utf8))) as? [String: Any]
             return call.name == "think" && (input?.isEmpty ?? call.input.isEmpty || input?["description"] is String)
                 || input?["prompt"] is String && input?["description"] is String
-        }()
+        }() || harness == .codex && call.title == "spawnAgent"
         let thought = call.kind == .thinking && !delegation && !compaction
         return AgentRunActivity(
             id: id, kind: thought ? .thought : call.kind == .plan ? .plan : .tool,
@@ -1119,7 +1121,7 @@ final class SessionStore {
                 if call.abridged == true { abridgedCalls[runs[run].id, default: []].append(entry.id) }
                 activities.append(WorkspaceRunActivityRecord(
                     id: entry.id, runID: runs[run].id, conversationID: sessionID,
-                    activity: Self.activity(call, id: entry.id, live: entry.live, position: position, claudeCode: harness == .claudeCode),
+                    activity: Self.activity(call, id: entry.id, live: entry.live, position: position, harness: harness),
                     createdAt: timestamp(id: entry.id, date: entry.date, live: entry.live), sequence: Int64(position)))
             case .visualReply(let reply):
                 let run = currentRun(at: entry.date, id: entry.id, live: entry.live)

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import WovenProtocol
 
 /// Display-only run values shared by the desktop and the machine's runtime.
 struct ConversationWorkRun {
@@ -7,6 +8,14 @@ struct ConversationWorkRun {
     let conversationID: String
     let status: RunStatus
     var error: String? = nil
+    /// The harness and model the turn ran with, which a subagent it delegated
+    /// to inherits.
+    var ran: RuntimeStamp? = nil
+}
+
+extension EnvironmentValues {
+    /// The harness and model the turn whose work is drawn ran with.
+    @Entry var conversationRunStamp: RuntimeStamp? = nil
 }
 
 struct ConversationWorkPresentation {
@@ -162,7 +171,8 @@ struct ConversationWorkTranscript: View {
         let seconds = run.status == .running ? nil : run.startedAt.flatMap { start in
             run.completedAt.map { $0.timeIntervalSince(start) }
         }
-        self.init(run: ConversationWorkRun(id: run.id, conversationID: run.conversationID, status: run.status, error: run.error),
+        self.init(run: ConversationWorkRun(id: run.id, conversationID: run.conversationID, status: run.status, error: run.error,
+                                                 ran: run.ran),
                   presentation: ConversationWorkPresentation(startedAt: run.startedAt, completedDuration: seconds.map(formattedRunDuration),
                                                              completedSeconds: seconds),
                   records: records, commentaryIDs: commentaryIDs,
@@ -311,6 +321,7 @@ struct ConversationWorkTranscript: View {
         // its rows shorten paths the same way and never change once shown.
         .environment(\.conversationFolder, folder ?? AgentRunActivity.workTimelineAnchorFolder(
             orderedActivities ?? records.sorted(by: WorkspaceRunActivityRecord.precedes).map(\.activity)))
+        .environment(\.conversationRunStamp, run.ran)
     }
 
     /// Entries sit an entry apart. A visual reply keeps a section's space on
@@ -1201,6 +1212,7 @@ private struct ConversationActivityRow: View {
     @Environment(\.conversationTranscriptInteraction) private var transcriptInteraction
     @Environment(\.conversationTranscriptState) private var transcriptState
     @Environment(\.conversationFolder) private var folder
+    @Environment(\.conversationRunStamp) private var ran
     @State private var localExpanded = false
 
     var body: some View {
@@ -1277,6 +1289,14 @@ private struct ConversationActivityRow: View {
                                 .truncationMode(.tail)
                         }
                         .foregroundStyle(WovenPalette.foreground.opacity(isLive && !isFailure ? 0.85 : 0.72))
+                        // A harness's own subagent: the harness and model it runs on.
+                        if let stamp = activity.workTimelineDelegateStamp(ran: ran) {
+                            HarnessModelLabel(stamp: stamp, size: 12.5)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(WovenPalette.mutedForeground)
+                                .fixedSize()
+                                .layoutPriority(1)
+                        }
                         if let expanded { chevron(expanded).layoutPriority(1) }
                     }
                     if let secondaryLabel {
