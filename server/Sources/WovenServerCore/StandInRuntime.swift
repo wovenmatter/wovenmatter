@@ -14,8 +14,8 @@ import WovenProtocol
 /// A turn whose text starts with "then " is followed by one the stand-in
 /// starts by itself, answering "On my own: <text>".
 /// A turn `woven NAME {arguments}` instead calls that Woven tool through the
-/// session's tool socket, as a runtime's MCP client would, and reports its
-/// result. With a gate, that call waits until a message is steered into the
+/// session's tool socket, as a runtime's MCP client would, or in this process
+/// where the host has no socket, and reports its result. With a gate, that call waits until a message is steered into the
 /// turn, and the steer is answered only once the call returns, as a runtime
 /// that takes mid-turn input at the end of a tool round would.
 /// `code woven NAME {arguments}` makes that call from a script, as a
@@ -101,7 +101,7 @@ public final class StandInRuntime: Runtime {
       waiters.removeAll()
     }
 
-    func wait() async {
+    package func wait() async {
       if isOpen { return }
       await withCheckedContinuation { waiters.append($0) }
     }
@@ -131,9 +131,11 @@ public final class StandInRuntime: Runtime {
     store.opened(in: start.directory)
     if let handle = start.nativeHandle {
       guard store.resume(handle) else { throw RuntimeError.nativeSessionGone }
-      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
+      return StandInSession(handle: handle, store: store, gate: gate, tools: start.tools, sessionTools: start.sessionTools,
+                            thinking: start.choices.thinking)
     }
-    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools, thinking: start.choices.thinking)
+    return StandInSession(handle: store.start(), store: store, gate: gate, tools: start.tools, sessionTools: start.sessionTools,
+                          thinking: start.choices.thinking)
   }
 }
 
@@ -151,10 +153,13 @@ private final class StandInSession: RuntimeSession {
   /// The question an "Ask me:" turn waits on, by prompt id.
   private let asked = Mutex<String?>(nil)
   private let tools: ToolAccess?
+  private let sessionTools: SessionTools?
   private let running = Mutex(true)
 
-  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?, thinking: String?) {
+  init(handle: String, store: StandInRuntime.NativeStore, gate: StandInRuntime.Gate?, tools: ToolAccess?,
+       sessionTools: SessionTools?, thinking: String?) {
     self.tools = tools
+    self.sessionTools = sessionTools
     self.thinking = Mutex(thinking)
     nativeHandle = handle
     (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
@@ -200,6 +205,7 @@ private final class StandInSession: RuntimeSession {
     let gateway = text.hasPrefix("mcp ")
     if script || gateway || text.hasPrefix("woven ") {
       var tools = tools
+      let sessionTools = gateway ? nil : sessionTools
       var rest = text.dropFirst(script ? 11 : gateway ? 4 : 6)
       if gateway {
         let server = rest.prefix { $0 != " " }
@@ -211,6 +217,7 @@ private final class StandInSession: RuntimeSession {
       let arguments = parts.count > 1 ? String(parts[1]) : "{}"
       let call = Task {
         await gate?.wait()
+        if let sessionTools { return await Self.callTool(name, arguments: arguments, in: sessionTools) }
         return await Self.callTool(name, arguments: arguments, tools: tools)
       }
       toolRound.withLock { $0 = Task { _ = await call.value } }
@@ -291,6 +298,14 @@ private final class StandInSession: RuntimeSession {
     emit.yield(.text("You answered."))
     emit.yield(.messageFinished)
     emit.yield(.turnFinished(failure: nil))
+  }
+
+  /// One call in this process.
+  private static func callTool(_ name: String, arguments: String, in tools: SessionTools) async -> (text: String, failed: Bool) {
+    let value = (try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8))) ?? .object([:])
+    let result = await tools.call(name, arguments: value)
+    let text = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+    return (text, result.isError)
   }
 
   /// One MCP `tools/call` over the tool socket: the key, then the request.

@@ -2,13 +2,13 @@ import Foundation
 import WovenProtocol
 
 /// Notes as an agent reads and writes them: plain lines.
-enum DocumentText {
+package enum DocumentText {
   // MARK: Notes
 
   /// A note from plain text: `# ` to `###### ` headings, `- [ ] ` and
   /// `- [x] ` checklist items, `- ` or `* ` bullets, `1. ` numbered items,
   /// and a paragraph per other line.
-  static func note(_ text: String) -> NoteDocument {
+  package static func note(_ text: String) -> NoteDocument {
     var blocks: [NoteBlock] = []
     for raw in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
       var line = String(raw)
@@ -57,7 +57,7 @@ enum DocumentText {
   }
 
   /// A note's text in the same form `note(_:)` reads; tables as rows of cells.
-  static func text(of document: NoteDocument) -> String {
+  package static func text(of document: NoteDocument) -> String {
     var number = 0
     return document.blocks.map { block -> String in
       switch block {

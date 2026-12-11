@@ -274,98 +274,12 @@ actor Scheduler {
   }
 }
 
-// MARK: Entries, for the routes and the Woven tools alike
+// MARK: Routes
 
-enum ScheduleBook {
-  /// Checks a draft and saves it: any task, or a timer or wake-up of this machine. `by`
-  /// is the session writing it, or nil for the person.
-  static func save(_ id: String?, _ draft: ScheduleDraft, by sessionID: String? = nil, library: Library,
-                   sessions: SessionManager) async throws -> ScheduleEntry {
-    var draft = draft
-    let here = library.machineID
-    guard draft.kind == .task || draft.machineID == here else {
-      throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: draft.machineID)
-    }
-    if let id, let existing = try await library.schedule(id) {
-      guard existing.kind == .task || existing.machineID == here else {
-        throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: existing.machineID)
-      }
-      guard existing.kind == draft.kind else { throw ProtocolError(.badRequest, "An entry keeps its kind.") }
-    }
-    draft.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    draft.prompt = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard TimeZone(identifier: draft.timeZone) != nil else { throw ProtocolError(.badRequest, "Unknown time zone \(draft.timeZone).") }
-    if let recurrence = draft.recurrence, !(1...10_000).contains(recurrence.interval) {
-      throw ProtocolError(.badRequest, "A repeat interval is 1 to 10,000.")
-    }
-    switch draft.kind {
-    case .task:
-      guard !draft.title.isEmpty, !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "A task needs a title and a prompt.") }
-      if let projectID = draft.projectID {
-        guard let project = try await library.project(projectID) else { throw ProtocolError(.notFound, "No project \(projectID).") }
-        if draft.machineID.isEmpty { draft.machineID = project.defaultMachineID ?? project.machineIDs.first ?? here }
-      }
-      if draft.machineID.isEmpty { draft.machineID = here }
-      guard try await library.machines().contains(where: { $0.id == draft.machineID }) else {
-        throw ProtocolError(.notFound, "No device \(draft.machineID).")
-      }
-      if let sessionID = draft.sessionID, let session = try await library.session(sessionID) {
-        guard session.machineID == draft.machineID else {
-          throw ProtocolError(.badRequest, "That session runs on another device than the task prefers.")
-        }
-        draft.runtime = draft.runtime ?? session.runtime
-      }
-      // The runtime is checked where this server can see it: on its own device.
-      guard let runtime = draft.runtime else { throw ProtocolError(.badRequest, "A task needs a runtime.") }
-      if draft.machineID == here, await !sessions.supports(runtime) {
-        throw ProtocolError(.badRequest, await sessions.missing(runtime.rawValue))
-      }
-      if let directory = draft.directory, directory.isEmpty || !directory.hasPrefix("/") {
-        guard directory.isEmpty else { throw ProtocolError(.badRequest, "A working directory is an absolute path.") }
-        draft.directory = nil
-      }
-    case .timer, .wakeUp:
-      draft.projectID = nil
-      guard !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "Say what the session should be told.") }
-      guard let sessionID = draft.sessionID, let session = try await library.session(sessionID) else {
-        throw ProtocolError(.notFound, "A timer or wake-up needs the session it is for.")
-      }
-      guard session.machineID == here else {
-        throw ProtocolError(.notOwner, "That session runs on another machine.", machineID: session.machineID)
-      }
-      if draft.title.isEmpty { draft.title = draft.kind == .timer ? "Timer" : "Wake-up" }
-    }
-    return try await library.saveSchedule(id: id, draft, by: sessionID)
-  }
-
-  /// Deletes an entry, or one occurrence of a series: any task, or a timer or wake-up
-  /// this machine runs.
-  static func delete(_ id: String, occurrence: Int?, library: Library) async throws {
-    guard let entry = try await library.schedule(id) else { return }
-    guard entry.kind == .task || entry.machineID == library.machineID else {
-      throw ProtocolError(.notOwner, "Another machine runs this entry; ask its server.", machineID: entry.machineID)
-    }
-    if let occurrence, entry.draft.recurrence != nil {
-      try await library.excludeOccurrence(id, occurrence)
-    } else {
-      try await library.deleteSchedule(id)
-    }
-  }
-}
-
-func registerSchedules(_ router: inout Router, library: Library, sessions: SessionManager) {
+/// The claims of other machines' servers; the core saves, lists and deletes the entries.
+func registerScheduledRuns(_ router: inout Router, library: Library) {
   router.on(ClaimScheduledRun.self) { request, caller in
     guard caller.hello.role == .server else { throw ProtocolError(.refused, "Only another machine's server claims a run.") }
     return try await library.yieldOccurrence(request.scheduleID, due: request.dueAt, to: caller.hello.machine.id)
-  }
-  router.on(ListSchedules.self) { _, _ in
-    try await library.schedules()
-  }
-  router.on(SaveSchedule.self) { request, _ in
-    try await ScheduleBook.save(request.id, request.draft, library: library, sessions: sessions)
-  }
-  router.on(DeleteSchedule.self) { request, _ in
-    try await ScheduleBook.delete(request.id, occurrence: request.occurrence, library: library)
-    return Done()
   }
 }

@@ -12,7 +12,7 @@ import WovenProtocol
 // in `bot_usage`.
 
 /// Which store a read is of.
-enum PiStoreKind: Sendable {
+package enum PiStoreKind: Sendable {
   case piDurable
   case bots
 

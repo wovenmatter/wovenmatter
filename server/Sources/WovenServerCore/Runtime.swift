@@ -20,7 +20,7 @@ public struct SessionChoices: Sendable, Hashable {
   public var isEmpty: Bool { model == nil && thinking == nil && permission == nil }
 
   /// These choices with `newer`'s over them.
-  func merging(_ newer: SessionChoices) -> SessionChoices {
+  package func merging(_ newer: SessionChoices) -> SessionChoices {
     SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission)
   }
 
@@ -45,18 +45,59 @@ public struct RuntimeStart: Sendable {
   /// The Woven MCP and Woven's instructions, which the runtime hands its
   /// native session in its own way; nil when this machine cannot offer them.
   public var tools: ToolAccess?
+  /// Where the host has no bridge (a device), the Woven tools this session
+  /// is offered, for a runtime in this process to take as its own tools.
+  public var sessionTools: SessionTools?
   /// How long opening may take before it is given up and its process
   /// stopped; nil for as long as it takes.
   public var openLimit: Duration?
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
-              tools: ToolAccess? = nil, openLimit: Duration? = nil) {
+              tools: ToolAccess? = nil, sessionTools: SessionTools? = nil, openLimit: Duration? = nil) {
     self.sessionID = sessionID
     self.directory = directory
     self.nativeHandle = nativeHandle
     self.choices = choices
     self.tools = tools
     self.openLimit = openLimit
+    self.sessionTools = sessionTools
+  }
+}
+
+/// The Woven tools one session is offered, for a runtime that runs in this
+/// process and gives them to its model as its own tools. A call goes the way
+/// a call through the bridge goes: the same groups, the session as its
+/// author, visual replies saved in its chat.
+public struct SessionTools: Sendable {
+  /// One tool as the model is shown it.
+  public struct Definition: Sendable, Hashable {
+    public var name: String
+    public var description: String
+    /// The JSON Schema of its arguments.
+    public var input: JSONValue
+    /// It changes nothing.
+    public var readOnly: Bool
+  }
+
+  public let sessionID: String
+  private let catalog: WovenTools
+
+  package init(_ catalog: WovenTools, sessionID: String) {
+    self.catalog = catalog
+    self.sessionID = sessionID
+  }
+
+  /// The tools this session may use now. The groups it may use can change
+  /// between turns, so ask before each turn.
+  public func definitions() async -> [Definition] {
+    catalog.offered(enabled: await catalog.enabledGroups(sessionID: sessionID)).map {
+      Definition(name: $0.name, description: $0.description, input: $0.input, readOnly: $0.readOnly)
+    }
+  }
+
+  /// Carries out one call as this session. A failure comes back as an error result.
+  public func call(_ name: String, arguments: JSONValue) async -> ToolResult {
+    await catalog.call(name, arguments: arguments, caller: ToolCaller(machineID: catalog.machineID, sessionID: sessionID))
   }
 }
 
@@ -119,21 +160,21 @@ public enum RuntimeEvent: Sendable {
 
 /// How much of one tool call's input or output is kept, in characters: the start and the
 /// end, with a plain line saying how much was left out between them.
-enum ToolOutput {
-  static let limit = 256 << 10
+package enum ToolOutput {
+  package static let limit = 256 << 10
 
-  static func capped(_ text: String) -> String {
+  package static func capped(_ text: String) -> String {
     let scalars = text.unicodeScalars
     guard text.utf8.count > limit, scalars.count > limit else { return text }
     let keep = limit / 2
     return joined(head: String(scalars.prefix(keep)), tail: String(scalars.suffix(keep)), omitted: scalars.count - 2 * keep)
   }
 
-  static func joined(head: String, tail: String, omitted: Int) -> String {
+  package static func joined(head: String, tail: String, omitted: Int) -> String {
     head + "\n\n[\(omitted) characters left out]\n\n" + tail
   }
 
-  static func capped(_ call: ToolCall) -> ToolCall {
+  package static func capped(_ call: ToolCall) -> ToolCall {
     var call = call
     call.input = capped(call.input)
     call.output = call.output.map(capped)
@@ -148,14 +189,86 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
   /// The runtime takes this choice only as it starts.
   case takenAtStart
   case failed(String)
+  /// It cannot run now, for a reason the person can act on, said for them
+  /// (for example that nothing is signed in). The chat shows it as said.
+  case unavailable(String)
 
   public var description: String {
     switch self {
     case .nativeSessionGone: "The runtime no longer has this session."
     case .takenAtStart: "The runtime takes this choice only as it starts."
-    case .failed(let message): message
+    case .failed(let message), .unavailable(let message): message
     }
   }
+}
+
+/// How a runtime reaches the Woven MCP: a stdio MCP server it starts, which is
+/// a bridge to this server's tool socket, and Woven's instructions for its
+/// own instruction mechanism. `servers` are the MCP gateway's servers, each
+/// the same bridge with a key of its own, which this server relays.
+public struct ToolAccess: Sendable, Hashable {
+  public var command: String
+  public var arguments: [String]
+  public var environment: [String: String]
+  public var instructions: String
+
+  public var servers: [GatewayLaunch]
+
+  package init(command: String, arguments: [String], environment: [String: String], instructions: String,
+               servers: [GatewayLaunch] = []) {
+    self.command = command
+    self.arguments = arguments
+    self.environment = environment
+    self.instructions = instructions
+    self.servers = servers
+  }
+
+  /// As ACP's `mcpServers` lists the Woven MCP, then the gateway's servers.
+  package var acpServers: [JSONValue] {
+    [Self.acpServer(name: "woven", command: command, arguments: arguments, environment: environment)]
+      + servers.map { Self.acpServer(name: $0.name, command: $0.command, arguments: $0.arguments, environment: $0.environment) }
+  }
+
+  private static func acpServer(name: String, command: String, arguments: [String], environment: [String: String]) -> JSONValue {
+    .object(["name": .string(name), "command": .string(command), "args": .array(arguments.map(JSONValue.string)),
+             "env": .array(environment.sorted { $0.key < $1.key }.map {
+               .object(["name": .string($0.key), "value": .string($0.value)])
+             })])
+  }
+}
+
+/// One MCP gateway server as a runtime starts it: the bridge, under the
+/// server's own name.
+public struct GatewayLaunch: Sendable, Hashable {
+  public var name: String
+  public var command: String
+  public var arguments: [String]
+  public var environment: [String: String]
+
+  package init(name: String, command: String, arguments: [String], environment: [String: String]) {
+    self.name = name
+    self.command = command
+    self.arguments = arguments
+    self.environment = environment
+  }
+}
+
+/// The setting that keeps the MCP gateway's servers.
+package let gatewaySetting = "mcpGateway"
+
+/// Who a connection to the tool socket speaks for. A bridge says its key
+/// first; the key was given only to that runtime, in memory, by this server.
+package enum ToolGrant: Sendable, Hashable {
+  /// One session.
+  case session(String)
+  /// A runtime that serves several sessions through one bridge (OpenCode),
+  /// naming the native session in each call.
+  case runtime(RuntimeKind)
+  /// An agent outside Woven Matter on this machine; its bridge says no key.
+  /// It is answered only while outside agents are turned on.
+  case outside
+  /// An MCP gateway server, relayed for the runtime `owner` speaks for.
+  indirect case upstream(owner: ToolGrant, server: String)
 }
 
 public protocol Runtime: Sendable {

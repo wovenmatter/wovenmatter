@@ -41,6 +41,7 @@ final class ApplicationModel {
 
     let navigation = NavigationStore()
     let machines = MachinesStore()
+    let devices = DevicesStore()
     let workspace = WorkspaceStore()
     let sessions = SessionsStore()
     let documents = DocumentsStore()
@@ -93,7 +94,8 @@ final class ApplicationModel {
             connectedRemotes = connected
         }
         machines.attach(machineConnections)
-        usage.attach(server, machines: machines)
+        devices.attach(server)
+        usage.attach(server, machines: machines, devices: devices)
         workspace.attach(server, machines: machines)
         machines.onOnlineChange = { [weak self] in Task { await self?.workspace.refresh() } }
         settings.attach(server); connections.attach(machines, settings: settings); updates.attach(machines, bots: bots)
@@ -101,7 +103,7 @@ final class ApplicationModel {
         agentTools.attach(server, workspace: workspace, settings: settings)
         databases.attach(server, machines: machines)
         library.attach(server)
-        documents.attach(server, machines: machines, databases: databases)
+        documents.attach(server, machines: machines, devices: devices, databases: databases)
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
@@ -162,10 +164,11 @@ final class ApplicationModel {
         // Read with them, so a chat opened as soon as they show draws its saved choices.
         let readsSettings = any("settings", "sealed_secrets")
         async let machinesRead: Void = readsMachines ? machines.reload() : ()
+        async let devicesRead: Void = readsMachines ? devices.reload() : ()
         async let workspaceRead: Void = !readsWorkspace ? ()
             : readsOnlyChats ? workspace.refresh(sessions: sessions ?? []) : workspace.refresh()
         async let settingsRead: Void = readsSettings ? settings.reload() : ()
-        _ = await (machinesRead, workspaceRead, settingsRead)
+        _ = await (machinesRead, devicesRead, workspaceRead, settingsRead)
         // After the settings, which name the bots' host.
         if any("bots", "bot_chats") { await bots.loadSavedChats() }
         if any("artifacts", "artifact_versions") { await documents.reload() }

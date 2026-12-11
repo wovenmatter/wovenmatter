@@ -291,6 +291,7 @@ struct SidebarRail: View, Equatable {
             runningConversationIDs: runningConversationIDs,
             agents: agents,
             machines: machines,
+            devices: model.devices.names,
             folders: folders,
             contentScopeID: selectedProjectID,
             selection: selection,
@@ -1148,6 +1149,8 @@ struct SidebarProjectPage: View {
     let runningConversationIDs: Set<String>
     let agents: [WorkspaceAgent]
     let machines: [Machine]
+    /// Each device's name by id, for the Quick Chats it owns.
+    var devices: [String: String] = [:]
     let folders: [WorkspaceFolderRecord]
     let contentScopeID: String?
     let selection: SidebarSelection
@@ -1224,6 +1227,7 @@ struct SidebarProjectPage: View {
             let conversations = conversations
             let agents = agents
             let machines = machines
+            let devices = devices
             let folders = folders
             let query = query
             let readFilter = readFilter
@@ -1233,6 +1237,7 @@ struct SidebarProjectPage: View {
                     conversations: conversations,
                     agents: agents,
                     machines: machines,
+                    devices: devices,
                     folders: folders,
                     query: query,
                     readFilter: readFilter
@@ -1364,6 +1369,7 @@ struct SidebarProjectPage: View {
             scopeID: contentScopeID,
             agents: agents,
             machines: machines,
+            devices: devices,
             folderRevisions: folders.map { "\($0.id):\($0.projectName)" }.joined(separator: ","),
             timeContext: ListTimeContext.current,
             query: query,
@@ -1624,6 +1630,7 @@ struct RightRailContentTaskID: Equatable {
     let scopeID: String?
     let agents: [WorkspaceAgent]
     let machines: [Machine]
+    let devices: [String: String]
     let folderRevisions: String
     let timeContext: String
     let query: String
@@ -1657,10 +1664,13 @@ struct ConversationListMeta: Equatable, Sendable {
         conversation: WorkspaceConversationRecord,
         agent: WorkspaceAgent?,
         machine: Machine?,
+        deviceName: String? = nil,
         foldersByID: [String: WorkspaceFolderRecord]
     ) -> ConversationListMeta {
         let runtime = agent?.runtimeKind ?? conversation.runtimeKind
-        let agentLabel = agent.map(agentDisplayName) ?? conversation.runtimeName
+        // A device's chats are its Quick Chats, whatever runtime runs them.
+        let isDevice = machine == nil && deviceName != nil
+        let agentLabel = isDevice ? "Quick Chat" : agent.map(agentDisplayName) ?? conversation.runtimeName
 
         let projectLabel: String
         if let folderID = conversation.folderID,
@@ -1674,9 +1684,9 @@ struct ConversationListMeta: Equatable, Sendable {
         return ConversationListMeta(
             agentLabel: agentLabel,
             projectLabel: projectLabel,
-            locationLabel: machine?.name ?? "Unknown",
-            locationKind: machine?.isThisMachine == false ? .otherMachine : .thisMachine,
-            runtimeLabel: runtime?.displayName ?? conversation.runtimeName,
+            locationLabel: machine?.name ?? deviceName ?? "Unknown",
+            locationKind: isDevice ? .device : machine?.isThisMachine == false ? .otherMachine : .thisMachine,
+            runtimeLabel: isDevice ? "Quick Chat" : runtime?.displayName ?? conversation.runtimeName,
             runtimeKind: runtime
         )
     }
@@ -1687,6 +1697,8 @@ enum ConversationLocationKind: Equatable, Sendable {
     case thisMachine
     /// Another machine.
     case otherMachine
+    /// An iPhone or iPad, for its Quick Chats.
+    case device
 
     var glyph: LucideGlyph {
         switch self {
@@ -1694,6 +1706,8 @@ enum ConversationLocationKind: Equatable, Sendable {
             .panelsTopLeft
         case .otherMachine:
             .container
+        case .device:
+            .smartphone
         }
     }
 }
@@ -1786,6 +1800,7 @@ final class ListPresentationCache: @unchecked Sendable {
         for conversation: WorkspaceConversationRecord,
         agent: WorkspaceAgent?,
         machine: Machine?,
+        deviceName: String? = nil,
         foldersByID: [String: WorkspaceFolderRecord],
         timeContext: String
     ) -> ConversationRowPresentation {
@@ -1794,6 +1809,7 @@ final class ListPresentationCache: @unchecked Sendable {
             conversation: conversation,
             agent: agent,
             machine: machine,
+            deviceName: deviceName,
             foldersByID: foldersByID
         )
         if let cached = conversations.object(forKey: key)?.value,
@@ -1855,6 +1871,7 @@ struct RightRailContent: Equatable, Sendable {
         conversations: [WorkspaceConversationRecord],
         agents: [WorkspaceAgent],
         machines: [Machine] = [],
+        devices: [String: String] = [:],
         folders: [WorkspaceFolderRecord] = [],
         query: String,
         readFilter: ReadFilter?
@@ -1876,10 +1893,12 @@ struct RightRailContent: Equatable, Sendable {
 
             let agent = conversation.agentID.flatMap { agentsByID[$0] }
             let machine = machinesByID[conversation.machineID]
+            let deviceName = machine == nil ? devices[conversation.machineID] : nil
             let meta = ConversationListMeta.resolve(
                 conversation: conversation,
                 agent: agent,
                 machine: machine,
+                deviceName: deviceName,
                 foldersByID: foldersByID
             )
             guard query.isEmpty
@@ -1893,6 +1912,7 @@ struct RightRailContent: Equatable, Sendable {
                 for: conversation,
                 agent: agent,
                 machine: machine,
+                deviceName: deviceName,
                 foldersByID: foldersByID,
                 timeContext: timeContext
             )

@@ -4,7 +4,7 @@ import WovenProtocol
 
 /// Notes and apps. Any server writes any artifact in its own library; sync
 /// carries the write to every other machine.
-func registerArtifacts(_ router: inout Router, library: Library) {
+package func registerArtifacts(_ router: inout Router, library: Library) {
   router.on(ListArtifacts.self) { request, _ in
     try await library.artifacts(includeTrashed: request.includeTrashed)
   }

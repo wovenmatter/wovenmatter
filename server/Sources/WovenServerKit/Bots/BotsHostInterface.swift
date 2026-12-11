@@ -180,20 +180,6 @@ struct BotsHostInterface: Sendable {
   }
 }
 
-extension Library {
-  /// The setting `bots.wovenTools`. Only when it is unset may every bot use the standard groups:
-  /// one that is not an object pauses every bot. Throws when the library cannot be read.
-  func botsWovenTools() async throws -> BotsWovenTools {
-    guard let stored = try await setting(botsWovenToolsSetting) else { return BotsWovenTools() }
-    return (try? stored.value.decode(BotsWovenTools.self)) ?? BotsWovenTools(paused: true)
-  }
-
-  /// `botsWovenTools`, with every bot paused when the library cannot be read.
-  func botsWovenToolsOrRefused() async -> BotsWovenTools {
-    (try? await botsWovenTools()) ?? BotsWovenTools(paused: true)
-  }
-}
-
 // MARK: The runtime's mirror pushes
 
 struct MirrorBot: Decodable, Sendable {

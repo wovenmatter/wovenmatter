@@ -6,7 +6,7 @@ import WovenProtocol
 /// continues or moves. Nil for what says nothing (a turn's end, thinking).
 /// A tool call's output keeps its first `toolOutput` characters, or its
 /// last with `toolOutputTail`, where a command's result is.
-func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: Bool = false) -> String? {
+package func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: Bool = false) -> String? {
   let who = item.author?.name
   switch item.content {
   case .userMessage(let text, let attachments):
@@ -51,7 +51,7 @@ func transcriptLine(_ item: SessionItem, toolOutput: Int = 600, toolOutputTail: 
 /// Every line starts with its item's `#sequence`, so a slash command quoted
 /// from the conversation never opens the turn and runs; no harness Woven
 /// runs acts on a command later in a message, so nothing more is quoted.
-func conversationExcerpt(_ items: [SessionItem], after: Int = 0, budget: Int = 64_000) -> String? {
+package func conversationExcerpt(_ items: [SessionItem], after: Int = 0, budget: Int = 64_000) -> String? {
   let read = items.filter { $0.sequence > after }
   let lines = excerptLines(read, after: after)
   guard !lines.isEmpty else { return nil }
@@ -103,7 +103,7 @@ func conversationExcerpt(_ items: [SessionItem], after: Int = 0, budget: Int = 6
 
 /// The items `conversationExcerpt` reads, each with its line, in order:
 /// those after `after` that say something, and with `after`, not notices.
-func excerptLines(_ items: [SessionItem], after: Int = 0) -> [(item: SessionItem, line: String)] {
+package func excerptLines(_ items: [SessionItem], after: Int = 0) -> [(item: SessionItem, line: String)] {
   items.compactMap { item in
     guard item.sequence > after else { return nil }
     if after > 0, case .notice = item.content { return nil }

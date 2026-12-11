@@ -11,7 +11,7 @@ extension Arguments {
   static let thinkingNames = ["thinking", "reasoning", "effort"]
 
   /// The thinking level, under whichever name it was given.
-  func thinkingLevel() throws -> String? {
+  package func thinkingLevel() throws -> String? {
     let given = Self.thinkingNames.compactMap { name in optionalString(name).flatMap { $0.isEmpty ? nil : $0 } }
     guard Set(given.map(ChoiceMatch.key)).count <= 1 else {
       throw ToolFailure("`thinking`, `reasoning` and `effort` are one setting, the thinking level. Give it once.")
@@ -20,16 +20,16 @@ extension Arguments {
   }
 
   /// The model, thinking level and permission mode asked for, as given.
-  func sessionChoices() throws -> SessionChoices {
+  package func sessionChoices() throws -> SessionChoices {
     func value(_ key: String) -> String? { optionalString(key).flatMap { $0.isEmpty ? nil : $0 } }
     return SessionChoices(model: value("model"), thinking: try thinkingLevel(), permission: value("permission"))
   }
 }
 
-enum ChoiceMatch {
+package enum ChoiceMatch {
   /// What two names compare by: letters and digits only, in lowercase, so
   /// "Extra high", "extra-high" and "EXTRA_HIGH" are one name.
-  static func key(_ name: String) -> String {
+  package static func key(_ name: String) -> String {
     String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
   }
 
@@ -41,7 +41,7 @@ enum ChoiceMatch {
   /// Without `partly`, only a whole id or name names one: a permission mode,
   /// where a near miss ("permissions" in "bypassPermissions") must not
   /// turn approvals off.
-  static func resolve(_ asked: String, in options: [SessionOption], what: String, partly: Bool = true) throws -> String {
+  package static func resolve(_ asked: String, in options: [SessionOption], what: String, partly: Bool = true) throws -> String {
     if let exact = options.first(where: { $0.id == asked }) { return exact.id }
     let wanted = key(asked)
     // How people say a level is for levels, which alone are matched in part.
@@ -65,10 +65,10 @@ enum ChoiceMatch {
   private static let spoken = ["extrahigh": "xhigh", "veryhigh": "xhigh"]
 
   /// The short id of a level said in full, if it is one of those.
-  static func spokenID(_ asked: String) -> String? { spoken[key(asked)] }
+  package static func spokenID(_ asked: String) -> String? { spoken[key(asked)] }
 
   /// Options as a failure lists them: each id, with its name where that differs.
-  static func listed(_ options: [SessionOption]) -> String {
+  package static func listed(_ options: [SessionOption]) -> String {
     options.map { $0.name.isEmpty || $0.name == $0.id ? $0.id : "\($0.id) (\($0.name))" }.joined(separator: ", ")
   }
 }
@@ -78,7 +78,7 @@ extension ChoiceMatch {
   /// its host shows it), refused when one is not among them. The thinking
   /// level is checked among the levels of the model it runs, so a new
   /// model's level is checked once that model runs.
-  static func resolve(_ asked: SessionChoices, in offered: SessionConfiguration, kind: RuntimeKind) throws -> SessionChoices {
+  package static func resolve(_ asked: SessionChoices, in offered: SessionConfiguration, kind: RuntimeKind) throws -> SessionChoices {
     var result = asked
     if let model = asked.model, !offered.models.isEmpty {
       result.model = try resolve(model, in: offered.models, what: "\(kind.rawValue) model")
@@ -103,7 +103,7 @@ extension SessionManager {
   /// `model`, else the model the session would run (`current`); for a model
   /// that has not run, it is named as the runtime's other models name theirs,
   /// else as people say it.
-  nonisolated func named(_ asked: SessionChoices, kind: RuntimeKind, current: String?) -> SessionChoices {
+  package nonisolated func named(_ asked: SessionChoices, kind: RuntimeKind, current: String?) -> SessionChoices {
     let offered = configurations.configuration(kind)
     var result = asked
     if let model = asked.model, let models = offered?.models,
@@ -126,7 +126,7 @@ extension SessionManager {
 
   /// The thinking levels `model` offers, as it last reported them here or on
   /// any machine; nil while it has not run.
-  nonisolated func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
+  package nonisolated func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
     let offered = configurations.configuration(kind)
     return configurations.thinkingLevels(kind, model: model) ?? (model == offered?.model ? offered?.thinkingLevels : nil)
   }

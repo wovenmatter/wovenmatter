@@ -4,45 +4,21 @@ import WovenLibrary
 import WovenProtocol
 
 /// Hears the person's first message in each session.
-final class FirstMessageHook: Sendable {
+package final class FirstMessageHook: Sendable {
   private let action = Mutex<(@Sendable (String, String) -> Void)?>(nil)
 
-  func set(_ value: @escaping @Sendable (_ sessionID: String, _ text: String) -> Void) { action.withLock { $0 = value } }
-  func tell(_ sessionID: String, _ text: String) { action.withLock { $0 }?(sessionID, text) }
+  package func set(_ value: @escaping @Sendable (_ sessionID: String, _ text: String) -> Void) { action.withLock { $0 = value } }
+  package func tell(_ sessionID: String, _ text: String) { action.withLock { $0 }?(sessionID, text) }
 }
 
 /// Told when a turn of a runtime that keeps its own history ends, so its
 /// usage is read soon.
-final class HistoryTurnHook: Sendable {
+package final class HistoryTurnHook: Sendable {
   private let action = Mutex<(@Sendable () -> Void)?>(nil)
 
-  func set(_ value: @escaping @Sendable () -> Void) { action.withLock { $0 = value } }
-  func tell() { action.withLock { $0 }?() }
-}
-
-/// How the bots' host keeps their usage counted across a purge and a move:
-/// it reads their store first, hands over where it read it to, and, on the
-/// machine they move to, takes that place over before the store arrives.
-final class BotsUsageHook: Sendable {
-  struct Actions: Sendable {
-    /// Reads the store to its end; whether it could.
-    var read: @Sendable () async -> Bool
-    /// Stops reading the store while the bots move, and says where it was read to.
-    var hold: @Sendable () async -> String?
-    /// Reads the store again once a move has ended, either way.
-    var release: @Sendable () async -> Void
-    /// Takes over the place a move brought, before the store is here.
-    var install: @Sendable (String?) async throws -> Void
-  }
-
-  private let actions = Mutex<Actions?>(nil)
-
-  func set(_ value: Actions) { actions.withLock { $0 = value } }
-  /// With nothing counting usage on this machine there is nothing to read.
-  func read() async -> Bool { await actions.withLock { $0 }?.read() ?? true }
-  func hold() async -> String? { await actions.withLock { $0 }?.hold() }
-  func release() async { await actions.withLock { $0 }?.release() }
-  func install(_ place: String?) async throws { try await actions.withLock { $0 }?.install(place) }
+  package init() {}
+  package func set(_ value: @escaping @Sendable () -> Void) { action.withLock { $0 = value } }
+  package func tell() { action.withLock { $0 }?() }
 }
 
 /// Names a new chat from the person's first message, the same way for every
@@ -51,17 +27,19 @@ final class BotsUsageHook: Sendable {
 /// the title runtime (Codex, with `titles.model` and `titles.thinking`, by
 /// default GPT-6 Luna at medium) is asked for a short title, which replaces
 /// the chat's own unless it was renamed in the meantime. Without the title
-/// runtime, or when it fails, the first words stay.
-final class Titles: Sendable {
+/// runtime, as on a device, or when it fails, the first words stay.
+package final class Titles: Sendable {
   /// How long the title runtime may take.
-  static let limit = Duration.seconds(90)
+  package static let limit = Duration.seconds(90)
 
   private let library: Library
   private let sessions: SessionManager
-  private let runtime: RuntimeKind
+  private let runtime: RuntimeKind?
   private let scratch: URL
 
-  init(library: Library, sessions: SessionManager, runtime: RuntimeKind, scratch: URL) {
+  /// With no `runtime`, as on a device, a chat keeps its first words, with
+  /// no model asked.
+  package init(library: Library, sessions: SessionManager, runtime: RuntimeKind?, scratch: URL) {
     self.library = library
     self.sessions = sessions
     self.runtime = runtime
@@ -78,7 +56,7 @@ final class Titles: Sendable {
        let named = try? await library.updateSession(sessionID, title: words) {
       session = named
     }
-    guard await enabled(), let runtime = await sessions.runtime(runtime) else { return }
+    guard let runtime, await enabled(), let runtime = await sessions.runtime(runtime) else { return }
     let before = session.title
     guard let title = try? await generate(text, with: runtime), !title.isEmpty,
           let current = try? await library.session(sessionID), current.title == before else { return }
@@ -130,7 +108,7 @@ final class Titles: Sendable {
 
   /// The title from the runtime's reply: its JSON `title`, else its first
   /// line, without quotes or a closing full stop, at most 50 characters.
-  static func sanitize(_ raw: String) -> String {
+  package static func sanitize(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     func title(_ text: Substring) -> String? {
       guard let data = text.data(using: .utf8),
@@ -149,7 +127,7 @@ final class Titles: Sendable {
     return String(normalized.prefix(47)).trimmingCharacters(in: .whitespaces) + "…"
   }
 
-  static let instructions = """
+  package static let instructions = """
     Generate a short title that helps the user recognize this conversation later.
     Return only JSON in this form: {"title":"..."}.
     Aim for 3 to 8 words and fewer than 40 characters.

@@ -4,7 +4,7 @@ import WovenProtocol
 
 /// The Library page: links, images and files from every chat, read from this
 /// machine's library's index.
-func registerLibraryItems(_ router: inout Router, library: Library) {
+package func registerLibraryItems(_ router: inout Router, library: Library) {
   router.on(ListLibraryItems.self) { request, _ in
     try await library.libraryItems(request)
   }

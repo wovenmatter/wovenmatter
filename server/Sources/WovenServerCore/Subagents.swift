@@ -12,27 +12,27 @@ import WovenProtocol
 
 /// What each session host here says about its prompts, and asks before its
 /// turns, for `Subagents`; a host is made before `Subagents` starts.
-final class SubagentHook: Sendable {
-  struct Actions: Sendable {
-    var promptOpened: @Sendable (_ sessionID: String, Prompt) -> Void
-    var promptResolved: @Sendable (_ sessionID: String, _ promptID: String) -> Void
+package final class SubagentHook: Sendable {
+  package struct Actions: Sendable {
+    package var promptOpened: @Sendable (_ sessionID: String, Prompt) -> Void
+    package var promptResolved: @Sendable (_ sessionID: String, _ promptID: String) -> Void
     /// What a session's next turn is told first about its subagents.
-    var preamble: @Sendable (_ sessionID: String) async -> String?
+    package var preamble: @Sendable (_ sessionID: String) async -> String?
     /// A report of its subagents is due, which goes before its goal's next turn.
-    var holdsGoal: @Sendable (_ sessionID: String) async -> Bool
+    package var holdsGoal: @Sendable (_ sessionID: String) async -> Bool
     /// The person stopped its turn.
-    var stopped: @Sendable (_ sessionID: String) async -> Void
+    package var stopped: @Sendable (_ sessionID: String) async -> Void
   }
 
   private let actions = Mutex<Actions?>(nil)
 
-  func set(_ value: Actions) { actions.withLock { $0 = value } }
+  package func set(_ value: Actions) { actions.withLock { $0 = value } }
   private var current: Actions? { actions.withLock { $0 } }
-  func promptOpened(_ sessionID: String, _ prompt: Prompt) { current?.promptOpened(sessionID, prompt) }
-  func promptResolved(_ sessionID: String, _ promptID: String) { current?.promptResolved(sessionID, promptID) }
-  func preamble(_ sessionID: String) async -> String? { await current?.preamble(sessionID) }
-  func holdsGoal(_ sessionID: String) async -> Bool { await current?.holdsGoal(sessionID) ?? false }
-  func stopped(_ sessionID: String) async { await current?.stopped(sessionID) }
+  package func promptOpened(_ sessionID: String, _ prompt: Prompt) { current?.promptOpened(sessionID, prompt) }
+  package func promptResolved(_ sessionID: String, _ promptID: String) { current?.promptResolved(sessionID, promptID) }
+  package func preamble(_ sessionID: String) async -> String? { await current?.preamble(sessionID) }
+  package func holdsGoal(_ sessionID: String) async -> Bool { await current?.holdsGoal(sessionID) ?? false }
+  package func stopped(_ sessionID: String) async { await current?.stopped(sessionID) }
 }
 
 /// How a runtime's permission modes rank by what they let through without
@@ -40,26 +40,26 @@ final class SubagentHook: Sendable {
 /// nothing. A chat session's own mode is the ceiling of the modes of the
 /// sessions it starts or changes. The ranks are the harness catalog's; a
 /// runtime with no modes asks for nothing.
-struct PermissionRanks: Sendable {
-  let ranks: [String: Int]?
+package struct PermissionRanks: Sendable {
+  package let ranks: [String: Int]?
 
-  init(_ ranks: [String: Int]?) { self.ranks = ranks }
+  package init(_ ranks: [String: Int]?) { self.ranks = ranks }
 
   /// A mode a session would run with: one not ranked counts as asking for nothing.
-  func rank(_ mode: String?) -> Int {
+  package func rank(_ mode: String?) -> Int {
     guard let ranks else { return 3 }
     return mode.flatMap { ranks[$0] } ?? 3
   }
 
   /// The ceiling a session in `mode` sets: one not ranked counts as asking for everything.
-  func ceiling(_ mode: String?) -> Int {
+  package func ceiling(_ mode: String?) -> Int {
     guard let ranks else { return 3 }
     return mode.flatMap { ranks[$0] } ?? 0
   }
 
   /// The broadest of `offered` within `ceiling`: the parent's own mode
   /// among equals, else one that is not `plan`; nil when none is within it.
-  func broadest(of offered: [String], within ceiling: Int, parentMode: String?) -> String? {
+  package func broadest(of offered: [String], within ceiling: Int, parentMode: String?) -> String? {
     let fitting = offered.filter { rank($0) <= ceiling }
     guard let best = fitting.map(rank).max() else { return nil }
     let top = fitting.filter { rank($0) == best }
@@ -68,7 +68,7 @@ struct PermissionRanks: Sendable {
   }
 
   /// What a rank lets through, as a refusal says it.
-  static func meaning(_ rank: Int) -> String {
+  package static func meaning(_ rank: Int) -> String {
     switch rank {
     case ...0: "asks before it changes anything"
     case 1: "makes edits without asking"
@@ -80,19 +80,19 @@ struct PermissionRanks: Sendable {
 
 /// The subagents of this machine's sessions, and this machine's subagents'
 /// parents: reports, waits, questions and Stop.
-actor Subagents {
+package actor Subagents {
   /// The most a parent's subagents' results take in one report, in UTF-8
   /// bytes; the rest are named for `read_session` (T3's inline budget).
-  static let inlineBudget = 16_000
+  package static let inlineBudget = 16_000
   /// After a report could not be sent, the next try waits this long, and
   /// each one after it twice as long as the one before (`setRetryDelay`).
   private(set) var retryDelay: Duration = .seconds(30)
   /// After this many tries, the parent is told once that its report did not go.
-  static let retryLimit = 4
+  package static let retryLimit = 4
 
   private let library: Library
   private let sessions: SessionManager
-  private let peers: PeerSync?
+  private let peers: (any Peers)?
   /// Deliveries asked for and not yet begun, by parent, so many triggers make one.
   private var asked: Set<String> = []
   /// Each parent's deliveries, acknowledgements and notes, one at a time.
@@ -106,9 +106,9 @@ actor Subagents {
 
   private struct Retry {
     /// Each subagent's newest turn end and each question it said.
-    var report: [String]
-    var tries: Int
-    var at: ContinuousClock.Instant?
+    package var report: [String]
+    package var tries: Int
+    package var at: ContinuousClock.Instant?
   }
   /// `wait_session` calls in flight, by parent, then subagent: those are
   /// not woken for until the wait ends.
@@ -131,8 +131,8 @@ actor Subagents {
 
   /// A subagent's open prompt, and its newest item's sequence as it opened.
   private struct Asked {
-    var prompt: Prompt
-    var after: Int?
+    package var prompt: Prompt
+    package var after: Int?
   }
   /// Waits for a subagent to settle or ask, woken on each change.
   private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -143,7 +143,7 @@ actor Subagents {
     case resolved(String, String)
   }
 
-  init(library: Library, sessions: SessionManager, peers: PeerSync?) {
+  package init(library: Library, sessions: SessionManager, peers: (any Peers)?) {
     self.library = library
     self.sessions = sessions
     self.peers = peers
@@ -151,7 +151,7 @@ actor Subagents {
 
   /// Starts following the library and the hosts, and delivers what came due
   /// while this server was not running.
-  func start() async {
+  package func start() async {
     // Prompts are told in the order they opened and closed.
     let (prompts, promptSink) = AsyncStream<PromptEvent>.makeStream()
     watchers.append(Task { [weak self] in
@@ -178,7 +178,7 @@ actor Subagents {
         await self?.changed()
       }
     })
-    if let statuses = await peers?.statusChanges() {
+    if let statuses = await peers?.changes() {
       watchers.append(Task { [weak self] in
         for await _ in statuses { await self?.tellAgain() }
       })
@@ -195,7 +195,7 @@ actor Subagents {
     }
   }
 
-  func stop() {
+  package func stop() {
     for watcher in watchers { watcher.cancel() }
     watchers.removeAll()
     wakeWaiters()
@@ -367,13 +367,13 @@ actor Subagents {
   }
 
   /// How long the first try after a report did not go waits (tests shorten it).
-  func setRetryDelay(_ delay: Duration) { retryDelay = delay }
+  package func setRetryDelay(_ delay: Duration) { retryDelay = delay }
 
   /// Saves, in the turn that read them, that the parent has read these
   /// subagents' results itself (`read_session`), so no report wakes it for
   /// them. Only those still due once it is their parent's turn to save, and
   /// only while that turn runs: once Stop ended it, nothing reached the agent.
-  func acknowledge(_ parentID: String, _ subagents: [SubagentProgress]) async {
+  package func acknowledge(_ parentID: String, _ subagents: [SubagentProgress]) async {
     guard subagents.contains(where: \.due) else { return }
     await inLane(parentID) { [self] in await self.acknowledgeNow(parentID, subagents, prompts: [:]) }
   }
@@ -396,11 +396,11 @@ actor Subagents {
   }
 
   /// One subagent in a report.
-  struct Entry: Sendable {
-    var session: Session
-    var mark: SubagentMark
-    var turn: FinishedTurn?
-    var prompt: Prompt?
+  package struct Entry: Sendable {
+    package var session: Session
+    package var mark: SubagentMark
+    package var turn: FinishedTurn?
+    package var prompt: Prompt?
   }
 
   private static func entry(_ progress: SubagentProgress, _ library: Library) async -> Entry {
@@ -415,11 +415,11 @@ actor Subagents {
 
   /// Who a notice saved for a subagent is from: the subagent, with a source,
   /// so it makes the subagent no manager of its parent.
-  static func author(_ session: Session) -> ItemAuthor {
+  package static func author(_ session: Session) -> ItemAuthor {
     ItemAuthor(botID: nil, name: session.title, sessionID: session.id, source: .subagent)
   }
 
-  static func reportNotice(_ entries: [Entry]) -> Notice {
+  package static func reportNotice(_ entries: [Entry]) -> Notice {
     Notice(kind: .subagentReport, text: summary(entries.map { ($0.session.title, $0.mark.outcome) }),
            subagents: entries.map(\.mark))
   }
@@ -427,7 +427,7 @@ actor Subagents {
   /// The parent's message: each subagent's outcome with its result, inlined
   /// whole while the results fit `inlineBudget` together, in order, else
   /// named for `read_session` (T3's delegated completion wake).
-  static func report(_ entries: [Entry]) -> String {
+  package static func report(_ entries: [Entry]) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
       let label = "Subagent “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
@@ -445,7 +445,7 @@ actor Subagents {
   }
 
   /// What a finished turn came to, as a report or `read_session` gives it.
-  static func result(_ turn: FinishedTurn?) -> String {
+  package static func result(_ turn: FinishedTurn?) -> String {
     guard let turn else { return "It has not finished a turn." }
     let reply = turn.reply
     switch turn.outcome {
@@ -465,7 +465,7 @@ actor Subagents {
   }
 
   /// What a subagent waits on, for its parent.
-  static func question(_ prompt: Prompt) -> String {
+  package static func question(_ prompt: Prompt) -> String {
     switch prompt.kind {
     case .approval:
       return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat."
@@ -481,7 +481,7 @@ actor Subagents {
   }
 
   /// The notice's own text: “Review” finished. “Tests” needs input.
-  static func summary(_ items: [(title: String, outcome: SubagentMark.Outcome?)]) -> String {
+  package static func summary(_ items: [(title: String, outcome: SubagentMark.Outcome?)]) -> String {
     items.map { item in
       let what = switch item.outcome {
       case .failed: "failed"
@@ -501,7 +501,7 @@ actor Subagents {
   /// `parentID`) is done or waits on a prompt; none is woken for meanwhile.
   /// Saves that the parent got the results and questions it returns, and
   /// returns where each stands, and whether the time ran out.
-  func wait(_ parentID: String, for children: [String], timeout: Duration) async
+  package func wait(_ parentID: String, for children: [String], timeout: Duration) async
     -> (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool) {
     for child in children { waits[parentID, default: [:]][child, default: 0] += 1 }
     let deadline = ContinuousClock.now + timeout
@@ -550,7 +550,7 @@ actor Subagents {
 
   /// The prompt each of `children` waits on now, an approval before a
   /// question: this machine's own, and those their owners said.
-  func openPrompts(among children: [String], of parentID: String) async -> [String: Prompt] {
+  package func openPrompts(among children: [String], of parentID: String) async -> [String: Prompt] {
     var prompts = (asking[parentID] ?? [:]).filter { children.contains($0.key) }
       .compactMapValues { Self.foremost($0.values.sorted { ($0.after ?? 0) < ($1.after ?? 0) }.map(\.prompt)) }
     for child in children {
@@ -561,7 +561,7 @@ actor Subagents {
 
   /// What a session with these prompts open waits on: an approval, which
   /// only the person gives, before a question.
-  static func foremost(_ prompts: [Prompt]) -> Prompt? {
+  package static func foremost(_ prompts: [Prompt]) -> Prompt? {
     prompts.first { $0.kind == .approval } ?? prompts.first
   }
 
@@ -608,7 +608,7 @@ actor Subagents {
 
   /// A subagent of a parent here opened or resolved a prompt. One whose
   /// saved row names another parent is not heard.
-  func heard(_ news: SubagentPrompt) async {
+  package func heard(_ news: SubagentPrompt) async {
     if let child = try? await library.session(news.subagentID), child.parentID != news.parentID { return }
     if let prompt = news.prompt {
       guard asking[news.parentID]?[news.subagentID]?[prompt.id] == nil else { return }
@@ -645,7 +645,7 @@ actor Subagents {
   /// subagents that may be working, and theirs, however deep, each on its
   /// owner; the parent says so, and its next turn is told. Only Stop does this.
   @discardableResult
-  func cascade(from parentID: String) async -> [(session: Session, outcome: SubagentMark.Outcome)] {
+  package func cascade(from parentID: String) async -> [(session: Session, outcome: SubagentMark.Outcome)] {
     // A start or message of its under way now is undone as it ends.
     stops[parentID, default: 0] += 1
     let sent = messaged.removeValue(forKey: parentID) ?? [:]
@@ -697,7 +697,7 @@ actor Subagents {
 
   /// Stops a subagent here because its parent was stopped: its running turn
   /// stops, it says why, and its own working subagents stop with it.
-  func stopWithParent(_ request: StopWithParent) async -> StopWithParent.Reply {
+  package func stopWithParent(_ request: StopWithParent) async -> StopWithParent.Reply {
     guard let child = try? await library.session(request.sessionID), child.parentID == request.parentID,
           child.machineID == library.machineID else { return StopWithParent.Reply(stopped: false) }
     // A start or message from the parent still going in here is undone as it lands.
@@ -711,7 +711,7 @@ actor Subagents {
   /// The parent stopped its subagent here with `stop_session`: it says so,
   /// which keeps the turn it ends from waking the parent, and its own working
   /// subagents stop with it. Returns whether a turn was running.
-  func stopByParent(_ childID: String, parentTitle: String) async -> Bool {
+  package func stopByParent(_ childID: String, parentTitle: String) async -> Bool {
     guard let child = try? await library.session(childID) else { return false }
     let stopped = await stop(child, saying: "Stopped by its parent “\(parentTitle)”.")
     await cascade(from: childID)
@@ -735,7 +735,7 @@ actor Subagents {
     return try? await host.stopForParent(notice, idleToo: true)
   }
 
-  static func stoppedText(_ stopped: [(session: Session, outcome: SubagentMark.Outcome)]) -> String {
+  package static func stoppedText(_ stopped: [(session: Session, outcome: SubagentMark.Outcome)]) -> String {
     let done = stopped.filter { $0.outcome == .stopped }.map { "“\($0.session.title)”" }
     let missed = stopped.filter { $0.outcome == .unreachable }.map { "“\($0.session.title)”" }
     var parts: [String] = []
@@ -773,7 +773,7 @@ actor Subagents {
 
   /// The permission mode `sessionID` (a chat session here) runs with now,
   /// from its host, else as saved, and the ceiling it sets.
-  func ceiling(of sessionID: String) async -> (mode: String?, rank: Int) {
+  package func ceiling(of sessionID: String) async -> (mode: String?, rank: Int) {
     guard let session = try? await library.session(sessionID) else { return (nil, 0) }
     var mode = session.permission
     if let host = await sessions.openHost(for: sessionID) { mode = await host.inEffect().configuration.permission ?? mode }
@@ -783,12 +783,12 @@ actor Subagents {
 
   /// Where a start or message from `parentID` to its subagent begins: how
   /// often `parentID` was stopped, and the subagent's newest turn end as synced.
-  struct Underway: Sendable {
-    var stops: Int
-    var lastEnd: Int
+  package struct Underway: Sendable {
+    package var stops: Int
+    package var lastEnd: Int
   }
 
-  func underway(from parentID: String, to childID: String?) async -> Underway {
+  package func underway(from parentID: String, to childID: String?) async -> Underway {
     let count = stops[parentID] ?? 0
     guard let childID else { return Underway(stops: count, lastEnd: 0) }
     let progress = ((try? await library.subagents(of: parentID)) ?? []).first { $0.session.id == childID }
@@ -799,7 +799,7 @@ actor Subagents {
   /// `parentID` came meanwhile, the child is stopped as that Stop would have
   /// stopped it, and true is returned. Otherwise one on another machine is
   /// marked messaged, so Stop reaches it before its turn syncs here.
-  func went(from parentID: String, to child: Session, _ underway: Underway) async -> Bool {
+  package func went(from parentID: String, to child: Session, _ underway: Underway) async -> Bool {
     guard (stops[parentID] ?? 0) != underway.stops else {
       if child.machineID != library.machineID { messaged[parentID, default: [:]][child.id] = underway.lastEnd }
       return false
@@ -821,7 +821,7 @@ actor Subagents {
 }
 
 /// The requests the subagents' and parents' owners send each other.
-func registerSubagents(_ router: inout Router, subagents: Subagents) {
+package func registerSubagents(_ router: inout Router, subagents: Subagents) {
   router.on(StopWithParent.self) { request, caller in
     guard caller.hello.role == .server else { throw ProtocolError(.badRequest, "Only a server stops a subagent with its parent.") }
     return await subagents.stopWithParent(request)

@@ -5,28 +5,33 @@ import WovenProtocol
 /// bots runtime read there. A bot's files are in its container, not on this
 /// machine's disk, so the runtime reads them, as the bot's own tools do, and
 /// sends them with the call.
-struct BotFile: Sendable, Hashable {
-  var path: String
-  var data: Data
+package struct BotFile: Sendable, Hashable {
+  package var path: String
+  package var data: Data
+
+  package init(path: String, data: Data) {
+    self.path = path
+    self.data = data
+  }
 }
 
 /// The files agents hand the person (`send_file`): read where the agent runs,
 /// stored in the content store by digest, and attached to the agent's message
 /// in its chat, as an `Attachment` like the files the person attaches.
-enum HandedFiles {
+package enum HandedFiles {
   /// The largest file an agent may hand back: the same as the person may attach.
-  static let limit = 25 << 20
+  package static let limit = 25 << 20
 
   /// A file ready to attach: its name, type and bytes.
-  struct Prepared: Sendable, Hashable {
-    var name: String
-    var mimeType: String
-    var data: Data
+  package struct Prepared: Sendable, Hashable {
+    package var name: String
+    package var mimeType: String
+    package var data: Data
   }
 
   /// The file a `send_file` call names: on this machine for a session, or the
   /// bytes the bots runtime read from the bot's files.
-  static func file(_ arguments: Arguments, botFile: BotFile?, fromBot: Bool) throws -> Prepared {
+  package static func file(_ arguments: Arguments, botFile: BotFile?, fromBot: Bool) throws -> Prepared {
     let path = try arguments.string("path")
     let given = arguments.optionalString("name")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let data: Data
@@ -72,7 +77,7 @@ enum HandedFiles {
   }
 
   /// The name the file is shown and saved under: one path component, at most 255 characters.
-  static func name(_ raw: String) throws -> String {
+  package static func name(_ raw: String) throws -> String {
     let cleaned = String(raw.map { "/\\\0".contains($0) || $0.isNewline ? "_" : $0 })
       .trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { throw ToolFailure("Give the file a `name`.") }
@@ -81,7 +86,7 @@ enum HandedFiles {
   }
 
   /// The file's type: an image by its bytes, else by its name's extension.
-  static func mimeType(name: String, data: Data) -> String {
+  package static func mimeType(name: String, data: Data) -> String {
     if let image = VisualReplies.imageType(data) { return image }
     if data.starts(with: Array("%PDF-".utf8)) { return "application/pdf" }
     return types[(name as NSString).pathExtension.lowercased()] ?? "application/octet-stream"

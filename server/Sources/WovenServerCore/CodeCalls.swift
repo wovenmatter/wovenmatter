@@ -10,19 +10,19 @@ import WovenProtocol
 /// the script's source and whose `calls` are the tool calls it has made so
 /// far, each with its arguments from `input(_:)`. It reports the whole call
 /// again as the script goes on.
-enum CodeCalls {
+package enum CodeCalls {
   /// The most tool calls kept for one script.
-  static let callLimit = 100
+  package static let callLimit = 100
   /// A string or template literal longer than this, in characters, is left
   /// out of a script's source.
-  static let literalLimit = 2_000
+  package static let literalLimit = 2_000
   /// How much of a nested call's input is kept, in characters.
-  static let inputLimit = 1_000
+  package static let inputLimit = 1_000
   /// How much of a nested call's error is kept, in characters.
-  static let errorLimit = 2_000
+  package static let errorLimit = 2_000
 
   /// A nested call's arguments as its `input`: compact JSON with sorted keys.
-  static func input(_ arguments: JSONValue) -> String {
+  package static func input(_ arguments: JSONValue) -> String {
     (try? Wire.encoder.encode(arguments)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
   }
 
@@ -31,7 +31,7 @@ enum CodeCalls {
   /// a visual reply is marked `.visualReply` and keeps only its HTML's length,
   /// as a call outside a script does. Past `callLimit` calls, the first ones
   /// are kept and a last entry with no name says how many more there were.
-  static func prepared(_ call: ToolCall) -> ToolCall {
+  package static func prepared(_ call: ToolCall) -> ToolCall {
     var call = call
     call.input = elidingLongLiterals(call.input)
     if let calls = call.calls { call.calls = capped(calls.map(nested)) }
@@ -63,7 +63,7 @@ enum CodeCalls {
   /// page built by concatenation is left out too. Comments and regular
   /// expressions are passed over. A literal that does not end is left as it
   /// is, unless it runs to the end of the source and is long.
-  static func elidingLongLiterals(_ source: String, limit: Int = literalLimit) -> String {
+  package static func elidingLongLiterals(_ source: String, limit: Int = literalLimit) -> String {
     let text = Array(source.utf16)
     var lexer = JavaScriptLiterals(text)
     let literals = lexer.scan()

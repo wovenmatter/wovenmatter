@@ -16,7 +16,7 @@ import Musl
 /// time; while some are left the next pass follows at once. So on a new
 /// machine the last day shows first, then the week, the month and the rest.
 /// The histories are opened for reading only.
-actor UsageScanner {
+package actor UsageScanner {
   struct Pass: Sendable, Equatable {
     /// Histories that had something new.
     var read = 0
@@ -30,7 +30,9 @@ actor UsageScanner {
   }
 
   private let library: Library
-  private let home: URL
+  /// The account's home, whose harness histories are read; none on a
+  /// device, which reads only its stores.
+  private let home: URL?
   private let environment: [String: String]
   /// Pi Durable's and the bots' stores in this server's data folder.
   private let stores: [(kind: PiStoreKind, url: URL)]
@@ -53,7 +55,7 @@ actor UsageScanner {
   /// `environment` is the server's own, for the homes it names; `chunk` the
   /// most of a history read and saved in one step; `slice` how long one pass
   /// reads before it ends, by `clock`.
-  init(library: Library, home: URL, environment: [String: String] = [:], stores: [(kind: PiStoreKind, url: URL)] = [],
+  package init(library: Library, home: URL?, environment: [String: String] = [:], stores: [(kind: PiStoreKind, url: URL)] = [],
        chunk: Int = 64 * 1024 * 1024, storePage: Int = 2000,
        slice: Duration = .seconds(20), willRead: (@Sendable (String) async -> Void)? = nil,
        clock: (@Sendable () -> Duration)? = nil, sleep: (@Sendable (Duration) async -> Void)? = nil,
@@ -76,7 +78,7 @@ actor UsageScanner {
   /// work left, and soon after `nudge()`: at most once a minute, after the
   /// pass in progress if there is one. The ten minutes count from the last
   /// pass of any kind.
-  func start(every interval: Duration = .seconds(600)) {
+  package func start(every interval: Duration = .seconds(600)) {
     guard task == nil else { return }
     task = Task { [weak self] in
       while !Task.isCancelled {
@@ -90,7 +92,7 @@ actor UsageScanner {
   static let nudgeWindow: Duration = .seconds(60)
 
   /// A turn of a runtime that keeps its own history ended: read soon.
-  func nudge() {
+  package func nudge() {
     nudged = true
     waiting?.cancel()
   }
@@ -136,7 +138,7 @@ actor UsageScanner {
   /// Ends the scanning once the step being read is saved: a history's
   /// chunk, or OpenCode's page. A normal stop leaves no read counted as
   /// interrupted.
-  func stop() async {
+  package func stop() async {
     guard let running = task else { return }
     running.cancel()
     await running.value
@@ -324,6 +326,8 @@ actor UsageScanner {
   /// the server's environment names instead, and Claude Code transcripts
   /// the Claude app keeps for its own sessions.
   private func histories() -> [History] {
+    let stores = stores.map { History.store(path: $0.url.path, source: Self.storeSource($0.kind, $0.url), kind: $0.kind) }
+    guard let home else { return stores }
     var histories: [History] = []
     func extra(_ variable: String, _ path: String, default standard: URL) -> URL? {
       guard let value = environment[variable], !value.isEmpty else { return nil }
@@ -369,9 +373,7 @@ actor UsageScanner {
     }
 
     let openCode = home.appendingPathComponent(".local/share/opencode/opencode.db")
-    for store in stores {
-      histories.append(.store(path: store.url.path, source: Self.storeSource(store.kind, store.url), kind: store.kind))
-    }
+    histories += stores
     histories.append(.openCode(path: openCode.path, source: Self.openCodeSource))
     if let configured = extra("XDG_DATA_HOME", "opencode/opencode.db", default: openCode) {
       histories.append(.openCode(path: configured.path, source: Self.source("opencode", configured.path)))
@@ -874,7 +876,7 @@ actor UsageScanner {
   /// by `deadline` when one is given: the bots' before a bot is purged or
   /// the bots move. Returns whether each was read to its end.
   @discardableResult
-  func readStores(_ kind: PiStoreKind, deadline: Duration? = nil) async -> Bool {
+  package func readStores(_ kind: PiStoreKind, deadline: Duration? = nil) async -> Bool {
     var pass = Pass()
     var succeeded = true
     for store in stores where store.kind == kind {
@@ -915,7 +917,7 @@ actor UsageScanner {
   /// Stops reading the bots' store, reads it to its end once more within
   /// `limit` when it can, and returns where it has been read to, to hand
   /// over with the bots.
-  func holdBots(limit: Duration) async -> String? {
+  package func holdBots(limit: Duration) async -> String? {
     botsHeld = true
     while readingBots > 0 { try? await Task.sleep(for: .milliseconds(20)) }
     _ = await readStores(.bots, deadline: clock() + limit)
@@ -924,14 +926,14 @@ actor UsageScanner {
   }
 
   /// Reads the bots' store again, after a move ended either way.
-  func releaseBots() {
+  package func releaseBots() {
     botsHeld = false
   }
 
   /// Takes over where the host the bots came from had read their store to,
   /// before the store is here; with none, the store is read from its start.
   /// It is not read until the move is done.
-  func installBotsPlace(_ place: String?) async throws {
+  package func installBotsPlace(_ place: String?) async throws {
     botsHeld = true
     while readingBots > 0 { try? await Task.sleep(for: .milliseconds(20)) }
     try await library.saveUsage([], source: UsageSource(id: Self.botsStoreSource, boundary: place == nil ? "" : Self.start,
