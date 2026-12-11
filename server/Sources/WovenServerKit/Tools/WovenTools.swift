@@ -141,7 +141,8 @@ final class WovenTools: Sendable {
       caller.toolGroups = limited ? await enabledGroups(sessionID: caller.sessionID ?? "") : nil
       // The bot chat a bot starts a session from, which this machine, its host, holds.
       if name == "start_session", caller.sessionID == nil, let botID = caller.botID {
-        caller.botChatID = try? await library.botChatSession(botID: botID, conversationID: caller.botConversation?.id)
+        caller.botChatID = try? await library.botChatSession(botID: botID, conversationID: caller.botConversation?.id,
+                                                              unsaved: true)
       }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,

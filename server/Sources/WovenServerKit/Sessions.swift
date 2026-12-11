@@ -1352,7 +1352,7 @@ actor SessionHost {
     // A bot that started this session hears its last reply when the turn ends.
     let reportsToAuthor = if let botID = author?.botID, override == nil,
       let session = try? await library.session(sessionID), session.wakesParent {
-      (try? await library.reportingBot(of: sessionID))?.botID == botID
+      (try? await library.reportsToBot(botID, sessionID: sessionID)) == true
     } else { false }
     let delivered = override ?? author.map { author in
       let thread = author.botConversation.flatMap { conversation in

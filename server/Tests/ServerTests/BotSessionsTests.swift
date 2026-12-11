@@ -151,15 +151,15 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   await a.server.discoverMachines()
   await b.server.discoverMachines()
 
-  // The bot, its main chat and a thread live on the Studio, which hosts the bots.
-  let chatID = "bot-thread-\(UUID().uuidString)", mainID = "bot-main-\(UUID().uuidString)"
-  try await a.server.library.saveBotMirror(BotMirror(
-    bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
-    chats: [.init(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
-                  pinned: false, createdAt: Date()),
-            .init(sessionID: chatID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1, title: "Mapping",
-                  pinned: false, createdAt: Date())],
-    items: [], checkpoint: "bot:b1", upTo: 0))
+  // The bot and its main chat live on the Studio, which hosts the bots; the
+  // thread it speaks from is not saved yet.
+  let prefix = "bot:\(UUID().uuidString):b1"
+  let chatID = "\(prefix):7", mainID = "\(prefix):1"
+  let bot1 = BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false,
+                           createdAt: Date())
+  let main = BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil,
+                            title: "Scout", pinned: false, createdAt: Date())
+  try await a.server.library.saveBotMirror(BotMirror(bot: bot1, chats: [main], items: [], checkpoint: "bot:b1", upTo: 0))
   let tools = try #require(await a.server.bots.toolsForTests)
   let sent = Mutex<[JSONValue]>([])
   await tools.subagents.setBotDelivery { request in
@@ -179,7 +179,13 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   #expect(started.structuredContent?["next"]?.string?.contains("comes to this chat") == true, "\(text(started))")
   #expect(try await b.server.library.session(sessionID)?.parentID == chatID)
 
-  // Its finished turn goes to the bot's thread once, with the record saved there.
+  // Its finished turn goes to the bot's thread once, as the thread is saved,
+  // with the record saved there.
+  try await Task.sleep(for: .milliseconds(600))
+  #expect(sent.withLock { $0.isEmpty })
+  try await a.server.library.saveBotMirror(BotMirror(bot: bot1, chats: [main, .init(
+    sessionID: chatID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1, title: "Mapping",
+    pinned: false, createdAt: Date())], items: [], checkpoint: "bot:b1", upTo: 0))
   func reports(in chat: String = chatID) async throws -> [Notice] {
     try await a.server.library.items(sessionID: chat).compactMap { item in
       if case .notice(let notice) = item.content, notice.kind == .subagentReport { notice } else { nil }
@@ -202,8 +208,11 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   let deliveries = sent.withLock { $0 }
   #expect(deliveries.count == 2 && deliveries[0]["deliveryId"] != deliveries[1]["deliveryId"])
 
-  // With its thread deleted, the next turn reports to the bot's main chat.
+  // With its thread deleted, what was reported there is not sent again, and
+  // the next turn reports to the bot's main chat.
   try await a.server.library.deleteSession(chatID)
+  try await Task.sleep(for: .milliseconds(600))
+  #expect(sent.withLock { $0.count } == 2)
   _ = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string("And the tests.")]),
                        caller: bot)
   #expect(try await eventually { try await reports(in: mainID).count == 1 })

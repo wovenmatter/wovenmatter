@@ -79,8 +79,9 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
-  /// `parentID`: the chat session whose subagent it is, woken when a turn it
-  /// asked for ends if `wakesParent`.
+  /// `parentID`: the chat session or bot chat whose subagent it is, woken
+  /// (or, for a bot chat, its bot told) when a turn it asked for ends if
+  /// `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
                             thinking: String? = nil, permission: String? = nil,

@@ -535,14 +535,21 @@ private extension WovenTools {
   }
 
   /// Where `start_session` starts: as `place` says, and with no project
-  /// given, in the project of the chat or bot chat that starts it. On that
-  /// chat's machine it works in that chat's folder, on another in the
-  /// project's folder there, which the call names as it goes on; in none
-  /// when the project has no folder there.
+  /// given, in the project of the chat or bot chat that starts it (a thread
+  /// not saved yet, its bot's main chat). On that chat's machine it works in
+  /// that chat's folder, on another in the project's folder there, which the
+  /// call names as it goes on; in none when the project has no folder there.
   func startingPlace(_ call: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
-    guard !call.forwarded, call.arguments.optionalString("projectID") == nil,
-          let starter = call.caller.sessionID ?? call.caller.botChatID,
-          let session = try? await library.session(starter), let folderID = session.folderID,
+    var session: Session? = nil
+    if !call.forwarded, call.arguments.optionalString("projectID") == nil,
+       let starter = call.caller.sessionID ?? call.caller.botChatID {
+      session = try? await library.session(starter)
+      if session == nil, let botID = call.caller.botID,
+         let main = try? await library.botChatSession(botID: botID, conversationID: nil) {
+        session = try? await library.session(main)
+      }
+    }
+    guard let session, let folderID = session.folderID,
           let folder = try? await library.folder(folderID) else {
       let (machine, folder) = try await place(call)
       return (call, machine, folder)
@@ -719,7 +726,7 @@ private let sessionManagementTools: [WovenTool] = [
       let subagents = call.tools.subagents
       let running: Bool
       let byStarter = if call.caller.isChatSession { session.parentID == call.caller.sessionID }
-        else if let botID = call.caller.botID { (try? await call.tools.library.reportingBot(of: session.id))?.botID == botID }
+        else if let botID = call.caller.botID { (try? await call.tools.library.reportsToBot(botID, sessionID: session.id)) == true }
         else { false }
       if byStarter {
         // Its parent knows it stopped it, so the turn it ends wakes no one.

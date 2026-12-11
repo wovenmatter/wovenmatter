@@ -575,7 +575,10 @@ person can open, answer, change and stop.
   counting the bot's messages from any of its chats as asks. A session
   whose bot chat is gone (its thread deleted, or saved under a new session
   as the bots moved host) reports to the chat that holds its conversation
-  now, else the bot's main chat, found from its first message's author. The
+  now, else the bot's main chat, found from its first message's author; a
+  turn that ended before its chat went counts as reported, as that chat's
+  record went with it. A bot's start in a thread the host has not saved
+  yet names the session the thread will be saved under. The
   runtime takes each session's turn once by a delivery id made from the
   session and its turn's end, which the bots keep as they move, and the
   `subagentReport` notice is saved in the bot chat after it, so neither a
@@ -1052,9 +1055,11 @@ window holds, and returns a screenshot; it saves nothing.
   `read_session` also says what a session waits on, whether it waits on
   its own subagents, its last turn's result, its parent and its subagents,
   and `start_session` says what to do next. The tool descriptions do not
-  teach the workflow, and a bot reads them as before; the instructions for
-  chat sessions teach it.
-- A session reports back with `message_bot`. It uses that bot's most recent
+  teach the workflow, and `start_session` tells a bot its result comes to
+  it; the instructions for chat sessions teach the rest.
+- A session a bot started with its reports on reports each turn the bot
+  asked for by itself (see Subagents). Any other session reports back with
+  `message_bot`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main

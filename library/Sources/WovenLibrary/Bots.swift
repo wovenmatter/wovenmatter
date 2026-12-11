@@ -313,16 +313,24 @@ extension Library {
 
   /// The session of a bot's chat that this machine holds: its thread
   /// `conversationID`, else its main chat, which is also where it speaks
-  /// from the Forum (`conversationID` nil).
-  public func botChatSession(botID: String, conversationID: Int?) async throws -> String? {
+  /// from the Forum (`conversationID` nil). `unsaved`: a conversation the
+  /// bot speaks in now that is not saved yet, a thread just begun, is named
+  /// by the session it will be saved under, beside its main chat's.
+  public func botChatSession(botID: String, conversationID: Int?, unsaved: Bool = false) async throws -> String? {
     let machineID = machineID
     return try await read { db in
       let chats = try db.query("""
         SELECT c.session_id, c.conversation_id, c.kind FROM bot_chats c JOIN sessions s ON s.id = c.session_id
         WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.bot_id = ? AND c.kind IN ('main', 'thread')
         """, [.text(machineID), .text(botID)])
-      let thread = conversationID.flatMap { id in chats.first { $0.integer("conversation_id") == Int64(id) } }
-      return (thread ?? chats.first { $0.text("kind") == SavedBotChat.Kind.main.rawValue })?.text("session_id")
+      if let id = conversationID, let thread = chats.first(where: { $0.integer("conversation_id") == Int64(id) }) {
+        return thread.text("session_id")
+      }
+      guard let main = chats.first(where: { $0.text("kind") == SavedBotChat.Kind.main.rawValue }),
+            let session = main.text("session_id") else { return nil }
+      guard unsaved, let id = conversationID, let mainID = main.integer("conversation_id"),
+            session.hasSuffix(":\(mainID)") else { return session }
+      return session.dropLast(String(mainID).count) + String(id)
     }
   }
 

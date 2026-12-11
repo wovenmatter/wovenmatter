@@ -110,7 +110,7 @@ actor Subagents {
   private var looked: [String: String] = [:]
   /// Sessions a bot here started from a chat that is gone, by the chat that
   /// takes their reports now (`Library.botsLeftBehind`), and its mark as last looked at.
-  private var leftBehind: [String: [(id: String, botID: String)]] = [:]
+  private var leftBehind: [String: [(id: String, botID: String, goneAt: Int64)]] = [:]
   private var lookedLeft: [String: String] = [:]
   /// Parents whose report could not be sent: what it was, how often it
   /// was tried, and until when the next try waits; none once given up.
@@ -235,10 +235,10 @@ actor Subagents {
     for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
     // Sessions whose bot chat is gone report to the chat that holds their
     // conversation now, else their bot's main chat.
-    var left: [String: [(id: String, botID: String)]] = [:], marks: [String: String] = [:]
+    var left: [String: [(id: String, botID: String, goneAt: Int64)]] = [:], marks: [String: String] = [:]
     for child in (try? await library.botsLeftBehind()) ?? [] {
       guard let chat = try? await library.botChatSession(botID: child.botID, conversationID: child.conversationID) else { continue }
-      left[chat, default: []].append((child.sessionID, child.botID))
+      left[chat, default: []].append((child.sessionID, child.botID, child.goneAt))
       marks[chat, default: ""] += "\(child.sessionID)=\(child.mark),"
     }
     leftBehind = left
@@ -373,7 +373,8 @@ actor Subagents {
   private func deliverToBot(_ chatID: String) async {
     var finished = ((try? await library.subagents(of: chatID, waking: true)) ?? []).filter(\.due)
     for (botID, children) in Dictionary(grouping: leftBehind[chatID] ?? [], by: \.botID) {
-      finished += ((try? await library.subagents(children.map(\.id), ofBot: botID, reportsIn: chatID)) ?? []).filter(\.due)
+      finished += ((try? await library.subagents(children.map { ($0.id, $0.goneAt) }, ofBot: botID, reportsIn: chatID)) ?? [])
+        .filter(\.due)
     }
     guard !finished.isEmpty else {
       retries[chatID] = nil
