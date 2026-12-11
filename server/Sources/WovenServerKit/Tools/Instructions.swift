@@ -9,7 +9,8 @@ enum WovenInstructions {
     """, reports: """
     Reply to a bot with `message_bot`. It reaches the chat the bot last messaged this session from. \
     If the thread was deleted, the message came from the Forum, or the bot has never messaged the session, \
-    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat.
+    it reaches the bot's main chat. Use `threadID` for a particular existing thread or `mainChat` for the main chat. \
+    A bot that started your session hears your last reply when your turn ends: do not message it the result.
     """, subagents: """
     - A session you start is your subagent. Use one rather than your own subagent tool when the work needs another \
     harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \

@@ -151,11 +151,13 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   await a.server.discoverMachines()
   await b.server.discoverMachines()
 
-  // The bot and its thread live on the Studio, which hosts the bots.
-  let chatID = "bot-thread-\(UUID().uuidString)"
+  // The bot, its main chat and a thread live on the Studio, which hosts the bots.
+  let chatID = "bot-thread-\(UUID().uuidString)", mainID = "bot-main-\(UUID().uuidString)"
   try await a.server.library.saveBotMirror(BotMirror(
     bot: .init(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
-    chats: [.init(sessionID: chatID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1, title: "Mapping",
+    chats: [.init(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
+                  pinned: false, createdAt: Date()),
+            .init(sessionID: chatID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1, title: "Mapping",
                   pinned: false, createdAt: Date())],
     items: [], checkpoint: "bot:b1", upTo: 0))
   let tools = try #require(await a.server.bots.toolsForTests)
@@ -178,8 +180,8 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   #expect(try await b.server.library.session(sessionID)?.parentID == chatID)
 
   // Its finished turn goes to the bot's thread once, with the record saved there.
-  func reports() async throws -> [Notice] {
-    try await a.server.library.items(sessionID: chatID).compactMap { item in
+  func reports(in chat: String = chatID) async throws -> [Notice] {
+    try await a.server.library.items(sessionID: chat).compactMap { item in
       if case .notice(let notice) = item.content, notice.kind == .subagentReport { notice } else { nil }
     }
   }
@@ -188,6 +190,9 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   #expect(first["botId"]?.string == "b1" && first["conversationId"] == .integer(7) && first["routing"]?.string == "reply"
           && first["from"]?["sessionId"]?.string == sessionID && first["deliveryId"]?.string?.hasPrefix("report:") == true)
   #expect(first["text"]?.string?.contains("the sessions you started report") == true, "\(first)")
+  // The session was told its last reply is its report, not to message the bot.
+  let told = await tools.call("read_session", arguments: .object(["sessionID": .string(sessionID)]), caller: bot)
+  #expect(told.structuredContent?["text"]?.string?.contains("your last reply reaches it as your report") == true, "\(text(told))")
 
   // Another turn it asks for reports again; nothing is said twice.
   _ = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string("Count the files.")]),
@@ -196,4 +201,12 @@ func aBotHearsOnceInItsChatWhenEachTurnItAskedForEnds() async throws {
   try await Task.sleep(for: .milliseconds(600))
   let deliveries = sent.withLock { $0 }
   #expect(deliveries.count == 2 && deliveries[0]["deliveryId"] != deliveries[1]["deliveryId"])
+
+  // With its thread deleted, the next turn reports to the bot's main chat.
+  try await a.server.library.deleteSession(chatID)
+  _ = await tools.call("send_to_session", arguments: .object(["sessionID": .string(sessionID), "text": .string("And the tests.")]),
+                       caller: bot)
+  #expect(try await eventually { try await reports(in: mainID).count == 1 })
+  try await Task.sleep(for: .milliseconds(600))
+  #expect(sent.withLock { $0.count } == 3 && sent.withLock { $0[2]["conversationId"] } == .integer(1))
 }

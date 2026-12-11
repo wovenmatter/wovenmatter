@@ -548,7 +548,7 @@ private extension WovenTools {
       return (call, machine, folder)
     }
     let machine = call.arguments.optionalString("machineID") ?? machineID
-    if machine == folder.machineID { return (call, machine, folder.id) }
+    if machine == folder.machineID, machine == machineID { return (call, machine, folder.id) }
     guard case .object(var arguments) = call.arguments.value,
           (try? await library.currentFolder(of: folder.projectID, on: machine)) != nil else { return (call, machine, nil) }
     arguments["projectID"] = .string(folder.projectID)
@@ -719,7 +719,7 @@ private let sessionManagementTools: [WovenTool] = [
       let subagents = call.tools.subagents
       let running: Bool
       let byStarter = if call.caller.isChatSession { session.parentID == call.caller.sessionID }
-        else if let botID = call.caller.botID, let parentID = session.parentID { (try? await call.tools.library.botChat(parentID))?.botID == botID }
+        else if let botID = call.caller.botID { (try? await call.tools.library.reportingBot(of: session.id))?.botID == botID }
         else { false }
       if byStarter {
         // Its parent knows it stopped it, so the turn it ends wakes no one.

@@ -570,13 +570,19 @@ person can open, answer, change and stop.
   tried again after 30 seconds, then after twice as long each time; after
   four tries the chat says, once, that it did not go, and something new to
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
-  A bot chat's report is the same message, sent by the bots host's server
-  through the bots runtime to the bot in that chat (its main chat once the
-  thread is gone) and counting the bot's messages from any of its chats as
-  asks. The runtime takes it once by a delivery id made from what it
-  reports, and the `subagentReport` notice is saved in the bot chat after
-  it, so a restart between the two sends nothing twice. One that did not go
-  is tried again until it goes, at most four minutes apart.
+  A bot chat's report is the same message for one session, sent by the
+  bots host's server through the bots runtime to the bot in that chat, and
+  counting the bot's messages from any of its chats as asks. A session
+  whose bot chat is gone (its thread deleted, or saved under a new session
+  as the bots moved host) reports to the chat that holds its conversation
+  now, else the bot's main chat, found from its first message's author. The
+  runtime takes each session's turn once by a delivery id made from the
+  session and its turn's end, which the bots keep as they move, and the
+  `subagentReport` notice is saved in the bot chat after it, so neither a
+  restart nor a move sends anything twice. One that did not go is tried
+  again until it goes, at most four minutes apart. A bot's message to a
+  session that reports to it says so, so the session's agent does not also
+  message it the result.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the

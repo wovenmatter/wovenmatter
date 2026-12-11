@@ -1349,6 +1349,11 @@ actor SessionHost {
       // A goal cleared or replaced meanwhile has nothing more to send toward it.
       if let goal, try await library.session(sessionID)?.goal != goal { return }
     }
+    // A bot that started this session hears its last reply when the turn ends.
+    let reportsToAuthor = if let botID = author?.botID, override == nil,
+      let session = try? await library.session(sessionID), session.wakesParent {
+      (try? await library.reportingBot(of: sessionID))?.botID == botID
+    } else { false }
     let delivered = override ?? author.map { author in
       let thread = author.botConversation.flatMap { conversation in
         conversation.threadTitle.map { " in its thread “\($0)” (conversation \(conversation.id))" }
@@ -1360,7 +1365,9 @@ actor SessionHost {
       } else {
         "an agent outside Woven Matter"
       }
-      let reply = if author.botID != nil {
+      let reply = if reportsToAuthor {
+        " It started this session: your last reply reaches it as your report when your turn ends, so do not message it the result."
+      } else if author.botID != nil {
         thread == nil ? " Use `message_bot` to reply." : " `message_bot` replies to that thread by default."
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text

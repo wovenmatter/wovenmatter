@@ -108,6 +108,10 @@ actor Subagents {
   /// What each parent's mark was when it was last looked at
   /// (`Library.parentsOfWakingSubagents`): one unchanged has nothing new.
   private var looked: [String: String] = [:]
+  /// Sessions a bot here started from a chat that is gone, by the chat that
+  /// takes their reports now (`Library.botsLeftBehind`), and its mark as last looked at.
+  private var leftBehind: [String: [(id: String, botID: String)]] = [:]
+  private var lookedLeft: [String: String] = [:]
   /// Parents whose report could not be sent: what it was, how often it
   /// was tried, and until when the next try waits; none once given up.
   private var retries: [String: Retry] = [:]
@@ -229,6 +233,19 @@ actor Subagents {
       deliver(to: parent)
     }
     for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
+    // Sessions whose bot chat is gone report to the chat that holds their
+    // conversation now, else their bot's main chat.
+    var left: [String: [(id: String, botID: String)]] = [:], marks: [String: String] = [:]
+    for child in (try? await library.botsLeftBehind()) ?? [] {
+      guard let chat = try? await library.botChatSession(botID: child.botID, conversationID: child.conversationID) else { continue }
+      left[chat, default: []].append((child.sessionID, child.botID))
+      marks[chat, default: ""] += "\(child.sessionID)=\(child.mark),"
+    }
+    leftBehind = left
+    for (chat, mark) in marks where lookedLeft[chat] != mark {
+      lookedLeft[chat] = mark
+      deliver(to: chat)
+    }
   }
 
   /// Forgets the prompts whose turn the subagent's synced transcript shows
@@ -344,52 +361,57 @@ actor Subagents {
     }
   }
 
-  /// Reports to a bot chat what the sessions its bot started there finished,
-  /// as one message to the bot in that chat (in its main chat once the
-  /// thread is gone), from the first of them. The bots runtime takes a
-  /// delivery id once, so the report notice saved after it in the bot chat,
-  /// the record as in a chat, never follows a second message. Questions are
-  /// not told: a bot does not answer them. One that did not go is tried
-  /// again until it goes, for the bots runtime may be away a while.
-  private func deliverToBot(_ parentID: String) async {
-    let finished = ((try? await library.subagents(of: parentID, waking: true)) ?? []).filter(\.due)
+  /// Reports to a bot chat what the sessions its bot started there
+  /// finished, and those it started from a chat that is gone whose reports
+  /// it takes now: each as a message to the bot in that chat, from that
+  /// session. The bots runtime takes each session's turn once by its delivery
+  /// id, which the bots keep as they move to another host, so the report
+  /// notice saved after it in the bot chat, the record as in a chat, never
+  /// follows a second message. Questions are not told: a bot does not
+  /// answer them. One that did not go is tried again until it goes, for the
+  /// bots runtime may be away a while.
+  private func deliverToBot(_ chatID: String) async {
+    var finished = ((try? await library.subagents(of: chatID, waking: true)) ?? []).filter(\.due)
+    for (botID, children) in Dictionary(grouping: leftBehind[chatID] ?? [], by: \.botID) {
+      finished += ((try? await library.subagents(children.map(\.id), ofBot: botID, reportsIn: chatID)) ?? []).filter(\.due)
+    }
     guard !finished.isEmpty else {
-      retries[parentID] = nil
+      retries[chatID] = nil
       return
     }
     let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" }
-    if let retry = retries[parentID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
-    guard let chat = try? await library.botChat(parentID) else { return }
-    var entries: [Entry] = []
-    for progress in finished { entries.append(await Self.entry(progress, library)) }
-    let author = Self.author(entries[0].session)
-    let name = String(author.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-    let request: JSONValue = .object([
-      "type": .string("message.send"), "botId": .string(chat.botID), "conversationId": .integer(Int64(chat.conversationID)),
-      "routing": .string("reply"), "text": .string(Self.report(entries, toBot: true)),
-      "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entries[0].session.id)]),
-      "deliveryId": .string(Self.deliveryID(parentID, report)),
-    ])
+    if let retry = retries[chatID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
+    guard let chat = try? await library.botChat(chatID) else { return }
     do {
-      _ = try await toBots(request)
-      _ = try await library.appendItem(sessionID: parentID, content: .notice(Self.reportNotice(entries)), author: author)
-      retries[parentID] = nil
+      for progress in finished {
+        let entry = await Self.entry(progress, library)
+        let author = Self.author(entry.session)
+        let name = String(author.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        _ = try await toBots(.object([
+          "type": .string("message.send"), "botId": .string(chat.botID), "conversationId": .integer(Int64(chat.conversationID)),
+          "routing": .string("reply"), "text": .string(Self.report([entry], toBot: true)),
+          "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entry.session.id)]),
+          "deliveryId": .string(Self.deliveryID(entry.session.id, through: progress.lastEnd ?? 0)),
+        ]))
+        _ = try await library.appendItem(sessionID: chatID, content: .notice(Self.reportNotice([entry])), author: author)
+      }
+      retries[chatID] = nil
     } catch {
-      var retry = retries[parentID].flatMap { $0.report == report ? $0 : nil } ?? Retry(report: report, tries: 0)
+      var retry = retries[chatID].flatMap { $0.report == report ? $0 : nil } ?? Retry(report: report, tries: 0)
       retry.tries += 1
       let delay = retryDelay * (1 << (min(retry.tries, Self.retryLimit) - 1))
       retry.at = .now + delay
-      retries[parentID] = retry
+      retries[chatID] = retry
       Task { [weak self] in
         try? await Task.sleep(for: delay)
-        await self?.deliver(to: parentID)
+        await self?.deliver(to: chatID)
       }
     }
   }
 
-  /// The id the bots runtime takes a report to a bot chat by, once.
-  static func deliveryID(_ parentID: String, _ report: [String]) -> String {
-    let digest = SHA256.hash(data: Data(([parentID] + report).joined(separator: "\n").utf8))
+  /// The id the bots runtime takes the report of a session's turn by, once.
+  static func deliveryID(_ sessionID: String, through end: Int) -> String {
+    let digest = SHA256.hash(data: Data("\(sessionID)@\(end)".utf8))
     return "report:" + digest.map { String(format: "%02x", $0) }.joined()
   }
 
