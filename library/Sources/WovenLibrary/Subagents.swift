@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-// Subagents: sessions a chat session started (`sessions.parent_id`). What a
+// Subagents: sessions a chat session or a bot chat started (`sessions.parent_id`). What a
 // parent is due is worked out from the transcripts the library already
 // holds, so it needs no record of its own and syncs as they do.
 
@@ -131,14 +131,18 @@ extension Library {
       """, [parent]) {
       if let child = row.text("child"), let through = row.integer("through") { reported[child] = Int(through) }
     }
+    // A bot chat's asks are its bot's messages, from whichever of its chats.
+    let bot = SQLValue.text(try db.query("SELECT bot_id FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id != ''",
+                                         [parent]).first?.text("bot_id") ?? "")
     return try children.map { child in
       let id = SQLValue.text(child)
       let row = try db.query("""
         SELECT
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
-            AND json_extract(author, '$.sessionID') = ? AND json_extract(author, '$.source') IS NULL) AS last_ask,
+            AND (json_extract(author, '$.sessionID') = ? OR json_extract(author, '$.botID') = ?)
+            AND json_extract(author, '$.source') IS NULL) AS last_ask,
           \(settledColumns)
-        """, [id, parent, id, id, id, id, id]).first
+        """, [id, parent, bot, id, id, id, id, id]).first
       let lastEnd = row?.integer("last_end").map(Int.init)
       return Row(lastAsk: row?.integer("last_ask").map(Int.init), lastEnd: lastEnd, settled: Self.settled(row),
                  stoppedByParent: row?.integer("parent_stop").map(Int.init), reported: reported[child])

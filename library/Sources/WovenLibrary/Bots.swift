@@ -311,6 +311,31 @@ extension Library {
     }
   }
 
+  /// The session of a bot's chat that this machine holds: its thread
+  /// `conversationID`, else its main chat, which is also where it speaks
+  /// from the Forum (`conversationID` nil).
+  public func botChatSession(botID: String, conversationID: Int?) async throws -> String? {
+    let machineID = machineID
+    return try await read { db in
+      let chats = try db.query("""
+        SELECT c.session_id, c.conversation_id, c.kind FROM bot_chats c JOIN sessions s ON s.id = c.session_id
+        WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.bot_id = ? AND c.kind IN ('main', 'thread')
+        """, [.text(machineID), .text(botID)])
+      let thread = conversationID.flatMap { id in chats.first { $0.integer("conversation_id") == Int64(id) } }
+      return (thread ?? chats.first { $0.text("kind") == SavedBotChat.Kind.main.rawValue })?.text("session_id")
+    }
+  }
+
+  /// The bot and conversation a bot chat's session holds; nil for another session.
+  public func botChat(_ sessionID: String) async throws -> (botID: String, conversationID: Int)? {
+    try await read { db in
+      guard let row = try db.query("""
+        SELECT bot_id, conversation_id FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id != ''
+        """, [.text(sessionID)]).first, let botID = row.text("bot_id") else { return nil }
+      return (botID, Int(row.integer("conversation_id") ?? 0))
+    }
+  }
+
   /// The bots and their chats as stored here, for reading while the host
   /// machine is away.
   public func savedBots() async throws -> SavedBots {

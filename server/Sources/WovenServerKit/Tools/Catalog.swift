@@ -323,24 +323,24 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "start_session",
-    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
+    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends: a bot hears it in the chat it started the session from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
-                   "projectID": text("Work in this project, in its folder on the machine."),
-                   "machineID": text("Run on this machine; default where a new chat in the project starts now, else this one."),
-                   "wake": flag("Agent sessions only; ignored for a bot. Whether its turns you ask for wake you with their result when they end (default true).")]
+                   "projectID": text("Work in this project, in its folder on the machine; default the project of the chat that starts it."),
+                   "machineID": text("Run on this machine; default where a new chat in the project given starts now, else this one."),
+                   "wake": flag("Whether its turns you ask for report their result to you when they end (default true).")]
                     .merging(choiceInputs) { first, _ in first },
                   required: ["runtime", "title", "message"]),
     output: startedShape.schema,
     forBots: true,
     groups: [.sessions],
-    run: { call in
-      let tools = call.tools
+    run: { given in
+      let tools = given.tools
       // A chat session's Stop during the start is checked where its own row is.
-      let parentID = call.caller.isChatSession && !call.forwarded ? call.caller.sessionID : nil
+      let parentID = given.caller.isChatSession && !given.forwarded ? given.caller.sessionID : nil
       let underway = if let parentID { await tools.subagents.underway(from: parentID, to: nil) } else { Subagents.Underway?.none }
       let started: ToolResult
-      let (owner, folderID) = try await tools.place(call)
+      let (call, owner, folderID) = try await tools.startingPlace(given)
       if let forwarded = try await call.forward(to: owner) {
         // The caller addresses the session next from here: this machine holds it before it hears.
         if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
@@ -349,7 +349,7 @@ private let sessionTools: [WovenTool] = [
         started = try await tools.startHere(call, folderID: folderID)
       }
       let childID = started.isError ? nil : started.structuredContent?["sessionID"]?.string
-      guard let parentID, let underway else { return await tools.subagentStarted(started, call) }
+      guard let parentID, let underway else { return await tools.startedByBot(started, call) }
       let result = await tools.subagentStarted(started, call)
       // Stop on this chat came while it started: it stops too.
       if let childID, let child = try? await tools.library.session(childID),
@@ -451,7 +451,10 @@ private extension WovenTools {
       let title = try call.arguments.string("title"), message = try call.arguments.string("message")
       let author = try await tools.author(call.caller)
       var given = try call.arguments.sessionChoices()
-      let parent = call.caller.isChatSession ? call.caller.sessionID.map { (id: $0, wakes: call.arguments.bool("wake") ?? true) } : nil
+      let wakes = call.arguments.bool("wake") ?? true
+      let parent = call.caller.isChatSession ? call.caller.sessionID.map { (id: $0, wakes: wakes) } : nil
+      // A bot's reports go to the chat it starts the session from; its start has no ceiling.
+      let starter = parent ?? call.caller.botChatID.map { (id: $0, wakes: wakes) }
       // A forwarded call without the caller's mode is held to the narrowest.
       let ceiling = parent == nil ? nil : call.caller.permissionRank ?? 0
       // Nor a tool group its own lacks; a forwarded call without them, none.
@@ -479,7 +482,7 @@ private extension WovenTools {
       // Carried out apart from this call, so a caller that stops waiting leaves it going.
       let begin: @Sendable (SessionStart) async throws -> (session: Session, shown: SessionConfiguration?) = { start in
         let started = try await sessions.start(runtime: runtime, title: title, folderID: folderID, given: chosen,
-                                               tools: groups, parent: parent, created: { start.created($0) }) { host in
+                                               tools: groups, parent: starter, created: { start.created($0) }) { host in
           // What it opened with, checked again against what its runtime offers here.
           if let ceiling {
             let now = await host.inEffect().configuration
@@ -529,6 +532,43 @@ private extension WovenTools {
       return startedShape.result(["sessionID": .string(session.id), "machineID": .string(session.machineID),
                                   "alreadyStarted": .bool(again)]
         .merging(fields) { first, _ in first })
+  }
+
+  /// Where `start_session` starts: as `place` says, and with no project
+  /// given, in the project of the chat or bot chat that starts it. On that
+  /// chat's machine it works in that chat's folder, on another in the
+  /// project's folder there, which the call names as it goes on; in none
+  /// when the project has no folder there.
+  func startingPlace(_ call: ToolRequest) async throws -> (call: ToolRequest, machineID: String, folderID: String?) {
+    guard !call.forwarded, call.arguments.optionalString("projectID") == nil,
+          let starter = call.caller.sessionID ?? call.caller.botChatID,
+          let session = try? await library.session(starter), let folderID = session.folderID,
+          let folder = try? await library.folder(folderID) else {
+      let (machine, folder) = try await place(call)
+      return (call, machine, folder)
+    }
+    let machine = call.arguments.optionalString("machineID") ?? machineID
+    if machine == folder.machineID { return (call, machine, folder.id) }
+    guard case .object(var arguments) = call.arguments.value,
+          (try? await library.currentFolder(of: folder.projectID, on: machine)) != nil else { return (call, machine, nil) }
+    arguments["projectID"] = .string(folder.projectID)
+    arguments["machineID"] = .string(machine)
+    let named = ToolRequest(arguments: Arguments(value: .object(arguments)), caller: call.caller, tools: call.tools,
+                            name: call.name, forwarded: call.forwarded, botFile: call.botFile)
+    let (owner, placed) = try await place(named)
+    return (named, owner, placed)
+  }
+
+  /// A bot started a session from one of its chats: the session's turns it
+  /// asks for report to that chat, so it is told not to poll.
+  func startedByBot(_ started: ToolResult, _ call: ToolRequest) async -> ToolResult {
+    guard call.caller.botChatID != nil, !call.forwarded, !started.isError,
+          case .object(var fields)? = started.structuredContent, let id = fields["sessionID"]?.string,
+          let child = try? await library.session(id), child.parentID == call.caller.botChatID else { return started }
+    fields["next"] = .string(child.wakesParent
+      ? "Its result comes to this chat when the turn you asked for ends: do not wait on it or poll it."
+      : "It does not report to you: read its result with `read_session` when you need it.")
+    return .structured(.object(fields), meta: started.meta)
   }
 
   /// A chat session started a subagent: its chat shows it where it was
@@ -678,7 +718,10 @@ private let sessionManagementTools: [WovenTool] = [
       let author = try await call.tools.manager(of: session, call.caller, "stop")
       let subagents = call.tools.subagents
       let running: Bool
-      if call.caller.isChatSession, session.parentID == call.caller.sessionID {
+      let byStarter = if call.caller.isChatSession { session.parentID == call.caller.sessionID }
+        else if let botID = call.caller.botID, let parentID = session.parentID { (try? await call.tools.library.botChat(parentID))?.botID == botID }
+        else { false }
+      if byStarter {
         // Its parent knows it stopped it, so the turn it ends wakes no one.
         running = await subagents.stopByParent(session.id, parentTitle: author.name)
       } else {

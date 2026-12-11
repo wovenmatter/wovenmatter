@@ -514,8 +514,14 @@ it.
 Every session a chat session starts with `start_session` is that chat's
 subagent: the new session's synced row names its parent (`parent_id`) and
 whether its results wake the parent (`parent_wakes`, from the call's `wake`,
-on unless set off), both written once, when it is created. Sessions the
-person or a bot starts have no parent, and bots get none of what follows.
+on unless set off), both written once, when it is created. A start that
+names no project works in the project of the chat that starts it: in that
+chat's own folder on its machine, else in the project's folder on the
+machine given, else in none. A started session is listed from the moment
+it exists, before its first message goes in. Sessions the person starts
+have no parent. A bot's start makes the session the subagent of the bot
+chat it spoke from (its main chat from the Forum), which gets its reports
+and none of the rest that follows: no limits, questions, waits or Stop.
 A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
@@ -564,6 +570,13 @@ person can open, answer, change and stop.
   tried again after 30 seconds, then after twice as long each time; after
   four tries the chat says, once, that it did not go, and something new to
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
+  A bot chat's report is the same message, sent by the bots host's server
+  through the bots runtime to the bot in that chat (its main chat once the
+  thread is gone) and counting the bot's messages from any of its chats as
+  asks. The runtime takes it once by a delivery id made from what it
+  reports, and the `subagentReport` notice is saved in the bot chat after
+  it, so a restart between the two sends nothing twice. One that did not go
+  is tried again until it goes, at most four minutes apart.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the

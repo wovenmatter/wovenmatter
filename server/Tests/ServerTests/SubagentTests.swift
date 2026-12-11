@@ -296,7 +296,7 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   let quiet = try await machine.start(crew, from: lead.id, title: "Quiet", message: "Done", more: ["wake": .bool(false)])
   #expect(try await machine.server.library.session(quiet)?.wakesParent == false)
 
-  // A bot's sessions have no parent, and its tool list has none of the new tools.
+  // A bot with no chat here gives its sessions no parent, and its tool list has none of the new tools.
   let tools = try await machine.tools
   let byBot = await tools.call("start_session", arguments: .object([
     "runtime": .string("crewA"), "title": .string("For a bot"), "message": .string("Done")]),
@@ -325,6 +325,24 @@ func theParentLinkSyncsAndAChildOnAnotherMachineWakesItsParent() async throws {
   // Its finished turn reaches the laptop, whose server wakes the parent.
   #expect(try await eventually { try await a.reports(lead.id).count == 1 })
   #expect(try await eventually { crewA.heard(lead.id).contains { $0.contains("From the server") } })
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSessionStartedWithNoProjectWorksInItsStartersProject() async throws {
+  let (a, b) = try await linked { [Crew("crewA")] }
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let crewA = try #require(await a.server.sessions.allRuntimes.first as? Crew)
+  let onA = try await a.client.call(CreateFolder(name: "Site"))
+  #expect(try await eventually { try await b.server.library.project(onA.projectID) != nil })
+  let onB = try await b.client.call(CreateFolder(name: "Site", projectID: onA.projectID))
+  #expect(try await eventually { try await a.server.library.folder(onB.id) != nil })
+  let lead = try await a.client.call(CreateSession(runtime: crewA.kind, title: "Lead", folderID: onA.id))
+  // Here, in the starter's own folder; on the other machine, in the project's folder there.
+  let near = try await a.start(crewA, from: lead.id, title: "Near", message: "reply:Done")
+  #expect(try await a.server.library.session(near)?.folderID == onA.id)
+  let far = try await a.start(crewA, from: lead.id, title: "Far", message: "reply:Done",
+                              more: ["machineID": .string(b.server.machineID)])
+  #expect(try await b.server.library.session(far)?.folderID == onB.id)
 }
 
 // MARK: Waking

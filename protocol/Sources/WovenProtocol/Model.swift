@@ -134,7 +134,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
   /// The chat session that started it with `start_session`, which makes it
-  /// that session's subagent; nil for a session the person or a bot started.
+  /// that session's subagent, or the bot chat a bot started it from, which
+  /// it reports to; nil for a session the person started.
   /// Written once, when it is created.
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.

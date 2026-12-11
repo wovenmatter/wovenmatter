@@ -2,13 +2,19 @@ import Foundation
 import Synchronization
 import WovenLibrary
 import WovenProtocol
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 // Subagents. A chat session that starts a session with `start_session`
 // makes it its subagent (`Session.parentID`, written once with the session).
 // When a turn the parent asked for ends, the parent is woken with what it
 // came to. What is due is worked out from the transcripts the library
 // holds, by the parent's owner; the report it saves in the parent is the
-// only record of the delivery. Bots get none of this.
+// only record of the delivery. A bot's `start_session` makes the session
+// the subagent of the bot chat it spoke from, which gets the reports alone.
 
 /// What each session host here says about its prompts, and asks before its
 /// turns, for `Subagents`; a host is made before `Subagents` starts.
@@ -93,6 +99,8 @@ actor Subagents {
   private let library: Library
   private let sessions: SessionManager
   private let peers: PeerSync?
+  /// Sends a request to the bots runtime this machine hosts (tests stand in for it).
+  private var toBots: @Sendable (JSONValue) async throws -> JSONValue
   /// Deliveries asked for and not yet begun, by parent, so many triggers make one.
   private var asked: Set<String> = []
   /// Each parent's deliveries, acknowledgements and notes, one at a time.
@@ -143,11 +151,16 @@ actor Subagents {
     case resolved(String, String)
   }
 
-  init(library: Library, sessions: SessionManager, peers: PeerSync?) {
+  init(library: Library, sessions: SessionManager, peers: PeerSync?,
+       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No bots here.") }) {
     self.library = library
     self.sessions = sessions
     self.peers = peers
+    self.toBots = toBots
   }
+
+  /// What reaches the bots runtime in place of it (tests).
+  func setBotDelivery(_ deliver: @escaping @Sendable (JSONValue) async throws -> JSONValue) { toBots = deliver }
 
   /// Starts following the library and the hosts, and delivers what came due
   /// while this server was not running.
@@ -303,8 +316,8 @@ actor Subagents {
   /// where its runtime leaves tools running under a steer, else once that
   /// turn ends; never while a prompt of its own waits, nor in Trash.
   private func deliverDue(_ parentID: String) async {
-    guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived,
-          parent.runtime != .bots else { return }
+    guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived else { return }
+    if parent.runtime == .bots { return await deliverToBot(parentID) }
     let (finished, questions) = await due(parentID)
     guard !finished.isEmpty || !questions.isEmpty else {
       retries[parentID] = nil
@@ -329,6 +342,55 @@ actor Subagents {
     } catch {
       await failed(parentID, report, finished, error)
     }
+  }
+
+  /// Reports to a bot chat what the sessions its bot started there finished,
+  /// as one message to the bot in that chat (in its main chat once the
+  /// thread is gone), from the first of them. The bots runtime takes a
+  /// delivery id once, so the report notice saved after it in the bot chat,
+  /// the record as in a chat, never follows a second message. Questions are
+  /// not told: a bot does not answer them. One that did not go is tried
+  /// again until it goes, for the bots runtime may be away a while.
+  private func deliverToBot(_ parentID: String) async {
+    let finished = ((try? await library.subagents(of: parentID, waking: true)) ?? []).filter(\.due)
+    guard !finished.isEmpty else {
+      retries[parentID] = nil
+      return
+    }
+    let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" }
+    if let retry = retries[parentID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
+    guard let chat = try? await library.botChat(parentID) else { return }
+    var entries: [Entry] = []
+    for progress in finished { entries.append(await Self.entry(progress, library)) }
+    let author = Self.author(entries[0].session)
+    let name = String(author.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    let request: JSONValue = .object([
+      "type": .string("message.send"), "botId": .string(chat.botID), "conversationId": .integer(Int64(chat.conversationID)),
+      "routing": .string("reply"), "text": .string(Self.report(entries, toBot: true)),
+      "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entries[0].session.id)]),
+      "deliveryId": .string(Self.deliveryID(parentID, report)),
+    ])
+    do {
+      _ = try await toBots(request)
+      _ = try await library.appendItem(sessionID: parentID, content: .notice(Self.reportNotice(entries)), author: author)
+      retries[parentID] = nil
+    } catch {
+      var retry = retries[parentID].flatMap { $0.report == report ? $0 : nil } ?? Retry(report: report, tries: 0)
+      retry.tries += 1
+      let delay = retryDelay * (1 << (min(retry.tries, Self.retryLimit) - 1))
+      retry.at = .now + delay
+      retries[parentID] = retry
+      Task { [weak self] in
+        try? await Task.sleep(for: delay)
+        await self?.deliver(to: parentID)
+      }
+    }
+  }
+
+  /// The id the bots runtime takes a report to a bot chat by, once.
+  static func deliveryID(_ parentID: String, _ report: [String]) -> String {
+    let digest = SHA256.hash(data: Data(([parentID] + report).joined(separator: "\n").utf8))
+    return "report:" + digest.map { String(format: "%02x", $0) }.joined()
   }
 
   /// A report did not go. Busy (a turn runs on a runtime it is not steered
@@ -426,11 +488,12 @@ actor Subagents {
 
   /// The parent's message: each subagent's outcome with its result, inlined
   /// whole while the results fit `inlineBudget` together, in order, else
-  /// named for `read_session` (T3's delegated completion wake).
-  static func report(_ entries: [Entry]) -> String {
+  /// named for `read_session` (T3's delegated completion wake). A bot is
+  /// told of the sessions it started.
+  static func report(_ entries: [Entry], toBot: Bool = false) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
-      let label = "Subagent “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
+      let label = "\(toBot ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
       if let prompt = entry.prompt { return "\(label) \(question(prompt))" }
       let outcome = entry.mark.outcome ?? .finished
       let text = result(entry.turn)
@@ -441,7 +504,8 @@ actor Subagents {
       budget -= size
       return "\(label) [\(outcome.rawValue)]:\n\(text)"
     }
-    return "This message is from Woven Matter, not the person: your subagents report.\n\n" + parts.joined(separator: "\n\n")
+    let lead = toBot ? "the sessions you started report" : "your subagents report"
+    return "This message is from Woven Matter, not the person: \(lead).\n\n" + parts.joined(separator: "\n\n")
   }
 
   /// What a finished turn came to, as a report or `read_session` gives it.
