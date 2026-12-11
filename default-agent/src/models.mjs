@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
 import { registerClaude } from './claude.mjs';
+import { Speeds } from './speed.mjs';
 
 export const subscriptions = [
   { id: 'openai-codex', name: 'ChatGPT', kind: 'subscription' },
@@ -28,7 +29,7 @@ export async function createModels({ dataDirectory, credentials, extraProviders 
     getAllModels: () => runtime.getModels('xai').map(model => ({ ...model, provider: 'xai-api' })) });
   const claude = registerClaude(runtime, { dataDirectory, credentials });
   for (const provider of extraProviders) runtime.registerNativeProvider(provider);
-  return { runtime, claude, credentials };
+  return { runtime, claude, credentials, speeds: new Speeds({ dataDirectory, runtime, claude }) };
 }
 
 export function providerList(runtime) {

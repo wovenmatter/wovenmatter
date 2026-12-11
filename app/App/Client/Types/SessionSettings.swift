@@ -51,18 +51,22 @@ struct SessionSlashCommand: Identifiable, Hashable, Sendable {
 }
 
 /// One shape for a session's settings on every runtime: the chosen model,
-/// thinking level and permission mode, what each can be, and the slash
-/// commands the runtime offers.
+/// thinking level, permission mode and speed, what each can be, and the
+/// slash commands the runtime offers.
 struct SessionSettings: Hashable, Sendable {
     var model: String?
     var thinking: String?
     var permission: String?
+    var speed: String?
     var modelOptions: [String] = []
     var thinkingLevels: [String] = []
     var permissionOptions: [String] = []
+    /// The current model's speeds, standard first; empty when it has one.
+    var speeds: [String] = []
     var modelOptionMetadata: [String: SessionOptionMetadata] = [:]
     var thinkingOptionMetadata: [String: SessionOptionMetadata] = [:]
     var permissionOptionMetadata: [String: SessionOptionMetadata] = [:]
+    var speedOptionMetadata: [String: SessionOptionMetadata] = [:]
     var slashCommands: [SessionSlashCommand] = []
     var workingDirectory: String?
 
@@ -105,6 +109,7 @@ struct SessionSettingsChange: Hashable, Sendable {
     var model: String?
     var thinking: String?
     var permission: String?
+    var speed: String?
 
     /// Takes what `later` chooses. A new model drops a thinking level chosen
     /// before it, which went with the model before.
@@ -112,6 +117,7 @@ struct SessionSettingsChange: Hashable, Sendable {
         if let model = later.model { self.model = model; thinking = nil }
         if let thinking = later.thinking { self.thinking = thinking }
         if let permission = later.permission { self.permission = permission }
+        if let speed = later.speed { self.speed = speed }
     }
 }
 

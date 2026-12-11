@@ -190,23 +190,26 @@ extension SettingsStore {
 
 extension SessionSettings {
     /// Settings from a runtime's own choices and option lists.
-    init(model: String?, thinking: String?, permission: String?, models: [SessionOption], thinkingLevels: [SessionOption],
-         permissionModes: [SessionOption], commands: [SessionCommand] = []) {
+    init(model: String?, thinking: String?, permission: String?, speed: String? = nil, models: [SessionOption],
+         thinkingLevels: [SessionOption], permissionModes: [SessionOption], speeds: [SessionOption] = [],
+         commands: [SessionCommand] = []) {
         func metadata(_ options: [SessionOption]) -> [String: SessionOptionMetadata] {
             Dictionary(options.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },
                        uniquingKeysWith: { first, _ in first })
         }
-        self.init(model: model, thinking: thinking, permission: permission, modelOptions: models.map(\.id),
+        self.init(model: model, thinking: thinking, permission: permission, speed: speed, modelOptions: models.map(\.id),
                   thinkingLevels: thinkingLevels.map(\.id), permissionOptions: permissionModes.map(\.id),
-                  modelOptionMetadata: metadata(models), thinkingOptionMetadata: metadata(thinkingLevels),
-                  permissionOptionMetadata: metadata(permissionModes),
+                  speeds: speeds.map(\.id), modelOptionMetadata: metadata(models),
+                  thinkingOptionMetadata: metadata(thinkingLevels), permissionOptionMetadata: metadata(permissionModes),
+                  speedOptionMetadata: metadata(speeds),
                   slashCommands: commands.map { SessionSlashCommand(name: $0.name, detail: $0.detail, argumentHint: $0.hint) })
     }
 
     init(_ configuration: SessionConfiguration) {
         self.init(model: configuration.model, thinking: configuration.thinking, permission: configuration.permission,
-                  models: configuration.models, thinkingLevels: configuration.thinkingLevels,
-                  permissionModes: configuration.permissionModes, commands: configuration.commands)
+                  speed: configuration.speed, models: configuration.models, thinkingLevels: configuration.thinkingLevels,
+                  permissionModes: configuration.permissionModes, speeds: configuration.speeds,
+                  commands: configuration.commands)
     }
 }
 

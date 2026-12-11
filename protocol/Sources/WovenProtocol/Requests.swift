@@ -326,7 +326,7 @@ public struct SendTurn: Request {
   }
 }
 
-/// Changes a session's model, thinking level or permission mode. Fields left
+/// Changes a session's model, thinking level, permission mode or speed. Fields left
 /// nil stay. Starts the runtime's process if it is not running. Replies with
 /// the configuration the runtime confirmed.
 public struct ConfigureSession: Request {
@@ -336,11 +336,15 @@ public struct ConfigureSession: Request {
   public var model: String?
   public var thinking: String?
   public var permission: String?
-  public init(sessionID: String, model: String? = nil, thinking: String? = nil, permission: String? = nil) {
+  /// One of the configuration's `speeds`.
+  public var speed: String?
+  public init(sessionID: String, model: String? = nil, thinking: String? = nil, permission: String? = nil,
+              speed: String? = nil) {
     self.sessionID = sessionID
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
   }
 }
 

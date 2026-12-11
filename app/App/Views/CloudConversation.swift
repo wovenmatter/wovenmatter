@@ -757,6 +757,7 @@ struct CloudConversation: View {
             onSelectModel: { selection in choose(SessionSettingsChange(model: selection)) },
             onSelectThinking: { selection in choose(SessionSettingsChange(thinking: selection)) },
             onSelectPermission: { selection in choose(SessionSettingsChange(permission: selection)) },
+            onSelectSpeed: { selection in updateSettings(SessionSettingsChange(speed: selection)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in

@@ -35,6 +35,16 @@ const zeroCost = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tota
 // Claude Code's own failure when it has no sign-in ("Not logged in · Please run /login").
 const notSignedIn = /not logged in|please run \/login|authentication_failed/i;
 const notSignedInMessage = 'Claude Code is not signed in on this machine. Sign in with Claude in Settings → Subscriptions & API Keys.';
+// Claude's reasons Fast mode cannot serve that are the account's, not the model's or the moment's.
+const accountRefusals = new Set(['free', 'extra_usage_disabled', 'preference', 'not_first_party', 'disabled_by_env']);
+
+// Claude's own account of Fast mode on a request (`system` init and `result`): an account that cannot
+// use it is not offered it again until Claude serves it fast.
+export function noteFastMode(state, event) {
+  if (!event || !['system', 'result'].includes(event.type) || (event.type === 'system' && event.subtype !== 'init')) return;
+  if (event.fast_mode_state === 'on' || event.fast_mode_state === 'cooldown') state.fastModeRefused = false;
+  else if (accountRefusals.has(event.fast_mode_disabled_reason)) state.fastModeRefused = true;
+}
 
 // The installed Claude Code: the first executable `claude` on PATH, looked up at each use.
 export function claudeExecutable(path = process.env.PATH ?? '') {
@@ -128,7 +138,7 @@ export function claudeModelName(model) {
 export function registerClaude(runtime, { dataDirectory, credentials }) {
   const cacheFile = join(dataDirectory, 'claude-models.json');
   const workspace = join(dataDirectory, 'claude-workspace');
-  const state = { models: [], loading: undefined, windows: {} };
+  const state = { models: [], loading: undefined, windows: {}, fastModeRefused: false };
   const definitions = () => state.models.map(model => ({
     id: model.value, name: modelName(model), provider: claudeProvider, api, baseUrl: 'claude-agent-sdk://local',
     reasoning: Boolean(model.supportedEffortLevels?.length), input: ['text', 'image'],
@@ -138,7 +148,7 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     contextWindows: claudeWindows(model).choices, cost: zeroCost(),
   }));
   const signedIn = async () => Boolean(await credentials.current(claudeProvider));
-  const stream = (model, context, options = {}) => claudeStream(model, context, options, workspace);
+  const stream = (model, context, options = {}) => claudeStream(model, context, options, workspace, state);
   runtime.registerNativeProvider({
     id: claudeProvider, name: 'Claude subscription',
     auth: { apiKey: {
@@ -149,6 +159,8 @@ export function registerClaude(runtime, { dataDirectory, credentials }) {
     getModels: definitions, getAllModels: definitions, stream, streamSimple: stream,
   });
   return {
+    // Claude Code runs the model in Fast mode for this sign-in, as far as Claude has said.
+    supportsFastMode: id => !state.fastModeRefused && state.models.some(model => model.value === id && model.supportsFastMode === true),
     // The windows chosen in Pi Durable's settings, by `provider/model`.
     setContextWindows(windows) { state.windows = windows && typeof windows === 'object' ? windows : {}; },
     // The models Claude Code offers this sign-in, cached in the data folder. `refresh` asks
@@ -257,7 +269,9 @@ function markCache(frames) {
   if (at) at.cache_control = { type: 'ephemeral', ttl: cacheTTL };
 }
 
-function claudeStream(model, context, options, workspace) {
+// `options.fastMode` asks Claude to serve the request in Fast mode, which Claude Code takes as a
+// flag setting; Claude decides whether the account may, and serves it at standard speed when not.
+function claudeStream(model, context, options, workspace, state) {
   const stream = createAssistantMessageEventStream();
   const message = { role: 'assistant', api, provider: model.provider, model: model.id, content: [], timestamp: Date.now(), stopReason: 'stop',
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: zeroCost() } };
@@ -309,13 +323,14 @@ function claudeStream(model, context, options, workspace) {
         cwd: workspace, model: claudeModelName(model), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false,
         systemPrompt: { type: 'custom', prompt: request.system, snapshot: false },
         maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, abortController: controller, stderr: () => {},
-        mcpServers: {},
+        mcpServers: {}, ...(options.fastMode ? { settings: { fastMode: true } } : {}),
         env: claudeEnvironment({ CLAUDE_CODE_EXTRA_BODY: extraBody, ENABLE_TOOL_SEARCH: 'false', CLAUDE_CODE_MAX_RETRIES: '0',
           CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off', DISABLE_AUTO_COMPACT: '1', CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTTL,
           ...(options.maxTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(options.maxTokens) } : {}) }),
       } });
       for await (const event of query) {
         resetTimer();
+        if (options.fastMode) noteFastMode(state, event);
         if (event.type === 'result') for (const [id, usage] of Object.entries(event.modelUsage ?? {})) noteReportedModel(id, usage);
         if (event.type === 'result' && acknowledge) {
           if (event.is_error || event.num_turns !== 0) throw new Error('Claude could not restore this conversation.');

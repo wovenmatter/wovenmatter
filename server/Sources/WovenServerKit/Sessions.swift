@@ -1243,7 +1243,7 @@ actor SessionHost {
     subscribers[id] = continuation
     continuation.onTermination = { [weak self] _ in Task { await self?.unsubscribe(id) } }
     configuration.goal = session.goal
-    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
     return (SessionSnapshot(session: session, page: page, inProgress: inProgress, run: run, prompts: prompts,
                             configuration: shown), events)
   }
@@ -1260,6 +1260,7 @@ actor SessionHost {
       shown.model = shown.model ?? saved.model
       shown.thinking = shown.thinking ?? saved.thinking
       shown.permission = shown.permission ?? saved.permission
+      shown.speed = shown.speed ?? saved.speed
       if let known = configurations.configuration(runtime.kind) {
         if shown.models.isEmpty { shown.models = known.models }
         if shown.thinkingLevels.isEmpty {
@@ -1267,6 +1268,8 @@ actor SessionHost {
         }
         if shown.permissionModes.isEmpty { shown.permissionModes = known.permissionModes }
         if shown.commands.isEmpty { shown.commands = known.commands }
+        // Speeds are the model's: those it last reported here, for the same model.
+        if shown.speeds.isEmpty, known.model == shown.model { shown.speeds = known.speeds }
       } else if opening != nil {
         shown.awaitingOptions = true
       }
@@ -1274,6 +1277,7 @@ actor SessionHost {
     shown.model = pending.model ?? shown.model
     shown.thinking = pending.thinking ?? shown.thinking
     shown.permission = pending.permission ?? shown.permission
+    shown.speed = pending.speed ?? shown.speed
     shown.runtime = runtime.kind
     return shown
   }
@@ -2022,7 +2026,8 @@ actor SessionHost {
       // A pending choice of the same setting is replaced, also by the value in effect.
       pending = SessionChoices(model: choices.model == nil ? pending.model : nil,
                                thinking: choices.thinking == nil ? pending.thinking : nil,
-                               permission: choices.permission == nil ? pending.permission : nil)
+                               permission: choices.permission == nil ? pending.permission : nil,
+                               speed: choices.speed == nil ? pending.speed : nil)
       adopt(reported)
       broadcast(.configuration(shown))
     } else {
@@ -2044,6 +2049,7 @@ actor SessionHost {
     effective.model = configuration.model
     effective.thinking = configuration.thinking
     effective.permission = configuration.permission
+    effective.speed = configuration.speed
     return (effective, true, pending)
   }
 
@@ -2374,13 +2380,13 @@ actor SessionHost {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     // What was saved, also for a runtime that opens before anyone subscribes
     // (after a create, for a schedule or another agent).
-    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
     let native = try await library.nativeSession(for: sessionID)
     // A continued chat has no handle until its new native session opens.
     let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
     let newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
-    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
     let start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
                              choices: choices, tools: await tools?())
     let runtime = runtime, library = library, sessionID = sessionID
@@ -2560,7 +2566,7 @@ actor SessionHost {
     configuration.goal = self.configuration.goal
     // A pending choice the runtime has now taken is no longer pending.
     pending = pending.removing(SessionChoices(model: configuration.model, thinking: configuration.thinking,
-                                              permission: configuration.permission))
+                                              permission: configuration.permission, speed: configuration.speed))
     guard configuration != self.configuration else { return }
     self.configuration = configuration
     configurations.set(runtime.kind, configuration)
@@ -2569,16 +2575,19 @@ actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   /// A thinking level belongs to its model: another model with none shown
-  /// keeps none, and so does a running model with none selected.
+  /// keeps none, and so does a running model with none selected. A running
+  /// model without speeds keeps no speed, so none comes back with another.
   private func saveChoices() async {
     let shown = shown
     let otherModel = shown.model != nil && shown.model != saved.model
     let noneSelected = live != nil && shown.model != nil && shown.thinking == nil
     let clearing = otherModel || noneSelected
+    let clearingSpeed = live != nil && shown.speed == nil
     saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (clearing ? nil : saved.thinking),
-                           permission: shown.permission ?? saved.permission)
+                           permission: shown.permission ?? saved.permission,
+                           speed: shown.speed ?? (clearingSpeed ? nil : saved.speed))
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission,
-                                         clearingThinking: clearing)
+                                         speed: shown.speed, clearingThinking: clearing, clearingSpeed: clearingSpeed)
   }
 
   /// The person's choices took: those, as saved now, are what the runtime
@@ -2593,6 +2602,8 @@ actor SessionHost {
   func chosenByPerson(_ choices: SessionChoices, as shown: SessionConfiguration) async {
     let now = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking, permission: shown.permission ?? saved.permission)
     var choices = choices
+    // A speed is the chat's own: a new chat starts at the standard one.
+    choices.speed = nil
     if let model = choices.model, model != now.model { choices.model = nil }
     if let thinking = choices.thinking, thinking != now.thinking { choices.thinking = nil }
     if let permission = choices.permission, permission != now.permission { choices.permission = nil }

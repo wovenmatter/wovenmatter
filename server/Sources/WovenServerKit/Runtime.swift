@@ -4,30 +4,34 @@ import WovenProtocol
 // The one adapter interface. Codex, Claude Code, Grok Build, OpenCode, Pi
 // Durable and bots each implement it and are treated alike.
 
-/// The model, thinking level and permission mode a session asks for, by the
-/// runtime's own identifiers. Nil leaves one as it is.
+/// The model, thinking level, permission mode and speed a session asks for,
+/// by the runtime's own identifiers. Nil leaves one as it is. A speed the
+/// model does not offer is left alone, without a refusal.
 public struct SessionChoices: Sendable, Hashable {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  public var speed: String?
 
-  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil) {
+  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, speed: String? = nil) {
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
   }
 
-  public var isEmpty: Bool { model == nil && thinking == nil && permission == nil }
+  public var isEmpty: Bool { model == nil && thinking == nil && permission == nil && speed == nil }
 
   /// These choices with `newer`'s over them.
   func merging(_ newer: SessionChoices) -> SessionChoices {
-    SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission)
+    SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission,
+                   speed: newer.speed ?? speed)
   }
 
   /// These choices without those `other` makes the same.
   func removing(_ other: SessionChoices) -> SessionChoices {
     SessionChoices(model: model == other.model ? nil : model, thinking: thinking == other.thinking ? nil : thinking,
-                   permission: permission == other.permission ? nil : permission)
+                   permission: permission == other.permission ? nil : permission, speed: speed == other.speed ? nil : speed)
   }
 }
 

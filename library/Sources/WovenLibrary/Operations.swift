@@ -110,15 +110,17 @@ extension Library {
     return session
   }
 
-  /// Records the model, thinking level and permission mode a session runs
-  /// with now. Nil leaves one as it is; `clearingThinking` removes a level
-  /// that no longer goes with the model.
+  /// Records the model, thinking level, permission mode and speed a session
+  /// runs with now. Nil leaves one as it is; `clearingThinking` removes a
+  /// level that no longer goes with the model, `clearingSpeed` a speed.
   public func setSessionChoices(_ id: String, model: String?, thinking: String?, permission: String?,
-                                clearingThinking: Bool = false) async throws {
+                                speed: String? = nil, clearingThinking: Bool = false,
+                                clearingSpeed: Bool = false) async throws {
     var values: [String: SQLValue] = [:]
     if let model { values["model"] = .text(model) }
     if let thinking { values["thinking"] = .text(thinking) } else if clearingThinking { values["thinking"] = .null }
     if let permission { values["permission"] = .text(permission) }
+    if let speed { values["speed"] = .text(speed) } else if clearingSpeed { values["speed"] = .null }
     let changes = values
     try await write { writer in
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No session \(id).") }
@@ -947,6 +949,8 @@ extension Library {
       let changes: [String: SQLValue] = [
         "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
         "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+        // A speed is the harness's own; the other starts at its standard one.
+        "speed": .null,
       ].filter { session[$0.key] != $0.value }
       if !changes.isEmpty { try writer.put("sessions", id: sessionID, changes) }
       let sequence = try Self.putItem(id: itemID, sessionID: sessionID, content: .notice(notice), body: body, author: nil,
@@ -985,6 +989,8 @@ extension Library {
       let changes: [String: SQLValue] = [
         "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
         "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+        // A speed is the harness's own; the other starts at its standard one.
+        "speed": .null,
       ].filter { session[$0.key] != $0.value }
       try writer.put("sessions", id: sessionID, changes)
     }
@@ -1017,7 +1023,8 @@ extension Library {
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
-                   thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
+                   thinking: row.text("thinking"), permission: row.text("permission"), speed: row.text("speed"),
+                   archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
                    unread: unread, settled: settledAt > 0 && shownAt <= settledAt,

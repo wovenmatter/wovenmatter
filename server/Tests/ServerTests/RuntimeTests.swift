@@ -123,6 +123,36 @@ func acpProcessStaysAliveAcrossTurnsAndStreamsToolsAndApprovals() async throws {
   #expect(usage.totals == UsageAmounts())
 }
 
+@Test(.timeLimit(.minutes(1)))
+func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let machine = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
+
+  let shown = try await client.call(ConfigureSession(sessionID: session.id))
+  #expect(shown.speeds.map(\.id) == ["standard", "fast-mode", "ultrafast-mode"])
+  #expect(shown.speeds.map(\.name) == ["Standard", "Fast", "Ultrafast"])
+  #expect(shown.speed == "standard")
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "fast-mode")).speed == "fast-mode")
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "ultrafast-mode")).speed == "ultrafast-mode")
+  #expect(try await machine.server.library.session(session.id)?.speed == "ultrafast-mode")
+  // A speed the model does not offer is left alone.
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "turbo")).speed == "ultrafast-mode")
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "standard")).speed == "standard")
+
+  // A switch that is off and says why the account cannot use it is not offered.
+  let value = { (text: String) in JSONValue.string(text) }
+  let refused = ACPState.speeds([.object([
+    "id": value("fast"), "name": value("Fast mode"), "category": value("speed"), "type": value("select"),
+    "currentValue": value("off"), "description": value("Faster responses on supported models — not available on the free plan"),
+    "options": .array(["off", "on"].map { .object(["value": value($0), "name": value($0.capitalized)]) }),
+  ])])
+  #expect(refused.speeds.isEmpty && refused.speed == nil)
+}
+
 /// A Pi Durable turn's reply reports what it used, which is not saved: its
 /// usage is read from Pi Durable's own store.
 @Test(.timeLimit(.minutes(1)))

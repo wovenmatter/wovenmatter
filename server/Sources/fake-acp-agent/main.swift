@@ -29,13 +29,21 @@ func update(_ session: String, _ update: [String: Any]) {
   send(["method": "session/update", "params": ["sessionId": session, "update": update]])
 }
 
-/// A model and a permission mode, and no thinking levels.
+/// A model, a permission mode and two speed switches, as Codex has them, and
+/// no thinking levels.
 var configOptions: [[String: Any]] = [
   ["id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-small",
    "options": [["value": "fake-small", "name": "Fake small"], ["value": "fake-large", "name": "Fake large"]]],
   ["id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
    "options": [["value": "ask", "name": "Ask"], ["value": "auto", "name": "Auto"]]],
+  speedSwitch("fast-mode", "Fast mode"),
+  speedSwitch("ultrafast-mode", "Ultrafast mode"),
 ]
+
+func speedSwitch(_ id: String, _ name: String) -> [String: Any] {
+  ["id": id, "name": name, "category": "speed", "type": "select", "currentValue": "off",
+   "options": [["value": "off", "name": "Off"], ["value": "on", "name": "On"]]]
+}
 
 func file(_ session: String) -> URL { store.appendingPathComponent(session) }
 
@@ -144,6 +152,12 @@ while let line = readLine() {
     prompt(id!, session, text)
   case "session/set_config_option":
     if let index = configOptions.firstIndex(where: { $0["id"] as? String == params["configId"] as? String }) {
+      // One speed at a time.
+      if configOptions[index]["category"] as? String == "speed", params["value"] as? String == "on" {
+        for other in configOptions.indices where configOptions[other]["category"] as? String == "speed" {
+          configOptions[other]["currentValue"] = "off"
+        }
+      }
       configOptions[index]["currentValue"] = params["value"]
     }
     send(["id": id!, "result": ["configOptions": configOptions]])

@@ -332,6 +332,11 @@ actor ACPState {
   private var permissionOption: String?
   private var usesSetModel = false
   private var usesSetMode = false
+  /// How the speed is changed: one option whose values are the speeds, or a
+  /// switch per faster speed (Fast mode, Ultrafast mode) by option id, with
+  /// whether it takes a boolean rather than "on" and "off".
+  private var speedOption: String?
+  private var speedSwitches: [String: Bool] = [:]
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -579,6 +584,9 @@ actor ACPState {
     if let permission = choices.permission, permission != configuration.permission {
       do { try await setPermission(permission, in: sessionID) } catch { refusals.append(error) }
     }
+    if let speed = choices.speed, speed != configuration.speed {
+      do { try await setSpeed(speed, in: sessionID) } catch { refusals.append(error) }
+    }
     let takenAtStart = { (error: any Error) in if case RuntimeError.takenAtStart = error { true } else { false } }
     if let refusal = refusals.first(where: { !takenAtStart($0) }) ?? refusals.first { throw refusal }
     return configuration
@@ -616,6 +624,54 @@ actor ACPState {
     }
   }
 
+  /// Sets the speed when the model offers it; another is left alone. A
+  /// switch's speed turns it on, which turns any other off; the standard
+  /// speed turns off those that are on.
+  private func setSpeed(_ speed: String, in sessionID: String) async throws {
+    guard configuration.speeds.contains(where: { $0.id == speed }) else { return }
+    func set(_ id: String, _ value: JSONValue) async throws {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": value])))
+    }
+    if let id = speedOption { return try await set(id, .string(speed)) }
+    if let boolean = speedSwitches[speed] { return try await set(speed, boolean ? .bool(true) : .string("on")) }
+    for (id, boolean) in speedSwitches where configuration.speed == id {
+      try await set(id, boolean ? .bool(false) : .string("off"))
+    }
+  }
+
+  /// The speed and speeds the `speed` options say. An option whose values
+  /// are speeds gives them as they are. Otherwise each switch adds its own
+  /// speed after the standard one, unless it reads off with the reason it
+  /// cannot serve this account (Claude Code's "Fast mode — not available on
+  /// the free plan"), and the speed is the switch that is on.
+  static func speeds(_ options: [JSONValue]) -> (speed: String?, speeds: [SessionOption], select: String?, switches: [String: Bool]) {
+    let isSwitch = { (option: JSONValue) in
+      option["type"]?.string == "boolean" || Set(choices(option["options"]).map(\.id)) == ["off", "on"]
+    }
+    if let select = options.first(where: { !isSwitch($0) }), let id = select["id"]?.string {
+      let speeds = choices(select["options"])
+      return speeds.count > 1 ? (select["currentValue"]?.string, speeds, id, [:]) : (nil, [], nil, [:])
+    }
+    var speed = standardSpeed.id
+    var speeds = [standardSpeed]
+    var switches: [String: Bool] = [:]
+    for option in options {
+      guard let id = option["id"]?.string else { continue }
+      let on = option["currentValue"]?.bool ?? (option["currentValue"]?.string == "on")
+      let detail = option["description"]?.string
+      if !on, detail?.contains(" — ") == true { continue }
+      if on { speed = id }
+      var name = option["name"]?.string ?? id
+      if name.hasSuffix(" mode") { name.removeLast(" mode".count) }
+      speeds.append(SessionOption(id: id, name: name, detail: detail))
+      switches[id] = option["type"]?.string == "boolean"
+    }
+    return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [:])
+  }
+
+  static let standardSpeed = SessionOption(id: "standard", name: "Standard")
+
   /// Takes in whatever configuration a response or update carries.
   func capture(_ value: JSONValue) {
     let before = configuration
@@ -623,6 +679,7 @@ actor ACPState {
       modelOption = nil
       thinkingOption = nil
       permissionOption = nil
+      var speedOptions: [JSONValue] = []
       for option in options {
         guard let id = option["id"]?.string else { continue }
         let current = option["currentValue"]?.string
@@ -640,6 +697,8 @@ actor ACPState {
           permissionOption = id
           configuration.permission = current
           configuration.permissionModes = values
+        case "speed":
+          speedOptions.append(option)
         default: continue
         }
       }
@@ -647,6 +706,7 @@ actor ACPState {
         configuration.thinking = nil
         configuration.thinkingLevels = []
       }
+      (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(speedOptions)
     }
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true
