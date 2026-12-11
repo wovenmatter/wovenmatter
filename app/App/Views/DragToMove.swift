@@ -186,7 +186,6 @@ private struct DragContainer: ViewModifier {
                 if row.highlighted {
                     RoundedRectangle(cornerRadius: target?.cornerRadius ?? 8, style: .continuous)
                         .fill(theme.palette.themeSoft)
-                        .strokeBorder(theme.palette.themeRing, lineWidth: 1.5)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
@@ -351,6 +350,7 @@ final class SidebarDragController {
         /// it gives SwiftUI's global point.
         let offset: CGVector
         let start: CGPoint
+        let began = CACurrentMediaTime()
         var pointer: CGPoint
         let height: CGFloat
         /// Rows inside the lifted one, which are never targets.
@@ -390,6 +390,7 @@ final class SidebarDragController {
     func unregister(_ row: DragRow) {
         rows[ObjectIdentifier(row)] = nil
         guard let session, session.phase == .dragging else { return }
+        if row === session.source { note("the lifted row left the list") }
         if session.into?.row === row { apply(gap: session.gap, into: nil) }
         if session.gap?.row === row { apply(gap: nil, into: self.session?.into) }
     }
@@ -411,11 +412,18 @@ final class SidebarDragController {
     func drag(_ item: MovableItem, rail: String, value: DragGesture.Value, setLifted: @escaping (Bool) -> Void) {
         // The last drop is still landing: it lands now, so this drag can begin.
         if session?.phase == .landing { landed?() }
-        guard session == nil else { return }
+        guard session == nil else {
+            if let session, session.item != item { note("ignored \(item): \(session.item) is \(session.phase)") }
+            return
+        }
         guard lift == nil, !NSEvent.modifierFlags.contains(.control),
               let event = NSApp.currentEvent, let window = event.window, let content = window.contentView,
               let source = container(of: item, rail: rail, at: value.startLocation)
-        else { return }
+        else {
+            note("no lift for \(item) in \(rail) at \(value.startLocation): lift \(lift != nil), event \(NSApp.currentEvent?.type.rawValue ?? 0), window \(NSApp.currentEvent?.window != nil)")
+            return
+        }
+        note("lift \(item) in \(rail) at \(value.startLocation)")
         let point = Self.topLeft(event.locationInWindow, in: content)
         let offset = CGVector(dx: value.location.x - point.x, dy: value.location.y - point.y)
         let home = source.frames.full
@@ -443,7 +451,10 @@ final class SidebarDragController {
         let frame = source.frames.visible.isNull ? source.frames.full : source.frames.visible
         guard isRegistered(source), !frame.isEmpty, let window = session.window,
               let image = picture(of: frame, in: window, offset: session.offset)
-        else { return cancel(animated: false) }
+        else {
+            note("no picture: registered \(isRegistered(source)), frame \(frame)")
+            return cancel(animated: false)
+        }
         let grab = CGVector(dx: session.start.x - frame.minX, dy: session.start.y - frame.minY)
         withTransaction(Transaction(animation: nil)) {
             lift = Lift(image: image, size: frame.size, pointer: session.start, grab: grab)
@@ -477,7 +488,9 @@ final class SidebarDragController {
             }
             return nil
         case .leftMouseUp:
+            let click = isClick(session)
             release()
+            if click { return event }
             // Let go far away, so the row's button takes no click.
             return NSEvent.mouseEvent(
                 with: .leftMouseUp, location: NSPoint(x: -10_000, y: -10_000), modifierFlags: event.modifierFlags,
@@ -577,6 +590,7 @@ final class SidebarDragController {
             }
         }
         guard gapChanged || intoChanged else { return }
+        note("over \(gap.map { "\($0.placement) \(String(describing: $0.row.item))" } ?? "no gap"), into \(into.map { String(describing: $0.row.item) } ?? "none")")
         withAnimation(Self.parting) {
             if gapChanged {
                 if let old = session.gap?.row {
@@ -599,14 +613,22 @@ final class SidebarDragController {
 
     func release() {
         guard let session else { return }
+        note("release \(session.phase) at \(session.pointer): gap \(session.gap.map { "\($0.placement) \(String(describing: $0.row.item))" } ?? "none"), into \(session.into.map { String(describing: $0.row.item) } ?? "none"), in rail \(rail(session.rail, contains: session.pointer))")
         switch session.phase {
         case .lifting: cancel(animated: false)
         case .landing: break
         case .dragging:
             if let into = session.into { land(into: into) }
             else if let gap = session.gap { land(in: gap) }
-            else { cancel(animated: true) }
+            else { cancel(animated: !isClick(session)) }
         }
+    }
+
+    /// Let go where it was picked up, a moment after: a click that wobbled, which the row takes.
+    private func isClick(_ session: Session) -> Bool {
+        guard session.phase != .landing, session.gap == nil, session.into == nil else { return false }
+        return session.phase == .lifting || (CACurrentMediaTime() - session.began < 0.3
+            && hypot(session.pointer.x - session.start.x, session.pointer.y - session.start.y) < 8)
     }
 
     /// Into the gap, then the move, which shows the row there as the gap closes in the same instant.
@@ -680,6 +702,7 @@ final class SidebarDragController {
 
     /// Back where it came from.
     func cancel(animated: Bool) {
+        note("cancel, animated \(animated)")
         guard let session else { return }
         stopFollowing()
         let source = session.source
@@ -828,7 +851,16 @@ final class SidebarDragController {
 
     // MARK: Debug
 
+    /// What a drag did, for `drag-log`.
+    private func note(_ text: @autoclosure () -> String) {
+        #if DEBUG
+        debugEvents.append("\(String(format: "%.3f", CACurrentMediaTime())) \(text())")
+        if debugEvents.count > 300 { debugEvents.removeFirst(100) }
+        #endif
+    }
+
     #if DEBUG
+    @ObservationIgnored private var debugEvents: [String] = []
     static weak var debugCurrent: SidebarDragController?
     @ObservationIgnored private var debugMoves = 0
     @ObservationIgnored private var debugIntervals: [CFTimeInterval] = []
@@ -874,6 +906,7 @@ final class SidebarDragController {
                               "scale": lift.scale, "opacity": lift.opacity] as [String: Any]
         }
         report["landings"] = debugLandings
+        report["events"] = debugEvents
         return report
     }
 

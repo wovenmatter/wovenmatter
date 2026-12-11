@@ -347,7 +347,7 @@ struct RailRow: View {
             readAheadTask?.cancel()
             dismissDetails()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in dismissProjectDetails() }
+        .onReceive(NotificationCenter.default.publisher(for: .sidebarDragBegan)) { _ in dismissDetails() }
         .contextMenu {
             if hasContextMenu {
                 if let pinMenuTitle, let onTogglePin {
