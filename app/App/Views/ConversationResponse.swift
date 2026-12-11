@@ -53,6 +53,10 @@ struct ConversationResponse: View {
     /// The accessory's width, which decides whether it fits after the last line.
     var trailingAccessoryWidth: CGFloat = 10
     @Environment(\.openURL) private var openURL
+    /// Where the reader's selection can be cited, in a chat with a composer.
+    @Environment(\.conversationCite) private var cite
+    /// The reader's selection in the text while it can be cited.
+    @State private var citeSelection: ConversationCiteSelection?
     /// The last file a link in the text asked to open.
     @State private var fileOpenRequest: ConversationFileOpenRequest?
     /// The text as placed, measured once at its placed width, for the accessory.
@@ -74,7 +78,8 @@ struct ConversationResponse: View {
             ConversationResponseText(content: shown, isStreaming: isStreaming, style: style,
                                      onPlaced: trailingAccessory == nil ? nil : { placed = $0 },
                                      openableFiles: Set(files.compactMap { ReplyFiles.path($0.source) }),
-                                     onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) }) { url in
+                                     onOpenFile: { fileOpenRequest = ConversationFileOpenRequest(path: $0) },
+                                     onCiteSelection: cite == nil || style == .plainReasoning ? nil : { citeSelection = $0 }) { url in
                 openURL(url)
             }
             .frame(maxWidth: ConversationMetrics.column, alignment: .leading)
@@ -87,6 +92,11 @@ struct ConversationResponse: View {
                     trailingAccessory
                         .frame(width: accessory.width, height: accessory.height, alignment: .center)
                         .offset(x: accessory.minX, y: accessory.minY)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let cite, style != .plainReasoning {
+                    ConversationCiteControl(selection: citeSelection, cite: cite)
                 }
             }
 
@@ -163,6 +173,8 @@ private struct ConversationResponseText: NSViewRepresentable {
     /// The paths of the files with chips under the reply, and what opening one does.
     var openableFiles: Set<String> = []
     var onOpenFile: ((String) -> Void)?
+    /// Told of the reader's selection while it can be cited, and of its end.
+    var onCiteSelection: ((ConversationCiteSelection?) -> Void)?
     let onOpenLink: (URL) -> Void
 
     func makeNSView(context: Context) -> ConversationResponseViewport {
@@ -176,6 +188,7 @@ private struct ConversationResponseText: NSViewRepresentable {
         textView.onOpenFile = onOpenFile
         textView.onPressWhileGrowing = isStreaming ? transcriptInteraction.perform : nil
         textView.onSelect = transcriptInteraction.perform
+        textView.onCiteSelection = onCiteSelection
         viewport.onPlaced = onPlaced
         if textView.apply(content: content, isStreaming: isStreaming, style: style, colorScheme: colorScheme) {
             viewport.invalidateIntrinsicContentSize()
@@ -231,6 +244,8 @@ final class ConversationResponseViewport: NSView {
     func placeText() {
         guard bounds.width > 0 else { return }
         textView.place(width: bounds.width)
+        // A selection's line moves with the text's width.
+        textView.reportCiteSelection()
         guard let onPlaced else { return }
         let size = textView.fittingSize(width: bounds.width)
         let placed = ConversationPlacedText(width: bounds.width, height: size.height, lastLine: textView.lastLineRect)
@@ -288,6 +303,16 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     var onPressWhileGrowing: (@MainActor () -> Void)?
     /// The reader selected text, by pointer or keyboard: the transcript keeps it in view.
     var onSelect: (@MainActor () -> Void)?
+    /// Told of the reader's selection while it can be cited: once the pointer
+    /// lets go, or as the keyboard changes it, and nil once it ends.
+    var onCiteSelection: ((ConversationCiteSelection?) -> Void)? {
+        didSet { if onCiteSelection == nil { reportedCiteSelection = nil } }
+    }
+    private var reportedCiteSelection: ConversationCiteSelection?
+    /// The reply whose selection shows its Cite button: one at a time.
+    private static weak var citing: ConversationResponseNativeTextView?
+    /// The pointer is choosing text: its selection is reported once it lets go.
+    private var choosing = false
     private var applying = false
     private var appliedContent: String?
     private var appliedStreaming: Bool?
@@ -827,7 +852,60 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         // A transcript following the live edge scrolls each new chunk under
         // the held pointer, so a selection would run on to the newest text.
         onPressWhileGrowing?()
+        choosing = true
         super.mouseDown(with: event)
+        choosing = false
+        reportCiteSelection()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { reportCiteSelection() }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { report(nil) }
+        return resigned
+    }
+
+    /// Tells the reply what the reader has selected now, where it can be cited.
+    func reportCiteSelection() {
+        guard onCiteSelection != nil, !choosing else { return }
+        report(window?.firstResponder === self ? citeSelection() : nil)
+    }
+
+    private func report(_ selection: ConversationCiteSelection?) {
+        guard let onCiteSelection, selection != reportedCiteSelection else { return }
+        if selection != nil, Self.citing !== self {
+            Self.citing?.report(nil)
+            Self.citing = self
+        }
+        reportedCiteSelection = selection
+        // Reported from layout and from SwiftUI's updates too: told after them.
+        DispatchQueue.main.async { onCiteSelection(selection) }
+    }
+
+    /// The selected text, without the whitespace around it, and its last line.
+    private func citeSelection() -> ConversationCiteSelection? {
+        guard let textStorage, let layoutManager, let textContainer else { return nil }
+        var range = NSIntersectionRange(selectedRange(), textRange)
+        let characters = textStorage.string as NSString
+        let blank = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FFFC}"))
+        func isBlank(_ index: Int) -> Bool {
+            Unicode.Scalar(characters.character(at: index)).map(blank.contains) ?? false
+        }
+        while range.length > 0, isBlank(range.location) { range.location += 1; range.length -= 1 }
+        while range.length > 0, isBlank(NSMaxRange(range) - 1) { range.length -= 1 }
+        guard range.length > 0 else { return nil }
+        let text = characters.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        var line = NSRange()
+        layoutManager.lineFragmentUsedRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: &line)
+        let lastLine = layoutManager.boundingRect(forGlyphRange: NSIntersectionRange(line, glyphs), in: textContainer)
+        return ConversationCiteSelection(text: text, lastLine: lastLine)
     }
 
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
@@ -859,6 +937,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
 
     func textViewDidChangeSelection(_ notification: Notification) {
         if !applying, selectedRange().length > 0 { onSelect?() }
+        reportCiteSelection()
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

@@ -1,0 +1,197 @@
+import AppKit
+import SwiftUI
+
+/// Text the reader chose from a reply to cite in their next message, with
+/// what they had to say about it. It waits above the composer's text, and
+/// is sent as a quote before the message.
+struct ConversationCitation: Identifiable, Equatable, Sendable {
+    let id: String
+    let text: String
+    let comment: String
+
+    init(text: String, comment: String) {
+        id = UUID().uuidString
+        self.text = text
+        self.comment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The message sent: each citation as a quote with its comment under
+    /// it, then the draft.
+    static func message(_ draft: String, citing citations: [ConversationCitation]) -> String {
+        guard !citations.isEmpty else { return draft }
+        var parts = citations.map { citation in
+            let quote = citation.text.components(separatedBy: .newlines)
+                .map { $0.isEmpty ? ">" : "> \($0)" }
+                .joined(separator: "\n")
+            return citation.comment.isEmpty ? quote : quote + "\n\n" + citation.comment
+        }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { parts.append(text) }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
+/// What a chat does with text the reader cites from one of its replies.
+/// Equal while its owner is, so the views reading it are not drawn again on
+/// each pass of the chat.
+struct ConversationCiteAction: Equatable {
+    private let owner: AnyObject
+    let perform: @MainActor (ConversationCitation) -> Void
+
+    init(owner: AnyObject, perform: @escaping @MainActor (ConversationCitation) -> Void) {
+        self.owner = owner
+        self.perform = perform
+    }
+
+    @MainActor func callAsFunction(_ citation: ConversationCitation) { perform(citation) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.owner === rhs.owner }
+}
+
+extension EnvironmentValues {
+    /// Set where a reply's selected text can be cited in the next message.
+    @Entry var conversationCite: ConversationCiteAction?
+}
+
+/// The reader's selection in a reply: its text, and the rect of its last
+/// line in the reply's coordinates, which the Cite button sits under.
+struct ConversationCiteSelection: Equatable {
+    let text: String
+    let lastLine: CGRect
+}
+
+/// The Cite button under a selection, and the comment popover it opens.
+struct ConversationCiteControl: View {
+    let selection: ConversationCiteSelection?
+    let cite: ConversationCiteAction
+    /// The selection being cited: kept while the popover is open, since
+    /// typing the comment takes the focus, and so the selection, from the reply.
+    @State private var citing: ConversationCiteSelection?
+    @State private var comment = ""
+
+    private static let buttonHeight: CGFloat = 24
+
+    var body: some View {
+        let shown = citing ?? selection
+        GeometryReader { geometry in
+            if let shown {
+                let anchor = anchor(for: shown, width: geometry.size.width)
+                Button {
+                    comment = ""
+                    citing = shown
+                } label: {
+                    Label("Cite", systemImage: "text.quote")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .frame(height: Self.buttonHeight)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WovenPalette.foreground)
+                .background(WovenPalette.background, in: Capsule())
+                .overlay(Capsule().stroke(WovenPalette.foreground.opacity(0.1), lineWidth: 1))
+                .shadow(color: WovenPalette.foreground.opacity(0.08), radius: 4, y: 2)
+                .opacity(citing == nil ? 1 : 0)
+                .help("Cite in your next message")
+                .accessibilityLabel("Cite selected text")
+                .popover(isPresented: Binding(get: { citing != nil }, set: { if !$0 { citing = nil } }),
+                         arrowEdge: .top) {
+                    ConversationCitePopover(comment: $comment, onCancel: { citing = nil }) {
+                        if let citing { cite(ConversationCitation(text: citing.text, comment: comment)) }
+                        citing = nil
+                    }
+                }
+                .fixedSize()
+                // Placed in layout, not offset, so the popover points at where it shows.
+                .padding(.leading, anchor.x)
+                .padding(.top, anchor.y)
+            }
+        }
+    }
+
+    /// Under the selection's last line, starting where it ends, kept inside the reply.
+    private func anchor(for selection: ConversationCiteSelection, width: CGFloat) -> CGPoint {
+        let line = selection.lastLine
+        let x = min(max(0, line.maxX - 24), max(0, width - 64))
+        return CGPoint(x: x, y: line.maxY + 4)
+    }
+}
+
+/// The comment the reader adds to a citation, with Cancel and Save.
+private struct ConversationCitePopover: View {
+    @Binding var comment: String
+    let onCancel: () -> Void
+    let onSave: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 12) {
+            TextField("Add an optional comment…", text: $comment, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(3...8)
+                .focused($focused)
+                .onSubmit(onSave)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            HStack(spacing: 8) {
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: onSave)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(WovenPalette.primary)
+            }
+            .controlSize(.regular)
+        }
+        .padding(14)
+        .frame(width: 340)
+        .onAppear { focused = true }
+    }
+}
+
+/// A citation waiting above the composer's text: the cited words on one
+/// line, the whole of them and the comment on hover, and a button to drop it.
+struct ConversationCitationChip: View {
+    let citation: ConversationCitation
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: "text.quote")
+                    .foregroundStyle(WovenPalette.primary)
+                    .frame(width: 25, height: 25)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Self.oneLine(citation.text))
+                        .font(.system(size: 11.5, weight: .medium))
+                    if !citation.comment.isEmpty {
+                        Text(Self.oneLine(citation.comment))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(WovenPalette.mutedForeground)
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: 220, alignment: .leading)
+            }
+            .help(citation.comment.isEmpty ? citation.text : citation.text + "\n\n" + citation.comment)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove citation")
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 5)
+        .frame(height: 34)
+        .background(WovenPalette.foreground.opacity(0.055))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Citation: \(citation.text)")
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text.components(separatedBy: .newlines).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}

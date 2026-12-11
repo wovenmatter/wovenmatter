@@ -650,7 +650,12 @@ when an intentional design change is accepted.
   an entry gap below the reply. A link in the text to one of those files opens
   it as its chip does, and one to a file without a chip stays plain text.
   In bot chats and the Forum, the pictures and chips of handed-back files
-  follow the bot's words. In reply text,
+  follow the bot's words. In an agent chat, selecting text in a reply shows a
+  small Cite button under the end of the selection, one reply at a time; it
+  opens a popover under it with an optional comment, Cancel and Save. Each
+  saved citation waits as a chip before the composer's attachments (the cited
+  words, then the comment, on one line each) and is sent as a quote, with its
+  comment under it, before the message's text. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row

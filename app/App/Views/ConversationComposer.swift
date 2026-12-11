@@ -91,6 +91,9 @@ struct ConversationComposer: View {
     @Binding var draft: String
     let attachedNoteTitle: String?
     let attachments: [AgentMessageAttachmentDraft]
+    /// Text cited from the chat's replies, sent as quotes before the message.
+    var citations: [ConversationCitation] = []
+    var onRemoveCitation: ((String) -> Void)? = nil
     let agentTools: AgentToolsStore?
     /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
     var toolsDisabled = false
@@ -232,9 +235,12 @@ struct ConversationComposer: View {
                 .foregroundStyle(WovenPalette.foreground)
                 .accessibilityLabel("\(attachedNoteTitle) shared with the agent when you send")
             }
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || !citations.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
+                        ForEach(citations) { citation in
+                            ConversationCitationChip(citation: citation) { onRemoveCitation?(citation.id) }
+                        }
                         ForEach(attachments) { attachment in
                             DraftAttachmentChip(
                                 attachment: attachment,
@@ -394,7 +400,7 @@ struct ConversationComposer: View {
     private var canSend: Bool {
         !sendDisabled
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !attachments.isEmpty)
+                || !attachments.isEmpty || !citations.isEmpty)
     }
 
     private var slashQuery: String? {
