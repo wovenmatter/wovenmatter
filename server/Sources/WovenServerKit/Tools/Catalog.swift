@@ -1492,8 +1492,8 @@ private let uiTools: [WovenTool] = [
       so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
       browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
       used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
-      To show them a page you serve, such as a dev server, `open` its localhost URL; on another Mac it is opened \
-      at your machine's tailnet address, so listen on all addresses (0.0.0.0). \
+      To show them a page a session serves, such as a dev server, `open` its localhost URL; a window on another Mac \
+      opens it at the session's machine's tailnet address, where the server must listen too. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -1606,7 +1606,7 @@ private func browserHere(_ call: ToolRequest) async -> ToolResult {
     arguments["url"] = .string(reached)
     let name = (try? await call.tools.library.machine(call.caller.machineID))?.name ?? "your machine"
     note = "This window is on another Mac, so \(url) was opened as \(reached), \(name)'s tailnet address. "
-      + "A server there answers only if it listens on all addresses (0.0.0.0), not just localhost."
+      + "The server answers there only if it listens on \(host) too, not just localhost."
   }
   let result = automationResult(
     await call.tools.ui.carryOut("browser", arguments: .object(arguments), sessionID: call.caller.sessionID,
