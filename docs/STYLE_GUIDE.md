@@ -560,8 +560,8 @@ when an intentional design change is accepted.
   (with a chevron), while it runs and once it ends, leaving the reply, an
   error, a proposed plan or an inline page in view. While it runs the header
   says what is true: "Working for 4m 12s", with "· no output for 1m 30s"
-  once the agent has shown nothing for a minute, or "Waiting on 2 subagents ·
-  4m 12s" while it waits for them. The header opens them, and
+  once the agent has shown nothing for a minute (never while it waits on the
+  person), or "Waiting on 2 subagents · 4m 12s" while it waits for them. The header opens them, and
   open they stream in chronological order. While a turn runs with its work
   folded, the newest note the agent wrote stays where the reply goes, with the
   running dots under it, until its next note or its answer takes that place;
@@ -624,12 +624,13 @@ when an intentional design change is accepted.
   input" in warning's ink while a subagent of the chat, however deep, waits
   (approval first), else show the branch glyph and how many of them are working.
 - **Live state in rows:** a chat row sweeps only while its agent works. While
-  it waits on something else, it says so beside the title instead ("Waiting
-  on 2 subagents", "Waiting on timer", "Waiting on wake-up"), in place of the
-  branch glyph's count or the timer glyph that would say the same. While a
-  turn runs, the row's time is how long ago the agent last showed output,
-  counting ("now", "45s", "4m", "1h 3m"), and after a minute without any
-  it reads "No output 4m"; a single-line row shows the same time at its end.
+  it waits on something else, its second line leads with what ("Waiting on 2
+  subagents · …", "Waiting on timer · …", "Waiting on wake-up · …"); a
+  single-line row only stops sweeping. While a turn runs, the row's time is how
+  long ago the agent last showed output, counting ("now", "45s", "4m", "1h 3m"),
+  by this Mac's clock; after a minute without any it reads "No output 4m",
+  except while the turn waits on its subagents. A single-line row shows the
+  same time at its end.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

@@ -113,6 +113,9 @@ actor Subagents {
   /// `wait_session` calls in flight, by parent, then subagent: those are
   /// not woken for until the wait ends.
   private var waits: [String: [String: Int]] = [:]
+  /// How many of the subagents each of those calls waits for still work, by
+  /// parent, then call, for the lists.
+  private var waitedWorking: [String: [UUID: Int]] = [:]
   /// Questions and approvals this machine's parents' subagents have open,
   /// by parent, then subagent, then prompt, as the subagents' owners said,
   /// until their turn has ended as synced.
@@ -521,13 +524,16 @@ actor Subagents {
   func wait(_ parentID: String, for children: [String], timeout: Duration) async
     -> (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool) {
     for child in children { waits[parentID, default: [:]][child, default: 0] += 1 }
-    sessions.board.setTurnWait(waits[parentID]?.count ?? 0, of: parentID)
+    let id = UUID()
     let deadline = ContinuousClock.now + timeout
     var result: (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool)
     while true {
       let progress = ((try? await library.subagents(of: parentID)) ?? []).filter { children.contains($0.session.id) }
       let prompts = await openPrompts(among: children, of: parentID)
-      let done = progress.allSatisfy { ($0.settled && !$0.waitingOnSubagents) || prompts[$0.session.id] != nil }
+      let working = progress.filter { !($0.settled && !$0.waitingOnSubagents) && prompts[$0.session.id] == nil }
+      waitedWorking[parentID, default: [:]][id] = working.count
+      sessions.board.setTurnWait(waitedWorking[parentID]?.values.reduce(0, +) ?? 0, of: parentID)
+      let done = working.isEmpty
       if done || ContinuousClock.now >= deadline {
         result = (progress, prompts, !done)
         break
@@ -543,7 +549,9 @@ actor Subagents {
       waits[parentID]?[child] = left > 0 ? left : nil
     }
     if waits[parentID]?.isEmpty == true { waits[parentID] = nil }
-    sessions.board.setTurnWait(waits[parentID]?.count ?? 0, of: parentID)
+    waitedWorking[parentID]?[id] = nil
+    if waitedWorking[parentID]?.isEmpty == true { waitedWorking[parentID] = nil }
+    sessions.board.setTurnWait(waitedWorking[parentID]?.values.reduce(0, +) ?? 0, of: parentID)
     // What the wait held back, such as a subagent still working, wakes the parent later.
     deliver(to: parentID)
     return result

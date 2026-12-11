@@ -583,8 +583,10 @@ private struct RunningTurnLabel: View {
     let startedAt: Date
 
     var body: some View {
-        let waiting = model?.workspace.conversation(id: sessionID)?.waiting
-        let lastOutput = model?.workspace.liveOutput(of: sessionID).at
+        let chat = model?.workspace.conversation(id: sessionID)
+        let waiting = chat?.waiting
+        // Waiting on the person is not silence.
+        let lastOutput = chat?.activity == .blocked ? nil : model?.workspace.liveOutput(of: sessionID).at
         TimelineView(.periodic(from: startedAt, by: 1)) { context in
             let ran = ConversationWorkTranscript.elapsed(context.date.timeIntervalSince(startedAt))
             if let waiting {

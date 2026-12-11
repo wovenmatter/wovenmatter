@@ -284,7 +284,7 @@ struct RailRow: View {
                 Text(title)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID, waiting: waiting) }
+                if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID) }
                 if isUnread { UnreadDot() }
                 if isRunningConversation, let conversationID, let output = appModel?.workspace.liveOutput(of: conversationID) {
                     LiveOutputTime(output: output, showsQuiet: waiting == nil)
@@ -662,7 +662,7 @@ struct ConversationRowLabel: View {
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID, waiting: waiting) }
+                if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
                 if unread { UnreadDot() }
                 Group {
                     if isRunning, let sessionID, let output = model?.workspace.liveOutput(of: sessionID) {
@@ -686,7 +686,8 @@ struct ConversationRowLabel: View {
                     }
                 }
                 .frame(width: 13, height: 13)
-                Text(subtitle)
+                // What it waits on leads the line, so the title keeps its room.
+                Text(waiting.map { "\(SessionLiveStatus.waitingText($0)) · \(subtitle)" } ?? subtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)

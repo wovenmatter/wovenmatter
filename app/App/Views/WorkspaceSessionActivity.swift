@@ -9,21 +9,10 @@ extension EnvironmentValues {
 struct WorkspaceSessionIndicators: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
-    /// What the chat waits on other than the person, said in words.
-    var waiting: SessionWaiting? = nil
     var body: some View {
         HStack(spacing: 5) {
-            if let waiting {
-                Text(SessionLiveStatus.waitingText(waiting))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            // The words count the subagents it waits on.
-            WorkspaceSubagentBadge(sessionID: sessionID, showsWorking: waiting?.kind != .subagents)
-            if waiting?.kind != .timer, waiting?.kind != .wakeUp,
-               model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
+            WorkspaceSubagentBadge(sessionID: sessionID)
+            if model?.agentTools.timers.contains(where: { $0.sessionID == sessionID && !$0.isPaused }) == true {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")
             }

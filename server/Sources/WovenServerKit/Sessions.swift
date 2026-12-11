@@ -44,18 +44,23 @@ final class RunBoard: Sendable {
         value.waiting = turnWaits[sessionID].map { SessionWaiting(kind: .subagents, count: $0) }
       } else {
         value.lastOutputAt = nil
-        value.waiting = subagents[sessionID].map { SessionWaiting(kind: .subagents, count: $0) } ?? timers[sessionID]
+        // A chat whose native session is gone can only be read: nothing it waits on reaches it.
+        value.waiting = value.run == .nativeSessionGone ? nil
+          : subagents[sessionID].map { SessionWaiting(kind: .subagents, count: $0) } ?? timers[sessionID]
       }
       return value
     }
 
-    /// Sets what subscribers hear of `sessionID` now; the subscribers to tell, if it changed.
-    mutating func publish(_ sessionID: String) -> (SessionRunState, [AsyncStream<SessionRunState>.Continuation])? {
+    /// Sets what subscribers hear of `sessionID` now, and tells them if it
+    /// changed. They hear it under the lock, so the hosts, the subagents and
+    /// the scheduler, writing from their own actors, are heard in the order
+    /// they wrote; a yield never waits.
+    mutating func publish(_ sessionID: String) {
       let value = merged(sessionID)
       let idle = value.run == .idle && value.awaiting == nil && value.waiting == nil
-      guard states[sessionID] != value, !(idle && states[sessionID] == nil) else { return nil }
+      guard states[sessionID] != value, !(idle && states[sessionID] == nil) else { return }
       states[sessionID] = idle ? nil : value
-      return (value, Array(subscribers.values))
+      for subscriber in subscribers.values { subscriber.yield(value) }
     }
   }
 
@@ -86,16 +91,13 @@ final class RunBoard: Sendable {
   }
 
   private func change(_ sessionIDs: Set<String>, _ body: (inout State) -> Void) {
-    let told = state.withLock { state -> [(SessionRunState, [AsyncStream<SessionRunState>.Continuation])] in
+    state.withLock { state in
       body(&state)
-      return sessionIDs.compactMap { state.publish($0) }
-    }
-    for (value, subscribers) in told {
-      for subscriber in subscribers { subscriber.yield(value) }
+      for id in sessionIDs { state.publish(id) }
     }
   }
 
-  /// Every session that is not idle now.
+  /// Every session that is not idle or waits on something now.
   var current: [SessionRunState] { state.withLock { Array($0.states.values) } }
 
   func subscribe() -> ([SessionRunState], AsyncStream<SessionRunState>) {
@@ -2810,6 +2812,8 @@ actor SessionHost {
     guard prompts.contains(where: { $0.id == id }) else { return }
     prompts.removeAll { $0.id == id }
     broadcast(.answered(promptID: id))
+    // Time spent waiting on the person is not silence.
+    if run == .running { outputAt = Date() }
     post()
     subagents?.promptResolved(sessionID, id)
   }

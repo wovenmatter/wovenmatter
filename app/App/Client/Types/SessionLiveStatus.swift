@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WovenProtocol
 
-/// When a session's running turn last showed output, as its owner says; nil
+/// When a session's running turn last showed output, by this Mac's clock; nil
 /// while no turn runs. One per session, apart from the overview, so only the
 /// views that show it are drawn again as it moves (`WorkspaceStore.liveOutput`).
 @MainActor
