@@ -58,7 +58,7 @@ public struct PullRequestLink: Codable, Sendable, Hashable, Identifiable {
   public var label: String { kind == .run ? (title.isEmpty ? "Run \(number)" : title) : "#\(number)" }
 }
 
-/// What a `pullRequestUpdate` notice told the agent of one watched pull
+/// What a `pullRequestUpdate` or `pullRequestEnded` notice told the agent of one watched pull
 /// request or run, saved with the notice. The owner writes it to the link in
 /// the same write as the notice, so news is told once whatever happens next,
 /// and a moved chat's new owner goes on from it.
@@ -98,6 +98,9 @@ public struct PullRequestMark: Codable, Sendable, Hashable {
 
 extension Notice.Kind {
   /// News of the pull requests and runs a chat watches (`Notice.pullRequests`),
-  /// from GitHub: what woke it, or a pull request closed that ended a watch.
+  /// from GitHub, that woke it: it starts the turn it stands for.
   public static let pullRequestUpdate = Notice.Kind(rawValue: "pullRequestUpdate")
+  /// A watch that ended without a turn: its pull request was closed, or
+  /// GitHub could not be read.
+  public static let pullRequestEnded = Notice.Kind(rawValue: "pullRequestEnded")
 }

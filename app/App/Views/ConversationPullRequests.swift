@@ -43,8 +43,8 @@ enum PullRequestStanding {
 }
 
 /// By a chat's row in the sidebar and the Inbox: "Waiting on #431" while
-/// the chat is idle and watches it, else its number in the ink of how it
-/// stands.
+/// the chat is idle (neither working nor waiting on the person) and watches
+/// it, else its number in the ink of how it stands.
 struct WorkspacePullRequestBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
@@ -52,7 +52,7 @@ struct WorkspacePullRequestBadge: View {
     var body: some View {
         if let chat = model?.workspace.conversation(id: sessionID), let link = PullRequestStanding.shown(chat.pullRequests) {
             let help = "\(link.label) \(link.title) · \(PullRequestStanding.words(link))"
-            if link.watching, chat.activity != .working {
+            if link.watching, chat.activity != .working, chat.activity != .blocked {
                 Text("Waiting on \(link.label)")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(WovenPalette.foreground)
@@ -72,17 +72,20 @@ struct WorkspacePullRequestBadge: View {
     }
 }
 
-/// Over a chat's composer: each pull request and run linked to it, how it
-/// stands, opening it on GitHub.
+/// Over a chat's composer, one line for each pull request and run linked
+/// to it that is open or watched (else the newest), how it stands, opening
+/// it on GitHub.
 struct ConversationPullRequestStrip: View {
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openURL) private var openURL
     let sessionID: String
 
     var body: some View {
-        let links = model?.workspace.conversation(id: sessionID)?.pullRequests ?? []
+        let all = model?.workspace.conversation(id: sessionID)?.pullRequests ?? []
+        let current = all.filter { $0.isOpen || $0.watching }
+        let links = current.isEmpty ? Array(all.suffix(1)) : current
         if !links.isEmpty {
-            HStack(spacing: ConversationMetrics.rowGap) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(links) { link in
                     Button {
                         if let url = URL(string: link.url) { openURL(url) }
@@ -119,7 +122,7 @@ struct ConversationPullRequestNotice: View {
         HStack(spacing: ConversationMetrics.labelGap) {
             LucideIcon(glyph: .gitPullRequest, size: 12)
             Text(notice.text).lineLimit(1)
-            if let address = notice.pullRequests?.first?.url, let url = URL(string: address) {
+            if notice.pullRequests?.count == 1, let address = notice.pullRequests?.first?.url, let url = URL(string: address) {
                 ConversationTextButton("Open") { openURL(url) }
                     .help("Open it on GitHub")
             }

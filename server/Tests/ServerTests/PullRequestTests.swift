@@ -106,11 +106,15 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   // Other commands that print its address do not.
   #expect(GitHubCommands.createdPullRequest(shell(.string("gh pr list"), output: url)) == nil)
   #expect(GitHubCommands.createdPullRequest(shell(.string("echo gh pr create"), output: url)) == nil)
+  #expect(GitHubCommands.createdPullRequest(shell(.string(#"grep -rn "gh pr create" docs/"#), output: url)) == nil)
 
   #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr merge 8 --squash --delete-branch"))) == ["8"])
-  #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr close --comment 'Not needed' \(url)"))) == ["12"])
+  #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr close --comment 'Not needed' \(url)"))) == [url])
   #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr merge --squash fix-it"))) == [])
   #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr merge 8"), failed: true)) == nil)
+  // Auto-merge merges later, and a mention ends nothing.
+  #expect(GitHubCommands.endedPullRequests(shell(.string("gh pr merge 8 --auto --squash"))) == nil)
+  #expect(GitHubCommands.endedPullRequests(shell(.string("rg 'gh pr merge' docs"))) == nil)
 }
 
 @Test func aWatchedPullRequestWakesItsChatOnceForEachChange() async throws {
@@ -138,6 +142,9 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   let woken = try #require(try await machine.updates(chat).first)
   #expect(woken.text.contains("build failed") && woken.text.contains("conflicts with main") && woken.text.contains("sam"))
   #expect(try await eventually { !machine.isRunning(chat) })
+  // Watching it again goes on from what was told.
+  _ = try await machine.call("watch_pull_request", as: chat, url: url)
+  #expect(try await machine.rows(chat).first?.told.failing == ["lint", "build"])
 
   // Checks passing only show on its link.
   github.set("acme/widgets#7", open(remarks: [remark]))

@@ -624,7 +624,7 @@ when an intentional design change is accepted.
   checks pass or it merged, danger's when checks fail or it conflicts, muted
   when closed, else ink; "Waiting on #n" replaces it while the chat is idle
   and watches it. Over the composer, one quiet line per linked pull request or
-  run: the glyph in the same ink, "#n" in medium weight, its title, then how
+  run that is open or watched, else the newest: the glyph in the same ink, "#n" in medium weight, its title, then how
   it stands ("checks failing", "conflicts", "merged"), opening it on GitHub.
   News from GitHub is one quiet row with the glyph, what changed and Open.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm

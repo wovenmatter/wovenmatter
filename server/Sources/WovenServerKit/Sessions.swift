@@ -1989,10 +1989,19 @@ actor SessionHost {
 
   /// A turn that news of a merged pull request started has ended, or a
   /// pull request it watched was closed: the chat settles, once no goal is
-  /// left to work toward.
-  private func settleAfterPullRequests() async {
-    guard run == .idle, (try? await library.session(sessionID))?.goal == nil else { return }
-    _ = try? await library.settleAfterPullRequests(sessionID)
+  /// left to work toward, unless that turn failed or was stopped.
+  private func settleAfterPullRequests(settles: Bool) async {
+    guard run == .idle else { return }
+    let goal = (try? await library.session(sessionID))?.goal
+    _ = try? await library.settleAfterPullRequests(sessionID, settles: settles && goal == nil)
+  }
+
+  /// Watches ended with no turn (a pull request closed, merged by the
+  /// agent, or out of reach): an idle chat settles as news of them asks,
+  /// and its goal goes on.
+  func pullRequestWatchesEnded() async {
+    await settleAfterPullRequests(settles: true)
+    await continueGoal()
   }
 
   /// Changes the session's choices, starting or resuming its runtime first,
@@ -2298,11 +2307,13 @@ actor SessionHost {
         await saving { try await self.finish(.notice(Notice(kind: .interrupted, text: "Stopped by \(stopper).")),
                                              id: UUID().uuidString.lowercased()) }
       }
+      // Neither a failed turn nor a stopped one did what news of its pull requests asked.
+      let did = failure == nil && !stopAsked
       // A stopped turn's harness has its message, said or not.
       await endTurn(taken: failure == nil || stopAsked)
       // Before anything starts the next turn.
       await applyPending()
-      await settleAfterPullRequests()
+      await settleAfterPullRequests(settles: did)
       if runtimeTurn {
         runtimeTurn = false
         return

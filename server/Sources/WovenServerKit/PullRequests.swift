@@ -22,7 +22,8 @@ protocol GitHubReading: Sendable {
 /// GitHub through this machine's own `gh`, as Woven's launcher runs it:
 /// with the token from Settings → GitHub, else gh's own sign-in.
 final class GitHubCLI: GitHubReading {
-  private let viewer = Mutex<String?>(nil)
+  /// The account `gh` reads as, and when it was asked: asked again hourly, for a changed sign-in.
+  private let viewer = Mutex<(login: String, at: Date)?>(nil)
 
   struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -33,7 +34,7 @@ final class GitHubCLI: GitHubReading {
     let filter = """
       {title, state, isDraft, head: .headRefOid, base: .baseRefName, mergeable, author: (.author.login // ""), \
       mergedBy: (.mergedBy.login // ""), mergeCommit: (.mergeCommit.oid // ""), \
-      checks: [.statusCheckRollup[]? | {name: (.name // .context // ""), status: (.status // ""), \
+      checks: [.statusCheckRollup[]? | {name: (.name // .context // ""), workflow: (.workflowName // ""), status: (.status // ""), \
       conclusion: (.conclusion // .state // ""), url: (.detailsUrl // .targetUrl // "")}], \
       remarks: ([.comments[]? | {author: (.author.login // ""), at: .createdAt, text: ((.body // "")[0:300]), url: (.url // "")}] \
       + [.reviews[]? | select(.submittedAt != null and (.state != "APPROVED" or (.body // "") != "")) \
@@ -70,8 +71,13 @@ final class GitHubCLI: GitHubReading {
     for check in checks {
       let status = (check["status"]?.string ?? "").uppercased()
       let conclusion = (check["conclusion"]?.string ?? "").uppercased()
-      if ["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"].contains(conclusion) {
-        failing.append(PullRequestRead.Check(name: check["name"]?.string ?? "", url: check["url"]?.string ?? ""))
+      // A cancelled check was mostly replaced by a newer run of it: it fails nothing.
+      if ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"].contains(conclusion) {
+        let name = check["name"]?.string ?? "", workflow = check["workflow"]?.string ?? ""
+        failing.append(PullRequestRead.Check(name: workflow.isEmpty || workflow == name ? name : "\(workflow) / \(name)",
+                                             url: check["url"]?.string ?? ""))
+      } else if conclusion == "CANCELLED" {
+        continue
       } else if (!status.isEmpty && status != "COMPLETED") || ["PENDING", "EXPECTED", ""].contains(conclusion) {
         pending = true
       }
@@ -91,7 +97,8 @@ final class GitHubCLI: GitHubReading {
     return PullRequestRead(
       title: value["title"]?.string ?? "", state: state, head: value["head"]?.string ?? "", base: value["base"]?.string ?? "",
       checks: checks.isEmpty ? nil : !failing.isEmpty ? .failing : pending ? .pending : .passing, failing: failing,
-      conflict: value["mergeable"]?.string == "CONFLICTING", remarks: remarks, mergedBy: text("mergedBy"),
+      conflict: value["mergeable"]?.string == "UNKNOWN" ? nil : value["mergeable"]?.string == "CONFLICTING", remarks: remarks,
+      mergedBy: text("mergedBy"),
       mergeCommit: text("mergeCommit"))
   }
 
@@ -117,12 +124,12 @@ final class GitHubCLI: GitHubReading {
     return parser.date(from: text)
   }
 
-  /// The account `gh` reads as, asked once.
+  /// The account `gh` reads as.
   private func login() async throws -> String {
-    if let known = viewer.withLock({ $0 }) { return known }
+    if let known = viewer.withLock({ $0 }), known.at.timeIntervalSinceNow > -3600 { return known.login }
     let login = try await gh(["api", "user", "--jq", ".login"]).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !login.isEmpty else { throw Failure(description: "gh did not say which GitHub account it uses.") }
-    viewer.withLock { $0 = login }
+    viewer.withLock { $0 = (login, Date()) }
     return login
   }
 
@@ -193,7 +200,7 @@ struct PullRequestNews: Sendable, Equatable {
       ], summary: "#\(row.number) was merged into \(base)\(by)", wakes: true, mark: settling)
     case .open, .draft:
       let failing = read.failing.filter { !row.told.failing.contains($0.name) }
-      let conflict = read.conflict && !row.told.conflict
+      let conflict = read.conflict == true && !row.told.conflict
       // What it told is saved to the millisecond.
       let remarks = read.remarks.filter { $0.at >= (row.told.remarksThrough ?? .distantPast).addingTimeInterval(0.001) }
       guard !failing.isEmpty || conflict || !remarks.isEmpty else { return nil }
@@ -229,7 +236,7 @@ struct PullRequestNews: Sendable, Equatable {
           + "Call `watch_pull_request` to watch it again.")
       }
       let mark = PullRequestMark(
-        id: row.id, url: row.url, head: read.head, failing: read.failing.map(\.name), conflict: read.conflict,
+        id: row.id, url: row.url, head: read.head, failing: read.failing.map(\.name), conflict: read.conflict == true,
         remarksThrough: remarks.map(\.at).max() ?? row.told.remarksThrough, quietWakes: quietWakes, ends: ends ? true : nil)
       return PullRequestNews(lines: lines, summary: "#\(row.number): " + summary.joined(separator: ", "), wakes: true, mark: mark)
     }
@@ -254,7 +261,8 @@ struct PullRequestNews: Sendable, Equatable {
 /// (`due`); it reads in the background, at most `concurrentReads` at once.
 actor PullRequestWatcher {
   static let concurrentReads = 4
-  /// Failed reads in a row after which a watch ends, as in T3.
+  /// Failed reads in a row after which a watch ends, as in T3; with the
+  /// waits between them doubling, about two hours.
   static let failureLimit = 8
 
   private let library: Library
@@ -269,6 +277,8 @@ actor PullRequestWatcher {
   /// Chats with news not yet delivered, and those being delivered to now.
   private var pending: Set<String> = []
   private var delivering: Set<String> = []
+  /// Chats whose news changed while it was being delivered.
+  private var again: Set<String> = []
   /// A chat whose delivery failed other than as busy waits until then.
   private var retries: [String: (at: Date, delay: TimeInterval)] = [:]
   private var started = false
@@ -293,8 +303,10 @@ actor PullRequestWatcher {
   }
 
   /// Starts the reads that are due and tries the news not yet delivered;
-  /// returns how long until the next read is due.
+  /// returns how long until the next read is due. Watches of chats settled
+  /// since end first.
   func due(now: Date = Date()) async -> TimeInterval {
+    _ = try? await library.endWatchesOfSettledChats()
     guard let rows = try? await library.pullRequestsToRead() else { return Scheduler.longestSleep }
     if !started {
       started = true
@@ -308,7 +320,7 @@ actor PullRequestWatcher {
         asked.remove(row.sessionID)
         continue
       }
-      let at = soon.contains(row.sessionID) ? now : lastRead[row.id].map { $0.addingTimeInterval(Self.interval(row)) } ?? now
+      let at = soon.contains(row.sessionID) ? now : lastRead[row.id].map { $0.addingTimeInterval(Self.wait(row, failures[row.id] ?? 0)) } ?? now
       guard at <= now else {
         soonest = min(soonest, at.timeIntervalSince(now))
         continue
@@ -323,6 +335,14 @@ actor PullRequestWatcher {
     soon.subtract(asked)
     for sessionID in pending where retries[sessionID].map({ $0.at <= now }) ?? true { deliver(sessionID) }
     return soonest
+  }
+
+  /// How long after a read the next is due: each failed read in a row
+  /// doubles the wait, up to half an hour, so GitHub out of reach for a
+  /// while ends no watch.
+  static func wait(_ row: PullRequestRow, _ failures: Int) -> TimeInterval {
+    guard failures > 0 else { return interval(row) }
+    return min(interval(row) * pow(2, Double(min(failures, 10))), 1800)
   }
 
   /// Something the chat's agent ran may have changed what it links (a push,
@@ -360,23 +380,29 @@ actor PullRequestWatcher {
     }
     let count = (failures[row.id] ?? 0) + 1
     failures[row.id] = count
-    // A watch that cannot be read ends, and the chat says why.
+    // A watch that cannot be read for hours ends, and the chat says why.
     guard row.watching, count >= Self.failureLimit else { return }
     failures[row.id] = nil
     let text = "Stopped watching \(row.kind == .run ? "the run" : "#\(row.number)"): GitHub could not be read "
       + "\(Self.failureLimit) times in a row. \(String(describing: error))"
-    try? await sessions.host(for: row.sessionID).record(
-      Notice(kind: .pullRequestUpdate, text: text, pullRequests: [PullRequestMark(id: row.id, url: row.url, ends: true)]),
+    guard let host = try? await sessions.host(for: row.sessionID) else { return }
+    try? await host.record(
+      Notice(kind: .pullRequestEnded, text: text, pullRequests: [PullRequestMark(id: row.id, url: row.url, ends: true)]),
       author: PullRequestNews.author)
+    await host.pullRequestWatchesEnded()
   }
 
   /// Delivers what the chat's watched links have to tell, one delivery per
-  /// chat at a time: everything in one message that starts a turn, while
-  /// the chat is idle and no question waits; never as a steer. A busy chat
-  /// gets it when its turn ends (the scheduler's next pass). News that
-  /// starts no turn (a pull request closed) is saved at once.
+  /// chat at a time; news saved during one is delivered after it: everything
+  /// in one message that starts a turn, while the chat is idle and no
+  /// question waits; never as a steer. A busy chat gets it when its turn
+  /// ends (the scheduler's next pass). News that starts no turn (a pull
+  /// request closed) is saved at once.
   private func deliver(_ sessionID: String) {
-    guard delivering.insert(sessionID).inserted else { return }
+    guard delivering.insert(sessionID).inserted else {
+      again.insert(sessionID)
+      return
+    }
     Task {
       let delivered = await self.deliverNow(sessionID)
       await self.delivered(sessionID, delivered)
@@ -396,6 +422,7 @@ actor PullRequestWatcher {
       let delay = min((retries[sessionID]?.delay ?? 15) * 2, 600)
       retries[sessionID] = (Date().addingTimeInterval(delay), delay)
     }
+    if again.remove(sessionID) != nil, outcome != .failed { deliver(sessionID) }
   }
 
   private enum Delivery { case done, held, failed }
@@ -405,30 +432,37 @@ actor PullRequestWatcher {
           !session.archived, session.runtime != .bots,
           let rows = try? await library.pullRequestRows(sessionID: sessionID) else { return .done }
     var news = rows.compactMap(PullRequestNews.of)
-    for quiet in news where quiet.silent { _ = try? await library.setWatching(quiet.mark.id, false) }
+    let silent = news.filter(\.silent)
+    for quiet in silent { _ = try? await library.setWatching(quiet.mark.id, false) }
     news.removeAll(where: \.silent)
-    guard !news.isEmpty else { return .done }
+    guard !news.isEmpty else {
+      if !silent.isEmpty, let host = try? await sessions.host(for: sessionID) { await host.pullRequestWatchesEnded() }
+      return .done
+    }
     guard let host = try? await sessions.host(for: sessionID) else { return .failed }
-    let notice = Notice(kind: .pullRequestUpdate, text: news.map(\.summary).joined(separator: " · "),
-                        pullRequests: news.map(\.mark))
+    let text = news.map(\.summary).joined(separator: " · ")
     guard news.contains(where: \.wakes) else {
       do {
-        try await host.record(notice, author: PullRequestNews.author)
+        try await host.record(Notice(kind: .pullRequestEnded, text: text, pullRequests: news.map(\.mark)),
+                              author: PullRequestNews.author)
       } catch {
         return .failed
       }
-      if await host.isIdle { _ = try? await library.settleAfterPullRequests(sessionID) }
+      await host.pullRequestWatchesEnded()
       return .done
     }
     guard await host.isIdle else { return .held }
-    let text = PullRequestNews.message(news)
+    let message = PullRequestNews.message(news)
     do {
-      try await host.send(text, attachments: [], author: PullRequestNews.author, delivered: text, steers: false,
-                          record: .notice(notice), isReport: true)
+      // Unlike a subagent's report, news goes after a stopped turn: it is new work.
+      try await host.send(message, attachments: [], author: PullRequestNews.author, delivered: message, steers: false,
+                          record: .notice(Notice(kind: .pullRequestUpdate, text: text, pullRequests: news.map(\.mark))))
       return .done
     } catch let error as ProtocolError where error.code == .busy {
       return .held
     } catch {
+      // Saved, perhaps, but the runtime did not take it: told again later.
+      try? await library.untell(rows.filter { row in news.contains { $0.mark.id == row.id } })
       return .failed
     }
   }
@@ -462,6 +496,8 @@ extension PullRequestWatcher {
                                                 url: canonical, watching: open)
     row = try await library.savePullRequestRead(row.id, read) ?? row
     lastRead[row.id] = Date()
+    // A watch that was on already goes on: what this read found is told once the turn ends.
+    if row.watching { pending.insert(sessionID) }
     if kind == .run {
       guard open else {
         return (row, "This run already finished: it \(read.checks == .passing ? "succeeded" : "failed"), so there is nothing "
@@ -477,7 +513,7 @@ extension PullRequestWatcher {
       next.append("Checks already fail on \(read.head.prefix(7)): \(read.failing.map(\.name).joined(separator: ", ")). "
         + "Act on that now; the watch wakes you only for later changes.")
     }
-    if read.conflict {
+    if read.conflict == true {
       next.append("It already conflicts with \(read.base). Act on that now.")
     }
     next.append("Woven Matter wakes you when a check fails, the branch conflicts with its base, someone else comments or "

@@ -86,8 +86,12 @@ extension Library {
   }
 
   /// What starts or makes up a turn: anything but a notice, and a report
-  /// that wakes a parent, which starts its turn before anything else is saved.
-  private static let turnItem = "(kind != 'notice' OR json_extract(body, '$.notice.kind') = '\(Notice.Kind.subagentReport.rawValue)')"
+  /// that wakes a parent or news of its pull requests, which start their
+  /// turns before anything else is saved.
+  private static let turnItem = """
+    (kind != 'notice' OR json_extract(body, '$.notice.kind') IN \
+    ('\(Notice.Kind.subagentReport.rawValue)', '\(Notice.Kind.pullRequestUpdate.rawValue)'))
+    """
   /// What ends a turn: its `turnEnded`, or the notice that its server
   /// stopped while it ran, which is all a crash leaves.
   private static let turnEnd = "(kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted'))"
@@ -346,7 +350,7 @@ extension Library {
 
   /// The subagents Stop stopped (or could not reach) in `sessionID` that no
   /// turn of it has been told of: those its notices name since its newest
-  /// message or report. A message that may be a runtime's command (`/compact`)
+  /// message, report or news of its pull requests. A message that may be a runtime's command (`/compact`)
   /// is not told, so it does not count.
   public func untoldStops(in sessionID: String) async throws -> [SubagentMark] {
     try await read { db in
@@ -354,7 +358,8 @@ extension Library {
       let since = try db.query("""
         SELECT MAX(sequence) AS sequence FROM session_items WHERE session_id = ? AND deleted = 0
           AND ((kind = 'userMessage' AND json_extract(body, '$.text') NOT LIKE '/%') OR (kind = 'notice'
-            AND json_extract(body, '$.notice.kind') = '\(Notice.Kind.subagentReport.rawValue)'))
+            AND json_extract(body, '$.notice.kind') IN ('\(Notice.Kind.subagentReport.rawValue)',
+              '\(Notice.Kind.pullRequestUpdate.rawValue)')))
         """, [session]).first?.integer("sequence") ?? 0
       var marks: [SubagentMark] = []
       for row in try db.query("""

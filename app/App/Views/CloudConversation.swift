@@ -1570,7 +1570,8 @@ struct MessageRow: View, Equatable {
             HarnessHandoffDivider(notice: notice)
         } else if message.role == .system, message.notice?.kind == .modelChanged, let notice = message.notice {
             ModelChangeDivider(notice: notice)
-        } else if message.role == .system, message.notice?.kind == .pullRequestUpdate, let notice = message.notice {
+        } else if message.role == .system, let notice = message.notice,
+                  notice.kind == .pullRequestUpdate || notice.kind == .pullRequestEnded {
             ConversationPullRequestNotice(notice: notice)
         } else if message.role == .system {
             HStack(spacing: ConversationMetrics.labelGap) {

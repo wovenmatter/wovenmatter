@@ -48,7 +48,8 @@ public struct PullRequestRead: Codable, Sendable, Hashable {
   public var checks: PullRequestLink.Checks?
   /// The checks failing on `head`, or a finished run's failed jobs.
   public var failing: [Check]
-  public var conflict: Bool
+  /// Nil while GitHub works it out (after its base moved, say).
+  public var conflict: Bool?
   /// The newest comments and reviews by others, oldest first.
   public var remarks: [Remark]
   /// Who merged it, and the commit it was merged as.
@@ -56,7 +57,7 @@ public struct PullRequestRead: Codable, Sendable, Hashable {
   public var mergeCommit: String?
 
   public init(title: String, state: PullRequestLink.State, head: String = "", base: String = "",
-              checks: PullRequestLink.Checks? = nil, failing: [Check] = [], conflict: Bool = false, remarks: [Remark] = [],
+              checks: PullRequestLink.Checks? = nil, failing: [Check] = [], conflict: Bool? = false, remarks: [Remark] = [],
               mergedBy: String? = nil, mergeCommit: String? = nil) {
     self.title = title
     self.state = state
@@ -118,7 +119,7 @@ extension Library {
 
   /// Links a pull request or run to a chat this machine owns, or finds it
   /// linked; `watching` also starts a watch, whose first read is recorded,
-  /// not told.
+  /// not told. A watch already on goes on as it is.
   public func linkPullRequest(sessionID: String, kind: PullRequestLink.Kind, repository: String, number: Int, url: String,
                               watching: Bool) async throws -> PullRequestRow {
     let machineID = machineID
@@ -130,7 +131,7 @@ extension Library {
         throw LibraryError(.notOwner(machineID: session.text("machine_id") ?? ""), "Another machine owns this session.")
       }
       let id = Self.link(sessionID: sessionID, kind: kind, repository: repository, number: number, url: url, writer)
-      if watching {
+      if watching, try writer.row("pull_requests", id)?.bool("watching") != true {
         try writer.put("pull_requests", id: id, [
           "watching": .integer(1), "told": .integer(0), "quiet_wakes": .integer(0), "closed_by_agent": .integer(0),
           "settles": .integer(0),
@@ -156,11 +157,12 @@ extension Library {
     return id
   }
 
-  /// Ends a watch, or starts one again; the link stays.
+  /// Ends a watch, or starts one again, on its owner; the link stays.
   @discardableResult
   public func setWatching(_ id: String, _ watching: Bool) async throws -> PullRequestRow? {
     try await write { writer in
-      guard let row = try writer.row("pull_requests", id), !row.bool("deleted") else { return nil }
+      guard let row = try writer.row("pull_requests", id), !row.bool("deleted"),
+            row.text("machine_id") == writer.machineID else { return nil }
       if row.bool("watching") != watching {
         var values: [String: SQLValue] = ["watching": .integer(watching ? 1 : 0)]
         if watching {
@@ -203,19 +205,64 @@ extension Library {
     }
   }
 
+  /// Ends the watches this machine keeps for chats settled since, here or
+  /// on another machine. Whether any ended.
+  @discardableResult
+  public func endWatchesOfSettledChats() async throws -> Bool {
+    let machineID = machineID
+    let settled = try await read { db in
+      try db.query("""
+        SELECT DISTINCT s.id FROM pull_requests p JOIN sessions s ON s.id = p.session_id
+        WHERE p.deleted = 0 AND p.watching = 1 AND p.machine_id = ? AND s.settled_at > 0
+          AND s.settled_at >= COALESCE((SELECT MAX(i.created_at) FROM session_items i
+            WHERE i.session_id = s.id AND i.deleted = 0 AND NOT (i.kind = 'notice'
+              AND json_extract(i.body, '$.notice.kind') = 'turnEnded')), 0)
+        """, [.text(machineID)]).compactMap { $0.text("id") }
+    }
+    guard !settled.isEmpty else { return false }
+    try await write { writer in
+      for sessionID in settled { try Self.endWatches(of: sessionID, writer) }
+    }
+    return true
+  }
+
+  /// Puts back what a notice recorded as told when its turn never came, so
+  /// the news is told again.
+  public func untell(_ rows: [PullRequestRow]) async throws {
+    try await write { writer in
+      for told in rows {
+        guard let row = try writer.row("pull_requests", told.id), !row.bool("deleted"),
+              row.text("machine_id") == writer.machineID else { continue }
+        let values: [String: SQLValue] = [
+          "told_head": .text(told.told.head), "told_failing": .text(Self.json(told.told.failing)),
+          "told_conflict": .integer(told.told.conflict ? 1 : 0),
+          "told_remarks": .integer(told.told.remarksThrough.map(Self.millis) ?? 0),
+          "quiet_wakes": .integer(Int64(told.told.quietWakes)), "watching": .integer(told.watching ? 1 : 0),
+          "settles": .integer(told.settles ? 1 : 0),
+        ]
+        let changed = values.filter { row[$0.key] != $0.value }
+        if !changed.isEmpty { try writer.put("pull_requests", id: told.id, changed) }
+      }
+    }
+  }
+
   /// Saves what was read. The first read of a watch is its baseline: it is
   /// recorded as told. After it, what no longer holds is no longer counted
   /// as told (a check that passed again, a conflict resolved), so it is told
-  /// when it comes back; a new head starts its checks afresh.
+  /// when it comes back; a new head starts its checks afresh. A conflict
+  /// GitHub has not worked out keeps what was last read. Only the owner
+  /// saves: a read that lands after its chat moved is dropped.
   @discardableResult
   public func savePullRequestRead(_ id: String, _ read: PullRequestRead) async throws -> PullRequestRow? {
     let failing = String(decoding: try Wire.encoder.encode(read.failing), as: UTF8.self)
     let remarks = String(decoding: try Wire.encoder.encode(read.remarks), as: UTF8.self)
     return try await write { writer in
-      guard let row = try writer.row("pull_requests", id), !row.bool("deleted") else { return nil }
+      guard let row = try writer.row("pull_requests", id), !row.bool("deleted"),
+            row.text("machine_id") == writer.machineID else { return nil }
+      let conflict = read.conflict ?? row.bool("conflict")
       var values: [String: SQLValue] = [
         "title": .text(read.title), "state": .text(read.state.rawValue), "head": .text(read.head), "base": .text(read.base),
-        "checks": .text(read.checks?.rawValue ?? ""), "failing": .text(failing), "conflict": .integer(read.conflict ? 1 : 0),
+        "checks": .text(read.checks?.rawValue ?? ""), "failing": .text(failing), "conflict": .integer(conflict ? 1 : 0),
         "remarks": .text(remarks), "merged_by": .text(read.mergedBy ?? ""), "merge_commit": .text(read.mergeCommit ?? ""),
       ]
       if (row.integer("read_at") ?? 0) == 0 { values["read_at"] = .integer(Writer.now()) }
@@ -225,15 +272,17 @@ extension Library {
           values["told"] = .integer(1)
           values["told_head"] = .text(read.head)
           values["told_failing"] = .text(Self.json(names))
-          values["told_conflict"] = .integer(read.conflict ? 1 : 0)
+          values["told_conflict"] = .integer(conflict ? 1 : 0)
           values["told_remarks"] = .integer(read.remarks.map { Self.millis($0.at) }.max() ?? 0)
-        } else if row.text("told_head") != read.head {
-          values["told_head"] = .text(read.head)
-          values["told_failing"] = .text("[]")
         } else {
-          let told = Self.strings(row.text("told_failing"))
-          values["told_failing"] = .text(Self.json(told.filter(names.contains)))
-          if !read.conflict { values["told_conflict"] = .integer(0) }
+          if row.text("told_head") != read.head {
+            values["told_head"] = .text(read.head)
+            values["told_failing"] = .text("[]")
+          } else {
+            let told = Self.strings(row.text("told_failing"))
+            values["told_failing"] = .text(Self.json(told.filter(names.contains)))
+          }
+          if read.conflict == false { values["told_conflict"] = .integer(0) }
         }
       }
       let changed = values.filter { row[$0.key] != $0.value }
@@ -244,18 +293,23 @@ extension Library {
   }
 
   /// A turn of the chat that its pull requests' news started has ended, or
-  /// news that starts none was saved: the chat settles, unless it is pinned
-  /// in the Inbox. Whether it settled.
+  /// news that starts none was saved: with `settles`, the chat settles,
+  /// unless it is pinned in the Inbox, and its other watches end; without
+  /// (the turn failed or was stopped, or a goal goes on), it stays where it
+  /// is. Either way that news settles nothing later. Whether it settled.
   @discardableResult
-  public func settleAfterPullRequests(_ sessionID: String) async throws -> Bool {
+  public func settleAfterPullRequests(_ sessionID: String, settles: Bool) async throws -> Bool {
     try await write { writer in
-      let due = try writer.db.query("SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND settles = 1",
-                                    [.text(sessionID)]).compactMap { $0.text("id") }
+      let due = try writer.db.query("""
+        SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND settles = 1 AND machine_id = ?
+        """, [.text(sessionID), .text(writer.machineID)]).compactMap { $0.text("id") }
       guard !due.isEmpty else { return false }
       for id in due { try writer.put("pull_requests", id: id, ["settles": .integer(0)]) }
-      guard let session = try writer.row("sessions", sessionID), !session.bool("deleted"), !session.bool("inbox_pinned") else {
+      guard settles, let session = try writer.row("sessions", sessionID), !session.bool("deleted"),
+            !session.bool("inbox_pinned") else {
         return false
       }
+      try Self.endWatches(of: sessionID, writer)
       let newest = try writer.db.query(
         "SELECT MAX(created_at) AS newest FROM session_items WHERE session_id = ? AND deleted = 0 AND \(Self.shownItem)",
         [.text(sessionID)]).first?.integer("newest") ?? 0
@@ -304,10 +358,13 @@ extension Library {
     }
   }
 
-  /// Settling a chat ends its watches: the person is done with it.
+  /// Settling a chat ends its watches: the person is done with it. Only
+  /// its owner writes them; another machine's settle reaches it by sync
+  /// (`endWatchesOfSettledChats`).
   static func endWatches(of sessionID: String, _ writer: Writer) throws {
-    for id in try writer.db.query("SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND watching = 1",
-                                  [.text(sessionID)]).compactMap({ $0.text("id") }) {
+    for id in try writer.db.query("""
+      SELECT id FROM pull_requests WHERE session_id = ? AND deleted = 0 AND watching = 1 AND machine_id = ?
+      """, [.text(sessionID), .text(writer.machineID)]).compactMap({ $0.text("id") }) {
       try writer.put("pull_requests", id: id, ["watching": .integer(0)])
     }
   }
@@ -375,11 +432,11 @@ extension Library {
 /// tool calls, whatever runtime ran them: the command a call ran is in its
 /// input (`command`, a string or an argument list, or `cmd`), else, for a
 /// command call, its title. A command counts only where a shell would run
-/// it: at the start of the line or after `&&`, `;`, `|`, `(`, `$(`, a quote
-/// (`sh -lc '…'`), after variable assignments and `env`, `timeout N` and
-/// the like. So `echo gh pr create` is not one.
+/// it: at the start of the line or after `&&`, `;`, `|`, `(` or `$(`, after
+/// variable assignments and `env`, `timeout N` and the like. So `echo gh pr
+/// create`, `grep "gh pr merge"` and a quoted mention are not one.
 public enum GitHubCommands {
-  private static let lead = #"(?:^|[;&|(\n`"']|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:sudo|env|command|exec|time|nohup|timeout\s+\S+)\s+)*(?:\S*/)?"#
+  private static let lead = #"(?:^|[;&|(\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:sudo|env|command|exec|time|nohup|timeout\s+\S+)\s+)*(?:\S*/)?"#
   private static let created = regex(lead + #"gh\s+pr\s+create\b"#)
   private static let ended = regex(lead + #"gh\s+pr\s+(?:merge|close)\b([^;&|\n`)]*)"#)
   private static let touching = regex(lead + #"(?:git\s+push\b|gh\s+(?:pr|run)\s+[a-z])"#)
@@ -402,7 +459,8 @@ public enum GitHubCommands {
 
   /// The pull requests a successful `gh pr merge` or `gh pr close` names:
   /// numbers and addresses, or none for a branch's (any of the chat's). Nil
-  /// when the call ran neither.
+  /// when the call ran neither, only asked for help, or turned on
+  /// auto-merge, which merges later, when the chat is told.
   public static func endedPullRequests(_ call: ToolCall) -> [String]? {
     guard !call.failed else { return nil }
     var found: [String]?
@@ -411,6 +469,7 @@ public enum GitHubCommands {
         var targets = found ?? []
         let arguments = Range(match.range(at: 1), in: command).map { command[$0] } ?? ""
         var words = Self.words(arguments)[...]
+        if words.contains(where: { ["--help", "-h", "--auto", "--disable-auto"].contains($0) }) { continue }
         while let word = words.popFirst() {
           if word.hasPrefix("-") {
             if valued.contains(word) { _ = words.popFirst() }
@@ -418,7 +477,9 @@ public enum GitHubCommands {
           }
           // A number or an address names one; a branch is taken as the chat's own.
           let target = word.hasPrefix("#") ? String(word.dropFirst()) : word
-          if let (_, number) = pullRequest(at: target) { targets.append(String(number)) }
+          if let (repository, number) = pullRequest(at: target) {
+            targets.append("https://github.com/\(repository)/pull/\(number)")
+          }
           else if Int(target) != nil { targets.append(target) }
           break
         }

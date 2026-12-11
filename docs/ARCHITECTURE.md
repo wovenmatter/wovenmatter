@@ -631,25 +631,31 @@ while its checks run and every three minutes after, the rest of its open ones
 every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 
 - **Waking.** What a read finds that the chat was not told wakes it through
-  `SessionHost.send`, as a report does, all of one pass in one message:
-  checks newly failing on its head, a new conflict with its base, and new
-  comments and reviews by anyone but the account `gh` uses. Checks that pass
-  only show on its link. A busy chat hears it when its turn ends. The notice
-  that wakes it carries what it told (`PullRequestMark`), written to the
-  link in the same write, so nothing is told twice, after a restart or on
-  another owner. Ten comment-only wakes in a row end a watch, and a watched
-  run wakes its chat once, when it finishes. The agent hands the pull
-  request to the person without waiting on CI.
+  `SessionHost.send`, all of one pass in one message: checks newly failing
+  on its head, a new conflict with its base, and new comments and reviews
+  by anyone but the account `gh` uses and the pull request's author (agents
+  post as them; an approval with nothing said asks nothing). Checks that
+  pass or were cancelled only show on its link. A busy chat hears it when
+  its turn ends, never as a steer, and a stopped one hears it too: it is new
+  work. The notice that wakes it (`pullRequestUpdate`) carries what it told
+  (`PullRequestMark`), written to the link in the same write, so nothing is
+  told twice, after a restart or on another owner; news the runtime did not
+  take is put back to be told again. Ten comment-only wakes in a row end a
+  watch, and a watched run wakes its chat once, when it finishes. Reads that
+  fail wait twice as long each time, and eight in a row end the watch. The
+  agent hands the pull request to the person without waiting on CI.
 - **Merging.** A pull request the agent merged or closed itself ends its
   watch in silence. One merged by someone else wakes the chat once to switch
   back to its base, pull and remove its worktree; one closed unmerged only
-  says so. Either settles the chat once its turn ends, unless it is pinned
-  in the Inbox. Settling a chat ends its watches, and a goal is not met while
-  a watch remains.
+  says so (`pullRequestEnded`). Either settles the chat once its turn ends,
+  unless that turn failed or was stopped, a goal goes on, or it is pinned in
+  the Inbox. Settling a chat, on any machine, ends its watches on its owner.
+  A goal is not met while a watch remains, and goes on when one ends.
 - **The chat.** The chat's row in the sidebar and the Inbox shows its pull
   request's number in the color of how it stands, or "Waiting on #n" while
   it is idle and watches it; over the composer, each linked pull request and
-  run shows how it stands and opens it on GitHub.
+  run that is open or watched (else the newest) shows how it stands and opens
+  it on GitHub.
 
 ### Switching harness
 
@@ -1011,7 +1017,8 @@ window holds, and returns a screenshot; it saves nothing.
   object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
-  `send_file`) is always offered to sessions. Bots are offered only the tools meant for them,
+  `send_file`, `watch_pull_request` and `unwatch_pull_request`) is always
+  offered to sessions. Bots are offered only the tools meant for them,
   and a call to any other is refused. Bots have the same groups, in the synced
   setting `bots.wovenTools`: **Give bots Woven MCP** for all of them, each
   bot's access, which can be revoked, the groups every bot may use, and a bot's
