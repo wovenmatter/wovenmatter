@@ -69,21 +69,43 @@ export class Speeds {
     return [standard, ...faster];
   }
 
+  // The signed-in ChatGPT account and its token, if any.
+  async chatgpt() {
+    const resolved = await this.runtime.getAuth(codexProvider).catch(() => undefined);
+    const token = resolved?.auth?.apiKey;
+    const account = token ? chatgptAccount(token) : undefined;
+    return account ? { token, account } : undefined;
+  }
+
+  // The tiers saved for `account`, unless this process holds them already.
+  async loadSaved(account) {
+    if (this.codex?.account === account) return;
+    const saved = JSON.parse(await readFile(this.file, 'utf8').catch(() => 'null'));
+    // Another account's tiers never stand for this one's.
+    this.codex = saved?.account === account && saved.models && typeof saved.models === 'object' ? saved : undefined;
+  }
+
+  // What a chat needs before it says its options, so the speed Woven gives it as it opens is
+  // there to take: the account's saved tiers, however old, or with none saved, its catalog.
+  async ready() {
+    try {
+      const signedIn = await this.chatgpt();
+      if (!signedIn) { this.codex = undefined; return; }
+      await this.loadSaved(signedIn.account);
+    } catch {}
+    if (!this.codex) await this.refresh();
+  }
+
   // Reads the account's ChatGPT tiers: from the saved copy while it is the same account's and
   // under an hour old, else from its Codex catalog. Resolves true when what is offered changed.
   async refresh() {
     this.loading ??= (async () => {
       const before = JSON.stringify(this.codex?.models ?? null);
       try {
-        const auth = await this.runtime.getAuth(codexProvider).catch(() => undefined);
-        const token = auth?.apiKey;
-        const account = token ? chatgptAccount(token) : undefined;
-        if (!account) { this.codex = undefined; return false; }
-        if (this.codex?.account !== account) {
-          const saved = JSON.parse(await readFile(this.file, 'utf8').catch(() => 'null'));
-          // Another account's tiers never stand for this one's.
-          this.codex = saved?.account === account && saved.models && typeof saved.models === 'object' ? saved : undefined;
-        }
+        const signedIn = await this.chatgpt();
+        if (!signedIn) { this.codex = undefined; return before !== 'null'; }
+        const { token, account } = signedIn;
+        await this.loadSaved(account);
         if (this.codex && Date.now() - this.codex.checkedAt < refreshAfter) return before !== JSON.stringify(this.codex.models);
         const release = await this.codexRelease();
         const response = await this.fetch(`${codexModelsURL}?client_version=${encodeURIComponent(release)}`, {

@@ -15,13 +15,15 @@ const catalog = { models: [
   { slug: 'gpt-luna', service_tiers: [] },
 ] };
 
-async function speeds(t, { account = 'one', claude } = {}) {
-  const dataDirectory = await mkdtemp(join(tmpdir(), 'woven-speed-'));
-  t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+async function speeds(t, { account = 'one', claude, dataDirectory } = {}) {
+  if (!dataDirectory) {
+    dataDirectory = await mkdtemp(join(tmpdir(), 'woven-speed-'));
+    t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+  }
   const asked = [];
   const value = new Speeds({
     dataDirectory, claude,
-    runtime: { getAuth: async () => ({ apiKey: token(account) }) },
+    runtime: { getAuth: async () => ({ auth: { apiKey: token(account) }, source: 'test' }) },
     codexRelease: async () => '1.2.3',
     fetch: async (url, init) => { asked.push({ url, init }); return new Response(JSON.stringify(catalog)); },
   });
@@ -41,6 +43,15 @@ test("ChatGPT speeds are the account's own tiers for each model, standard first"
   // Within the hour the saved tiers stand.
   assert.equal(await value.refresh(), false);
   assert.equal(asked.length, 1);
+  // Another chat's process has them before it says its options, without asking again.
+  const reopened = await speeds(t, { dataDirectory: value.file.slice(0, -'/codex-speeds.json'.length) });
+  await reopened.value.ready();
+  assert.equal(reopened.asked.length, 0);
+  assert.deepEqual(reopened.value.offered({ provider: 'openai-codex', id: 'gpt-sol' }), ['standard', 'fast', 'ultrafast']);
+  // Another account's are not its own.
+  const other = await speeds(t, { account: 'two', dataDirectory: value.file.slice(0, -'/codex-speeds.json'.length) });
+  await other.value.ready();
+  assert.equal(other.asked.length, 1);
 });
 
 test('a ChatGPT request at a faster speed names its service tier, and one at standard speed none', async t => {

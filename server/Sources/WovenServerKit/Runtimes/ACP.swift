@@ -642,10 +642,11 @@ actor ACPState {
 
   /// The speed and speeds the `speed` options say. An option whose values
   /// are speeds gives them as they are. Otherwise each switch adds its own
-  /// speed after the standard one, unless it reads off with the reason it
-  /// cannot serve this account (Claude Code's "Fast mode — not available on
-  /// the free plan"), and the speed is the switch that is on.
-  static func speeds(_ options: [JSONValue]) -> (speed: String?, speeds: [SessionOption], select: String?, switches: [String: Bool]) {
+  /// speed after the standard one, and the speed is the switch that is on.
+  /// With `saysRefusals` (Claude Code), a switch that reads off with the
+  /// reason it cannot serve this account ("Faster responses on supported
+  /// models — not available on the free plan") is left out.
+  static func speeds(_ options: [JSONValue], saysRefusals: Bool) -> (speed: String?, speeds: [SessionOption], select: String?, switches: [String: Bool]) {
     let isSwitch = { (option: JSONValue) in
       option["type"]?.string == "boolean" || Set(choices(option["options"]).map(\.id)) == ["off", "on"]
     }
@@ -660,7 +661,7 @@ actor ACPState {
       guard let id = option["id"]?.string else { continue }
       let on = option["currentValue"]?.bool ?? (option["currentValue"]?.string == "on")
       let detail = option["description"]?.string
-      if !on, detail?.contains(" — ") == true { continue }
+      if saysRefusals, !on, detail?.contains(" — ") == true { continue }
       if on { speed = id }
       var name = option["name"]?.string ?? id
       if name.hasSuffix(" mode") { name.removeLast(" mode".count) }
@@ -706,7 +707,7 @@ actor ACPState {
         configuration.thinking = nil
         configuration.thinkingLevels = []
       }
-      (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(speedOptions)
+      (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(speedOptions, saysRefusals: profile.kind == .claudeCode)
     }
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true

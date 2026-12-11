@@ -143,13 +143,13 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "turbo")).speed == "ultrafast-mode")
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "standard")).speed == "standard")
 
-  // A switch that is off and says why the account cannot use it is not offered.
+  // A Claude Code switch that is off and says why the account cannot use it is not offered.
   let value = { (text: String) in JSONValue.string(text) }
   let refused = ACPState.speeds([.object([
     "id": value("fast"), "name": value("Fast mode"), "category": value("speed"), "type": value("select"),
     "currentValue": value("off"), "description": value("Faster responses on supported models — not available on the free plan"),
     "options": .array(["off", "on"].map { .object(["value": value($0), "name": value($0.capitalized)]) }),
-  ])])
+  ])], saysRefusals: true)
   #expect(refused.speeds.isEmpty && refused.speed == nil)
 }
 
