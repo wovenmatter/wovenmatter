@@ -147,7 +147,7 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
 
   let device = try #require(try await phone.machine(phone.machineID))
   let toA = try await a.dial(Hello(role: .device, machine: device, appVersion: "older", libraryShape: Schema.shape))
-  let following = Task { try await phone.follow(toA, machineID: a.server.machineID) }
+  let following = Task { try await keepLevel(phone, with: toA, machineID: a.server.machineID) }
   defer { following.cancel() }
 
   // The device's chat reaches A, and from A a second server.
@@ -212,6 +212,21 @@ func aDeviceAndTheServersConvergeOverTheConnectionTheDeviceOpens() async throws 
   #expect(try await eventually { phone.isRemoved })
   #expect(try await eventually { try await a.server.library.session(chat.id) == nil })
   #expect(try await onA.call(ListDevices()).isEmpty)
+}
+
+/// Keeps a device's library and a server's level, as the device does: pulls
+/// whenever the server announces a change and pushes whenever the library changes.
+private func keepLevel(_ library: Library, with client: Client, machineID: String) async throws {
+  let announced = try await client.subscribe(SubscribeLibrary())
+  let changes = library.changes()
+  try await library.pull(from: client, machineID: machineID)
+  try await library.push(to: client)
+  try await withThrowingTaskGroup(of: Void.self) { group in
+    group.addTask { for try await _ in announced.events { try await library.pull(from: client, machineID: machineID) } }
+    group.addTask { for await _ in changes { try await library.push(to: client) } }
+    defer { group.cancelAll() }
+    try await group.next()
+  }
 }
 
 /// A dotted IPv4 address, built so the tree holds no address but loopback.

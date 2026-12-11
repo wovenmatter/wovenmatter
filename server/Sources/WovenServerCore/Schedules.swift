@@ -44,12 +44,16 @@ package enum ScheduleBook {
     switch draft.kind {
     case .task:
       guard !draft.title.isEmpty, !draft.prompt.isEmpty else { throw ProtocolError(.badRequest, "A task needs a title and a prompt.") }
+      // A task runs on a machine, never on an iPhone or iPad in the project.
+      let machines = Set(try await library.machines().map(\.id))
       if let projectID = draft.projectID {
         guard let project = try await library.project(projectID) else { throw ProtocolError(.notFound, "No project \(projectID).") }
-        if draft.machineID.isEmpty { draft.machineID = project.defaultMachineID ?? project.machineIDs.first ?? here }
+        if draft.machineID.isEmpty {
+          draft.machineID = ([project.defaultMachineID].compactMap { $0 } + project.machineIDs).first(where: machines.contains) ?? here
+        }
       }
       if draft.machineID.isEmpty { draft.machineID = here }
-      guard try await library.machines().contains(where: { $0.id == draft.machineID }) else {
+      guard machines.contains(draft.machineID) else {
         throw ProtocolError(.notFound, "No device \(draft.machineID).")
       }
       if let sessionID = draft.sessionID, let session = try await library.session(sessionID) {

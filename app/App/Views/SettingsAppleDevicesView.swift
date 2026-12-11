@@ -48,7 +48,7 @@ struct SettingsAppleDevicesView: View {
         if let code = devices.connectionCode {
             SettingsSection(
                 title: "Connect an iPhone or iPad",
-                detail: "Open Woven Matter on your iPhone or iPad and scan this code, or type it. Both need to be on the same tailnet."
+                detail: "Scan or type this code in Woven Matter on an iPhone or iPad on the same tailnet."
             ) {
                 HStack(alignment: .center, spacing: 24) {
                     ConnectionQRCode(link: code.link(scheme: Self.linkScheme))

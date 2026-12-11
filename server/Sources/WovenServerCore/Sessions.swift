@@ -625,12 +625,12 @@ package actor SessionManager {
     return (choices, used)
   }
 
-  /// The host of a session this machine owns. A session another machine
-  /// owns is refused with `notOwner`: its live view is on that machine. One
-  /// a device owns cannot be reached at all.
   /// The session's host when one is open; never opens one.
   package func openHost(for sessionID: String) -> SessionHost? { hosts[sessionID] }
 
+  /// The host of a session this machine owns. A session another machine
+  /// owns is refused with `notOwner`: its live view is on that machine. One
+  /// a device owns cannot be reached at all.
   package func host(for sessionID: String) async throws -> SessionHost {
     if let host = hosts[sessionID] { return host }
     await restoreHarnesses(sessionID)
@@ -685,7 +685,7 @@ package actor SessionManager {
   package func switching(_ sessionID: String, to kind: RuntimeKind, picked: SessionChoices) async throws -> HarnessSwitch {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw ProtocolError(.notOwner, "This session runs on another machine.", machineID: session.machineID)
+      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
     guard session.runtime != .bots, kind != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
     guard let runtime = runtimes[kind] else { throw ProtocolError(.badRequest, missing(kind.rawValue)) }
@@ -706,7 +706,7 @@ package actor SessionManager {
   package func switchChoices(_ sessionID: String, to kind: RuntimeKind, picked: SessionChoices) async throws -> RuntimeChoices {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw ProtocolError(.notOwner, "This session runs on another machine.", machineID: session.machineID)
+      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
     let earlier = try await library.parkedNativeSession(sessionID, runtime: kind)?.choices
     return Self.switchChoices(earlier: earlier, firstUse: await newSessionChoices(kind, model: picked.model), picked: picked)
@@ -750,7 +750,7 @@ package actor SessionManager {
             continuation: String? = nil) async throws -> Session {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     guard session.machineID == library.machineID else {
-      throw ProtocolError(.notOwner, "This session runs on another machine.", machineID: session.machineID)
+      throw await notOwner(session.machineID, "This session runs on another machine.", library: library)
     }
     guard session.runtime != .bots else { throw ProtocolError(.badRequest, "A bot's chat stays with the bots.") }
     if let folderID {

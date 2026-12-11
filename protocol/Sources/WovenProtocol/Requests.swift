@@ -664,7 +664,7 @@ public struct SyncPull: Request {
 
 /// How far this server has received the calling device's rows: the cursor
 /// the device pulls its own library after, for `sync.push`. Only a device
-/// asks, on the same release as the server.
+/// asks, while its library has the server's shape.
 public struct SyncCursor: Request {
   public static let method = "sync.cursor"
   public typealias Reply = Int64
@@ -673,8 +673,8 @@ public struct SyncCursor: Request {
 
 /// Rows of the calling device's library, as its own `pull` returned them.
 /// The server applies them as if it had pulled them and records `page.next`
-/// as its cursor for the device. Only a device sends it, on the same release
-/// as the server.
+/// as its cursor for the device. Only a device sends it, while its library
+/// has the server's shape.
 public struct SyncPush: Request {
   public static let method = "sync.push"
   public typealias Reply = Done

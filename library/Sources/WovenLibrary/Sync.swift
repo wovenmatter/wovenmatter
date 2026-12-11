@@ -112,27 +112,6 @@ extension Library {
     }
   }
 
-  /// Keeps a device's library and one server's level over the connection
-  /// the device opened and said hello on, until the connection closes or
-  /// this device is removed: pulls whenever the server announces a change
-  /// and pushes whenever this library changes. `machineID` is the server's.
-  public func follow(_ client: Client, machineID: String) async throws {
-    let announced = try await client.subscribe(SubscribeLibrary())
-    let changes = changes()
-    try await pull(from: client, machineID: machineID)
-    try await push(to: client)
-    try await withThrowingTaskGroup(of: Void.self) { group in
-      group.addTask {
-        for try await _ in announced.events { try await self.pull(from: client, machineID: machineID) }
-      }
-      group.addTask {
-        for await _ in changes { try await self.push(to: client) }
-      }
-      defer { group.cancelAll() }
-      try await group.next()
-    }
-  }
-
   /// Writes columns of a synced row by its table's rule. The typed
   /// operations are built on this; areas without typed operations yet use it.
   @discardableResult
