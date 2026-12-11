@@ -1445,8 +1445,8 @@ actor SessionHost {
   /// it, with why. A new one (a continued or moved chat's, or a harness's
   /// the chat has not run on) is given the conversation so far; one the chat
   /// left for another harness and picked up again, or whose last turn
-  /// failed or was stopped before it said anything, what was said since,
-  /// without notices. One level with the chat, or that missed nothing worth
+  /// failed (or the server stopped) before it said anything, what was said
+  /// since, without notices, the latter saying it is given again. One level with the chat, or that missed nothing worth
   /// a line, is given nothing. When what it missed cannot be read, the
   /// message does not go.
   private func handover() async throws -> (note: String, again: Bool)? {
