@@ -162,7 +162,9 @@ export class Session {
     this.harness = await Harness.open(this.storage, {
       models, registry,
       env: target => new NodeExecutionEnv({ cwd: target.cwd ?? this.cwd }),
-      settings: { toolExecution: 'parallel', compaction: { enabled: true } },
+      // A person often takes longer than Pi's default five minutes between messages, so the
+      // conversation stays cached for Pi's long lifetime: an hour on Anthropic, a day on OpenAI.
+      settings: { toolExecution: 'parallel', compaction: { enabled: true }, stream: { cacheRetention: 'long' } },
     }, context);
     this.conversation = await this.harness.root(context, { agent: { cwd: this.cwd } });
     const agent = await this.harness.snapshot(AgentDoc, this.conversation.id, context);
