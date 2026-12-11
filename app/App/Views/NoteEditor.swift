@@ -41,6 +41,8 @@ final class NoteEditorController {
     @ObservationIgnored private var onChange: ((NoteDocument) -> Void)?
     @ObservationIgnored private var documentText: NSAttributedString?
     @ObservationIgnored private var undoObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var linkPopover: NSPopover?
+    @ObservationIgnored private var linkPopoverDelegate: NoteLinkPopoverDelegate?
     private(set) var canUndo = false
     private(set) var canRedo = false
     /// The font where the selection starts, or the caret's typing font.
@@ -542,9 +544,83 @@ final class NoteEditorController {
         textView.didChangeText()
     }
 
-    func setLink(_ value: String?) {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        applyAttribute(.link, value: trimmed.flatMap(URL.init(string:)))
+    /// Opens the link field beside the selected text, or beside the link the
+    /// caret is in. With nothing selected, the address becomes the linked text.
+    func editLink(theme: WovenTheme) {
+        guard let textView, textView.isEditable, let storage = textView.textStorage,
+              let window = textView.window else { return }
+        var range = editableRange(in: textView)
+        var current: Any?
+        if range.length > 0 {
+            current = storage.attribute(.link, at: range.location, effectiveRange: nil)
+        } else {
+            // The caret at either end of a link edits that link.
+            let full = NSRange(location: 0, length: storage.length)
+            for location in [range.location, range.location - 1] where location >= 0 && location < storage.length {
+                var linkRange = NSRange(location: NSNotFound, length: 0)
+                if let value = storage.attribute(.link, at: location, longestEffectiveRange: &linkRange, in: full) {
+                    current = value
+                    range = linkRange
+                    break
+                }
+            }
+        }
+        let address = (current as? URL)?.absoluteString ?? current as? String ?? ""
+
+        linkPopover?.close()
+        let popover = NSPopover()
+        let delegate = NoteLinkPopoverDelegate(textView: textView)
+        popover.behavior = .transient
+        popover.delegate = delegate
+        popover.appearance = textView.effectiveAppearance
+        let editor = NoteLinkEditor(
+            address: address,
+            hasLink: current != nil,
+            apply: { [weak self, weak popover] value in
+                popover?.close()
+                self?.applyLink(Self.linkURL(value), to: range)
+            },
+            remove: { [weak self, weak popover] in
+                popover?.close()
+                self?.applyLink(nil, to: range)
+            }
+        )
+        let host = NSHostingController(rootView: editor.environment(\.wovenTheme, theme))
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        let selection = textView.firstRect(forCharacterRange: range, actualRange: nil)
+        var anchor = textView.convert(window.convertFromScreen(selection), from: nil)
+        anchor.size.width = max(anchor.width, 1)
+        popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
+        linkPopover = popover
+        linkPopoverDelegate = delegate
+    }
+
+    /// An address as typed, with `https://` added when it names no scheme.
+    private static func linkURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let url = URL(string: trimmed), url.scheme != nil { return url }
+        return URL(string: "https://" + trimmed)
+    }
+
+    private func applyLink(_ url: URL?, to range: NSRange) {
+        guard let textView, let storage = textView.textStorage, NSMaxRange(range) <= storage.length else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.setSelectedRange(range)
+        if range.length == 0 {
+            guard let url else { return }
+            var attributes = textView.typingAttributes
+            attributes[.link] = url
+            attributes.removeValue(forKey: .noteDatabaseLink)
+            attributes.removeValue(forKey: .noteDatabaseValueID)
+            textView.insertText(NSAttributedString(string: url.absoluteString, attributes: attributes),
+                                replacementRange: range)
+            return
+        }
+        applyAttribute(.link, value: url)
+        // Typing goes on after the link; a space there ends it.
+        textView.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
     }
 
     func insertTable(rows: Int = 3, columns: Int = 3) {
@@ -1266,6 +1342,8 @@ struct NoteEditor: NSViewRepresentable {
             var attributes = storage.attributes(at: location, effectiveRange: nil)
             attributes.removeValue(forKey: .noteDatabaseLink)
             attributes.removeValue(forKey: .noteDatabaseValueID)
+            // Typing before a link that starts a paragraph does not join it.
+            if location == selection.location { attributes.removeValue(forKey: .link) }
             textView.typingAttributes = attributes
         }
 
@@ -1316,6 +1394,7 @@ private final class NoteTextView: NSTextView, NoteFindable {
     override var undoManager: UndoManager? { noteUndoManager }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        endLinkBeforeSpace(insertString, replacementRange: replacementRange)
         guard let attributed = insertString as? NSAttributedString else {
             super.insertText(insertString, replacementRange: replacementRange)
             return
@@ -1330,6 +1409,19 @@ private final class NoteTextView: NSTextView, NoteFindable {
             copy.addAttribute(.noteDatabaseValueID, value: identity, range: range)
         }
         super.insertText(copy, replacementRange: replacementRange)
+    }
+
+    /// A space or break typed at the end of a link ends the link: it stays on
+    /// its own text, and what follows is typed unlinked.
+    private func endLinkBeforeSpace(_ insertString: Any, replacementRange: NSRange) {
+        guard let typed = insertString as? String, let first = typed.unicodeScalars.first,
+              CharacterSet.whitespacesAndNewlines.contains(first),
+              let link = typingAttributes[.link] as? NSObject, let storage = textStorage else { return }
+        let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let end = NSMaxRange(range)
+        let next = end < storage.length ? storage.attribute(.link, at: end, effectiveRange: nil) : nil
+        guard !link.isEqual(next) else { return }
+        typingAttributes.removeValue(forKey: .link)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -2417,9 +2509,8 @@ private extension NSTextStorage {
 
 struct NoteFormattingBar: View {
     let controller: NoteEditorController
-    @State private var link = ""
+    @Environment(\.wovenTheme) private var theme
     @State private var highlightColor = NoteHighlightColor.yellow
-    @State private var showsLinkEditor = false
 
     private let fontFamilies = NoteFonts.families
     private let fontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
@@ -2513,29 +2604,7 @@ struct NoteFormattingBar: View {
             .help("Heading and style")
 
             formatButton("link", help: "Link") {
-                showsLinkEditor.toggle()
-            }
-
-            if showsLinkEditor {
-                HStack(spacing: 4) {
-                    TextField("https://…", text: $link)
-                        .textFieldStyle(.plain)
-                        .frame(width: 180)
-                        .onSubmit { controller.setLink(link) }
-                    Button("Apply") { controller.setLink(link) }
-                        .buttonStyle(.plain)
-                    Button("Remove") {
-                        controller.setLink(nil)
-                        link = ""
-                    }
-                    .buttonStyle(.plain)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(WovenPalette.background.opacity(0.72))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                controller.editLink(theme: theme)
             }
 
             Menu {
@@ -2577,6 +2646,44 @@ struct NoteFormattingBar: View {
         }
         .buttonStyle(NoteFormattingButtonStyle())
         .help(help)
+    }
+}
+
+/// Returns typing to the note when its link field closes.
+private final class NoteLinkPopoverDelegate: NSObject, NSPopoverDelegate {
+    private weak var textView: NSTextView?
+
+    init(textView: NSTextView) { self.textView = textView }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let textView, let window = textView.window, window.firstResponder !== textView else { return }
+        window.makeFirstResponder(textView)
+    }
+}
+
+/// The link field that opens beside the text being linked.
+private struct NoteLinkEditor: View {
+    @State var address: String
+    let hasLink: Bool
+    let apply: (String) -> Void
+    let remove: () -> Void
+    @FocusState private var focused: Bool
+
+    private var canApply: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("https://…", text: $address)
+                .focused($focused)
+                .quietTextInput()
+                .frame(width: 240)
+                .onSubmit { if canApply { apply(address) } }
+            if hasLink { Button("Remove", action: remove) }
+            Button("Apply") { apply(address) }
+                .disabled(!canApply)
+        }
+        .padding(10)
+        .task { focused = true }
     }
 }
 
