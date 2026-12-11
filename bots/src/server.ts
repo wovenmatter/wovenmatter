@@ -348,8 +348,6 @@ class Connection {
         return { bot: bot(await manager.rename(request.botId, request.name)) };
       case "bots.setTeam":
         return { bot: bot(await manager.setTeam(request.botId, request.managerId ?? undefined)) };
-      case "bots.replaceManager":
-        return { bot: bot(await manager.replaceManager(request.managerId, request.newManagerId)) };
       case "bots.setOrchestrator": {
         const orchestrator = await manager.setOrchestrator(request.botId ?? undefined);
         return { bot: orchestrator ? bot(orchestrator) : null };
@@ -446,10 +444,6 @@ class Connection {
         return this.#settings().accounts();
       case "models.catalog":
         return this.#settings().modelCatalog();
-      case "models.setRoles": {
-        const { id: _id, type: _type, ...roles } = request;
-        return { roles: await this.#settings().setRoles(roles), restartRequired: false };
-      }
       case "models.setContextWindow":
         await this.#settings().setContextWindow(request.model, request.contextWindow);
         return { saved: true };

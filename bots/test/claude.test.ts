@@ -1,4 +1,4 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../sr
 import { NATIVE_KEY, ServerCredentials } from "../src/host/credentials.ts";
 import { FileModelsStore, newestFirst } from "../src/model-catalog.ts";
 import { claudeFacts, claudeModelName } from "../src/claude/window.ts";
+import { SettingsStore } from "../src/settings/store.ts";
 import { tempDir } from "./helpers.ts";
 
 describe("the installed Claude Code", () => {
@@ -241,6 +242,17 @@ describe("bots' Claude subscription", () => {
       ] as never;
     expect(claudeRequest(messages(1000), model).extraBody.length).toBeLessThan(MAX_EXTRA_BODY);
     expect(() => claudeRequest(messages(MAX_EXTRA_BODY / 2), model)).toThrow(/too large to send through Claude Code/);
+  });
+
+  it("keeps saved model choices as they are, and drops a title model saved before the server titled threads", async () => {
+    const path = join(dir.path, "settings.json");
+    const profiles = { default: { name: "Default", main: "claude-subscription/claude-opus-4-7" } };
+    await writeFile(path, JSON.stringify({ profiles, titles: { model: "claude-subscription/haiku" } }));
+    const settings = await SettingsStore.open(path);
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.titles).toBeUndefined();
+    expect(saved.profiles.default.main).toBe("claude-subscription/claude-opus-4-7");
+    expect(settings.current.profiles.default?.main).toBe("claude-subscription/claude-opus-4-7");
   });
 });
 

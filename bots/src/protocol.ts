@@ -81,12 +81,6 @@ export const requestSchema = z.discriminatedUnion("type", [
     botId,
     managerId: botId.nullable(),
   }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("bots.replaceManager"),
-    managerId: botId,
-    newManagerId: botId,
-  }),
   // The optional orchestrator (at most one, above every team). null clears it.
   z.strictObject({
     id: requestId,
@@ -236,12 +230,6 @@ export const requestSchema = z.discriminatedUnion("type", [
   // Read-only connection status: provider connections live in Woven settings.
   z.strictObject({ id: requestId, type: z.literal("settings.accounts") }),
   z.strictObject({ id: requestId, type: z.literal("models.catalog") }),
-  z.strictObject({
-    id: requestId,
-    type: z.literal("models.setRoles"),
-    titles: modelRefText.optional(),
-    titlesReasoning: z.string().max(16).optional(),
-  }),
   z.strictObject({
     id: requestId,
     type: z.literal("models.setContextWindow"),
@@ -657,9 +645,7 @@ export type ModelOption = {
   limit?: { kind: ModelLimitSummary["kind"]; label: string; account: string; resetsAt?: number };
 };
 export type ProviderModels = { id: string; name: string; access: ModelAccess; models: ModelOption[] };
-/** The title model ("" when unset: the default profile's main model) and its reasoning level. */
-export type Roles = { titles: string; titlesReasoning: string };
-export type ModelCatalog = { providers: ProviderModels[]; roles: Roles; reasoningLevels: string[] };
+export type ModelCatalog = { providers: ProviderModels[]; reasoningLevels: string[] };
 
 export type RuntimeStatus = {
   /** Where bots' tools run: `none`, `linux-dockerd` or `mac-vm`. */
@@ -702,7 +688,6 @@ export type Replies = {
   };
   "bots.rename": { bot: BotSummary };
   "bots.setTeam": { bot: BotSummary };
-  "bots.replaceManager": { bot: BotSummary };
   "bots.setOrchestrator": { bot: BotSummary | null };
   "onboarding.status": OnboardingStatus;
   "onboarding.setMainModel": { profile: ProfileSummary };
@@ -729,7 +714,6 @@ export type Replies = {
   "threads.list": { threads: ThreadSummary[] };
   "settings.accounts": AccountsSummary;
   "models.catalog": ModelCatalog;
-  "models.setRoles": { roles: Roles; restartRequired: false };
   "models.setContextWindow": { saved: true };
   "bots.environment": { environment: EnvironmentSummary };
   "bots.rebuild": { rebuilt: true };
@@ -949,6 +933,11 @@ export type HostMethods = {
       structuredContent?: Record<string, unknown>;
     };
   };
+  /**
+   * A title for a thread that starts with `text`, as the server titles every chat (Settings →
+   * General → Conversation titles): a generated one, or else the text's first words.
+   */
+  title: { params: { text: string }; data: { title: string } };
   /**
    * The file the server keeps content in, by its digest (an image attached to a message or post),
    * fetched from another machine first when this one lacks it.

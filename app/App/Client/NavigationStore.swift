@@ -14,8 +14,8 @@ final class NavigationStore {
     var pendingDefaultAgentModelProvider: String?
     /// Open Settings on Bots.
     var pendingBotsSettings = false
-    /// Open the bot profiles of the bots on this machine.
-    var pendingBotProfilesMachine: String?
+    /// Open the bots' models, rather than the main Bots page.
+    var pendingBotModels = false
     /// A library item chosen to send into the chat it came from.
     var libraryMessageTarget: WorkspaceLibraryItem?
 

@@ -21,6 +21,16 @@ export async function writePrivateFile(path: string, text: string): Promise<void
   }
 }
 
+/**
+ * Bots had a title model of their own (`titles`); the server titles their threads now, so a saved
+ * one is dropped when the settings are opened.
+ */
+function withoutTitleModel(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !("titles" in value)) return value;
+  const { titles: _titles, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
 export function parseSettings(input: unknown, source = "settings"): RawSettings {
   const result = settingsSchema.safeParse(input);
   if (!result.success) {
@@ -31,7 +41,7 @@ export function parseSettings(input: unknown, source = "settings"): RawSettings 
 
 /**
  * The runtime's own settings file (`settings.json`): read once at start, then every change is a
- * serialized read-modify-write so concurrent edits (profiles, title model) never lose each other.
+ * serialized read-modify-write so concurrent edits never lose each other.
  * Without a path (tests) the settings live in memory only.
  */
 export class SettingsStore {
@@ -56,8 +66,9 @@ export class SettingsStore {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     const saved: unknown = text === undefined ? {} : JSON.parse(text);
-    const store = new SettingsStore(parseSettings(saved, path), path);
-    if (text === undefined) await store.update((value) => value);
+    const converted = withoutTitleModel(saved);
+    const store = new SettingsStore(parseSettings(converted, path), path);
+    if (text === undefined || converted !== saved) await store.update((value) => value);
     return store;
   }
 

@@ -8,7 +8,7 @@ import WovenProtocol
 // hold the model's messages, every assistant message with its usage; the
 // `pi.usage` document of each conversation sums every model call, also
 // those no entry keeps (Pi Durable's compaction summaries). The bots keep
-// the calls they make outside a conversation (titles, memory, compaction)
+// the calls they make outside a conversation (memory, compaction)
 // in `bot_usage`.
 
 /// Which store a read is of.

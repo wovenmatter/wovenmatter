@@ -12,6 +12,8 @@ struct BotsHostInterface: Sendable {
   let tenure: BotsTenure
   /// Where the visual replies of chats that came with the bots are fetched from.
   let peers: PeerSync
+  /// Names the bots' threads and the Forum's, as it names every chat.
+  let titles: Titles
   /// The Woven MCP, once the server has made it.
   let tools = ToolsLink()
   /// The MCP gateway's servers, which every bot gets.
@@ -93,6 +95,9 @@ struct BotsHostInterface: Sendable {
       }
       guard let gateway = gateway.current else { throw RuntimeError.failed("The MCP gateway is not ready yet.") }
       return await gateway.call(server: server, name: name, arguments: params["arguments"] ?? .object([:]))
+    case "title":
+      guard let text = params["text"]?.string else { throw RuntimeError.failed("title needs a text.") }
+      return .object(["title": .string(await titles.title(for: text))])
     case "content.file":
       // An image attached to a message or post, for the model that is to see it. The runtime
       // never names a path: only a digest, which the content store checks.

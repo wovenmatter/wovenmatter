@@ -52,6 +52,45 @@ describe("the host interface", () => {
     }
   });
 
+  it("titles a thread with the server's title, and leaves it untitled when the server has none", async () => {
+    app = await startTestRuntime(dir.path, { models: echoModels().models });
+    // A bot's thread started before the server connects is titled once it does.
+    const bot = await app.manager.get((await app.manager.create("Ada")).id);
+    const { submission } = await bot.send("Start here.");
+    await submission.wait(BACKGROUND_CONTEXT);
+    const { items } = await (await bot.conversation()).entries({ order: "descending" }, 1, undefined, BACKGROUND_CONTEXT);
+    const early = await bot.fork({ entryId: items[0]?.id ?? 0 });
+    await (await bot.send("Book the train", early.conversationId)).submission.wait(BACKGROUND_CONTEXT);
+    await app.manager.titles?.idle();
+    expect((await app.manager.registry.getThread(bot.id, early.conversationId))?.title).toBe("");
+    const server = await FakeServer.open(app.socket, {
+      title: ({ text }) => {
+        if (text === "No title") throw new Error("no title now");
+        return { title: `About: ${text}` };
+      },
+      "mirror.checkpoints": () => ({ bots: {}, forum: 0 }),
+      "mirror.bot": () => ({}),
+      "mirror.forum": () => ({}),
+    });
+    try {
+      const forum = app.forum;
+      const thread = async (text: string) => {
+        const { roomId } = await forum.createThread((await forum.postAsUser({ text: "a topic" })).id);
+        await forum.postAsUser({ roomId, text });
+        return roomId;
+      };
+      const untitled = await thread("No title");
+      const titled = await thread("Plan the move");
+      await vi.waitFor(async () => expect((await forum.store.room(titled))?.title).toBe("About: Plan the move"));
+      expect((await forum.store.room(untitled))?.title ?? "").toBe("");
+      await vi.waitFor(async () =>
+        expect((await app?.manager.registry.getThread(bot.id, early.conversationId))?.title).toBe("About: Book the train"),
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
   it("replies to the sending bot's thread by default and can explicitly choose its main chat", async () => {
     const { models, faux } = echoModels();
     app = await startTestRuntime(dir.path, { models });

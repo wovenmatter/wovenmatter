@@ -38,7 +38,7 @@ struct SettingsHarnessScope: Equatable {
 
 /// Pages other pages link to. Each returns to the page that opened it.
 private enum CrossLinkedPage: Hashable {
-    case accounts, permissions, wovenMCP, bots, updates
+    case accounts, permissions, wovenMCP, wovenMCPBot, bots, updates
 }
 
 private enum SettingsRoute: Equatable {
@@ -63,9 +63,13 @@ private enum SettingsRoute: Equatable {
     case dictation
     case analytics
     case bots
-    case botsMachine(String)
-    case botsSection(machineID: String, PiBotSettingsSection)
-    case botsResources(machineID: String)
+    case botsResources
+    case botsModels
+    /// A model profile, or a new one with nil.
+    case botsProfile(String?)
+    case botsForum
+    case bot(String)
+    case botsDeleted
 }
 
 struct SettingsView: View {
@@ -177,14 +181,15 @@ struct SettingsView: View {
                     backTitle: backTitle(.wovenMCP),
                     onBack: { back(from: .wovenMCP) },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCP) },
-                    onOpenBot: { route = .wovenMCPBot($0) }
+                    onOpenBot: { open(.wovenMCPBot, .wovenMCPBot($0), from: .wovenMCP) }
                 )
             case .wovenMCPBot(let botID):
                 SettingsBotWovenMCPView(
                     bots: model.bots,
                     botID: botID,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    onBack: { route = .wovenMCP },
+                    backTitle: backTitle(.wovenMCPBot),
+                    onBack: { back(from: .wovenMCPBot) },
                     onOpenPermissions: { open(.permissions, .permissions, from: .wovenMCPBot(botID)) }
                 )
             case .devices(let machineID):
@@ -212,33 +217,54 @@ struct SettingsView: View {
                     reservesRailControlSpace: reservesRailControlSpace,
                     backTitle: backTitle(.bots),
                     onBack: { back(from: .bots) },
-                    onOpenMachine: { route = .botsMachine($0) },
-                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
                     onOpenUpdates: { open(.updates, .updates, from: .bots) },
-                    onOpenSection: { route = .botsSection(machineID: $0, $1) },
-                    onOpenResources: { route = .botsResources(machineID: $0) },
-                    onOpenAccounts: { open(.accounts, .accounts($0), from: .bots) }
+                    onOpenResources: { route = .botsResources },
+                    onOpenModels: { route = .botsModels },
+                    onOpenWovenMCP: { open(.wovenMCP, .wovenMCP, from: .bots) },
+                    onOpenForum: { route = .botsForum },
+                    onOpenBot: { route = .bot($0) },
+                    onOpenDeletedBots: { route = .botsDeleted }
                 )
-            case .botsMachine(let machineID):
-                SettingsBotsMachineView(
-                    bots: model.bots,
-                    machineID: machineID,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    onBack: { route = .bots }
-                )
-            case .botsSection(_, let botSection):
-                SettingsBotsSectionPage(
-                    bots: model.bots,
-                    section: botSection,
-                    reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
-                    onBack: { route = .bots }
-                )
-            case .botsResources(let machineID):
+            case .botsResources:
                 SettingsBotsResourcesView(
-                    bots: model.bots, machineID: machineID,
+                    bots: model.bots,
                     reservesRailControlSpace: reservesRailControlSpace,
-                    backTitle: "Bots",
+                    onBack: { route = .bots }
+                )
+            case .botsModels:
+                SettingsBotsModelsView(
+                    bots: model.bots,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .bots },
+                    // Bots use the sign-ins of the machine they run on.
+                    onOpenAccounts: { open(.accounts, .accounts(model.bots.hostMachineID ?? "global"), from: .botsModels) },
+                    onOpenProfile: { route = .botsProfile($0) }
+                )
+            case .botsProfile(let profileID):
+                SettingsBotsProfileView(
+                    bots: model.bots,
+                    profileID: profileID,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .botsModels }
+                )
+            case .botsForum:
+                SettingsBotsForumView(
+                    bots: model.bots,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .bots }
+                )
+            case .bot(let botID):
+                SettingsBotView(
+                    bots: model.bots,
+                    botID: botID,
+                    reservesRailControlSpace: reservesRailControlSpace,
+                    onBack: { route = .bots },
+                    onOpenWovenMCP: { open(.wovenMCPBot, .wovenMCPBot(botID), from: .bot(botID)) }
+                )
+            case .botsDeleted:
+                SettingsBotsDeletedView(
+                    bots: model.bots,
+                    reservesRailControlSpace: reservesRailControlSpace,
                     onBack: { route = .bots }
                 )
             }
@@ -270,9 +296,9 @@ struct SettingsView: View {
     private func openPendingBotsSettings() {
         let navigation = model.navigation
         guard navigation.pendingBotsSettings else { return }
-        if let machineID = navigation.pendingBotProfilesMachine {
-            route = .botsSection(machineID: machineID, .profiles)
-            navigation.pendingBotProfilesMachine = nil
+        if navigation.pendingBotModels {
+            route = .botsModels
+            navigation.pendingBotModels = false
         } else if route != .bots { open(.bots, .bots, from: .landing) }
         navigation.pendingBotsSettings = false
     }
@@ -351,14 +377,13 @@ struct SettingsView: View {
         case .dictation: "Dictation"
         case .analytics: "Analytics and Privacy"
         case .bots: "Bots"
-        case .botsMachine(let id): machineTitle(id)
-        case .botsSection(_, let section): section.title
         case .botsResources: "Resources"
+        case .botsModels: "Models"
+        case .botsProfile: "Profile"
+        case .botsForum: "Forum"
+        case .bot(let botID): model.bots.bots.first { $0.id == botID }?.name ?? "Bot"
+        case .botsDeleted: "Deleted bots"
         }
-    }
-
-    private func machineTitle(_ machineID: String) -> String {
-        model.machines.machine(id: machineID)?.name ?? "Bots"
     }
 
     private func backTitle(_ origin: HarnessSettingsOrigin) -> String {

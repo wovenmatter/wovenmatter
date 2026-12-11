@@ -82,7 +82,7 @@ export type ThreadRecord = {
   /** Entry the thread was forked at; the thread inherits context up to and including it. */
   readonly forkedAt: number;
   /**
-   * Generated from the thread's first message (`[models.titles]`); "" until then. Metadata only:
+   * Titled by the server from the thread's first message; "" until then. Metadata only:
    * thread listing and search use it, the UI never shows it, and nothing renames a thread.
    */
   readonly title: string;

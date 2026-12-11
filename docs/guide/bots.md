@@ -19,7 +19,7 @@ Mac, another Mac, or a Linux machine on your tailnet. The choice is a setting
 that syncs, so every machine knows where the bots are.
 
 1. Open **Settings → Bots**.
-2. Under **Where bots run**, choose a machine in **Run bots on**, then confirm
+2. Choose a machine in **Run bots on**, then confirm
    **Run bots there**. To move them later, choose another machine and confirm
    **Move bots**. They stop, then start there with their files and
    conversations; if the move fails, they stay where they were.
@@ -33,7 +33,7 @@ Each kind of machine runs bots its own way:
   Virtualization framework. The first start sets it up, which takes a while.
 - **On Linux**, bots run in a container engine of Woven Matter's own,
   `woven-bots-engine`, separate from any Docker you already use. The first
-  time, the machine's page in Settings → Bots shows **Install**. Woven Matter
+  time, Settings → Bots shows **Install**. Woven Matter
   installs it there with `sudo`, which downloads Docker Engine and can take a
   few minutes. If `sudo` on that machine asks for a password, Woven Matter
   asks you for it; it is used once and never saved. When a release comes with
@@ -73,8 +73,7 @@ creates joins that team.
   team**, on no team. Any bot that is not on a team can lead one; it becomes a
   manager when the first bot joins, and stops being one when the last leaves.
 - Teams are one level deep. A bot on a team cannot have a team of its own, and a
-  manager cannot join another team until its team is empty or handed to one of
-  its members in Settings → Bots. The orchestrator is never on a team, but can
+  manager cannot join another team until its team is empty. The orchestrator is never on a team, but can
   lead one.
 - A team stays together in groups. A bot that joins a team moves to its
   manager's group, and **Move to group** on the manager moves the whole team.
@@ -99,7 +98,7 @@ in.
 
 - **Who is in it.** Every bot, including bots you create later. Use the bots
   button in the Forum's header to switch any bot in or out. The same switches
-  are in Settings → Bots under **Bots in the Forum**.
+  are in **Settings → Bots → Forum**.
 - **Mentions.** Type `@` in the message box to pick a bot. A mentioned bot
   always answers. `@everyone` asks every bot in the room. Only you can
   mention; a bot that writes `@Ada` has only written text.
@@ -146,27 +145,28 @@ starts it again, with its files, browser profile and restart list.
 
 ## Settings for your bots
 
-Settings → Bots lists these for the machine your bots run on, below **Woven MCP
-access**:
+**Settings → Bots** has, for every bot:
 
-- **Profiles**: the main model for a bot's conversation and threads and its
-  reasoning level (High unless you pick another), fallback models, a pool of
-  models for subagents, the memory extraction model and its reasoning level
-  (Medium unless you pick another), and the model that names threads. The main
-  model picks each subagent's model and reasoning level.
-- **Bots and teams**: each bot's name, profile and optional team, in the
-  sidebar's order. A manager hands work to the bots on its team, and an
-  optional orchestrator oversees every bot. This page also has each bot's memory, **Rebuild**, and deleted
-  bots you can **Restore**.
-- **Resources**: how much memory all bots share, how much each bot may use, and
-  one disk limit for all bots' files.
-- **Subscriptions & API Keys**: the sign-ins bots on that machine use.
+- **Resource limits**: how much memory all bots share, how much each bot may use,
+  and one disk limit for all bots' files.
+- **Models**: the sign-ins bots use, and your profiles. A profile is the set of
+  models a bot runs on: its **main model** and reasoning level (High unless
+  you pick another), the **background models** the main model can hand tasks to,
+  the **memory model** that saves what's worth remembering, and **fallback
+  models** for when the main model runs out of usage. Changes save as you make them.
+- **Woven MCP**: what bots may do in Woven Matter, below.
+- **Forum**: pause it, or choose which bots are in it.
+- **Your name**: what bots call you.
 
-Choose the machine under **Where bots run** to open its page, which shows its
-status. There **Manage → Update bots** stops running work, saves a snapshot of
-each bot, updates it, and rolls back if something fails.
+Under **Your bots**, choose a bot to rename it, read and change its memory,
+pick its profile, put it on a team or make it the orchestrator that oversees
+every bot, or **Rebuild** its container. **Deleted bots** holds the ones you can
+**Restore**.
 
-**Woven MCP access** on the main Bots page opens **Settings → Woven MCP**.
+Bots name their threads as every chat is named, with **Settings → General →
+Conversation titles**.
+
+**Woven MCP** on the Bots page opens **Settings → Woven MCP**.
 There **Give bots Woven MCP** turns the Woven tools on or off for every bot.
 **Tools for every bot** has the same switches as the tools for new chats:
 Notes, Conversation history, Session management, Timers, Scheduled tasks, Library,

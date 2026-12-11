@@ -1,70 +1,7 @@
 import SwiftUI
 import Observation
 
-/// Bot settings: profiles, bots and teams.
-/// Provider accounts, search and sign-ins are Woven's own, in Settings → Subscriptions & API Keys.
-enum PiBotSettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case profiles, bots
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .profiles: "Profiles"
-        case .bots: "Bots and teams"
-        }
-    }
-    var detail: String {
-        switch self {
-        case .profiles: "Main models, fallbacks, model pools, and thread titles."
-        case .bots: "Roles, teams, memory, rebuilds, and deleted bots."
-        }
-    }
-    var glyph: LucideGlyph {
-        switch self {
-        case .profiles: .brain
-        case .bots: .bot
-        }
-    }
-}
-
-/// One settings section of the bots.
-struct SettingsBotsSectionPage: View {
-    @Bindable var bots: BotsStore
-    let section: PiBotSettingsSection
-    var reservesRailControlSpace = false
-    var backTitle = "Bots"
-    let onBack: () -> Void
-    @State private var state: BotSettingsState
-
-    init(bots: BotsStore, section: PiBotSettingsSection, reservesRailControlSpace: Bool = false,
-         backTitle: String = "Bots", onBack: @escaping () -> Void) {
-        self.bots = bots; self.section = section
-        self.reservesRailControlSpace = reservesRailControlSpace
-        self.backTitle = backTitle
-        self.onBack = onBack
-        _state = State(initialValue: BotSettingsState(bots: bots))
-    }
-
-    var body: some View {
-        SettingsPage(title: section.title, detail: section.detail + " On \(bots.displayName).",
-                     reservesRailControlSpace: reservesRailControlSpace, backTitle: backTitle, onBack: onBack) {
-            BotSettingsErrorNotice(state: state)
-            if !bots.isConnected { SettingsEmpty("Bots are not connected.") }
-            sectionBody
-                .disabled(state.disabled)
-        }
-        .font(.settingsText)
-        .buttonStyle(SettingsQuietButtonStyle())
-        .modifier(BotSettingsConfirmationPresenter(state: state))
-    }
-
-    @ViewBuilder private var sectionBody: some View {
-        switch section {
-        case .profiles: BotSettingsProfiles(state: state)
-        case .bots: BotSettingsBots(state: state)
-        }
-    }
-}
-
+/// What a bots settings page is doing: its error, its running change, its question.
 @MainActor @Observable
 final class BotSettingsState {
     let bots: BotsStore

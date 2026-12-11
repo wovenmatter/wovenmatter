@@ -39,7 +39,7 @@ func everyBotsWireFixtureDecodesWithItsSwiftType() throws {
 private let unread: Set<String> = [
   "AccountsSummary", "reply.settings.accounts", "reply.account.notes", "reply.account.setNotes",
   "reply.bots.delete", "reply.bots.rename", "reply.bots.restore", "reply.bots.rebuild", "reply.bots.stop",
-  "reply.bots.setGroup", "reply.bots.setTeam", "reply.bots.replaceManager",
+  "reply.bots.setGroup", "reply.bots.setTeam",
   "reply.bots.setOrchestrator", "reply.bots.setProfile",
   "reply.groups.rename", "reply.groups.delete", "reply.groups.reorder",
   "reply.thread.setPinned", "reply.forum.thread.setPinned", "reply.thread.delete", "reply.forum.thread.delete", "reply.thread.setTitle", "reply.forum.thread.setTitle", "reply.onboarding.setMainModel",
@@ -94,7 +94,6 @@ private func shape(_ name: String) -> (any Codable.Type)? {
     "reply.profiles.delete": BotsWire.ProfilesList.self,
     "reply.profiles.setDefault": BotsWire.ProfilesList.self,
     "reply.models.catalog": BotsWire.ModelCatalog.self,
-    "reply.models.setRoles": BotsWire.RolesResult.self,
     "reply.onboarding.status": BotsWire.OnboardingStatus.self,
     "reply.runs.list": BotsWire.RunsList.self,
     "reply.user.get": BotsWire.UserName.self,

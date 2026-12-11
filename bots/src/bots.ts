@@ -26,7 +26,6 @@ import {
   type ThreadRecord,
 } from "./storage/registry.ts";
 import type { TitleGenerator } from "./titles.ts";
-import { replyUsage } from "./usage.ts";
 import { displayEntry } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -39,8 +38,6 @@ export type RecoveryReport = {
   readonly missingThreads: readonly number[];
   /** Conversations with live runs or queued input at open; scheduling resumed them. */
   readonly resumedConversations: readonly number[];
-  /** Untitled threads with a first message whose title generation was restarted. */
-  readonly retitledThreads: readonly number[];
 };
 
 export class NotFoundError extends Error {
@@ -516,9 +513,7 @@ export class ThreadTitles {
     const run = (async () => {
       const thread = await this.#registry.getThread(botId, conversationId);
       if (!thread || thread.title) return;
-      const title = await this.#generator.generate(firstPrompt, this.#abort.signal, (reply) => {
-        void this.#registry.recordUsage(botId, conversationId, "title", replyUsage(reply)).catch(this.#onReport);
-      });
+      const title = await this.#generator.generate(firstPrompt, this.#abort.signal);
       if (await this.#registry.setThreadTitleIfUntitled(botId, conversationId, title)) {
         this.#onTitled(botId, conversationId);
       }
@@ -558,7 +553,7 @@ export type BotManagerOptions = {
   readonly onBotPurged?: (botId: string) => Promise<EnvironmentPurge | undefined>;
   /** After a restore: bring the bot's runtime environment (container) back up. */
   readonly onBotRestored?: (bot: BotRecord) => Promise<void>;
-  /** Thread title generation (`[models.titles]`); threads stay untitled without it. */
+  /** Thread titles, from the host; threads stay untitled without it. */
   readonly titles?: TitleGenerator;
   readonly onReport?: (error: unknown) => void;
   /** Called once per opened bot with what startup recovery found. */
@@ -620,13 +615,13 @@ export const RETURNED_STATUS_MS = 10 * 60_000;
 export const greetingPrompt = (name: string) => `[Automatic message from Woven Matter, not written by the user] The user just set up bots: they chose the default model in first-run setup and opened this chat. You are the first bot. Start your first conversation now: one short, friendly, non-technical message.
 - Introduce yourself as ${name}: you will help them get set up, and afterwards you can become whatever bot they want.
 - Ask what they would like to name you, then, if you do not know their name yet, what they would like to be called. When they answer, rename yourself (rename_bot) and save their name (set_user_name).
-- Check settings_status and list_profiles, then say which providers are signed in and which model their bots use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Bots → Profiles. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
+- Check settings_status and list_profiles, then say which providers are signed in and which model their bots use by default: the one they chose just now. If you run on a different one, say which. They can change models whenever they like, by asking you or in Settings → Bots → Models. If they have other subscriptions or API keys, they can add them in Settings → Subscriptions & API Keys.
 - Say that new bots use this default model unless they name a model or profile when they ask for one, and offer to create more bots: ask what they would like help with.
-End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot profiles](wovenmatter://settings/bots/profiles).`;
+End the message with these two links, each on its own line: [Subscriptions & API Keys](wovenmatter://settings/accounts) and [Bot models](wovenmatter://settings/bots/profiles).`;
 
 /** Why a bot can't take a message: its profile has no main model yet. */
 export const NO_MODEL_MESSAGE =
-  "No model selected yet. Choose one in Settings → Bots → Profiles.";
+  "No model selected yet. Choose one in Settings → Bots → Models.";
 
 /** The model a profile runs right now: the first available of main and its fallbacks. */
 export function effectiveModel(
@@ -1009,17 +1004,25 @@ export class BotManager {
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
     harness.resume();
-    const retitledThreads: number[] = [];
-    if (this.titles) {
+    return { ...threads, resumedConversations: [...resumed] };
+  }
+
+  /**
+   * Title the open bots' untitled threads that have a first message: those whose title request a
+   * restart or a lost server connection cut off. Titles come from the server, so this runs on each
+   * connection to it.
+   */
+  async retitleThreads(): Promise<void> {
+    if (!this.titles || this.#closed) return;
+    for (const opening of this.#bots.values()) {
+      const bot = await opening.catch(() => undefined);
+      if (!bot) continue;
       for (const thread of await this.registry.listThreads(bot.id)) {
-        if (thread.title || threads.missingThreads.includes(thread.conversationId)) continue;
-        const first = await bot.firstUserText(thread.conversationId);
-        if (!first) continue;
-        this.titles.request(bot.id, thread.conversationId, first);
-        retitledThreads.push(thread.conversationId);
+        if (thread.title) continue;
+        const first = await bot.firstUserText(thread.conversationId).catch(() => undefined);
+        if (first) this.titles.request(bot.id, thread.conversationId, first);
       }
     }
-    return { ...threads, resumedConversations: [...resumed], retitledThreads };
   }
 
   /**

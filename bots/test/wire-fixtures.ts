@@ -256,7 +256,6 @@ const catalog = {
       ],
     },
   ],
-  roles: { titles: "openai/gpt-6-mini", titlesReasoning: "high" },
   reasoningLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
 } satisfies ModelCatalog;
 
@@ -309,7 +308,6 @@ const replies = {
   "bots.purge": { purged: true, tables: 9, environment: { removed: false, error: "the engine is unavailable" } },
   "bots.rename": { bot },
   "bots.setTeam": { bot },
-  "bots.replaceManager": { bot },
   "bots.setOrchestrator": { bot: null },
   "onboarding.status": onboarding,
   "onboarding.setMainModel": { profile },
@@ -335,7 +333,6 @@ const replies = {
   "threads.list": { threads: [thread] },
   "settings.accounts": accounts,
   "models.catalog": catalog,
-  "models.setRoles": { roles: catalog.roles, restartRequired: false },
   "models.setContextWindow": { saved: true },
   "bots.environment": { environment },
   "bots.rebuild": { rebuilt: true },

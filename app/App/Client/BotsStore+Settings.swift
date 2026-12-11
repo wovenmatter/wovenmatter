@@ -14,6 +14,11 @@ extension BotsStore {
         PiBotModelCatalog(try await call("models.catalog", as: BotsWire.ModelCatalog.self))
     }
 
+    /// How much a model takes in at once, for every bot that runs on it.
+    func setContextWindow(_ tokens: Double, of model: String) async throws {
+        _ = try await call("models.setContextWindow", ["model": .string(model), "contextWindow": .integer(Int64(tokens))])
+    }
+
     /// Returns the profiles after the save.
     func saveProfile(_ draft: PiBotProfileDraft, create: Bool) async throws -> [PiBotProfile] {
         try await changeProfiles("profiles.save", ["profile": draft.wire, "create": .bool(create)])
@@ -31,13 +36,6 @@ extension BotsStore {
         let list = PiBotProfile.list(try await call(type, fields, as: BotsWire.ProfilesList.self))
         await refresh()
         return list
-    }
-
-    /// Returns the roles as saved.
-    func setRoles(_ roles: PiBotRoles) async throws -> PiBotRoles {
-        var fields: [String: JSONValue] = ["titlesReasoning": .string(roles.titlesReasoning)]
-        if !roles.titles.isEmpty { fields["titles"] = .string(roles.titles) }
-        return PiBotRoles(try await call("models.setRoles", fields, as: BotsWire.RolesResult.self).roles)
     }
 
     // MARK: Bots and teams
@@ -64,10 +62,6 @@ extension BotsStore {
     /// level deep and makes a bot a manager exactly while someone is on its team.
     func setTeam(botID: String, managerID: String?) async throws {
         _ = try await call("bots.setTeam", ["botId": .string(botID), "managerId": managerID.map(JSONValue.string) ?? .null])
-    }
-
-    func replaceManager(managerID: String, newManagerID: String) async throws {
-        _ = try await call("bots.replaceManager", ["managerId": .string(managerID), "newManagerId": .string(newManagerID)])
     }
 
     func restoreBot(id: String) async throws {

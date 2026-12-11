@@ -525,11 +525,12 @@ page on any machine reads its own library and so shows every machine.
   beyond its responses, tokens and cost, as one more, dated at its newest
   compaction. Pi Durable saves each of its compaction summary calls in its
   store as it returns, counted at its own time, and what the sums hold beyond
-  those too. The bots keep each call they make outside a conversation (thread
-  titles, memory extraction, compaction) in their store too, as the provider
-  answers. A bot's chat is filed under its chat on the machine that reads it,
-  a seat's work under its Forum room, and the Forum's own titles under the
-  room. A store is read a page at a time, each from the place last saved.
+  those too. The bots keep each call they make outside a conversation (memory
+  extraction, compaction) in their store too, as the provider answers. A bot's
+  chat is filed under its chat on the machine that reads it and a seat's work
+  under its Forum room. A bot's thread and a Forum thread are titled by the
+  server, as every chat is, so a title's usage is in Codex's history. A store
+  is read a page at a time, each from the place last saved.
   Bots that move to another machine take their store with them and the place
   their old host had counted it to; neither host reads the store while they
   move, and the new host counts what lies after that place once the move is

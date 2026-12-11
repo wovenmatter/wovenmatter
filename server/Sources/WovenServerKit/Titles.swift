@@ -51,7 +51,8 @@ final class BotsUsageHook: Sendable {
 /// the title runtime (Codex, with `titles.model` and `titles.thinking`, by
 /// default GPT-6 Luna at medium) is asked for a short title, which replaces
 /// the chat's own unless it was renamed in the meantime. Without the title
-/// runtime, or when it fails, the first words stay.
+/// runtime, or when it fails, the first words stay. The bots' threads and the
+/// Forum's are named the same way, when the bots runtime asks (`title`).
 final class Titles: Sendable {
   /// How long the title runtime may take.
   static let limit = Duration.seconds(90)
@@ -83,6 +84,17 @@ final class Titles: Sendable {
     guard let title = try? await generate(text, with: runtime), !title.isEmpty,
           let current = try? await library.session(sessionID), current.title == before else { return }
     _ = try? await library.updateSession(sessionID, title: title)
+  }
+
+  /// The title of a chat that starts with `text`, for the chats that are not
+  /// sessions here (the bots' threads and the Forum's): the title runtime's
+  /// short title, or else the first words; empty when the text has no words.
+  func title(for text: String) async -> String {
+    if await enabled(), let runtime = await sessions.runtime(runtime),
+       let title = try? await generate(text, with: runtime), !title.isEmpty {
+      return title
+    }
+    return ConversationTitles.firstWords(text) ?? ""
   }
 
   /// Generation is on until the person turns it off.

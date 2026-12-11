@@ -147,7 +147,7 @@ enum BotWovenToolsText {
     /// A bot's row: revoked, its own tools, or the tools for every bot.
     static func summary(_ botID: String, _ bots: BotsStore) -> String {
         guard bots.mayUseWovenTools(botID) else { return "Revoked" }
-        guard let own = bots.wovenTools?.botGroups[botID] else { return "Same as every bot" }
+        guard let own = bots.wovenTools?.botGroups[botID] else { return "On" }
         return "Own tools · " + count(own)
     }
 
