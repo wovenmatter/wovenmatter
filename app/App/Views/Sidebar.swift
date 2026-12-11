@@ -231,6 +231,7 @@ struct SidebarRail: View, Equatable {
         SidebarNavigationPage(
             model: model,
             side: side,
+            agents: agents,
             machines: machines,
             folders: folders,
             projects: projects,
@@ -341,6 +342,7 @@ struct SidebarNavigationPage: View {
     @Environment(\.wovenTheme) private var theme
     let model: ApplicationModel
     let side: SidebarSide
+    let agents: [WorkspaceAgent]
     /// This machine first, then the others.
     let machines: [Machine]
     let folders: [WorkspaceFolderRecord]
@@ -358,7 +360,7 @@ struct SidebarNavigationPage: View {
     let onCollapse: (() -> Void)?
     let actions: SidebarActions
 
-    @State private var presentedProjectID: String?
+    @State private var presentedDetailsID: String?
     @State private var recentsOpen = true
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var creatingProject = false
@@ -632,8 +634,8 @@ struct SidebarNavigationPage: View {
                 onManageReferences: { editingDevicesProjectID = project.id },
                 destructiveMenuTitle: "Remove project…",
                 onDelete: { deletingProject = project },
-                projectDetails: ProjectHoverDetails(project: project, machines: machines, counts: counts),
-                presentedProjectID: $presentedProjectID
+                details: .project(ProjectHoverDetails(project: project, machines: machines, counts: counts)),
+                presentedDetailsID: $presentedDetailsID
             ) {
                 actions.onSelectProject(project.id)
             }
@@ -721,6 +723,10 @@ struct SidebarNavigationPage: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 } else {
+                    let agentsByID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let machinesByID = Dictionary(machines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let foldersByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    let timeContext = ListTimeContext.current
                     ForEach(items) { item in
                         switch item {
                         case .conversation(let conversation):
@@ -733,6 +739,14 @@ struct SidebarNavigationPage: View {
                                     isRunningConversation: runningConversationIDs.contains(conversation.id),
                                     conversationID: conversation.id,
                                     isUnread: conversation.unread,
+                                    details: .conversation(ListPresentationCache.shared.presentation(
+                                        for: conversation,
+                                        agent: conversation.agentID.flatMap { agentsByID[$0] },
+                                        machine: machinesByID[conversation.machineID],
+                                        foldersByID: foldersByID,
+                                        timeContext: timeContext
+                                    )),
+                                    presentedDetailsID: $presentedDetailsID,
                                     onPress: { actions.onPrepareConversation($0 ? conversation.id : nil) }
                                 ) {
                                     actions.onSelectConversation(conversation.id)
