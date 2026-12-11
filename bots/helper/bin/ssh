@@ -1,0 +1,19 @@
+#!/bin/sh
+# ssh with Woven Matter's GitHub settings (Settings → GitHub) for github.com while they are on,
+# and the user's own settings for every other host: the configuration beside this launcher's
+# folder, read with the next ssh on PATH. Woven launcher folders (beside an ssh_config) are
+# skipped, so two of them never run each other.
+here=${0%/*}
+config=${here%/*}/ssh_config
+if [ "$here" != "$0" ] && [ -f "$config" ] && [ -f "${here%/*}/github.conf" ]; then
+  set -- -F "$config" "$@"
+fi
+set -f
+IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] && [ -f "$dir/ssh" ] && [ -x "$dir/ssh" ] || continue
+  [ "$dir/ssh" -ef "$0" ] || [ -f "${dir%/*}/ssh_config" ] && continue
+  exec "$dir/ssh" "$@"
+done
+echo "ssh: command not found" >&2
+exit 127

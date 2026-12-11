@@ -36,8 +36,8 @@ import {
   toolchainImageName,
 } from "./images.ts";
 import { createTar } from "./tar.ts";
-import { createInterface } from "node:readline";
-import { CONTAINER_GIT_DIRECTORY, type GitSetup, gitAgentSocket, gitDigest, gitEnvironment, gitFiles, WRITE_GIT_FILES } from "../host/git.ts";
+import { type GitSetup, gitEnvironment } from "../host/git.ts";
+import { ContainerGitHub } from "./github.ts";
 import { AgentConnection, type AgentProcess, RemoteExecutionEnv } from "./remote.ts";
 
 export const CONTAINER_USER = "bot";
@@ -202,12 +202,24 @@ export class BotEnvironment implements BotEnvironmentAdapter {
   /** Updates and rebuilds in progress: pruning waits until none is (a rollback needs its links). */
   #changing = 0;
   #closed = false;
+  readonly #github: ContainerGitHub | undefined;
 
   constructor(options: BotEnvironmentOptions) {
     this.#options = options;
     this.#engine = options.engine;
     this.kind = options.kind;
     this.#log = options.log ?? (() => {});
+    this.#github = options.git
+      ? new ContainerGitHub({
+          engine: options.engine,
+          container: containerName,
+          user: CONTAINER_USER,
+          git: options.git,
+          ...(options.sshAgent ? { sshAgent: options.sshAgent } : {}),
+          ...(options.gitDirectory ? { directory: options.gitDirectory } : {}),
+          log: this.#log,
+        })
+      : undefined;
   }
 
   get idleMs(): number {
@@ -245,9 +257,7 @@ export class BotEnvironment implements BotEnvironmentAdapter {
           return this.#engine.spawn(containerName(botId), AGENT_COMMAND, {
             user: CONTAINER_USER,
             workdir: WORKSPACE,
-            ...(this.#options.git
-              ? { env: Object.entries(gitEnvironment(this.#options.gitDirectory)).map(([key, value]) => `${key}=${value}`) }
-              : {}),
+            ...(this.#options.git ? { env: await this.#agentGitEnvironment(botId) } : {}),
           }) as unknown as AgentProcess;
         },
         this.#log,
@@ -258,109 +268,23 @@ export class BotEnvironment implements BotEnvironmentAdapter {
     return connection;
   }
 
-  /** Each bot's SSH agent relay (helper/ssh-agent.mjs) and whether it is listening. */
-  readonly #relays = new Map<string, { readonly process: AgentProcess; readonly ready: Promise<boolean> }>();
-  /** When a bot's relay last failed to start: it is not tried again for a minute. */
-  readonly #relayFailed = new Map<string, number>();
-
   /**
-   * The bot's relay, started if needed; true once it listens. git's ssh in the container asks it,
-   * it asks here, and the machine's signing agent answers (the key never enters the container).
+   * The agent's Settings → GitHub variables. A container not yet updated to this runtime's helper
+   * has a relay that would offer the key to every host, so ssh is not pointed at it by default.
    */
-  #relay(botId: string): Promise<boolean> {
-    const answer = this.#options.sshAgent;
-    if (!answer) return Promise.resolve(false);
-    const current = this.#relays.get(botId);
-    if (current) return current.ready;
-    if (Date.now() - (this.#relayFailed.get(botId) ?? 0) < 60_000) return Promise.resolve(false);
-    let relay: AgentProcess;
-    try {
-      relay = this.#engine.spawn(containerName(botId), ["node", `${HELPER_MOUNT}/ssh-agent.mjs`, gitAgentSocket(this.#options.gitDirectory)], {
-        user: CONTAINER_USER,
-      }) as unknown as AgentProcess;
-    } catch {
-      this.#relayFailed.set(botId, Date.now());
-      return Promise.resolve(false);
-    }
-    let settle: (ready: boolean) => void = () => {};
-    const ready = new Promise<boolean>((resolve) => {
-      settle = resolve;
-    });
-    let listening = false;
-    // Not listening in time: stop it and try again later, rather than keep a relay that may
-    // start listening after its answer was already "no".
-    const timeout = setTimeout(() => {
-      if (listening) return;
-      this.#relayFailed.set(botId, Date.now());
-      settle(false);
-      if (this.#relays.get(botId)?.process === relay) this.#relays.delete(botId);
-      relay.kill();
-    }, 20_000);
-    timeout.unref?.();
-    this.#relays.set(botId, { process: relay, ready });
-    const ended = () => {
-      clearTimeout(timeout);
-      if (!listening) this.#relayFailed.set(botId, Date.now());
-      settle(false);
-      if (this.#relays.get(botId)?.process === relay) this.#relays.delete(botId);
-      // github.conf names a socket nobody answers now: write the files again before the next command.
-      this.#gitWritten.delete(botId);
-    };
-    relay.once("exit", ended);
-    relay.once("error", ended);
-    createInterface({ input: relay.stdout }).on("line", (line) => {
-      let request: { id?: unknown; m?: unknown; ready?: unknown };
-      try {
-        request = JSON.parse(line) as { id?: unknown; m?: unknown; ready?: unknown };
-      } catch {
-        return;
-      }
-      if (request.ready === true) {
-        listening = true;
-        clearTimeout(timeout);
-        this.#relayFailed.delete(botId);
-        settle(true);
-        return;
-      }
-      if (typeof request.id !== "number" || typeof request.m !== "string") return;
-      const id = request.id;
-      answer(botId, Buffer.from(request.m, "base64"))
-        .catch(() => Buffer.from([5]))
-        .then((reply) => relay.stdin.write(`${JSON.stringify({ id, m: reply.toString("base64") })}\n`))
-        .catch(() => {});
-    });
-    return ready;
+  async #agentGitEnvironment(botId: string): Promise<string[]> {
+    const environment = gitEnvironment(this.#options.gitDirectory);
+    const [helper, linked] = await Promise.all([
+      this.helper().catch(() => undefined),
+      this.#engine.linkTarget(containerName(botId), HELPER_MOUNT).catch(() => undefined),
+    ]);
+    if (!helper || linked !== helperDir(helper)) delete environment.SSH_AUTH_SOCK;
+    return Object.entries(environment).map(([key, value]) => `${key}=${value}`);
   }
 
-  /** The setup digest last written into each running bot's container. */
-  readonly #gitWritten = new Map<string, string>();
-
-  /**
-   * Writes Settings → GitHub into the bot's container when it changed (the host is asked at most
-   * once a minute). Never fails a tool call: a bot without the files just uses its own git setup.
-   */
+  /** Settings → GitHub: written into a bot's container before its agent starts, and kept current. */
   async #syncGit(botId: string, force = false): Promise<void> {
-    if (!this.#options.git) return;
-    if (force) this.#gitWritten.delete(botId);
-    try {
-      const setup = await this.#options.git(botId);
-      if (!setup) return;
-      // Git and gh can ask for credentials as soon as the files are in place.
-      if (setup.publicKey || setup.hasToken) await this.#relay(botId);
-      const digest = gitDigest(setup);
-      if (!force && this.#gitWritten.get(botId) === digest) return;
-      const directory = this.#options.gitDirectory ?? CONTAINER_GIT_DIRECTORY;
-      const input = JSON.stringify({ directory, files: gitFiles(setup, directory) });
-      const result = await this.#engine.run(containerName(botId), WRITE_GIT_FILES, {
-        user: CONTAINER_USER,
-        input,
-        timeoutMs: 20_000,
-      });
-      if (result.code !== 0) throw new Error(result.stderr.trim() || `exit ${result.code}`);
-      this.#gitWritten.set(botId, digest);
-    } catch (error) {
-      this.#log(`bot ${botId}: GitHub settings not written: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    await this.#github?.sync(botId, force);
   }
 
   /** Serialize lifecycle operations per bot. */
@@ -577,6 +501,7 @@ export class BotEnvironment implements BotEnvironmentAdapter {
         await this.#engine.createVolume(volumeName(botId), { ...this.#labels(), [BOT_LABEL]: botId });
       }
       await this.#create(botId, image);
+      this.#github?.forget(botId);
       try {
         await this.#engine.putArchive(name, "/", this.#links(shared));
       } catch (error) {
@@ -594,6 +519,8 @@ export class BotEnvironment implements BotEnvironmentAdapter {
       return;
     }
     if (!info.State.Running) {
+      // Its /dev/shm starts empty: a relay from before the stop does not listen there.
+      this.#github?.forget(botId);
       await this.#healLinks(botId);
       await this.#engine.startContainer(name);
       // A move that stopped after its new container was made: apply what it captured, then start
@@ -934,7 +861,7 @@ export class BotEnvironment implements BotEnvironmentAdapter {
       const moving = rebuild || previousBase !== base;
       const previousToolchain = moving ? undefined : await this.#engine.linkTarget(name, TOOLCHAIN_PATH).catch(() => undefined);
       this.#connections.get(botId)?.close();
-      this.#gitWritten.delete(botId);
+      this.#github?.forget(botId);
       await this.#engine.stopContainer(name, STOP_SECONDS);
       // Snapshot: only the last one is kept. It is a rollback point, never a base for the update.
       await this.#engine.removeImage(snapshotImage(botId));
@@ -1083,8 +1010,7 @@ export class BotEnvironment implements BotEnvironmentAdapter {
     this.#idleTimer = undefined;
     for (const connection of this.#connections.values()) connection.close();
     this.#connections.clear();
-    for (const relay of this.#relays.values()) relay.process.kill();
-    this.#relays.clear();
+    this.#github?.close();
   }
 
   async shutdown(): Promise<void> {

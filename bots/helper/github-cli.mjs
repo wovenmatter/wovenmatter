@@ -1,8 +1,9 @@
 // GitHub CLI and git's HTTPS helper fetch the token through the same private
 // socket as SSH. Only the command that consumes it receives the bearer token.
-import { accessSync, constants } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, existsSync } from "node:fs";
 import { createConnection } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -53,12 +54,41 @@ async function gitCredential(operation) {
   if (operation !== "get" || protocol !== "https" || host !== "github.com") return;
   const token = await githubToken();
   if (token) process.stdout.write(`username=x-access-token\npassword=${token}\n\n`);
+  else noToken();
 }
+
+function noToken() {
+  process.stderr.write("No GitHub token is set. Add one in Woven Matter, in Settings → GitHub.\n");
+}
+
+/** Commands that need no account. */
+function offline() {
+  const [command] = args;
+  return (
+    !command ||
+    ["help", "version", "completion", "config", "alias", "--help", "-h", "--version"].includes(command) ||
+    args.includes("--help")
+  );
+}
+
+/** gh has no account of its own. A gh too old to say runs as it is. */
+function signedOut(gh) {
+  const { status, stderr } = spawnSync(gh, ["auth", "token"], {
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  return status === 1 && /no oauth token found/i.test(stderr);
+}
+
+/** `gh auth status` reports the account without printing the token. */
+const authStatus = () => args[1] === "status" && !args.some((arg) => arg === "-t" || arg === "--show-token" || /^-[a-z]*t/.test(arg));
 
 function realGh() {
   const shim = resolve(process.env.WOVEN_GITHUB_BIN ?? "");
   for (const directory of (process.env.PATH ?? "").split(":")) {
-    if (resolve(directory) === shim) continue;
+    // Woven's launcher folders (beside an ssh_config): never another copy of this launcher.
+    if (resolve(directory) === shim || existsSync(resolve(dirname(resolve(directory)), "ssh_config"))) continue;
     const file = resolve(directory, "gh");
     try {
       accessSync(file, constants.X_OK);
@@ -79,13 +109,15 @@ if (args[0] === "woven-git-credential") {
     if (!env.GH_TOKEN && !env.GITHUB_TOKEN) {
       const token = await githubToken();
       if (token) {
-        // Some gh releases expose token material through auth commands.
-        // Woven manages this credential in Settings.
-        if (args[0] === "auth") {
-          process.stderr.write("Manage the Woven GitHub token in Settings → GitHub. To check access, run gh api user.\n");
+        // Other auth commands print, store or replace the token, which Woven manages in Settings.
+        if (args[0] === "auth" && !authStatus()) {
+          process.stderr.write("The GitHub token is managed in Woven Matter, in Settings → GitHub.\n");
           process.exit(1);
         }
         env.GH_TOKEN = token;
+      } else if (!offline() && signedOut(gh)) {
+        noToken();
+        process.exit(4); // gh's own code for a command that needs an account
       }
     }
     process.execve(gh, [gh, ...args], env);
