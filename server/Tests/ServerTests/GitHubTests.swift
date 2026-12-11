@@ -155,6 +155,28 @@ func childEnvironmentPointsGitAtTheServersFiles() {
   #expect(GitEnvironment.added(nil, to: own) == own)
 }
 
+/// Sessions get the bots' `ssh` launcher beside `gh`, so plain ssh reads the
+/// same configuration git does; it runs from the data folder's bin.
+@Test
+func sessionsGetTheSSHLauncherBesideGH() throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-github-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let resources = root.appendingPathComponent("Resources")
+  let helper = resources.appendingPathComponent("bots/helper/bin")
+  try FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+  let launcher = Data("#!/bin/sh\necho launcher\n".utf8)
+  try launcher.write(to: helper.appendingPathComponent("ssh"))
+  let folder = root.appendingPathComponent("github")
+  try GitFiles.makePrivateFolder(folder)
+  try GitFiles.installCLI(in: folder, resources: resources, node: "/opt/node")
+  let bin = folder.appendingPathComponent("bin")
+  #expect(try Data(contentsOf: bin.appendingPathComponent("ssh")) == launcher)
+  for name in ["ssh", "gh"] {
+    #expect(FileManager.default.isExecutableFile(atPath: bin.appendingPathComponent(name).path))
+  }
+  #expect(try String(contentsOf: bin.appendingPathComponent("gh"), encoding: .utf8).contains("bots/helper/github-cli.mjs"))
+}
+
 /// Sends one agent request over the Unix socket and returns the reply, without lengths.
 private func agentRequest(_ path: String, _ message: Data) throws -> Data {
   #if canImport(Glibc)
