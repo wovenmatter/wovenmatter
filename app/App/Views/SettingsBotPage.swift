@@ -27,8 +27,8 @@ struct SettingsBotView: View {
             if !bots.isConnected { SettingsEmpty("Bots are not connected.") }
             if let bot {
                 detailsSection(bot).disabled(state.disabled)
-                BotSettingsMemory(state: state, bot: bot).disabled(state.disabled)
                 setupSection(bot).disabled(state.disabled)
+                BotSettingsMemory(state: state, bot: bot).disabled(state.disabled)
             } else if bots.isConnected {
                 SettingsEmpty(bots.hasLoadedBots ? "This bot was deleted." : "Loading…")
             }
