@@ -1,18 +1,20 @@
 import SwiftUI
 
-/// The iPhone's bottom bar: Settings, Home and Inbox as icons clustered in the middle, on
+/// The iPhone's bottom bar: Home, Library, Usage and Inbox as icons clustered in the middle, on
 /// the page itself, with no plate or divider. The selected icon sits
 /// full-strength on a soft capsule; the others are quieter. Content scrolls
 /// beneath it into a soft fade. It floats over the pages, so it can leave
 /// with a push without moving them.
 struct MobileTabBar: View {
     /// From one icon's centre to the next.
-    static let spacing: CGFloat = 78
-    static let capsule = CGSize(width: 60, height: 38)
+    static let spacing: CGFloat = 80
+    static let capsule = CGSize(width: 62, height: 39)
     /// The capsule's centre, above the bottom edge of the screen.
-    static let centreAboveBottom: CGFloat = 43
+    static let centreAboveBottom: CGFloat = 48
     /// Between the end of a page's content and the capsule's top.
-    static let contentGap: CGFloat = 14
+    static let contentGap: CGFloat = 10
+    /// The fade above the bar, over the end of the content.
+    static let fade: CGFloat = 12
 
     /// The room a page leaves at its bottom, above the screen's own safe area.
     static func contentInset(bottomSafeArea: CGFloat) -> CGFloat {
@@ -38,7 +40,7 @@ struct MobileTabBar: View {
         .padding(.top, Self.contentGap - (Self.touchHeight - Self.capsule.height) / 2)
         .padding(.bottom, Self.centreAboveBottom - Self.touchHeight / 2)
         .frame(maxWidth: .infinity)
-        .background { MobileBottomFade() }
+        .background { MobileBottomFade(height: Self.fade) }
         .ignoresSafeArea(edges: .bottom)
     }
 
@@ -55,7 +57,7 @@ private struct MobileTabButton: View {
 
     var body: some View {
         Button(action: action) {
-            LucideIcon(glyph: tab.glyph, size: 22)
+            LucideIcon(glyph: tab.glyph, size: 21)
                 .foregroundStyle(selected ? WovenPalette.foreground : WovenPalette.mutedForeground)
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 { MobileUnreadCount(count: unread).offset(x: 10, y: -7) }
@@ -105,6 +107,7 @@ struct MobileUnreadCount: View {
 /// Transparency.
 struct MobileBottomFade: View {
     var fades = true
+    var height: CGFloat = 28
     @Environment(\.wovenTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -114,11 +117,11 @@ struct MobileBottomFade: View {
         VStack(spacing: 0) {
             if fades {
                 LinearGradient(colors: [page.opacity(0), page.opacity(0.85), page], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 28)
+                    .frame(height: height)
             }
             page
         }
-        .padding(.top, fades ? -28 : 0)
+        .padding(.top, fades ? -height : 0)
         .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
     }

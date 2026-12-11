@@ -50,6 +50,26 @@ struct TabRootHeader<Trailing: View>: View {
     }
 }
 
+extension View {
+    /// A page's title and its actions: the tab's own header, as Home's and the
+    /// Inbox's, where the page is a tab's root; the system bar's where it was pushed.
+    @ViewBuilder
+    func mobilePageTitle<Actions: View>(_ title: String, root: Bool,
+                                        @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        if root {
+            VStack(spacing: 0) {
+                TabRootHeader(title: title, trailing: actions)
+                self.frame(maxHeight: .infinity)
+            }
+            .navigationTitle(title)
+        } else {
+            navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { actions() } }
+        }
+    }
+}
+
 extension TabRootHeader where Trailing == EmptyView {
     init(title: String, subtitle: String? = nil) {
         self.init(title: title, subtitle: subtitle) { EmptyView() }

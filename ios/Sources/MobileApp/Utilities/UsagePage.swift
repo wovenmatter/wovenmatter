@@ -8,6 +8,8 @@ import SwiftUI
 /// machine's own sign-ins, so they stay in Usage on the Mac.
 struct UsagePage: View {
     @Bindable var model: MobileModel
+    /// The Usage tab's root, rather than a page pushed onto a stack.
+    var root = false
     // Shared with the Mac's Usage page, under the same keys.
     @AppStorage("wovenmatter.usage.chart-style") private var chartStyle = UsageChartStyle.lines
     @AppStorage("wovenmatter.usage.chart-metric") private var chartMetric = UsageChartMetric.tokens
@@ -52,31 +54,32 @@ struct UsagePage: View {
         .scrollIndicators(.never)
         .refreshable { await refresh() }
         .mobilePageSurface()
-        .navigationTitle("Usage")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { Task { await refresh() } } label: {
-                    Group {
-                        if usage.isRefreshing {
-                            ProgressView()
-                        } else {
-                            Image(LucideGlyph.rotate.rawValue).renderingMode(.template)
-                        }
+        // On the scroll view: on the tab's header it would name its button too.
+        .accessibilityIdentifier("usage-page")
+        .mobilePageTitle("Usage", root: root) {
+            Button { Task { await refresh() } } label: {
+                Group {
+                    if usage.isRefreshing {
+                        ProgressView()
+                    } else {
+                        Image(LucideGlyph.rotate.rawValue).renderingMode(.template)
                     }
-                    .frame(minWidth: 44, minHeight: 44)
                 }
-                .disabled(usage.isRefreshing)
-                .accessibilityLabel(usage.isRefreshing ? "Refreshing" : "Refresh")
-                .accessibilityIdentifier("usage-refresh")
+                .frame(minWidth: 44, minHeight: 44)
             }
+            .disabled(usage.isRefreshing)
+            .accessibilityLabel(usage.isRefreshing ? "Refreshing" : "Refresh")
+            .accessibilityIdentifier("usage-refresh")
         }
-        .task { await usage.destinationAppeared(range: range) }
+        // As a tab it is there from launch, so it reads once the device's core is connected.
+        .task(id: model.deviceID != nil) {
+            guard model.deviceID != nil else { return }
+            await usage.destinationAppeared(range: range)
+        }
         // Prices download only after API estimates are chosen, and once a machine is online to give them.
         .task(id: PricesKey(metric: chartMetric, online: anyMachineOnline)) {
             if chartMetric == .apiEstimate, anyMachineOnline { await usage.loadPrices() }
         }
-        .accessibilityIdentifier("usage-page")
     }
 
     private struct PricesKey: Hashable {

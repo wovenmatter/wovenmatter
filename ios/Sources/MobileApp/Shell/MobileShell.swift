@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The app's frame: Settings, Home and Inbox, each with its own navigation stack
-/// and state, switched by the bottom bar on iPhone and a leading rail on iPad.
+/// The app's frame: Home, Library, Usage and Inbox, each with its own
+/// navigation stack and state, switched by the bottom bar on iPhone and a
+/// leading rail on iPad. Settings opens from Home.
 /// A chat, a bot's page, a note or an app takes the whole screen, with the
 /// bar gone.
 struct MobileShell: View {
@@ -86,13 +87,14 @@ struct MobileShell: View {
     private func root(_ tab: MobileModel.Tab) -> some View {
         switch tab {
         case .home: HomeTab(model: model)
-        case .settings: SettingsTab(model: model)
+        case .library: LibraryPage(model: model, root: true)
+        case .usage: UsagePage(model: model, root: true)
         case .inbox: InboxTab(model: model)
         }
     }
 }
 
-/// The iPad's leading rail: Home and Inbox, with Settings at the bottom.
+/// The iPad's leading rail: the four tabs by name.
 private struct MobileRail: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -103,11 +105,8 @@ private struct MobileRail: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 20)
                 .padding(.bottom, 16)
-            row(.home)
-            row(.inbox)
+            ForEach(MobileModel.Tab.allCases) { row($0) }
             Spacer(minLength: 0)
-            row(.settings)
-                .padding(.bottom, 12)
         }
         .padding(.horizontal, 12)
         .frame(width: WovenMetrics.railWidth)

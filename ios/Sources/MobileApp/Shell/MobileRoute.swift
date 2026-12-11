@@ -11,8 +11,10 @@ enum MobileRoute: Hashable {
     case trash
     /// The Forum and the bots.
     case bots
+    /// Settings' list, from Home's Settings button.
+    case settingsList
     case settings(SettingsPage)
-    case scheduledTasks, library, databases, usage
+    case scheduledTasks, databases
     /// One scheduled task, by its entry's id.
     case scheduledTask(String)
     /// One database's tables, then one table's rows.
@@ -27,8 +29,8 @@ enum MobileRoute: Hashable {
 
     var hidesBar: Bool {
         switch self {
-        case .allProjects, .project, .trash, .bots, .settings, .scheduledTasks, .scheduledTask, .library, .databases, .database,
-             .databaseTable, .usage: false
+        case .allProjects, .project, .trash, .bots, .settingsList, .settings, .scheduledTasks, .scheduledTask, .databases,
+             .database, .databaseTable: false
         case .chat, .bot, .artifact: true
         }
     }
@@ -45,10 +47,10 @@ struct MobileRoutePage: View {
         case .project(let id): ProjectPage(model: model, projectID: id).mobileBarInset()
         case .trash: TrashPage(model: model).mobileBarInset()
         case .bots: BotsPage(model: model).mobilePageSurface().mobileBarInset()
+        case .settingsList: SettingsList(model: model).mobileBarInset()
         case .settings(let page): SettingsPageView(model: model, page: page).mobileBarInset()
         case .scheduledTasks: ScheduledTasksPage(model: model).mobilePageSurface().mobileBarInset()
         case .scheduledTask(let id): ScheduledTaskPage(model: model, taskID: id).mobilePageSurface().mobileBarInset()
-        case .library: LibraryPage(model: model).mobilePageSurface().mobileBarInset()
         case .databases: DatabasesPage(model: model).mobilePageSurface().mobileBarInset()
         case let .database(machineID, databaseID):
             DatabasesTablesPage(model: model, machineID: machineID, databaseID: databaseID)
@@ -56,7 +58,6 @@ struct MobileRoutePage: View {
         case let .databaseTable(machineID, databaseID, table):
             DatabasesRowsPage(model: model, machineID: machineID, databaseID: databaseID, table: table)
                 .mobilePageSurface().mobileBarInset()
-        case .usage: UsagePage(model: model).mobilePageSurface().mobileBarInset()
         case .chat: ChatPage(model: model).mobilePageSurface()
         case .bot(let target): BotPage(model: model, target: target, embedded: false).mobilePageSurface()
         case .artifact(let id): ArtifactPage(model: model, artifactID: id).mobilePageSurface()

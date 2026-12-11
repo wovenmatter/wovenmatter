@@ -692,7 +692,8 @@ private enum WovenControlMetrics {
     static let clearFont = Font.caption.weight(.medium)
     static let minimumHeight: CGFloat = 44
     static let segmentFont = Font.subheadline.weight(.medium)
-    static let segmentHeight: CGFloat = 44
+    /// Each choice, so the whole selector (with its 4-point inset) is as tall as the search field.
+    static let segmentHeight: CGFloat = 36
     static let searchHeight: CGFloat = 44
     static let clearHeight: CGFloat = 44
     #else

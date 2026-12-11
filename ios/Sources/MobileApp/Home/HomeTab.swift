@@ -4,7 +4,8 @@ import WovenProtocol
 /// Home, where the app opens and you find your way around, as the Mac's
 /// sidebar is: the mark and the name with New Chat and New Note; Bots; then
 /// Projects, with All projects, New project, every project (pinned first)
-/// and Trash, all at one level; then Recents across everything.
+/// and Trash, all at one level; then Recents across everything. Settings is
+/// the round button at the bottom-left corner, above the bar.
 struct HomeTab: View {
     @Bindable var model: MobileModel
     @Environment(\.wovenTheme) private var theme
@@ -31,7 +32,10 @@ struct HomeTab: View {
                 recents
             }
             .homeList()
+            // The last row scrolls clear of the Settings button.
+            .contentMargins(.bottom, 56, for: .scrollContent)
             .refreshable { await app.workspace.refresh() }
+            .overlay(alignment: .bottom) { settingsStrip }
         }
         .sheet(isPresented: $makingProject) {
             NewProjectSheet(model: model, purpose: .newProject).sheetTheme(theme)
@@ -126,6 +130,39 @@ struct HomeTab: View {
         }
         .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
+    }
+
+    /// Settings at the bottom-left corner, the list fading out behind it.
+    private var settingsStrip: some View {
+        let page = theme.palette.workspace
+        return settingsButton
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                LinearGradient(stops: [.init(color: page.opacity(0), location: 0),
+                                       .init(color: page.opacity(0.92), location: 0.5),
+                                       .init(color: page, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .padding(.top, -18)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var settingsButton: some View {
+        Button { model.openSettings() } label: {
+            LucideIcon(glyph: .settings, size: 20)
+                .frame(width: 46, height: 46)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(WovenPalette.foreground)
+        .background(theme.palette.workspace, in: Circle())
+        .overlay { Circle().strokeBorder(theme.palette.border) }
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("Settings")
+        .accessibilityIdentifier("home-settings")
+        .padding(.leading, 16)
+        .padding(.bottom, 4)
     }
 
     private func row(glyph: LucideGlyph, title: String, identifier: String, action: @escaping () -> Void) -> some View {

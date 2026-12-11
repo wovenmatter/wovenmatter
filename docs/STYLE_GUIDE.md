@@ -718,22 +718,23 @@ Code cleanup alone should not alter appearance or interaction.
 Both Xcode targets compile `app/App/Views/WovenStyle.swift` and bundle
 `app/App/SharedAssets.xcassets`. These are the canonical Lucide glyphs, harness
 logos, Green/Cognac/Dark palettes, radii, search field, segmented selectors, and
-primary/quiet/icon buttons.
+primary/quiet/icon buttons. On a phone a segmented selector is as tall as the
+search field, 44 points, as on the Mac it matches its search field.
 Do not copy the icon catalog or introduce a parallel mobile palette. Desktop
 runtime metadata and window-specific controls remain in `DesktopDesign.swift`.
 The app draws chats, replies, work, notes and apps with the Mac's shared views.
 
-- **Frame:** three destinations, Settings, Home and Inbox, from left to right; the app
-  opens on Home.
+- **Frame:** four destinations, Home, Library, Usage and Inbox, from left to
+  right; the app opens on Home, and Settings opens from Home.
   On iPhone they are an icon-only bottom bar on the page itself, with no plate
-  or divider: the three icons cluster in the middle, 78 points apart, and the
-  selected one sits full-strength on a soft 60 by 38 point capsule whose centre
-  is 43 points above the bottom of the screen; the others are muted. Content
-  ends 14 points above the capsule and fades beneath it. The bar floats over the
+  or divider, sized as the Claude app's: the four 21-point icons cluster in the
+  middle, 80 points apart, and the selected one sits full-strength on a soft 62
+  by 39 point capsule whose centre is 48 points above the bottom of the screen;
+  the others are muted. Content ends 10 points above the capsule and fades
+  beneath it over 12 points. The bar floats over the
   pages, hides while the keyboard is up, and leaves with the push of a chat, a
   bot's page, a note or an app, coming back on the way out. At regular width a
-  leading rail lists Home and Inbox by name, with Settings at its foot, and stays on
-  every page. Each destination keeps its own stack, scroll position and
+  leading rail lists the four by name and stays on every page. Each destination keeps its own stack, scroll position and
   drafts; a chat, bot, note or app opens on the stack of the tab the person is
   on, so back returns to where they were, and choosing the tab showing returns
   it to its root. Every root page starts with the same header: the title, and
@@ -749,7 +750,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   Mac's sidebar has it: one heading holding All projects, New project, every
   project (pinned first) with how many chats, notes and apps it holds, and Trash, all at one
   level; then Recents, the newest chats and notes, in a 760-point column.
-  Headings fold. With no machine yet, one "Connect your Mac" row and one
+  Headings fold. Settings is a round 46-point button at the bottom-left corner,
+  above the bar, with the list fading out behind it. With no machine yet, one "Connect your Mac" row and one
   caption saying what a Mac adds follow the projects. A project's page has the
   Mac's Chats, Notes and Apps switch and its filter, the pinned ones under
   their own heading, its devices and their folders in its "…" menu, and one
@@ -789,6 +791,8 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   the rail show the unread count only when there is one.
 - **Notes and apps:** a note or an app opens as its own page, with the kind's controls in
   its header in the Notes order; renaming is in its "…" menu.
+- **Library tab:** Scheduled Tasks and Databases as rows, as Home's Bots row,
+  above the Library itself; each opens its page on the tab's stack.
 - **Scheduled Tasks:** every task from the phone's library, as the Mac lists
   them: name, "Agent · Project", when it starts, how it repeats and
   how its last run went, and a switch. A task opens its details with Edit and
@@ -811,16 +815,15 @@ The app draws chats, replies, work, notes and apps with the Mac's shared views.
   full. The device holds none of its own and reads them from a connected
   machine. With no machine connected it says databases live on your machines
   and offers Connect your Mac.
-- **Usage:** Analytics only, in the Mac report's order: range, total, graph
+- **Usage:** a tab. Analytics only, in the Mac report's order: range, total, graph
   with its provider rows as the legend, token breakdown, then By machine and
   device, By agent and By model. A tap on a provider or machine hides or shows
   it, keeping its place with a hollow swatch. A tap on the graph shows a
   period's values. This device is "This iPhone" and its Pi Durable is "Quick
   Chat". API estimates use the price list an online machine downloads. Limits
   stay in Usage on the Mac, and the page says so.
-- **Settings:** a tab like the others, one list of an icon, a title and one
-  line each, as the Mac's starts: Scheduled Tasks, Library, Databases and
-  Usage; then General (name, theme and version), Subscriptions & API Keys,
+- **Settings:** opened from Home's button, one list of an icon, a title and one
+  line each: General (name, theme and version), Subscriptions & API Keys,
   Quick Chat, Devices and Dictation. A link from another page opens its
   Settings page on the tab showing, so back returns. Devices is the connect screen until a Mac is
   connected (Scan code, the typed code and Connect), then lists every machine
