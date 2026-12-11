@@ -322,7 +322,7 @@ struct RailRow: View {
             detailsHoverTask?.cancel()
             if isHovered, let details {
                 detailsHoverTask = Task { @MainActor in
-                    try? await Task.sleep(for: details.delay)
+                    try? await Task.sleep(for: .milliseconds(440))
                     guard !Task.isCancelled, hovered, NSEvent.pressedMouseButtons == 0 else { return }
                     presentedDetailsID.wrappedValue = details.id
                 }
@@ -407,14 +407,6 @@ enum RailRowDetails {
         switch self {
         case .project(let details): "project:\(details.id)"
         case .conversation(let presentation): "conversation:\(presentation.id)"
-        }
-    }
-
-    /// Chats wait as long as chat rows do.
-    var delay: Duration {
-        switch self {
-        case .project: .milliseconds(500)
-        case .conversation: .milliseconds(440)
         }
     }
 
