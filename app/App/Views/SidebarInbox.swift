@@ -26,6 +26,13 @@ private enum InboxItem: Identifiable {
         }
     }
 
+    /// Its rows, one per section it shows in. A thread moving between sections is
+    /// briefly in both while one row fades out and the other in, and the list
+    /// needs every row's identity to be its own.
+    static func rows(_ items: some Sequence<InboxItem>, in section: String) -> [InboxSectionRow] {
+        items.map { InboxSectionRow(section: section, item: $0) }
+    }
+
     /// Dragged onto a project, it moves there: an agent's chat, not a bot's.
     var movesToProject: Bool {
         if case .chat(let chat) = self { chat.runtimeKind != nil } else { false }
@@ -54,6 +61,12 @@ private enum InboxItem: Identifiable {
         case .bot(let chat): chat.isSettled
         }
     }
+}
+
+private struct InboxSectionRow: Identifiable {
+    let section: String
+    let item: InboxItem
+    var id: String { "\(section):\(item.id)" }
 }
 
 /// Every chat, bot chat and Forum room the person has not settled, from every
@@ -128,7 +141,8 @@ struct SidebarInboxPage: View {
                         DisclosureHeading(title: "Pinned", expanded: pinnedOpen) { pinnedOpen.toggle() }
                         if pinnedOpen {
                             let ids = pinned.map(\.sessionID)
-                            ForEach(pinned) { item in
+                            ForEach(InboxItem.rows(pinned, in: "pinned")) { entry in
+                                let item = entry.item
                                 row(item, order: order, pinnedNeighbors: PinnedNeighbors(item.sessionID, in: ids),
                                     target: pinnedDropTarget(item.sessionID, in: ids, as: MovableItem.conversation) { id, neighbor in
                                         model.workspace.moveInboxPin(id: id, to: neighbor)
@@ -137,11 +151,11 @@ struct SidebarInboxPage: View {
                         }
                         PinnedSeparator()
                     }
-                    ForEach(attention) { item in row(item, order: order) }
+                    ForEach(InboxItem.rows(attention, in: "attention")) { row($0.item, order: order) }
                     if !working.isEmpty {
                         DisclosureHeading(title: "Working · \(working.count)", expanded: workingOpen) { workingOpen.toggle() }
                         if workingOpen {
-                            ForEach(working) { item in row(item, order: order) }
+                            ForEach(InboxItem.rows(working, in: "working")) { row($0.item, order: order) }
                         }
                     }
                     if !settled.isEmpty {
@@ -189,7 +203,7 @@ struct SidebarInboxPage: View {
             settledLimit = 10
         }
         if settledOpen {
-            ForEach(settled.prefix(settledLimit)) { item in row(item, order: []).opacity(0.7) }
+            ForEach(InboxItem.rows(settled.prefix(settledLimit), in: "settled")) { row($0.item, order: []).opacity(0.7) }
             if settled.count > settledLimit {
                 let more = min(25, settled.count - settledLimit)
                 Button {
@@ -209,7 +223,7 @@ struct SidebarInboxPage: View {
                 .buttonStyle(.plain)
             }
         } else {
-            ForEach(settled.filter(isSelected)) { item in row(item, order: []).opacity(0.7) }
+            ForEach(InboxItem.rows(settled.filter(isSelected), in: "settled")) { row($0.item, order: []).opacity(0.7) }
         }
     }
 
@@ -290,7 +304,6 @@ struct SidebarInboxPage: View {
                      target: DropTarget? = nil) -> some View {
         rowContent(item, order: order, pinnedNeighbors: pinnedNeighbors)
             .movable(.conversation(item.sessionID), target: target, draggable: target != nil || item.movesToProject)
-            .transition(.opacity)
     }
 
     @ViewBuilder
@@ -318,6 +331,7 @@ struct SidebarInboxPage: View {
                     actions.onSelectConversation(chat.id)
                 }
             }
+            .transition(.opacity)
         case .bot(let chat):
             BotChatRow(
                 chat: chat,
@@ -328,6 +342,7 @@ struct SidebarInboxPage: View {
             ) {
                 actions.onSelectBot(chat.target)
             }
+            .transition(.opacity)
         }
     }
 
