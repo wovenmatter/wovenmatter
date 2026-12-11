@@ -52,7 +52,7 @@ when an intentional design change is accepted.
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings,
   and, once the chat has started, the others dimmed. Its project picker
-  lists All projects, then every project in the sidebar's order; a chat
+  reads No project when none is chosen and lists No project, then every project in the sidebar's order; a chat
   already made lists those with a folder on its device. While its machine reads a harness's models the model
   popout says "Loading models…".
 - **Composer setup notices:** explain missing model configuration in a full-width
