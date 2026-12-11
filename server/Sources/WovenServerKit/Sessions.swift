@@ -2731,9 +2731,10 @@ actor SessionHost {
     post()
   }
 
-  /// Tells the lists what this session is doing now.
+  /// Tells the lists what this session is doing now, and what it waits on:
+  /// an approval, which only the person gives, before a question.
   private func post() {
-    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: prompts.first?.kind))
+    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: Subagents.foremost(prompts)?.kind))
   }
 
   /// Hands an event to every subscriber without waiting. One that has fallen

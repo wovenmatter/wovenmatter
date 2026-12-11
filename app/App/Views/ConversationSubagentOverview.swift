@@ -127,14 +127,14 @@ struct ConversationSubagentOverview: View {
 }
 
 /// By a chat's row in the sidebar and the Inbox: "Needs approval" or "Needs
-/// input" in warning's ink while a subagent of it waits (approval first, as
-/// only the person gives it), else how many of its subagents are working.
+/// input" in warning's ink while a subagent of it, however deep, waits
+/// (approval first, as only the person gives it), else how many of them are working.
 struct WorkspaceSubagentBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
 
     var body: some View {
-        let children = model?.workspace.subagents(of: sessionID) ?? []
+        let children = model?.workspace.subagentsBelow(sessionID) ?? []
         let waiting = children.filter { $0.activity == .blocked }
         let working = children.filter { $0.activity == .working }.count
         if !waiting.isEmpty {

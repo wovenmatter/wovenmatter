@@ -328,20 +328,36 @@ private let sessionTools: [WovenTool] = [
     run: { call in
       let tools = call.tools
       // A chat session's subagents nest and multiply only so far: decided where its own row is.
-      if call.caller.isChatSession, !call.forwarded, let own = call.caller.sessionID,
-         let refused = await tools.subagents.refusal(toStartFrom: own) {
-        throw ToolFailure("No session was started. \(refused)")
+      let parentID = call.caller.isChatSession && !call.forwarded ? call.caller.sessionID : nil
+      var underway: Subagents.Underway?
+      if let parentID {
+        if let refused = await tools.subagents.reserve(toStartFrom: parentID) { throw ToolFailure("No session was started. \(refused)") }
+        underway = await tools.subagents.underway(from: parentID, to: nil)
       }
-      let (owner, folderID) = try await tools.place(call)
       let started: ToolResult
-      if let forwarded = try await call.forward(to: owner) {
-        // The caller addresses the session next from here: this machine holds it before it hears.
-        if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
-        started = forwarded
-      } else {
-        started = try await tools.startHere(call, folderID: folderID)
+      do {
+        let (owner, folderID) = try await tools.place(call)
+        if let forwarded = try await call.forward(to: owner) {
+          // The caller addresses the session next from here: this machine holds it before it hears.
+          if let id = forwarded.structuredContent?["sessionID"]?.string { await tools.waitForSession(id) }
+          started = forwarded
+        } else {
+          started = try await tools.startHere(call, folderID: folderID)
+        }
+      } catch {
+        if let parentID { await tools.subagents.release(parentID, started: nil) }
+        throw error
       }
-      return await tools.subagentStarted(started, call)
+      let childID = started.isError ? nil : started.structuredContent?["sessionID"]?.string
+      guard let parentID, let underway else { return await tools.subagentStarted(started, call) }
+      await tools.subagents.release(parentID, started: childID)
+      let result = await tools.subagentStarted(started, call)
+      // Stop on this chat came while it started: it stops too.
+      if let childID, let child = try? await tools.library.session(childID),
+         await tools.subagents.went(from: parentID, to: child, underway) {
+        throw ToolFailure("“\(child.title)” was started, then stopped with this chat, which was stopped meanwhile.")
+      }
+      return result
     }),
   WovenTool(
     name: "wait_session",
@@ -439,6 +455,9 @@ private extension WovenTools {
       let parent = call.caller.isChatSession ? call.caller.sessionID.map { (id: $0, wakes: call.arguments.bool("wake") ?? true) } : nil
       // A forwarded call without the caller's mode is held to the narrowest.
       let ceiling = parent == nil ? nil : call.caller.permissionRank ?? 0
+      // Nor a tool group its own lacks; a forwarded call without them, none.
+      let groups = parent == nil ? nil
+        : await WovenTools.defaultGroups(runtime, on: tools.library.machineID, in: tools.library).intersection(call.caller.toolGroups ?? [])
       let ranks = PermissionRanks(await tools.sessions.runtime(runtime)?.permissionRanks)
       let explicit = given.permission != nil
       if let ceiling {
@@ -455,7 +474,7 @@ private extension WovenTools {
       let session: Session, shown: SessionConfiguration?
       do {
         (session, shown) = try await tools.sessions.start(runtime: runtime, title: title, folderID: folderID, given: given,
-                                                          parent: parent) { host in
+                                                          tools: groups, parent: parent) { host in
           // What it opened with, checked again against what its runtime offers here.
           if let ceiling {
             let now = await host.inEffect().configuration
@@ -582,7 +601,16 @@ private let sessionManagementTools: [WovenTool] = [
       guard session.runtime != .bots else {
         throw ToolFailure(call.caller.botID == nil ? "That is a bot chat; use `message_bot`." : "That is a bot chat, not an agent session.")
       }
-      if let forwarded = try await call.forward(to: session.machineID) { return forwarded }
+      // A parent's message to its subagent that Stop on the parent overtakes is stopped with it.
+      let parentID = call.caller.isChatSession && !call.forwarded && session.parentID == call.caller.sessionID
+        ? call.caller.sessionID : nil
+      let underway = if let parentID { await call.tools.subagents.underway(from: parentID, to: session.id) } else { Subagents.Underway?.none }
+      func went(_ result: ToolResult) async throws -> ToolResult {
+        guard let parentID, let underway, !result.isError,
+              await call.tools.subagents.went(from: parentID, to: session, underway) else { return result }
+        throw ToolFailure("“\(session.title)” was stopped with this chat, which was stopped while the message went.")
+      }
+      if let forwarded = try await call.forward(to: session.machineID) { return try await went(forwarded) }
       let host = try await call.tools.sessions.host(for: session.id)
       // A message cannot answer a question: its parent answers with `answer_session`.
       if call.caller.isChatSession, session.parentID == call.caller.sessionID,
@@ -592,7 +620,7 @@ private let sessionManagementTools: [WovenTool] = [
           + "instructions; otherwise ask the person. Never guess an answer.\n\(asked.text)")
       }
       try await host.send(try call.arguments.string("text"), attachments: [], author: try await call.tools.author(call.caller))
-      return sentShape.result(["sessionID": .string(session.id)])
+      return try await went(sentShape.result(["sessionID": .string(session.id)]))
     }),
   WovenTool(
     name: "stop_session",

@@ -610,8 +610,8 @@ when an intentional design change is accepted.
   (logo ring, title, status, time; then "Model level · Permission · newest
   message"), the same summary as its footer, and "No subagents yet" once
   none is left. Sidebar and Inbox rows say "Needs approval" or "Needs
-  input" in warning's ink while a subagent of the chat waits (approval
-  first), else show the branch glyph and how many subagents are working.
+  input" in warning's ink while a subagent of the chat, however deep, waits
+  (approval first), else show the branch glyph and how many of them are working.
 - **Conversation layout:** agent chats, bot chats and the Forum share one rhythm
   from `ConversationMetrics`; keep exact values there. Everything in an assistant
   turn starts at one left edge, and user messages, the assistant turn and the

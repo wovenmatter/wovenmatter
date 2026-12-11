@@ -520,7 +520,8 @@ A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
 - **Limits.** A chat may start subagents three levels deep, and have at most
-  twenty working at once. A subagent never runs with more permission than the
+  twenty working at once, counting those it is starting and one whose first
+  message has not synced yet. A subagent never runs with more permission than the
   chat that starts or configures it: each runtime ranks its modes in
   `harnesses/catalog.json` (`permissionRanks`, 0 for read-only or planning to
   3 for full access; a mode without a rank counts as 3 when asked for, and as
@@ -529,6 +530,9 @@ person can open, answer, change and stop.
   broadest mode within reach when it is broader, preferring any other to a
   planning mode unless the caller plans; when none is within reach, the start
   is refused. The caller's rank is read from its live session at each call.
+  Nor may a subagent use a Woven tool group the chat that starts it cannot:
+  it gets the new-chat groups of its runtime that the caller has, which its
+  own server sends with the call as it does the rank.
   The person's own choices have no such limit.
 - **Reports.** A subagent owes its parent a report for each turn the parent's
   message started; turns a goal, timer, wake-up or the person starts owe none.
@@ -567,7 +571,9 @@ person can open, answer, change and stop.
   as when its server stopped with it open. The parent may answer it with
   `answer_session`, and cannot decline. An approval is the person's alone
   and wakes no parent, as a harness may ask one for each tool call; the
-  parent sees it in `read_session` and `wait_session`. `send_to_session` from the parent to a subagent with an open
+  parent sees it in `read_session` and `wait_session`. A subagent with
+  several prompts open has each told and forgotten apart, and waits on an
+  approval before a question. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
 - **Stop.** Stop on a chat (the person's, or `stop_session`) also stops its
   working subagents, and theirs however deep, those of an idle subagent
@@ -578,8 +584,10 @@ person can open, answer, change and stop.
   a move that is to go on, counts as working: it says so too, and what it
   said before is not reported as its result. A subagent
   whose newest turn was stopped is done as far as its parent goes, and what
-  its own subagents report waits for its next turn. A subagent being started
-  as Stop comes is not stopped. The parent's next message that is not a
+  its own subagents report waits for its next turn. A subagent the parent
+  was starting or sending a message as Stop came is stopped as that call
+  ends, and one on another machine the parent sent a message counts as
+  working until a turn end after it syncs. The parent's next message that is not a
   runtime's command is told which were stopped and which could not be
   reached. When the parent stops a subagent itself, no report wakes it for
   that.
@@ -606,7 +614,7 @@ person can open, answer, change and stop.
   Trash, a subagent's chat is neither unread nor in the Inbox unless it
   waits for the person's approval; a pin in the Inbox keeps it there. The
   parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
-  input" while one of its subagents waits, else how many work.
+  input" while one of its subagents, however deep, waits, else how many work.
 
 ### Switching harness
 

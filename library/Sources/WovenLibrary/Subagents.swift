@@ -41,8 +41,9 @@ public struct SubagentProgress: Sendable, Hashable {
     return !waitingOnSubagents
   }
 
-  /// Its newest turn has not ended (or none has run).
-  public var working: Bool { !settled && lastAsk != nil }
+  /// Its newest turn has not ended, or none has run: one just started, or
+  /// on another machine whose first message has not synced yet, counts too.
+  public var working: Bool { !settled }
 }
 
 /// How a session's newest finished turn ended, and its last reply.

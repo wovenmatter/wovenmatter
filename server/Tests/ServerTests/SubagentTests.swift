@@ -19,9 +19,10 @@ private actor Holds {
 /// that keeps its tools running or not, and turns a test drives by what
 /// they say: `hold:WORD` waits for `release(WORD)`, `reply:TEXT` replies
 /// with TEXT, `big:N` replies with N bytes, `gate:WORD` holds each steer of
-/// the turn until `release(WORD)`, `Ask me:` asks a question and `Approve
-/// me:` asks for an approval. It hears every turn and steer. With
-/// `failsOpen`, no session of it opens.
+/// the turn until `release(WORD)`, `Ask me:` asks a question, `Approve
+/// me:` asks for an approval and `Ask both:` asks a question, then for an
+/// approval. It hears every turn and steer. With `failsOpen`, no session of
+/// it opens; with `opensAfter`, each waits for `release` of that word to open.
 private final class Crew: Runtime {
   static let modes = [SessionOption(id: "plan", name: "Plan"), SessionOption(id: "ask", name: "Ask"),
                       SessionOption(id: "edit", name: "Edit"), SessionOption(id: "auto", name: "Auto"),
@@ -37,6 +38,7 @@ private final class Crew: Runtime {
   /// What each session's turns were sent or steered, by session.
   let heard = Mutex<[String: [String]]>([:])
   let failsOpen = Mutex(false)
+  let opensAfter = Mutex<String?>(nil)
   /// When each try to open a session came.
   let opens = Mutex<[ContinuousClock.Instant]>([])
   /// Steers waiting at a gate, by session.
@@ -54,6 +56,9 @@ private final class Crew: Runtime {
   func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     opens.withLock { $0.append(.now) }
     if failsOpen.withLock({ $0 }) { throw RuntimeError.failed("It will not open.") }
+    if let word = opensAfter.withLock({ $0 }) {
+      while !(await holds.isReleased(word)) { try await Task.sleep(for: .milliseconds(10)) }
+    }
     return CrewSession(sessionID: start.sessionID, runtime: self, permission: start.choices.permission ?? opensWith)
   }
 
@@ -101,9 +106,12 @@ private final class CrewSession: RuntimeSession {
     let number = runtime.heard.withLock { $0[sessionID, default: []].append(text); return $0[sessionID]?.count ?? 0 }
     running.withLock { $0 = true }
     gate.withLock { $0 = Self.word(after: "gate:", in: text) }
-    for (cue, kind) in [("Ask me:", Prompt.Kind.question), ("Approve me:", .approval)] where text.contains(cue) {
-      emit.yield(.prompt(Prompt(id: "\(kind.rawValue)-\(number)", kind: kind, text: "Which colour?",
-                                options: [PromptOption(id: "red", name: "Red"), PromptOption(id: "blue", name: "Blue")])))
+    for (cue, kinds) in [("Ask me:", [Prompt.Kind.question]), ("Approve me:", [.approval]), ("Ask both:", [.question, .approval])]
+    where text.contains(cue) {
+      for kind in kinds {
+        emit.yield(.prompt(Prompt(id: "\(kind.rawValue)-\(number)", kind: kind, text: "Which colour?",
+                                  options: [PromptOption(id: "red", name: "Red"), PromptOption(id: "blue", name: "Blue")])))
+      }
       return
     }
     let emit = emit, holds = runtime.holds
@@ -869,15 +877,87 @@ func subagentsNestThreeDeepAndTwentyAtOnce() async throws {
     "runtime": .string("crewA"), "title": .string("Too deep"), "message": .string("Done")])
   #expect(deep.isError && text(deep).contains("3 levels deep"), "\(text(deep))")
 
+  // Started at once, they count each other.
   let busy = try await machine.chat(crew, "Busy")
-  for index in 0..<20 { _ = try await machine.start(crew, from: busy.id, title: "Worker \(index)", message: "hold:workers") }
+  let started = try await withThrowingTaskGroup(of: Bool.self) { group in
+    for index in 0..<22 {
+      group.addTask {
+        try await !machine.call("start_session", as: busy.id, [
+          "runtime": .string("crewA"), "title": .string("Worker \(index)"), "message": .string("hold:workers")]).isError
+      }
+    }
+    return try await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+  }
+  #expect(started == 20)
   let more = try await machine.call("start_session", as: busy.id, [
     "runtime": .string("crewA"), "title": .string("One more"), "message": .string("Done")])
   #expect(more.isError && text(more).contains("20 of this session's subagents are still working"), "\(text(more))")
   await crew.release("workers")
 }
 
+@Test(.timeLimit(.minutes(1)))
+func aSubagentGetsNoToolGroupItsParentLacks() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.client.call(UpdateSession(sessionID: lead.id, tools: [.sessions, .notes]))
+  let child = try await machine.start(crew, from: lead.id, title: "Child", message: "Done")
+  #expect(await WovenTools.enabledGroups(sessionID: child, in: machine.server.library) == [.sessions, .notes])
+
+  // A call forwarded from the parent's machine carries its groups; one without them gives none.
+  let tools = try await machine.tools
+  var ids: [Set<ToolGroup>?: String] = [:]
+  for groups in [Set<ToolGroup>([.notes, .browser]), nil] {
+    let started = await tools.call("start_session", arguments: .object([
+      "runtime": .string("crewA"), "title": .string("Forwarded"), "message": .string("Done")]),
+      caller: ToolCaller(machineID: "elsewhere", sessionID: lead.id, permissionRank: 3, toolGroups: groups), forwarded: true)
+    ids[groups] = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
+  }
+  #expect(await WovenTools.enabledGroups(sessionID: try #require(ids[[.notes, .browser]]), in: machine.server.library) == [.notes, .browser])
+  #expect(await WovenTools.enabledGroups(sessionID: try #require(ids[nil]), in: machine.server.library) == [])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSubagentWithAQuestionAndAnApprovalOpenWaitsOnTheApprovalAndItsParentGetsTheQuestion() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  let child = try await machine.start(crew, from: lead.id, title: "Asker", message: "Ask both:")
+  #expect(try await eventually {
+    machine.server.sessions.board.current.contains { $0.sessionID == child && $0.awaiting == .approval }
+  })
+  // The approval opened after it takes nothing from the question, which is still the parent's to answer.
+  #expect(try await eventually { crew.heard(lead.id).contains { $0.contains("is blocked on a question (promptID question-1)") } })
+  #expect(!crew.heard(lead.id).joined().contains("approval-1"))
+}
+
 // MARK: Stop
+
+@Test(.timeLimit(.minutes(1)))
+func stopWhileASubagentStartsStopsItToo() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead"))
+  #expect(try await eventually { machine.isRunning(lead.id) })
+  crew.opensAfter.withLock { $0 = "open" }
+  let starting = Task {
+    try await machine.call("start_session", as: lead.id, [
+      "runtime": .string("crewA"), "title": .string("Late"), "message": .string("hold:late")])
+  }
+  #expect(try await eventually { crew.opens.withLock { $0.count } == 2 })
+  _ = try await machine.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { !machine.isRunning(lead.id) })
+  await crew.release("open")
+  let result = try await starting.value
+  #expect(result.isError && text(result).contains("stopped with this chat"), "\(text(result))")
+  let late = try #require(try await machine.server.library.subagents(of: lead.id).first?.session.id)
+  #expect(try await eventually { try await !machine.notices(late, .stoppedByParent).isEmpty })
+  #expect(try await eventually { !machine.isRunning(late) })
+}
 
 @Test(.timeLimit(.minutes(1)))
 func stopStopsWorkingSubagentsAllTheWayDownAndNoneOfThemWakes() async throws {

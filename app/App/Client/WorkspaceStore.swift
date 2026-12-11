@@ -180,6 +180,19 @@ final class WorkspaceStore {
         subagentsByParent[parentID] ?? []
     }
 
+    /// A chat's subagents and theirs, however deep, that are not archived.
+    func subagentsBelow(_ parentID: String) -> [WorkspaceConversationRecord] {
+        var found: [WorkspaceConversationRecord] = []
+        var seen: Set<String> = [parentID]
+        var level = subagents(of: parentID)
+        while !level.isEmpty {
+            level = level.filter { seen.insert($0.id).inserted }
+            found += level
+            level = level.flatMap { subagents(of: $0.id) }
+        }
+        return found
+    }
+
     /// Stops the session's running turn on its owner, as Stop in its chat
     /// does; its own working subagents stop with it.
     func stopTurn(of sessionID: String) async {
