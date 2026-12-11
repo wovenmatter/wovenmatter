@@ -42,6 +42,8 @@ final class NoteEditorController {
     @ObservationIgnored private var documentText: NSAttributedString?
     @ObservationIgnored private var undoObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var linkPopover: NSPopover?
+    /// The note's theme, for the link field it opens.
+    @ObservationIgnored var theme = WovenTheme.green
     @ObservationIgnored private var linkPopoverDelegate: NoteLinkPopoverDelegate?
     private(set) var canUndo = false
     private(set) var canRedo = false
@@ -525,6 +527,11 @@ final class NoteEditorController {
         applyAttribute(.backgroundColor, value: isFullyHighlighted ? nil : WovenColors.noteBackground(color))
     }
 
+    /// Highlights the selection in a color, or with `nil` removes its highlight.
+    func setHighlight(_ color: NSColor?) {
+        applyAttribute(.backgroundColor, value: color.map(WovenColors.noteBackground))
+    }
+
     func recolorSelectedHighlights(_ color: NSColor) {
         guard let textView, let storage = textView.textStorage else { return }
         let range = editableRange(in: textView)
@@ -546,7 +553,7 @@ final class NoteEditorController {
 
     /// Opens the link field beside the selected text, or beside the link the
     /// caret is in. With nothing selected, the address becomes the linked text.
-    func editLink(theme: WovenTheme) {
+    func editLink() {
         guard let textView, textView.isEditable, let storage = textView.textStorage,
               let window = textView.window else { return }
         var range = editableRange(in: textView)
@@ -594,6 +601,77 @@ final class NoteEditorController {
         popover.show(relativeTo: anchor, of: textView, preferredEdge: .maxY)
         linkPopover = popover
         linkPopoverDelegate = delegate
+    }
+
+    /// The note toolbar's tools, for the text's right-click menu.
+    fileprivate func formattingMenuItems() -> [NSMenuItem] {
+        guard let textView, let storage = textView.textStorage else { return [] }
+        refreshSelectionFont()
+        let range = editableRange(in: textView)
+        let attributes = range.length > 0 && range.location < storage.length
+            ? storage.attributes(at: range.location, effectiveRange: nil)
+            : textView.typingAttributes
+        let traits = (attributes[.font] as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+        let underlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+        let inTable = storage.length > 0
+            && storage.attribute(.noteTableID, at: min(range.location, storage.length - 1), effectiveRange: nil) != nil
+
+        func item(_ title: String, symbol: String? = nil, on: Bool = false,
+                  _ action: @escaping (NoteEditorController) -> Void) -> NSMenuItem {
+            let item = ClosureMenuItem(title) { [weak self] in if let self { action(self) } }
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            item.state = on ? .on : .off
+            return item
+        }
+        func submenu(_ title: String, symbol: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            let menu = NSMenu(title: title)
+            for child in items { menu.addItem(child) }
+            item.submenu = menu
+            return item
+        }
+
+        var tables = [item("Insert 3 × 3 Table") { $0.insertTable() }]
+        if inTable {
+            tables += [.separator(),
+                       item("Add Row") { $0.addTableRow() },
+                       item("Remove Row") { $0.removeTableRow() },
+                       .separator(),
+                       item("Add Column") { $0.addTableColumn() },
+                       item("Remove Column") { $0.removeTableColumn() },
+                       .separator(),
+                       item("Delete Table") { $0.deleteTable() }]
+        }
+        return [
+            submenu("Font", symbol: "textformat", NoteFonts.families.map { family in
+                item(family, on: family == selectionFontFamily) { $0.setFontFamily(family) }
+            }),
+            submenu("Font Size", symbol: "textformat.size", noteFontSizes.map { size in
+                item("\(Int(size)) pt", on: Int(size) == Int(selectionFontSize.rounded())) { $0.setFontSize(size) }
+            }),
+            .separator(),
+            item("Bold", symbol: "bold", on: traits.contains(.boldFontMask)) { $0.toggleBold() },
+            item("Underline", symbol: "underline", on: underlined) { $0.toggleUnderline() },
+            item("Italic", symbol: "italic", on: traits.contains(.italicFontMask)) { $0.toggleItalic() },
+            submenu("Highlight", symbol: "highlighter",
+                    NoteHighlightColor.allCases.map { color in
+                        item(color.title) { $0.setHighlight(color.nsColor) }
+                    } + [.separator(), item("None") { $0.setHighlight(nil) }]),
+            .separator(),
+            submenu("Lists", symbol: "list.bullet", [
+                item("Bulleted list", symbol: "list.bullet") { $0.toggleList(.bulletedList) },
+                item("Numbered list", symbol: "list.number") { $0.toggleList(.numberedList) },
+                item("Checklist", symbol: "checklist") { $0.toggleList(.checklist) },
+            ]),
+            submenu("Paragraph", symbol: "paragraphsign",
+                    [item("Body") { $0.setParagraphStyle(.paragraph) }]
+                    + (1...6).map { level in
+                        item("Heading \(level)") { $0.setParagraphStyle(NoteParagraphStyle.allCases[level]) }
+                    }),
+            item("Link…", symbol: "link") { $0.editLink() },
+            submenu("Tables", symbol: "tablecells", tables),
+        ]
     }
 
     /// An address as typed, with `https://` added when it names no scheme.
@@ -788,6 +866,7 @@ struct NoteEditor: NSViewRepresentable {
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.wovenTheme) private var theme
     @Binding var document: NoteDocument
     let controller: NoteEditorController
     var findSession: NoteFindSession? = nil
@@ -806,6 +885,8 @@ struct NoteEditor: NSViewRepresentable {
 
         let textView = NoteTextView(usingTextLayoutManager: true)
         textView.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        textView.formatting = controller
+        controller.theme = theme
         textView.delegate = context.coordinator
         textView.drawsBackground = false
         textView.isRichText = true
@@ -849,6 +930,8 @@ struct NoteEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         textView.isEditable = isEnabled
         (textView as? NoteTextView)?.tableActions = isEnabled ? NoteTableActions(controller: controller) : nil
+        (textView as? NoteTextView)?.formatting = controller
+        controller.theme = theme
         dictationEditor?.bind(textView, identity: dictationIdentity)
         controller.bind(textView: textView, document: document) { updated in
             context.coordinator.emit(updated)
@@ -1424,30 +1507,25 @@ private final class NoteTextView: NSTextView, NoteFindable {
         typingAttributes.removeValue(forKey: .link)
     }
 
+    /// The editor whose toolbar tools the right-click menu offers.
+    weak var formatting: NoteEditorController?
+
+    /// Right-click offers Cut, Copy and Paste, then the note toolbar's tools.
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
-        guard isEditable, tableActions != nil else { return menu }
-        // Additions land at the clicked place unless it is inside the selection.
+        guard isEditable, let formatting else { return super.menu(for: event) }
+        // The menu acts at the clicked place unless it is inside the selection.
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         if !NSLocationInRange(index, selectedRange()) || selectedRange().length == 0 {
             setSelectedRange(NSRange(location: index, length: 0))
         }
-        var items: [NSMenuItem] = []
-        if let tableActions, let storage = textStorage, storage.length > 0,
-           storage.attribute(.noteTableID, at: min(selectedRange().location, storage.length - 1), effectiveRange: nil) != nil {
-            items = [ClosureMenuItem("Insert Row Below", handler: tableActions.addRow),
-                     ClosureMenuItem("Insert Column Right", handler: tableActions.addColumn),
-                     ClosureMenuItem("Delete Row", handler: tableActions.removeRow),
-                     ClosureMenuItem("Delete Column", handler: tableActions.removeColumn),
-                     ClosureMenuItem("Delete Table", handler: tableActions.deleteTable),
-                     .separator()]
-        }
-        guard !items.isEmpty else { return menu }
-        let result = menu ?? NSMenu()
-        result.insertItem(.separator(), at: 0)
-        for item in items.reversed() { result.insertItem(item, at: 0) }
-        return result
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Cut", action: #selector(cut(_:)), keyEquivalent: "x")
+        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "c")
+        menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "v")
+        menu.addItem(.separator())
+        for item in formatting.formattingMenuItems() { menu.addItem(item) }
+        return menu
     }
 
     // MARK: Growing a table from its edges
@@ -2507,13 +2585,15 @@ private extension NSTextStorage {
     }
 }
 
+/// The font sizes the toolbar and the right-click menu offer.
+private let noteFontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+
 struct NoteFormattingBar: View {
     let controller: NoteEditorController
-    @Environment(\.wovenTheme) private var theme
     @State private var highlightColor = NoteHighlightColor.yellow
 
     private let fontFamilies = NoteFonts.families
-    private let fontSizes = [11.0, 12, 13, 14, 16, 18, 21, 24, 30, 36]
+    private let fontSizes = noteFontSizes
 
     var body: some View {
         FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -2604,7 +2684,7 @@ struct NoteFormattingBar: View {
             .help("Heading and style")
 
             formatButton("link", help: "Link") {
-                controller.editLink(theme: theme)
+                controller.editLink()
             }
 
             Menu {
