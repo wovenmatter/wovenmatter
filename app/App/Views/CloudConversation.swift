@@ -57,7 +57,8 @@ struct CloudConversation: View {
     let onAttachmentAction: (ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String) -> Void
     var onCite: (ConversationCitation) -> Void = { _ in }
-    var onRemoveCitation: (String) -> Void = { _ in }
+    /// Edits the citation with an id, or with none removes it.
+    var onChangeCitation: (String, ConversationCitation?) -> Void = { _, _ in }
     let onDropFiles: ([URL]) -> Bool
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     @State private var scrollState = ConversationScrollState()
@@ -681,7 +682,7 @@ struct CloudConversation: View {
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
             citations: citations,
-            onRemoveCitation: onRemoveCitation,
+            onChangeCitation: onChangeCitation,
             agentTools: hasRuntime ? model.agentTools : nil,
             // A chat whose own tool choice this Mac has not read yet has none to change.
             toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,

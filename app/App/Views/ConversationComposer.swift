@@ -93,7 +93,8 @@ struct ConversationComposer: View {
     let attachments: [AgentMessageAttachmentDraft]
     /// Text cited from the chat's replies, sent as quotes before the message.
     var citations: [ConversationCitation] = []
-    var onRemoveCitation: ((String) -> Void)? = nil
+    /// Edits the citation with an id, or with none removes it.
+    var onChangeCitation: ((String, ConversationCitation?) -> Void)? = nil
     let agentTools: AgentToolsStore?
     /// The Tools menu shows but does not open, while the chat's tools can't be set yet.
     var toolsDisabled = false
@@ -239,7 +240,7 @@ struct ConversationComposer: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
                         ForEach(citations) { citation in
-                            ConversationCitationChip(citation: citation) { onRemoveCitation?(citation.id) }
+                            ConversationCitationChip(citation: citation) { onChangeCitation?(citation.id, $0) }
                         }
                         ForEach(attachments) { attachment in
                             DraftAttachmentChip(

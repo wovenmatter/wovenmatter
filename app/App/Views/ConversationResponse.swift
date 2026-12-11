@@ -344,7 +344,7 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
 
     init() {
         let storage = NSTextStorage()
-        let layoutManager = NSLayoutManager()
+        let layoutManager = ResponseLayoutManager()
         let container = NSTextContainer(size: CGSize(width: ConversationMetrics.column, height: CGFloat.greatestFiniteMagnitude))
         storage.addLayoutManager(layoutManager)
         layoutManager.addTextContainer(container)
@@ -858,6 +858,25 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
         reportCiteSelection()
     }
 
+    override func mouseMoved(with event: NSEvent) {
+        if !showControlPointer(for: event) { super.mouseMoved(with: event) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if !showControlPointer(for: event) { super.cursorUpdate(with: event) }
+    }
+
+    /// Over a control drawn above the text (the Cite button), the pointer is
+    /// a button's arrow, not the text's I-beam.
+    private func showControlPointer(for event: NSEvent) -> Bool {
+        guard let content = window?.contentView, let frame = content.superview,
+              let hit = content.hitTest(frame.convert(event.locationInWindow, from: nil)),
+              hit !== self, !hit.isDescendant(of: self), bounds.contains(convert(event.locationInWindow, from: nil))
+        else { return false }
+        NSCursor.arrow.set()
+        return true
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became { reportCiteSelection() }
@@ -952,6 +971,95 @@ final class ConversationResponseNativeTextView: NSTextView, NSTextViewDelegate, 
     }
 }
 
+
+/// Lays out a reply for its text view. The reader's selection covers the
+/// selected text line by line, not the room around it, and a point finds the
+/// line whose text it is nearest, not the line whose spacing it is in.
+private final class ResponseLayoutManager: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        guard let container = textContainers.first, rectCount > 0 else { return }
+        let area = UnsafeBufferPointer(start: rectArray, count: rectCount).reduce(NSRect.null) { $0.union($1) }
+        let glyphs = NSIntersectionRange(glyphRange(forCharacterRange: charRange, actualCharacterRange: nil),
+                                         glyphRange(forBoundingRect: area, in: container))
+        var rects: [NSRect] = []
+        enumerateLineFragments(forGlyphRange: glyphs) { fragment, _, _, line, _ in
+            if let box = self.textBox(of: NSIntersectionRange(line, glyphs), in: fragment, line: line, container: container) {
+                rects.append(box)
+            }
+        }
+        rects.withUnsafeBufferPointer { rects in
+            guard let first = rects.baseAddress else { return }
+            super.fillBackgroundRectArray(first, count: rects.count, forCharacterRange: charRange, color: color)
+        }
+    }
+
+    override func glyphIndex(for point: NSPoint, in container: NSTextContainer,
+                             fractionOfDistanceThroughGlyph partialFraction: UnsafeMutablePointer<CGFloat>?) -> Int {
+        super.glyphIndex(for: textPoint(point, in: container), in: container, fractionOfDistanceThroughGlyph: partialFraction)
+    }
+
+    /// The point moved onto the line whose text it is nearest: AppKit's line
+    /// gives it the spacing under a line and the paragraph gap above one, so
+    /// a point just above a line's text would otherwise land on the line before.
+    private func textPoint(_ point: NSPoint, in container: NSTextContainer) -> NSPoint {
+        let index = super.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard index < numberOfGlyphs else { return point }
+        var line = NSRange()
+        let fragment = lineFragmentRect(forGlyphAt: index, effectiveRange: &line)
+        guard let box = textBox(of: line, in: fragment, line: line, container: container),
+              point.y < box.minY || point.y >= box.maxY else { return point }
+        let above = point.y < box.minY
+        // The neighbouring line with text on the same side, in the same
+        // column (a table's cells follow each other in the text).
+        var next = above ? line.location - 1 : NSMaxRange(line)
+        for _ in 0..<3 {
+            guard next >= 0, next < numberOfGlyphs else { break }
+            var other = NSRange()
+            let otherFragment = lineFragmentRect(forGlyphAt: next, effectiveRange: &other)
+            guard otherFragment.minX < fragment.maxX, fragment.minX < otherFragment.maxX,
+                  above ? otherFragment.minY < fragment.minY : otherFragment.minY > fragment.minY else { break }
+            if let otherBox = textBox(of: other, in: otherFragment, line: other, container: container) {
+                let toOther = above ? point.y - otherBox.maxY : otherBox.minY - point.y
+                let toLine = above ? box.minY - point.y : point.y - box.maxY
+                return toOther < toLine ? NSPoint(x: point.x, y: above ? otherBox.maxY - 1 : otherBox.minY) : point
+            }
+            next = above ? other.location - 1 : NSMaxRange(other)
+        }
+        return point
+    }
+
+    /// Where `glyphs`, part of `line`, show: as wide as their text, without
+    /// a line break or the spaces at the line's end, and as tall as the text
+    /// with half the line spacing above and below, so a paragraph's lines meet.
+    private func textBox(of glyphs: NSRange, in fragment: NSRect, line: NSRange, container: NSTextContainer) -> NSRect? {
+        guard let text = textStorage, glyphs.length > 0 else { return nil }
+        var characters = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let lineEnd = NSMaxRange(characterRange(forGlyphRange: line, actualGlyphRange: nil))
+        if NSMaxRange(characters) == lineEnd {
+            let string = text.string as NSString
+            while characters.length > 0,
+                  Unicode.Scalar(string.character(at: NSMaxRange(characters) - 1)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false {
+                characters.length -= 1
+            }
+        }
+        guard characters.length > 0 else { return nil }
+        let shown = glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+        let bounds = boundingRect(forGlyphRange: shown, in: container)
+        let baseline = fragment.minY + location(forGlyphAt: shown.location).y
+        var ascender: CGFloat = 0, descender: CGFloat = 0
+        text.enumerateAttribute(.font, in: characters) { value, _, _ in
+            guard let font = value as? NSFont else { return }
+            ascender = max(ascender, font.ascender)
+            descender = min(descender, font.descender)
+        }
+        if ascender == 0 { return NSRect(x: bounds.minX, y: fragment.minY, width: bounds.width, height: fragment.height) }
+        let spacing = (text.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+        let top = max(fragment.minY, baseline - ascender - spacing / 2)
+        let bottom = min(fragment.maxY, baseline - descender + spacing / 2)
+        return NSRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
+    }
+}
 
 /// How short inline code keeps together: whole (in a table cell); on one
 /// line when a line can hold it, else between its spaces (short code in

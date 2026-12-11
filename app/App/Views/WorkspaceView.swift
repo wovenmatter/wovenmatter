@@ -704,9 +704,7 @@ struct WorkspaceView: View {
                         onAttachmentAction: handleAttachmentAction,
                         onRemoveAttachment: removeAttachment,
                         onCite: cite,
-                        onRemoveCitation: { id, panelID in
-                            citationsByConversation[draftKey(in: panelID), default: []].removeAll { $0.id == id }
-                        },
+                        onChangeCitation: changeCitation,
                         onDropFiles: attachFiles,
                         startingChats: $startingChats,
                         preparedConversationID: preparedConversationID,
@@ -1549,6 +1547,17 @@ struct WorkspaceView: View {
         chatPanels.focusComposer(in: panelID)
     }
 
+    /// Puts an edited citation in the place of the one with its id, or with none removes it.
+    private func changeCitation(_ id: String, to edited: ConversationCitation?, in panelID: ChatPanelID) {
+        let key = draftKey(in: panelID)
+        guard let index = citationsByConversation[key]?.firstIndex(where: { $0.id == id }) else { return }
+        if let edited {
+            citationsByConversation[key]?[index] = edited
+        } else {
+            citationsByConversation[key]?.remove(at: index)
+        }
+    }
+
     private func removeAttachment(
         _ id: String,
         from panelID: ChatPanelID
@@ -1616,7 +1625,7 @@ struct WorkspaceSurface: View {
     let onAttachmentAction: (ChatPanelID, ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String, ChatPanelID) -> Void
     let onCite: (ConversationCitation, ChatPanelID) -> Void
-    let onRemoveCitation: (String, ChatPanelID) -> Void
+    let onChangeCitation: (String, ConversationCitation?, ChatPanelID) -> Void
     let onDropFiles: ([URL], ChatPanelID) -> Bool
     /// Chats being started, with their agents and folders, until their first view arrives.
     @Binding var startingChats: [String: StartingChat]
@@ -1853,7 +1862,7 @@ struct WorkspaceSurface: View {
                 actions.attachmentAction = { onAttachmentAction(panelID, $0) }
                 actions.removeAttachment = { onRemoveAttachment($0, panelID) }
                 actions.cite = { onCite($0, panelID) }
-                actions.removeCitation = { onRemoveCitation($0, panelID) }
+                actions.changeCitation = { onChangeCitation($0, $1, panelID) }
                 actions.dropFiles = { onDropFiles($0, panelID) }
                 actions.commandNavigation = handleComposerNavigation
             }, navigate: navigatePanels) { inputs, actions in
@@ -1881,7 +1890,7 @@ struct WorkspaceSurface: View {
                     onAttachmentAction: { actions.attachmentAction($0) },
                     onRemoveAttachment: { actions.removeAttachment($0) },
                     onCite: { actions.cite($0) },
-                    onRemoveCitation: { actions.removeCitation($0) },
+                    onChangeCitation: { actions.changeCitation($0, $1) },
                     onDropFiles: { actions.dropFiles($0) },
                     onCommandNavigation: { actions.commandNavigation($0) }
                 )

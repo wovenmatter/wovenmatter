@@ -642,7 +642,7 @@ extension WorkspaceConversationRecord {
     var attachmentAction: (ComposerAttachmentAction) -> Void = { _ in }
     var removeAttachment: (String) -> Void = { _ in }
     var cite: (ConversationCitation) -> Void = { _ in }
-    var removeCitation: (String) -> Void = { _ in }
+    var changeCitation: (String, ConversationCitation?) -> Void = { _, _ in }
     var dropFiles: ([URL]) -> Bool = { _ in false }
     var commandNavigation: (ComposerNavigationDirection) -> Bool = { _ in false }
 }
