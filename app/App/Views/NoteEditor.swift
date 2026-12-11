@@ -669,7 +669,7 @@ final class NoteEditorController {
                     + (1...6).map { level in
                         item("Heading \(level)") { $0.setParagraphStyle(NoteParagraphStyle.allCases[level]) }
                     }),
-            item("Link…", symbol: "link") { $0.editLink() },
+            item("Hyperlink…", symbol: "link") { $0.editLink() },
             submenu("Tables", symbol: "tablecells", tables),
         ]
     }
