@@ -56,7 +56,7 @@ private struct LocalModelServerConnectionRow: View {
                 Button(busy ? "Connecting…" : "Connect") { connect() }
                     .buttonStyle(SettingsQuietButtonStyle()).disabled(busy || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (server == nil && key.isEmpty))
                 if let server {
-                    Text(verified ? "Connected · \(server.models.count) models" : "Saved · \(server.models.count) models · checked \(server.verifiedAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text(verified ? "Connected · \(server.models.count) models" : "Saved · \(server.models.count) models · checked \(eventTime(server.verifiedAt))")
                         .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                     Spacer()
                     Button("Remove") {

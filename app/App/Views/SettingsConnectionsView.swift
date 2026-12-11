@@ -187,7 +187,7 @@ struct SettingsConnectionsView: View {
             ForEach(accounts) { account in
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(account.createdAt.map { "Added " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Existing connection")
+                        Text(account.createdAt.map { "Added " + eventTime($0) } ?? "Existing connection")
                             .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                         HStack {
                             Spacer()

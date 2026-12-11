@@ -148,7 +148,7 @@ struct SettingsBotsDeletedView: View {
                 if let deleted {
                     if deleted.isEmpty { SettingsEmpty("No deleted bots.") }
                     ForEach(deleted) { bot in
-                        SettingsRow(title: bot.name, detail: "Deleted \(bot.deletedAt.formatted(date: .abbreviated, time: .omitted))") {
+                        SettingsRow(title: bot.name, detail: "Deleted \(eventTime(bot.deletedAt))") {
                             Button(restoring == bot.id ? "Restoring…" : "Restore") { restore(bot) }
                                 .accessibilityLabel("Restore \(bot.name)")
                             Button(purging == bot.id ? "Deleting…" : "Delete permanently") { purge(bot) }

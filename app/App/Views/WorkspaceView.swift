@@ -596,7 +596,7 @@ struct WorkspaceView: View {
                 onCollapse: collapseRail,
                 onShowNavigation: showSidebarNavigation,
                 onUtility: openUtility,
-                onNewBrowserTab: openNewBrowserTab,
+                onNewBrowserTab: openExpandedBrowserTab,
                 onOpenUpdates: { model.navigation.pendingConnectionsScope = "updates" },
                 onSelectProject: selectProject,
                 onSelectConversation: selectConversation,
@@ -1183,9 +1183,19 @@ struct WorkspaceView: View {
     }
 
     private func openNewBrowserTab() {
+        openNewBrowserTab(expanded: false)
+    }
+
+    /// The sidebar's browser button: a new tab with the browser filling the window.
+    private func openExpandedBrowserTab() {
+        openNewBrowserTab(expanded: true)
+    }
+
+    private func openNewBrowserTab(expanded: Bool) {
         guard assets.openBrowser() != nil else { return }
         destination = .workspace
         compactWorkspacePane = .note
+        if expanded { noteFocusMode = true }
         chatPanels.presentAsset()
     }
 
@@ -1250,7 +1260,7 @@ struct WorkspaceView: View {
             projectID: model.workspace.folder(id: draft.folderID)?.projectID,
             projectName: model.projectName(ofFolder: draft.folderID),
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
-            deviceName: model.machines.machine(id: draft.machineID).map { model.settings.deviceName(of: $0) },
+            deviceName: model.machines.machine(id: draft.machineID)?.name,
             devices: newChatDevices(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
@@ -1288,7 +1298,7 @@ struct WorkspaceView: View {
         let ids = model.workspace.project(containing: draft.folderID)?.machineIDs ?? model.machines.machines.map(\.id)
         return ids.compactMap { id in
             model.machines.machine(id: id).map {
-                ComposerDevice(id: id, name: model.settings.deviceName(of: $0), available: $0.isOnline)
+                ComposerDevice(id: id, name: $0.name, available: $0.isOnline)
             }
         }
     }

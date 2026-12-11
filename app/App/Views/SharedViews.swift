@@ -635,19 +635,26 @@ struct ConversationRowLabel: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 54)
-        .background {
-            ActiveConversationRowBackground(
-                presentation: activity,
-                selected: selected,
-                hovered: hovered,
-                cornerRadius: WovenMetrics.controlRadius
-            )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
+        .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
+    }
+}
+
+extension View {
+    /// The size and background of a chat row, which a bot's row in the bot list shares.
+    func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
+        padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: 54)
+            .background {
+                ActiveConversationRowBackground(
+                    presentation: activity,
+                    selected: selected,
+                    hovered: hovered,
+                    cornerRadius: WovenMetrics.controlRadius
+                )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
     }
 }
 
@@ -1046,12 +1053,37 @@ func listPreview(_ content: String, limit: Int) -> String {
     return preview.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// When something happened, as a row shows it: the time today, the weekday for the six days
+/// before, then the date.
 func shortTime(_ date: Date?) -> String {
     guard let date else { return "" }
-    if Calendar.current.isDateInToday(date) {
-        return date.formatted(date: .omitted, time: .shortened)
+    let style = Date.FormatStyle()
+    return switch daysAgo(date, calendar: .current) {
+    case 0: date.formatted(style.hour().minute())
+    case 1...6: date.formatted(style.weekday(.wide))
+    default: date.formatted(style.month(.abbreviated).day())
     }
-    return date.formatted(.dateTime.month(.abbreviated).day())
+}
+
+/// When something happened, with its time kept: the time today, the weekday and time for the six
+/// days before, then the date and time.
+func eventTime(_ date: Date, locale: Locale = .current, calendar: Calendar = .current,
+               timeZone: TimeZone = .current) -> String {
+    var calendar = calendar
+    calendar.timeZone = timeZone
+    let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+    return switch daysAgo(date, calendar: calendar) {
+    case 0: date.formatted(style.hour().minute())
+    case 1...6: date.formatted(style.weekday(.wide).hour().minute())
+    default: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale,
+                                             calendar: calendar, timeZone: timeZone))
+    }
+}
+
+/// Calendar days from `date` to today; negative for a later day.
+private func daysAgo(_ date: Date, calendar: Calendar) -> Int {
+    calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                            to: calendar.startOfDay(for: .now)).day ?? 0
 }
 
 /// The chats, notes and apps in a project: its row shows the total, its hover card each kind it has.
@@ -1082,7 +1114,7 @@ struct ProjectHoverDetails {
     let counts: ProjectContentCounts
 
     @MainActor
-    init(project: ProjectRecord, machines: [Machine], settings: SettingsStore, counts: ProjectContentCounts) {
+    init(project: ProjectRecord, machines: [Machine], counts: ProjectContentCounts) {
         id = project.id
         name = project.name
         self.counts = counts
@@ -1090,7 +1122,7 @@ struct ProjectHoverDetails {
         devices = project.machineIDs.map { machineID in
             let directory = project.current(on: machineID)
             return Device(
-                name: machines.first { $0.id == machineID }.map(settings.deviceName(of:)) ?? "Removed device",
+                name: machines.first { $0.id == machineID }?.name ?? "Removed device",
                 rootPath: directory?.rootPath,
                 referencePaths: directory?.referencePaths ?? [],
                 isDefault: multiple && project.defaultMachine == machineID
