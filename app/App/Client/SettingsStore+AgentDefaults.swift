@@ -215,3 +215,21 @@ struct RuntimeOptionsUnknown: LocalizedError {
     let runtime: AgentRuntimeKind
     var errorDescription: String? { "Start a chat with \(runtime.displayName) on this machine to see its options." }
 }
+
+/// Whether a new chat in a project works in a new worktree of its git
+/// repository: the synced setting `newChat.worktree.<projectID>`, the
+/// choice its last new chat was started with. Without one, it works in the
+/// folder itself.
+extension SettingsStore {
+    private static func newChatWorktreeKey(_ projectID: String) -> String { "newChat.worktree." + projectID }
+
+    func newChatWorktree(projectID: String?) -> Bool {
+        guard let projectID, case .bool(let worktree) = values[Self.newChatWorktreeKey(projectID)] else { return false }
+        return worktree
+    }
+
+    func rememberNewChatWorktree(_ worktree: Bool, projectID: String) async {
+        guard newChatWorktree(projectID: projectID) != worktree else { return }
+        try? await set(Self.newChatWorktreeKey(projectID), to: worktree ? .bool(true) : .null)
+    }
+}

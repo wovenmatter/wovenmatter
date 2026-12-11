@@ -14,6 +14,9 @@ struct NewChatDraft: Equatable {
     var chosen = SessionSettingsChange()
     /// The Woven tools chosen in it; nil for its runtime's defaults for new chats.
     var tools: Set<WorkspaceToolGroup>?
+    /// Whether it works in a new worktree of its folder's git repository, as
+    /// chosen in it; nil for what its project's last new chat started with.
+    var worktree: Bool?
 
     /// Where its text and attachments are kept among the chats' drafts.
     static func draftKey(_ panelID: ChatPanelID) -> String { "new-chat:" + panelID.rawValue }
@@ -139,9 +142,12 @@ struct NewChatPresentation {
     /// The device it runs on, and those it can move to.
     let deviceName: String?
     let devices: [ComposerDevice]
+    /// Whether it works in a new worktree; nil when its folder is not in a git repository.
+    let worktree: Bool?
     let tools: NewChatTools
     let onSelectProject: (String?) -> Void
     let onSelectDevice: (String) -> Void
+    let onSelectWorktree: (Bool) -> Void
     let onSelectHarness: (ComposerHarness) -> Void
     let onChange: (SessionSettingsChange) -> Void
 }
@@ -153,6 +159,7 @@ extension NewChatPresentation: Equatable {
         lhs.draft == rhs.draft && lhs.runtimeKind == rhs.runtimeKind && lhs.harnessName == rhs.harnessName
             && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.projectID == rhs.projectID
             && lhs.projectName == rhs.projectName && lhs.projectChoices == rhs.projectChoices && lhs.deviceName == rhs.deviceName && lhs.devices == rhs.devices
+            && lhs.worktree == rhs.worktree
             && lhs.tools.enabled == rhs.tools.enabled
     }
 }

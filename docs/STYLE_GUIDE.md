@@ -414,7 +414,9 @@ when an intentional design change is accepted.
   Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
   chat in a project starts on its default device while that is online, else on its
   first online device; the composer shows the device beside the project, and before
-  the first message it can be changed to another of the project's devices. Recents
+  the first message it can be changed to another of the project's devices. In a git
+  repository, Local or New worktree follows the device, starting with what the
+  project's last new chat used. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.

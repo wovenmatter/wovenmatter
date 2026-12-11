@@ -284,6 +284,58 @@ enum CodeMove {
     }
   }
 
+  // MARK: New worktrees
+
+  /// A worktree made for a new chat: where the chat works, and how to take
+  /// it away again when the chat is removed before anything was said in it.
+  struct NewWorktree: Sendable {
+    let directory: String
+    let remove: @Sendable () async -> Void
+  }
+
+  /// A new worktree of the git repository `folder` is in, under `worktrees`,
+  /// on a new branch `woven/…` that starts from `origin`'s default branch as
+  /// fetched now: as it was last fetched when the fetch fails, and from the
+  /// folder's own commit when there is no such branch. The chat works in the
+  /// same place in it as the folder is in its repository. No git hook runs.
+  static func worktree(of folder: String, worktrees: URL) async throws -> NewWorktree {
+    guard let git = Git(folder) else { throw Failure("git is not on this machine.") }
+    guard let top = await git.line("rev-parse", "--show-toplevel"),
+          let head = await git.line("rev-parse", "--verify", "-q", "HEAD^{commit}") else {
+      throw Failure("\(folder) is not in a git repository with a commit.")
+    }
+    let start = await originDefault(git) ?? head
+    var name = ""
+    repeat {
+      name = "woven/" + UUID().uuidString.lowercased().prefix(8)
+    } while await git.line("rev-parse", "--verify", "-q", "refs/heads/\(name)") != nil
+    let branch = name
+    let base = worktrees.appendingPathComponent(URL(fileURLWithPath: top).lastPathComponent, isDirectory: true)
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    let path = base.appendingPathComponent(branch.replacingOccurrences(of: "/", with: "-")).path
+    try await git.must("worktree", "add", "--quiet", "--no-track", "-b", branch, path, start)
+    return NewWorktree(directory: join(path, relative(folder, to: top))) {
+      await git.run(["worktree", "remove", "--force", path])
+      await git.run(["branch", "-D", branch])
+    }
+  }
+
+  /// The commit of `origin`'s default branch, fetched first; nil without one.
+  private static func originDefault(_ git: Git) async -> String? {
+    guard (await git.line("remote") ?? "").split(separator: "\n").contains("origin") else { return nil }
+    var name = await git.line("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+      .map { String($0.dropFirst("origin/".count)) }
+    if name == nil, let said = await git.line(["ls-remote", "--symref", "origin", "HEAD"]) {
+      // `ref: refs/heads/main	HEAD`
+      name = said.split(separator: "\n").first { $0.hasPrefix("ref: refs/heads/") }
+        .map { String($0.dropFirst("ref: refs/heads/".count).prefix { $0 != "\t" }) }
+    }
+    guard let name, !name.isEmpty else { return nil }
+    await git.run(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/\(name):refs/remotes/origin/\(name)"],
+                  timeout: .seconds(120))
+    return await git.line("rev-parse", "--verify", "-q", "refs/remotes/origin/\(name)^{commit}")
+  }
+
   // MARK: Identity
 
   /// The address of the remote that names the repository (`identity`).

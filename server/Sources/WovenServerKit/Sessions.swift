@@ -276,8 +276,9 @@ actor SessionManager {
   private let runtimes: [RuntimeKind: any Runtime]
   private let scratch: URL
   /// Where the git work of chats that moved here is checked out, when it
-  /// cannot be in their folder itself (`CodeMove`).
-  private let worktrees: URL
+  /// cannot be in their folder itself (`CodeMove`), and of new chats started
+  /// in a new worktree.
+  nonisolated let worktrees: URL
   /// Where this machine makes folders: a chat moved out of every folder
   /// clones its repository here.
   private let foldersRoot: URL
@@ -531,14 +532,24 @@ actor SessionManager {
   /// or a failed `first` throws `SessionNotStarted`, after removing the
   /// session while nothing was said in it. Returns it with what it runs
   /// with, as its runtime said; nil while the runtime cannot start.
+  /// `worktree`: it works in a new worktree of its folder's git repository
+  /// (`CodeMove.worktree`), removed with it when it is removed here.
   nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
                          tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
+                         worktree: Bool = false,
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
     -> (session: Session, shown: SessionConfiguration?) {
     let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
-    let session = try await create(runtime: kind, title: title, folderID: folderID, byPerson: byPerson, asked: asked,
-                                   tools: tools, parent: parent)
+    let made = worktree ? try await newWorktree(in: folderID) : nil
+    let session: Session
+    do {
+      session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory,
+                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent)
+    } catch {
+      await made?.remove()
+      throw error
+    }
     created(session)
     var shown: SessionConfiguration?
     var refused = false
@@ -560,10 +571,28 @@ actor SessionManager {
     } catch {
       // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
       let removed = try await library.deleteSessionIfEmpty(session.id)
-      if removed { await close(session.id) }
+      if removed {
+        await close(session.id)
+        await made?.remove()
+      }
       throw SessionNotStarted(reason: describe(error), refused: refused, kept: removed ? nil : session.id)
     }
     return (try await library.session(session.id) ?? session, shown)
+  }
+
+  /// A new worktree of the git repository of `folderID`, a folder of this machine.
+  private nonisolated func newWorktree(in folderID: String?) async throws -> CodeMove.NewWorktree {
+    guard let folderID, let folder = try await library.folder(folderID) else {
+      throw ProtocolError(.badRequest, "A new worktree needs a project folder.")
+    }
+    guard folder.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "That folder is on another machine.", machineID: folder.machineID)
+    }
+    do {
+      return try await CodeMove.worktree(of: folder.path, worktrees: worktrees)
+    } catch let failure as CodeMove.Failure {
+      throw ProtocolError(.failed, failure.description)
+    }
   }
 
   /// What a new session with `kind` starts with when nothing is asked for.

@@ -1159,3 +1159,50 @@ func movingAChatToAFolderWithoutItsRepositoryClonesItThereOnceThePersonAgrees() 
   #expect(assistantTexts(items).last?.contains("Its code came along: branch feature, with its uncommitted changes as they were "
                                                + "(what was staged is still staged), in a new clone of its repository.") == true)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func aNewChatInANewWorktreeStartsFromOriginsDefaultBranchWhereverTheFolderIs() async throws {
+  let a = try await TestServer.start(runtime: StandInRuntime())
+  defer { a.server.stopLater() }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("woven-worktree-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let origin = root.appendingPathComponent("origin.git"), seed = root.appendingPathComponent("seed")
+  let repo = root.appendingPathComponent("repo"), plain = root.appendingPathComponent("plain")
+  try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+  try git(origin, "init", "-q", "--bare")
+  try git(root, "clone", "-q", origin.path, seed.path)
+  try FileManager.default.createDirectory(at: seed.appendingPathComponent("app"), withIntermediateDirectories: true)
+  try "one\n".write(to: seed.appendingPathComponent("app/README"), atomically: true, encoding: .utf8)
+  try git(seed, "add", ".")
+  try git(seed, "commit", "-q", "-m", "First")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+  try git(root, "clone", "-q", origin.path, repo.path)
+  // The folder is on a branch of its own, and origin's main has moved on since it fetched.
+  try git(repo, "checkout", "-q", "-b", "mine")
+  try "two\n".write(to: seed.appendingPathComponent("app/README"), atomically: true, encoding: .utf8)
+  try git(seed, "commit", "-q", "-am", "Second")
+  try git(seed, "push", "-q", "origin", "HEAD:main")
+
+  let client = try await a.connect()
+  let folder = try await client.call(CreateFolder(name: "Repo", path: repo.appendingPathComponent("app").path))
+  let other = try await client.call(CreateFolder(name: "Plain", path: plain.path))
+  #expect(try await client.call(CheckFolderRepository(folderID: folder.id)).isRepository)
+  #expect(try await !client.call(CheckFolderRepository(folderID: other.id)).isRepository)
+
+  let session = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id,
+                                                   text: "Hi.", worktree: true))
+  let directory = URL(fileURLWithPath: session.directory)
+  #expect(session.directory.hasPrefix(a.folder.appendingPathComponent("worktrees/repo/woven-").path))
+  #expect(directory.lastPathComponent == "app")
+  #expect(try git(directory, "symbolic-ref", "--short", "HEAD").hasPrefix("woven/"))
+  #expect(try git(directory, "log", "-1", "--format=%s") == "Second")
+  #expect(try git(repo, "symbolic-ref", "--short", "HEAD") == "mine")
+
+  // Local works in the folder itself; a folder outside a repository has no worktree.
+  let local = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id, text: "Hi."))
+  #expect(local.directory == folder.path)
+  await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: other.id, text: "Hi.", worktree: true))
+  }
+}

@@ -86,6 +86,16 @@ func registerProjects(_ router: inout Router, library: Library, peers: PeerSync,
   router.on(ListDirectories.self) { request, _ in
     try listDirectories(request.path)
   }
+  router.on(CheckFolderRepository.self) { request, _ in
+    guard let folder = try await library.folder(request.folderID) else {
+      throw ProtocolError(.notFound, "No folder \(request.folderID).")
+    }
+    guard folder.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "That folder is on another machine.", machineID: folder.machineID)
+    }
+    let git = Git(folder.path)
+    return FolderRepository(isRepository: await git?.line("rev-parse", "--verify", "-q", "HEAD^{commit}") != nil)
+  }
 }
 
 /// Makes this machine's folders, and removes their directories, one at a time.

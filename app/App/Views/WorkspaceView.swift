@@ -1284,6 +1284,7 @@ struct WorkspaceView: View {
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
             deviceName: model.machines.machine(id: draft.machineID)?.name,
             devices: newChatDevices(draft),
+            worktree: newChatWorktree(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
                     var groups = draft.tools ?? defaultTools
@@ -1293,6 +1294,7 @@ struct WorkspaceView: View {
             },
             onSelectProject: { projectID in
                 updateNewChat(in: panelID) {
+                    $0.worktree = nil
                     $0.move(to: model.workspace.project(id: projectID)?.preferredFolder, thisMachineID: thisMachineID,
                             harness: harness)
                 }
@@ -1303,6 +1305,7 @@ struct WorkspaceView: View {
                     draft.move(to: folder, on: machineID, harness: harness)
                 }
             },
+            onSelectWorktree: { worktree in updateNewChat(in: panelID) { $0.worktree = worktree } },
             onSelectHarness: { choice in
                 switch choice.state {
                 case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
@@ -1312,6 +1315,13 @@ struct WorkspaceView: View {
             },
             onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }
         )
+    }
+
+    /// Whether a new chat works in a new worktree: as chosen in it, else as
+    /// its project's last new chat did; nil when its folder is not in a git repository.
+    private func newChatWorktree(_ draft: NewChatDraft) -> Bool? {
+        guard let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == true else { return nil }
+        return draft.worktree ?? model.settings.newChatWorktree(projectID: model.workspace.folder(id: folderID)?.projectID)
     }
 
     /// The devices a new chat can run on: its project's (every device's in All
@@ -1336,6 +1346,8 @@ struct WorkspaceView: View {
         let key = NewChatDraft.draftKey(panelID)
         guard submittingConversationIDs.insert(key).inserted else { return }
         let draft = newChatDraft(in: panelID)
+        let worktree = newChatWorktree(draft)
+        let projectID = model.workspace.folder(id: draft.folderID)?.projectID
         let content = draftsByConversationID[key, default: ""]
         let submittedAttachments = attachmentDraftsByConversation[key] ?? []
         let capturedWorkspace = panelID == .primary
@@ -1343,9 +1355,10 @@ struct WorkspaceView: View {
             : nil
         Task { @MainActor in
             do {
-                let conversationID = try await model.workspace.startChat(draft, input: AgentMessageInput(
+                let conversationID = try await model.workspace.startChat(draft, worktree: worktree == true, input: AgentMessageInput(
                     text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
                 NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
+                if let worktree, let projectID { Task { await model.settings.rememberNewChatWorktree(worktree, projectID: projectID) } }
                 if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }
                 let submittedIDs = Set(submittedAttachments.map(\.id))
                 attachmentDraftsByConversation[key, default: []].removeAll { submittedIDs.contains($0.id) }

@@ -356,6 +356,18 @@ behind one adapter interface in the server and are treated alike:
   one write, checks the choices once its runtime opens and sends the
   message; a choice refused or a message that cannot go removes the
   session while it is still empty, and the UI keeps the text.
+- A new chat in a folder in a git repository works either in the folder
+  (Local) or in a new worktree of its repository (New worktree), chosen
+  in its composer. The owner makes the worktree before it saves the
+  session, under its server's `worktrees` folder, on a new branch
+  `woven/…` from `origin`'s default branch, fetched first (as last
+  fetched when that fails; from the folder's own commit with no such
+  branch), and the chat works there at the folder's place in the
+  repository; no git hook runs. A chat removed because it did not start
+  takes its worktree and branch with it; otherwise they stay, like the
+  ones moves make, for the agent to remove when its work is merged. Each
+  project's last choice is the synced setting `newChat.worktree.<project>`,
+  which its next new chat starts with; without one it works in the folder.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background
