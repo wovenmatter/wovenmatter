@@ -266,6 +266,7 @@ struct SidebarRail: View, Equatable {
             project: selectedProject,
             side: side,
             title: selectedProject?.name ?? "All projects",
+            showsNew: !adaptiveExpanded,
             onNew: { mode in
                 switch mode {
                 case .chats: actions.onCreateChatInProject(projectID)
@@ -303,6 +304,7 @@ struct SidebarRail: View, Equatable {
             folders: folders,
             selection: selection,
             selectedBotTarget: destination == .workspace ? selectedBotTarget : nil,
+            showsNew: !adaptiveExpanded,
             onCollapse: { actions.onCollapse(side) },
             onBack: onBack,
             actions: actions
@@ -1052,6 +1054,8 @@ struct SidebarProjectPage: View {
     let project: ProjectRecord?
     let side: SidebarSide
     let title: String
+    /// Off when the navigation rail's New buttons are beside the page.
+    let showsNew: Bool
     /// A new chat, note or app, as the switch shows.
     let onNew: (ProjectListMode) -> Void
     let conversations: [WorkspaceConversationRecord]
@@ -1275,8 +1279,10 @@ struct SidebarProjectPage: View {
     /// New (a chat, note or app, as the switch shows), then the filter, in the header.
     @ViewBuilder
     private var headerButtons: some View {
-        RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)") {
-            onNew(mode)
+        if showsNew {
+            RailHeaderNewButton(glyph: mode.newGlyph, help: "New \(mode.noun) in \(title)") {
+                onNew(mode)
+            }
         }
         RailFilterButton(isFiltering: readFilter != nil, help: "Filter") {
             RailFilterChoice(title: "All", chosen: readFilter == nil) { readFilter = nil }
