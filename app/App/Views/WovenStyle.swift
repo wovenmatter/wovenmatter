@@ -429,6 +429,24 @@ extension View {
     func wovenInput() -> some View { modifier(WovenInputModifier()) }
 }
 
+/// The mark beside a one-of-several choice: an empty ring, filled solid when chosen.
+struct WovenRadioMark: View {
+    let selected: Bool
+    var size: CGFloat = 14
+
+    var body: some View {
+        Group {
+            if selected {
+                Circle().fill(WovenPalette.primary)
+            } else {
+                Circle().strokeBorder(WovenPalette.mutedForeground, lineWidth: 1.5)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct WovenSearchField: View {
     @Environment(\.wovenTheme) private var theme
     @Environment(\.sidebarForeground) private var sidebarForeground
