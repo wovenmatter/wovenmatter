@@ -24,7 +24,7 @@ async function runtimeWith(t, servers) {
   return runtime;
 }
 
-test("a connection check keeps each model's reported context window, and none for a server that gives only ids", async t => {
+test("a connection check keeps each model's reported context window and display name, and none for a server that gives only ids", async t => {
   // Entries as vLLM, Magnitude, llama.cpp and OpenRouter give them, and one with only its id.
   const reporting = await startModelServer(t, { catalog: [
     { id: 'vllm-64k', object: 'model', owned_by: 'vllm', max_model_len: 65536 },
@@ -33,14 +33,18 @@ test("a connection check keeps each model's reported context window, and none fo
     { id: 'llama', object: 'model', owned_by: 'llamacpp', meta: { n_ctx: 32768, n_ctx_train: 262144 } },
     { id: 'routed', object: 'model', context_length: 1048576, top_provider: { context_length: 770000 } },
     { id: 'bare', object: 'model' },
+    { id: 'named-as-id', object: 'model', name: 'named-as-id' },
+    { id: 'blank-name', object: 'model', name: '   ' },
   ] });
   const probed = await probeLocalServer(reporting.url, reporting.key);
-  assert.equal(probed.models.length, 5);
+  assert.equal(probed.models.length, 7);
   assert.deepEqual(probed.contextWindows, { 'vllm-64k': 65536, 'hf:magnitudedev/Qwen4-35B-A3B-GGUF/NVFP4/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf': 65536,
     llama: 32768, routed: 770000 });
+  // Magnitude's display name is kept for showing; a name that only repeats the id, or is blank, is not.
+  assert.deepEqual(probed.names, { 'hf:magnitudedev/Qwen4-35B-A3B-GGUF/NVFP4/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf': 'Qwen4 35B-A3B' });
 
   const idsOnly = await startModelServer(t, { catalog: [{ id: 'magnitude', object: 'model', owned_by: 'local' }] });
-  assert.deepEqual(await probeLocalServer(idsOnly.url, idsOnly.key), { url: idsOnly.url, models: ['magnitude'], contextWindows: {}, reasoning: {} });
+  assert.deepEqual(await probeLocalServer(idsOnly.url, idsOnly.key), { url: idsOnly.url, models: ['magnitude'], contextWindows: {}, names: {}, reasoning: {} });
 });
 
 test('only a whole, positive number of tokens counts as a reported context window', () => {
@@ -51,9 +55,11 @@ test('only a whole, positive number of tokens counts as a reported context windo
   assert.equal(reportedContextWindow({ id: 'm', max_context_length: 262144 }), undefined);
 });
 
-test("each model server model gets its own context window, its output limit unchanged, and a model with none gets the small default", async t => {
+test("each model server model gets its own context window and name, its output limit unchanged, and a model with none gets the small default", async t => {
   const runtime = await runtimeWith(t, [{ id, url: 'http://127.0.0.1:1/v1', models: ['qwen-64k', 'large', 'bare', 'broken'],
-    contextWindows: { 'qwen-64k': 65536, large: 1048576, broken: 0 } }]);
+    contextWindows: { 'qwen-64k': 65536, large: 1048576, broken: 0 }, names: { 'qwen-64k': 'Qwen 64K', broken: ' ' } }]);
+  assert.equal(runtime.getModel(id, 'qwen-64k').name, 'Qwen 64K');
+  assert.equal(runtime.getModel(id, 'broken').name, 'broken');
   const window = model => runtime.getModel(id, model).contextWindow;
   assert.equal(window('qwen-64k'), 65536);
   assert.equal(window('large'), 1048576);

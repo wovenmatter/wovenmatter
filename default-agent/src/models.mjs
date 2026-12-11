@@ -89,27 +89,30 @@ export function contextWindowOf(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1 ? value : undefined;
 }
 
-// What Pi Durable plans for when neither the server nor the person gives a model's context
-// window. OpenAI's /models gives only ids, and the SDK needs a number to compact by, so this
-// stays as small as the windows local servers commonly start with.
+// What Pi Durable plans for when a saved server gives no usable context window for a model.
+// Woven sends every model's window (its own `LocalModelServer.unknownContextWindow` when none
+// is known, the same number), and the SDK needs a number to compact by.
 export const unknownContextWindow = 16384;
 
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
 // a provider `local-server-<uuid>` whose API key comes with the other credentials.
 // `contextWindows` gives a window per model id: the one the person set, else the one
-// the server's catalog reported. `reasoning` gives what each model's catalog entry
+// the server's catalog reported. `names` gives the name to show per model id, as Settings
+// shows it. `reasoning` gives what each model's catalog entry
 // reported about reasoning (`reportedReasoning`); a model without it does not reason
 // as far as Pi Durable knows, so its requests name no effort and the server uses its own.
 export function registerLocalServers(runtime, servers = []) {
   for (const server of Array.isArray(servers) ? servers : []) {
     if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
     const windows = server.contextWindows && typeof server.contextWindows === 'object' ? server.contextWindows : {};
+    const names = server.names && typeof server.names === 'object' ? server.names : {};
+    const nameOf = id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].trim() ? names[id].trim() : id;
     const reasoning = server.reasoning && typeof server.reasoning === 'object' ? server.reasoning : {};
     runtime.registerProvider(server.id, {
       name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true,
       models: server.models.map(id => {
         const thinking = localThinking(Object.hasOwn(reasoning, id) ? reasoning[id] : undefined);
-        return { id, name: id, reasoning: Boolean(thinking), ...thinking, input: ['text'],
+        return { id, name: nameOf(id), reasoning: Boolean(thinking), ...thinking, input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 };
       }),
@@ -152,6 +155,13 @@ export function reportedContextWindow(entry) {
   return windows.length ? Math.min(...windows) : undefined;
 }
 
+// The display name a model server's catalog entry gives, such as Magnitude's `name`: one line,
+// and none that only repeats the id. Only for showing; requests use the id.
+export function reportedName(entry) {
+  const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+  return name && name !== entry.id && name.length <= 256 && !/\p{Cc}/u.test(name) ? name : undefined;
+}
+
 // The reasoning a model server's catalog entry reports, in the top-level `reasoning` that
 // Magnitude gives: the efforts the model takes (`supported_efforts`), by the server's own
 // names, the one it uses when a request names none (`default_effort`), whether it reasons
@@ -168,8 +178,8 @@ export function reportedReasoning(entry) {
     ...(typeof reasoning.mandatory === 'boolean' ? { mandatory: reasoning.mandatory } : {}) };
 }
 
-// Checks a model server: its catalog, with the context window and reasoning of each model
-// that reports them, then a tiny unsaved Responses turn.
+// Checks a model server: its catalog, with the context window, display name and reasoning of
+// each model that reports them, then a tiny unsaved Responses turn.
 export async function probeLocalServer(address, key) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
@@ -179,12 +189,16 @@ export async function probeLocalServer(address, key) {
   url.pathname = url.pathname.replace(/\/+$/, '') || '/v1';
   const base = url.href.replace(/\/$/, '');
   if (typeof key !== 'string' || !key.trim() || /[\r\n]/.test(key)) throw new Error('Enter the server API key.');
+  // The Responses turn may wait while the server loads its model, as Magnitude does for one not loaded.
   async function request(path, body) {
     let response;
     try {
-      response = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
+      response = await fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(body ? 180000 : 20000),
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    } catch { throw new Error('The server could not be reached. Check the URL, server, and Tailscale connection. Redirects are not followed.'); }
+    } catch (error) {
+      if (body && error?.name === 'TimeoutError') throw new Error('The server listed its models but did not answer within 3 minutes. Check that its model can load.');
+      throw new Error('The server could not be reached. Check the URL, server, and Tailscale connection. Redirects are not followed.');
+    }
     if ([401, 403].includes(response.status)) throw new Error('The server rejected this API key. Check the key and its permissions.');
     if (response.status === 404) throw new Error(`The server does not expose ${path}. Use an OpenAI Responses-compatible server URL ending in /v1.`);
     if (!response.ok) throw new Error(`The server returned HTTP ${response.status} for ${path}. Check that its model is loaded and the Responses API is enabled.`);
@@ -195,10 +209,13 @@ export async function probeLocalServer(address, key) {
   const models = [...new Set(entries.map(model => model.id))];
   if (!models.length || models.length > 1000) throw new Error('The server did not return a usable model catalog. Load a model and reconnect.');
   const contextWindows = {};
+  const names = {};
   const reasoning = {};
   for (const entry of entries) {
     const window = reportedContextWindow(entry);
     if (window && !Object.hasOwn(contextWindows, entry.id)) contextWindows[entry.id] = window;
+    const name = reportedName(entry);
+    if (name && !Object.hasOwn(names, entry.id)) names[entry.id] = name;
     const reported = reportedReasoning(entry);
     if (reported && !Object.hasOwn(reasoning, entry.id)) reasoning[entry.id] = reported;
   }
@@ -206,7 +223,7 @@ export async function probeLocalServer(address, key) {
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');
   }
-  return { url: base, models, contextWindows, reasoning };
+  return { url: base, models, contextWindows, names, reasoning };
 }
 
 export const modelReference = model => `${model.provider}/${model.id}`;

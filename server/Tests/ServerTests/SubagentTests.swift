@@ -878,7 +878,7 @@ func aSubagentGetsNoToolGroupItsParentLacks() async throws {
   var ids: [Set<ToolGroup>?: String] = [:]
   for groups in [Set<ToolGroup>([.notes, .browser]), nil] {
     let started = await tools.call("start_session", arguments: .object([
-      "runtime": .string("crewA"), "title": .string("Forwarded"), "message": .string("Done")]),
+      "runtime": .string("crewA"), "title": .string("Forwarded \(groups == nil ? "bare" : "with groups")"), "message": .string("Done")]),
       caller: ToolCaller(machineID: "elsewhere", sessionID: lead.id, permissionRank: 3, toolGroups: groups), forwarded: true)
     ids[groups] = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
   }
@@ -925,6 +925,33 @@ func stopWhileASubagentStartsStopsItToo() async throws {
   let late = try #require(try await machine.server.library.subagents(of: lead.id).first?.session.id)
   #expect(try await eventually { try await !machine.notices(late, .stoppedByParent).isEmpty })
   #expect(try await eventually { !machine.isRunning(late) })
+}
+
+@Test(.timeLimit(.minutes(1)))
+func stopAfterAStartRepliedPendingStopsTheSubagentAsItsMessageGoesIn() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  try await machine.tools.replyLimit.withLock { $0 = .milliseconds(200) }
+  let lead = try await machine.chat(crew, "Lead")
+  _ = try await machine.client.call(SendTurn(sessionID: lead.id, text: "hold:lead"))
+  #expect(try await eventually { machine.isRunning(lead.id) })
+  crew.opensAfter.withLock { $0 = "open" }
+  let arguments: [String: JSONValue] = ["runtime": .string("crewA"), "title": .string("Late"), "message": .string("hold:late")]
+  let started = try await machine.call("start_session", as: lead.id, arguments)
+  #expect(started.structuredContent?["pending"] == .bool(true), "\(text(started))")
+  let late = try #require(started.structuredContent?["sessionID"]?.string)
+  // Asked again, as after a lost reply: the same subagent, and one card for it.
+  let again = try await machine.call("start_session", as: lead.id, arguments)
+  #expect(again.structuredContent?["sessionID"] == .string(late) && again.structuredContent?["alreadyStarted"] == .bool(true))
+  #expect(try await machine.notices(lead.id, .subagentStarted).count == 1)
+
+  _ = try await machine.client.call(InterruptTurn(sessionID: lead.id))
+  #expect(try await eventually { !machine.isRunning(lead.id) })
+  await crew.release("open")
+  #expect(try await eventually { crew.heard(late).count == 1 })
+  #expect(try await eventually { !machine.isRunning(late) })
+  #expect(try await !machine.notices(late, .stoppedByParent).isEmpty)
 }
 
 @Test(.timeLimit(.minutes(1)))

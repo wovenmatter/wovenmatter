@@ -62,7 +62,11 @@ struct ProviderSignInOutcome: Hashable, Sendable {
 /// An OpenAI Responses-compatible model server on a machine or the tailnet.
 extension LocalModelServer: @retroactive Identifiable {
     static let providerPrefix = "local-server-"
-    var name: String { URL(string: url)?.host ?? "Local Model Server" }
+    /// The server's host, with its port when it has one, so two servers on one machine differ.
+    var name: String {
+        guard let address = URLComponents(string: url), let host = address.host else { return "Local Model Server" }
+        return address.port.map { "\(host):\($0)" } ?? host
+    }
 }
 
 /// Everything Subscriptions & API Keys shows for one machine.

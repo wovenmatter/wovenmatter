@@ -121,9 +121,7 @@ struct SettingsConnectionsView: View {
                     config.searchProvider = provider.id
                     agent.configuration = config
                 } label: {
-                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                        .font(.settingsText)
-                        .foregroundStyle(selected ? WovenPalette.primary : WovenPalette.mutedForeground)
+                    WovenRadioMark(selected: selected)
                         .frame(width: 20, height: SettingsMetrics.rowHeight)
                         .contentShape(Rectangle())
                 }

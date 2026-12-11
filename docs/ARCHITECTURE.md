@@ -585,8 +585,9 @@ person can open, answer, change and stop.
   said before is not reported as its result. A subagent
   whose newest turn was stopped is done as far as its parent goes, and what
   its own subagents report waits for its next turn. A subagent the parent
-  was starting or sending a message as Stop came is stopped as that call
-  ends, and one on another machine the parent sent a message counts as
+  was starting or sending a message as Stop came is stopped as that message
+  goes in, checked on the parent's machine and on the subagent's, so also
+  after a call that replied `pending`; and one on another machine the parent sent a message counts as
   working until a turn end after it syncs. The parent's next message that is not a
   runtime's command is told which were stopped and which could not be
   reached. When the parent stops a subagent itself, no report wakes it for
@@ -1234,6 +1235,15 @@ transfer.
 - Each server offers a private socket that signs with the GitHub SSH key.
   Agents never receive the key file. A relay in each bot container forwards
   requests to the server under that bot's identity.
+- Agents reach GitHub with the usual commands. Each server puts `gh` and `ssh`
+  launchers first on its children's `PATH`. Plain `ssh` reads Woven's
+  configuration, which sends github.com to the socket and leaves every other
+  host to the person's own settings, as git does. A bot container's noexec
+  `/dev/shm` folder links its `bin` to the helper's launchers. The bot's
+  `SSH_AUTH_SOCK` is the relay, which lists and uses the key only on
+  connections that ssh binds to GitHub's host keys. The files name the relay
+  only after the container has connected to it, and access turned off removes
+  them and stops the relay.
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
   GitHub token when they run. The server checks access on the machine and
   checks the bot's access for relayed requests. The launcher supplies

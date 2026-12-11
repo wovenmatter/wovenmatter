@@ -42,6 +42,8 @@ struct CloudConversation: View {
     /// The panel's draft, where it lives.
     let draft: ConversationDraft
     let attachments: [AgentMessageAttachmentDraft]
+    /// Text cited from the chat's replies, waiting for the next message.
+    var citations: [ConversationCitation] = []
     let sendInProgress: Bool
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
@@ -55,6 +57,9 @@ struct CloudConversation: View {
     let onSend: () -> Void
     let onAttachmentAction: (ComposerAttachmentAction) -> Void
     let onRemoveAttachment: (String) -> Void
+    var onCite: (ConversationCitation) -> Void = { _ in }
+    /// Edits the citation with an id, or with none removes it.
+    var onChangeCitation: (String, ConversationCitation?) -> Void = { _, _ in }
     let onDropFiles: ([URL]) -> Bool
     let onCommandNavigation: (ComposerNavigationDirection) -> Bool
     @State private var scrollState = ConversationScrollState()
@@ -341,6 +346,9 @@ struct CloudConversation: View {
                              ConversationTranscriptInteraction(owner: actions, perform: actions.forwardedInteraction))
                 .environment(\.conversationActivityDetails,
                              ConversationActivityLoader(owner: actions, load: actions.forwardedActivityDetails))
+                // Only a chat that can take a message offers to cite its replies in one.
+                .environment(\.conversationCite, conversation?.isArchived == false
+                             ? ConversationCiteAction(owner: actions, perform: actions.forwardedCite) : nil)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 // Following the latest reply, growth keeps the bottom in place
                 // in the same layout pass; a later scroll would show each
@@ -495,6 +503,7 @@ struct CloudConversation: View {
             scrollState.setNearBottom(false)
         }
         actions.heldRowMoved = { top in heldRowMoved(to: top) }
+        actions.cite = { citation in onCite(citation) }
         actions.activityDetails = { runID, activityID in
             guard let session else { return nil }
             return try await session.activityDetails(runID: runID, activityID: activityID)
@@ -725,6 +734,8 @@ struct CloudConversation: View {
             draft: draft.binding,
             attachedNoteTitle: attachedNoteTitle,
             attachments: attachments,
+            citations: citations,
+            onChangeCitation: onChangeCitation,
             agentTools: hasRuntime ? model.agentTools : nil,
             // A chat whose own tool choice this Mac has not read yet has none to change.
             toolsDisabled: arriving || conversation.map { !model.agentTools.hasPolicy(for: $0.id) } ?? true,
@@ -1335,6 +1346,7 @@ final class ConversationRowActions {
     /// The row held in place while older rows are laid out above it moved to this top.
     var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
+    var cite: @MainActor (ConversationCitation) -> Void = { _ in }
     var activityDetails: @MainActor (_ runID: String, _ activityID: String) async throws -> AgentRunActivity? = { _, _ in nil }
     /// The view is not shown: its actions are let go, and none are set until it shows again.
     private(set) var isRetired = false
@@ -1345,6 +1357,7 @@ final class ConversationRowActions {
         continueSession = {}
         heldRowMoved = { _ in }
         transcriptInteraction = {}
+        cite = { _ in }
         activityDetails = { _, _ in nil }
     }
 
@@ -1354,6 +1367,9 @@ final class ConversationRowActions {
     /// views reading them see the same closure on every pass.
     private(set) lazy var forwardedInteraction: @MainActor () -> Void = { [weak self] in
         self?.transcriptInteraction()
+    }
+    private(set) lazy var forwardedCite: @MainActor (ConversationCitation) -> Void = { [weak self] citation in
+        self?.cite(citation)
     }
     private(set) lazy var forwardedActivityDetails: @MainActor (_ runID: String, _ activityID: String) async throws
         -> AgentRunActivity? = { [weak self] runID, activityID in

@@ -4,6 +4,11 @@
 // access each time. The relay writes no credentials. Mounted read-only from the runtime's
 // shared volume.
 //
+// It is also the container's SSH_AUTH_SOCK, so ssh offers the key only where it belongs: ssh binds
+// each connection to the server's host key first (session-bind@openssh.com), and a connection
+// bound to any host but GitHub (argv: GitHub's host keys, base64), or forwarded, gets no key.
+// Unbound connections (ssh-add -l, other clients) are answered as before.
+//
 // Out: { ready: true }   listening (the runtime then writes github.conf)
 //      { id, m }   one agent request (base64, without its length prefix)
 // In:  { id, m }   its reply
@@ -12,12 +17,15 @@ import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 
-const path = process.argv[2];
+const [path, ...githubHostKeys] = process.argv.slice(2);
 if (!path) {
-  process.stderr.write("usage: ssh-agent.mjs <socket>\n");
+  process.stderr.write("usage: ssh-agent.mjs <socket> [github-host-key...]\n");
   process.exit(2);
 }
+const GITHUB = new Set(githubHostKeys);
 const FAILURE = Buffer.from([5]);
+const SUCCESS = Buffer.from([6]);
+const NO_IDENTITIES = Buffer.from([12, 0, 0, 0, 0]);
 const MAXIMUM = 256 * 1024;
 const waiting = new Map();
 let next = 1;
@@ -55,6 +63,41 @@ function ask(message) {
   });
 }
 
+/** The strings of an extension request, or undefined when it is malformed. */
+function strings(message, offset, count) {
+  const out = [];
+  for (let index = 0; index < count; index++) {
+    if (offset + 4 > message.length) return undefined;
+    const length = message.readUInt32BE(offset);
+    if (offset + 4 + length > message.length) return undefined;
+    out.push(message.subarray(offset + 4, offset + 4 + length));
+    offset += 4 + length;
+  }
+  return { out, offset };
+}
+
+/**
+ * One request on a connection: answered here when it is a session binding or the connection is
+ * bound elsewhere, otherwise by the runtime.
+ */
+function handle(connection, message) {
+  const kind = message[0];
+  if (kind === 27) {
+    const name = strings(message, 1, 1);
+    if (name?.out[0].toString() === "session-bind@openssh.com") {
+      // host key, session id, signature, then whether the connection is being forwarded.
+      const bind = strings(message, name.offset, 3);
+      if (!bind || bind.offset + 1 !== message.length) return Promise.resolve(FAILURE);
+      const github = GITHUB.has(bind.out[0].toString("base64")) && message[bind.offset] === 0;
+      if (!github) connection.elsewhere = true;
+      return Promise.resolve(SUCCESS);
+    }
+  }
+  if (connection.elsewhere && kind === 11) return Promise.resolve(NO_IDENTITIES);
+  if (connection.elsewhere && kind === 13) return Promise.resolve(FAILURE);
+  return ask(message);
+}
+
 const frame = (body) => {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(body.length);
@@ -64,6 +107,7 @@ const frame = (body) => {
 mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 rmSync(path, { force: true });
 const server = createServer((socket) => {
+  const connection = { elsewhere: false };
   let pending = Buffer.alloc(0);
   let replies = Promise.resolve();
   socket.on("data", (chunk) => {
@@ -76,7 +120,7 @@ const server = createServer((socket) => {
       pending = pending.subarray(4 + length);
       // Replies go back in request order.
       replies = replies.then(async () => {
-        const answer = await ask(message);
+        const answer = await handle(connection, message);
         if (!socket.destroyed) socket.write(frame(answer));
       });
     }

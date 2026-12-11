@@ -228,6 +228,13 @@ when an intentional design change is accepted.
   connecting one on this Mac turns on its limit checks. Keep the "Sign in on"
   selector visible: every machine keeps its own sign-ins, and each must stay
   reachable. Native harnesses sign in on their own agent pages.
+  A local model server's row opens to its URL and last check with Check again,
+  Replace key and Remove…, then its models spaced apart: each model's display
+  name (the server's `name`, else one read from its id) over its exact ID in
+  small selectable monospace with a copy button, and on the right the context
+  window Pi Durable uses with its source (Reported by server, Your override, or
+  Default). One model's Override context window editor opens at a time, on the
+  theme-whisper surface, saying what the number does and when it applies.
 - **GitHub:** one SSH key, access token, and git identity for agents and bots
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
@@ -700,7 +707,17 @@ when an intentional design change is accepted.
   an entry gap below the reply. A link in the text to one of those files opens
   it as its chip does, and one to a file without a chip stays plain text.
   In bot chats and the Forum, the pictures and chips of handed-back files
-  follow the bot's words. In reply text,
+  follow the bot's words. In an agent chat, selecting text in a reply shows a
+  small Cite button under the end of the selection, one reply at a time; it
+  opens a popover under it with an optional comment, Cancel and Save. Each
+  saved citation waits as a chip before the composer's attachments (the cited
+  words, then the comment, on one line each); clicking the chip opens the same
+  popover with the cited text above the comment, both editable. It is sent as
+  a quote, with its comment under it, before the message's text. A reply's
+  selection covers only the selected text, line by line, each line as tall as
+  its text with half the line spacing above and below; a press between lines
+  lands on the line whose text is nearer. Over a control drawn on a reply,
+  such as Cite, the pointer is an arrow, not the text's I-beam. In reply text,
   lists sit tighter than paragraphs but clearly looser than a line: 8 under a
   top-level item of one line and 10 under one that wraps, 6 and 8 within a
   nested list, decided by the item above alone; two different lists in a row

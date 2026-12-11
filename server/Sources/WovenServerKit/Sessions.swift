@@ -527,16 +527,19 @@ actor SessionManager {
   /// left to the defaults is the one a new chat with the model it runs would
   /// take. `byPerson`: the person started it, so the choices of theirs that
   /// took are what the runtime was last used with, once the message went.
-  /// A refused choice or a failed `first` throws `SessionNotStarted`, after
-  /// removing the session while nothing was said in it. Returns it with what
-  /// it runs with, as its runtime said; nil while the runtime cannot start.
+  /// `created` hears of the session as soon as it exists. A refused choice
+  /// or a failed `first` throws `SessionNotStarted`, after removing the
+  /// session while nothing was said in it. Returns it with what it runs
+  /// with, as its runtime said; nil while the runtime cannot start.
   nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
                          tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
+                         created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
     -> (session: Session, shown: SessionConfiguration?) {
     let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
     let session = try await create(runtime: kind, title: title, folderID: folderID, byPerson: byPerson, asked: asked,
                                    tools: tools, parent: parent)
+    created(session)
     var shown: SessionConfiguration?
     var refused = false
     do {

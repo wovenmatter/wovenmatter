@@ -120,8 +120,9 @@ actor Subagents {
   /// This machine's subagents' open prompts, by subagent, then prompt, to
   /// say again whenever the machines link (their parent's owner may have missed them).
   private var told: [String: [String: (parentID: String, prompt: Prompt, after: Int?)]] = [:]
-  /// How often each session here was stopped (`cascade`): a start or
-  /// message of its under way as that changed is undone (`stoppedMeanwhile`).
+  /// How often each session was stopped (`cascade` here, `stopWithParent`
+  /// for a parent elsewhere): a start or message of its under way as that
+  /// changed is undone as it ends (`went`).
   private var stops: [String: Int] = [:]
   /// Subagents on other machines a parent here sent a message, by parent,
   /// with their newest turn end synced as it went: one with no end synced
@@ -699,6 +700,8 @@ actor Subagents {
   func stopWithParent(_ request: StopWithParent) async -> StopWithParent.Reply {
     guard let child = try? await library.session(request.sessionID), child.parentID == request.parentID,
           child.machineID == library.machineID else { return StopWithParent.Reply(stopped: false) }
+    // A start or message from the parent still going in here is undone as it lands.
+    if child.machineID != (try? await library.session(request.parentID))?.machineID { stops[request.parentID, default: 0] += 1 }
     let stopped = await stop(child, saying: "Stopped with its parent “\(request.parentTitle)”.")
     let below = await cascade(from: request.sessionID)
     return StopWithParent.Reply(stopped: stopped != nil, unreachable: below.filter { $0.outcome == .unreachable }

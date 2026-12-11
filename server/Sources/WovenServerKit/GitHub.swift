@@ -208,14 +208,23 @@ enum GitFiles {
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
   }
 
-  static func installCLI(in folder: URL) throws {
+  /// `bin`, first on every child's PATH: `gh` with the token, and `ssh`
+  /// reading `ssh_config`, so plain ssh reaches github.com as git does.
+  static func installCLI(in folder: URL, resources: URL = Resources.root, node: String? = Resources.node) throws {
     let bin = folder.appendingPathComponent("bin", isDirectory: true)
     try makePrivateFolder(bin)
-    guard let node = Resources.node else { return }
-    let helper = Resources.root.appendingPathComponent("bots/helper/github-cli.mjs").path
-    let launcher = "#!/bin/sh\nexec \(GitEnvironment.shellQuoted(node)) \(GitEnvironment.shellQuoted(helper)) \"$@\"\n"
-    let file = bin.appendingPathComponent("gh")
-    try Data(launcher.utf8).write(to: file, options: .atomic)
+    let helper = resources.appendingPathComponent("bots/helper")
+    if let ssh = try? Data(contentsOf: helper.appendingPathComponent("bin/ssh")) {
+      try install(ssh, as: bin.appendingPathComponent("ssh"))
+    }
+    guard let node else { return }
+    let cli = helper.appendingPathComponent("github-cli.mjs").path
+    let launcher = "#!/bin/sh\nexec \(GitEnvironment.shellQuoted(node)) \(GitEnvironment.shellQuoted(cli)) \"$@\"\n"
+    try install(Data(launcher.utf8), as: bin.appendingPathComponent("gh"))
+  }
+
+  private static func install(_ data: Data, as file: URL) throws {
+    try data.write(to: file, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
   }
 
