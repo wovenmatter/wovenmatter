@@ -9,7 +9,8 @@ extension Library {
       try !db.query("""
         SELECT 1 FROM settings WHERE changed > ?1 AND id IN
           ('piDurable', 'piDurable.' || ?2, 'agentDefaults.piDurable', 'agentDefaults.piDurable.' || ?2)
-        UNION ALL SELECT 1 FROM sealed_secrets WHERE changed > ?1 AND id LIKE '%:' || ?2 LIMIT 1
+        UNION ALL SELECT 1 FROM sealed_secrets WHERE changed > ?1 AND machine_id = ?2
+          AND name NOT IN ('github-ssh-key', 'github-token') AND name NOT GLOB 'mcp-gateway.*' LIMIT 1
         """, [.integer(after), .text(machineID)]).isEmpty
     }
   }
