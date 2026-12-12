@@ -25,6 +25,7 @@ for path in sys.argv[1:]:
     ast.parse(open(path).read(), filename=path)
 '
   check_app_imports
+  python3 -B scripts/test-release-check.py
   echo 'Static checks passed.'
 }
 
