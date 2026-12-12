@@ -175,15 +175,19 @@ actor BotsHost {
   }
 
   private func settingsChanged() async {
-    let stored = ((try? await library.setting(botsHostSetting)) ?? nil)?.value
-    let newSetting = stored?.string.flatMap { $0.isEmpty ? nil : $0 }
     let newResources = ((try? await library.setting(BotsResources.setting)) ?? nil)
       .flatMap { try? $0.value.decode(BotsResources.self) } ?? .defaults
     // One that cannot be read now is compared at the next change.
     let newTools = try? await library.botsWovenTools()
     let newGateway = ((try? await library.setting(GatewayStore.settingKey)) ?? nil)?.value
+    // A transfer can commit while the watcher waits on the library. Never
+    // replace the host it just set with a read from before the handoff.
+    let previousHost = setting
+    let stored = try? await library.setting(botsHostSetting)
     guard !Task.isCancelled else { return }
-    setting = newSetting
+    if setting == previousHost {
+      setting = stored?.value.string.flatMap { $0.isEmpty ? nil : $0 }
+    }
     // The gateway's servers or sign-ins changed, the first set up included:
     // the bots ask for their tools again.
     if newGateway != gatewaySetting {
