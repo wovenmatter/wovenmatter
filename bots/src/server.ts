@@ -60,6 +60,7 @@ export type BotServerOptions = {
 
 export type BotServer = {
   readonly socket: string;
+  idleCheckpoint(): () => boolean;
   /** Tell every client the bot list changed. */
   botsChanged(): void;
   groupsChanged(): void;
@@ -184,7 +185,11 @@ class Connection {
   constructor(socket: WebSocket, server: Server) {
     this.#socket = socket;
     this.#server = server;
-    socket.on("message", (data, isBinary) => void this.#onMessage(data, isBinary));
+    socket.on("message", (data, isBinary) => {
+      server.received++;
+      server.requests++;
+      void this.#onMessage(data, isBinary).finally(() => { server.requests--; });
+    });
     socket.on("close", () => void this.dispose());
     // A message that breaks the protocol closes this connection; unhandled, it would end the runtime.
     socket.on("error", (error) => server.log(`server connection: ${error.message}`));
@@ -833,6 +838,8 @@ class Server {
   readonly operations: RuntimeOperations | undefined;
   readonly onActivity: ((botId: string) => void) | undefined;
   readonly environment: string;
+  requests = 0;
+  received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
   readonly forum: Forum | undefined;
@@ -905,6 +912,11 @@ export async function startServer(options: BotServerOptions): Promise<BotServer>
 
   return {
     socket: options.socket,
+    idleCheckpoint() {
+      const before = state.received;
+      const idle = state.requests === 0;
+      return () => idle && state.received === before;
+    },
     botsChanged: () => state.broadcast({ type: "bots.changed" }),
     groupsChanged: () => state.broadcast({ type: "groups.changed" }),
     threadsChanged: (botId) => state.threadsChanged(botId),

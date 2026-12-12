@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { ConfigError, loadRuntimeConfig } from "./config.ts";
-import { usePiDurableSDK } from "./pi-durable-sdk.ts";
+import { sdkChanged, usePiDurableSDK } from "./pi-durable-sdk.ts";
 
 const USAGE = `Usage: node bots/src/cli.ts serve --config <file>
        node bots/src/cli.ts files export|import|remove --config <file> [--dir <folder>]
@@ -53,6 +53,25 @@ async function main(argv: string[]): Promise<void> {
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+
+  // Only the machine hosting bots runs this process. Inspect the whole
+  // graph, including background tasks and subagents, before handing back
+  // to the supervisor. Never force an update after a timeout.
+  const location = config.piDurable;
+  if (location) {
+    await runtime.reconciled;
+    while (!stopping) {
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      try {
+        if (await sdkChanged(location) && await runtime.idleForUpdate() && !stopping) {
+          runtime.server.broadcast({ type: "runtime.updating" });
+          stop();
+        }
+      } catch (error) {
+        console.error("Checking for an SDK update:", error);
+      }
+    }
+  }
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {

@@ -51,9 +51,10 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
       const configOptions = await session.configOptions();
       return create ? { sessionId, configOptions } : { configOptions };
     }
-    if (!['session/prompt', '_session/steering', 'session/cancel', 'session/set_config_option'].includes(method)) throw new AgentError(`Unknown method ${method}.`, -32601);
+    if (!['woven/idle', 'session/prompt', '_session/steering', 'session/cancel', 'session/set_config_option'].includes(method)) throw new AgentError(`Unknown method ${method}.`, -32601);
     const session = sessions.get(params.sessionId);
     if (!session) throw new AgentError('That session is not open in this process. Load it first.', -32602);
+    if (method === 'woven/idle') return session.idleForUpdate();
     if (method === 'session/prompt') return session.prompt(params.prompt);
     if (method === '_session/steering') return session.steer(params.prompt);
     if (method === 'session/cancel') { await session.cancel(); return {}; }

@@ -183,8 +183,9 @@ func aRuntimeThatOpensAsItsSessionIsDeletedOrItsServerStopsIsStopped() async thr
   let deleted = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: "Deleted"))
   try await waitUntil { await opening.waiting == 1 }
   let deletion = Task { try await client.call(DeleteSession(sessionID: deleted.id)) }
-  // Room for the deletion to reach the opening before it is let through.
-  try await Task.sleep(for: .milliseconds(500))
+  // close removes the host before waiting for the blocked open. Under
+  // load a fixed delay can expire before the request even reaches close.
+  try await waitUntil { await machine.server.sessions.openHost(for: deleted.id) == nil }
   await opening.open()
   _ = try await deletion.value
   #expect(store.started == 1 && store.running == 0)
