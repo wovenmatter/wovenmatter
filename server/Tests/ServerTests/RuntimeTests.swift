@@ -267,8 +267,8 @@ func acpRestoresChoicesDuringSetup(kind: RuntimeKind) async throws {
   #expect(options == expected)
 }
 
-/// A transient error restoring a still offered mode must not run the turn
-/// on the default or replace the person's last choice with it.
+/// A refused mode blocks the turn and stays saved until the person
+/// chooses a different mode, even if the refusal persists.
 @Test(.timeLimit(.minutes(1)))
 func aFailedRestoreDoesNotRunOrForgetTheChoice() async throws {
   let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
@@ -284,6 +284,11 @@ func aFailedRestoreDoesNotRunOrForgetTheChoice() async throws {
   await #expect(throws: ProtocolError.self) { _ = try await client.call(SendTurn(sessionID: chat.id, text: "two")) }
   #expect(try await machine.server.library.session(chat.id)?.permission == "auto")
   #expect(try await client.call(SessionItems(sessionID: chat.id)).count == 4)
+  let changed = try await client.call(ConfigureSession(sessionID: chat.id, permission: "ask"))
+  #expect(changed.permission == "ask")
+  #expect(try await machine.server.library.session(chat.id)?.permission == "ask")
+  try await turn(client, chat.id, "two")
+  #expect(assistantTexts(try await client.call(SessionItems(sessionID: chat.id))).last?.hasSuffix("turn 2: two") == true)
 }
 
 /// A Pi Durable turn's reply reports what it used, which is not saved: its

@@ -2104,7 +2104,7 @@ actor SessionHost {
     // Choices are for one harness: while the lane is free, the chat may switch to another.
     let kind = runtime.kind
     await retireIfIdle()
-    let live = try await openLive(lettingGo: true)
+    let live = try await openLive(lettingGo: true, changing: choices)
     guard !choices.isEmpty else {
       await saveChoices()
       return (shown, run == .running)
@@ -2478,10 +2478,13 @@ actor SessionHost {
   /// can be seconds, so the chat can be opened meanwhile; the caller then
   /// decides again what it decided before. Without it the lane stays held,
   /// for a caller in the middle of something that must follow the open.
-  private func openLive(lettingGo: Bool = false) async throws -> any RuntimeSession {
+  private func openLive(lettingGo: Bool = false, changing: SessionChoices = SessionChoices()) async throws -> any RuntimeSession {
+    let kind = runtime.kind
     while true {
+      if !changing.isEmpty, runtime.kind != kind { throw Self.switchedError }
       if let live { return live }
-      let opening = try await currentOpening()
+      let joined = self.opening != nil
+      let opening = try await currentOpening(changing: changing)
       let result: Result<any RuntimeSession, any Error>
       if lettingGo {
         leave()
@@ -2490,7 +2493,13 @@ actor SessionHost {
       } else {
         result = await opening.task.result
       }
-      if let opened = try await settle(opening, result) { return opened }
+      do {
+        if let opened = try await settle(opening, result) { return opened }
+      } catch let error as ProtocolError where joined && !changing.isEmpty && error.code == .failed {
+        // The opening already in flight may have failed on the very
+        // choice this caller is replacing. Open with its change below.
+        continue
+      }
       // Another caller back first took a failed open and said why; this one
       // opens it again, as a caller after a failed open always has.
     }
@@ -2509,7 +2518,7 @@ actor SessionHost {
 
   /// The opening under way, or a new one. Under the lane, so two never start
   /// together. Its task touches nothing of the host.
-  private func currentOpening() async throws -> Opening {
+  private func currentOpening(changing: SessionChoices) async throws -> Opening {
     if let opening { return opening }
     guard !closed else { throw Self.closedError }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
@@ -2522,7 +2531,9 @@ actor SessionHost {
     let updating = handle != nil && handle == retiredHandle
     let newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
-    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
+    // A refused choice stays saved until a replacement takes. Check the
+    // replacement itself on resume, along with the other saved choices.
+    let choices = saved.merging(changing)
     var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
                              choices: choices, tools: await tools?())
     configurations.prepare(&start, for: runtime.kind)
