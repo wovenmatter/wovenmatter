@@ -758,8 +758,8 @@ struct WorkspaceView: View {
                 if destination == .workspace && !assets.tabs.isPresented {
                     Button {
                         let opened: Bool
-                        if let existing = assets.tabs.selected {
-                            assets.tabs.select(existing)
+                        if let existing = assets.tabs.selected ?? assets.tabs.tabs.first {
+                            assets.select(existing)
                             opened = true
                         } else {
                             opened = assets.openBrowser() != nil
@@ -773,8 +773,8 @@ struct WorkspaceView: View {
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
-                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
+                    .help(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
+                    .accessibilityLabel(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
                 }
                 if showRightRailButton {
                     RevealRailButton(side: .right,
@@ -882,9 +882,15 @@ struct WorkspaceView: View {
             return .handled
         }
 
-        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser,
-              assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
-            return .systemAction
+        // A chat's link opens on the chat's machine, so its localhost is that
+        // machine's own, which only the in-app browser reaches.
+        let machine = panel.flatMap { panel in panel.botTarget == nil ? chatMachine(panel.conversationID) : nil }
+        let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
+            && url.host.map(isLoopbackHost) == true
+        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
+              assets.openBrowser(url: url.absoluteString, fallback: elsewhere ? nil : url, machine: machine) != nil else {
+            // This Mac's default browser would reach this Mac's localhost instead.
+            return elsewhere ? .handled : .systemAction
         }
         // The browser sits beside the primary panel. Keep the chat the link came from beside it.
         if let panel, panel.id != .primary {
@@ -898,6 +904,11 @@ struct WorkspaceView: View {
         destination = .workspace
         compactWorkspacePane = .note
         return .handled
+    }
+
+    /// The machine a chat runs on.
+    private func chatMachine(_ id: String?) -> String? {
+        overview?.conversations.first { $0.id == id }?.machineID
     }
 
     private func selectProject(_ id: String?) {
@@ -1296,6 +1307,7 @@ struct WorkspaceView: View {
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
             deviceName: model.machines.machine(id: draft.machineID)?.name,
             devices: newChatDevices(draft),
+            worktree: newChatWorktree(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
                     var groups = draft.tools ?? defaultTools
@@ -1315,6 +1327,7 @@ struct WorkspaceView: View {
                     draft.move(to: folder, on: machineID, harness: harness)
                 }
             },
+            onSelectWorktree: { worktree in updateNewChat(in: panelID) { $0.worktree = worktree } },
             onSelectHarness: { choice in
                 switch choice.state {
                 case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
@@ -1324,6 +1337,14 @@ struct WorkspaceView: View {
             },
             onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }
         )
+    }
+
+    /// Whether a new chat starts in a new worktree, as chosen in it, else as
+    /// its project's setting says; nil while its folder is not known to be in
+    /// a git repository.
+    private func newChatWorktree(_ draft: NewChatDraft) -> Bool? {
+        guard let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == true else { return nil }
+        return draft.worktree ?? model.settings.newChatWorktree(projectID: model.workspace.folder(id: folderID)?.projectID)
     }
 
     /// The devices a new chat can run on: its project's (every device's in All
@@ -1355,7 +1376,12 @@ struct WorkspaceView: View {
             : nil
         Task { @MainActor in
             do {
-                let conversationID = try await model.workspace.startChat(draft, input: AgentMessageInput(
+                // Sent before its folder was known to be in a git repository.
+                if let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
+                    await model.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
+                }
+                let worktree = newChatWorktree(draft) == true
+                let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
                     text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
                 NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
                 if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }

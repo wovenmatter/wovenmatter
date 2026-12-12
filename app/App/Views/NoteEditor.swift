@@ -1977,7 +1977,8 @@ private enum NoteAttributedDocument {
 
     /// Keeps each paragraph one block after native edits: one identity and one
     /// style across its text, a list style exactly when it shows a list marker,
-    /// and no identity shared with an earlier paragraph. Joins, pastes, native list commands and undo
+    /// and no identity shared with an earlier paragraph, and links without
+    /// formatting of their own. Joins, pastes, native list commands and undo
     /// can each leave a paragraph's characters disagreeing. Attribute-only, so
     /// it leaves the undo history's text ranges intact.
     @discardableResult
@@ -2041,8 +2042,32 @@ private enum NoteAttributedDocument {
                 changed = true
             }
         }
+        if clearLinkFormatting(storage) { changed = true }
         storage.endEditing()
         return changed
+    }
+
+    /// Takes the underline and color off links, as pasting from a web page or
+    /// Google Docs brings them. The link style draws every link the same, so
+    /// they never show on the link itself, but a list item's marker takes its
+    /// look from the first character: a list item starting with such a link
+    /// gets a colored marker underlined from the margin.
+    private static func clearLinkFormatting(_ storage: NSTextStorage) -> Bool {
+        var styled: [NSRange] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            storage.enumerateAttributes(in: range) { attributes, run, _ in
+                if (attributes[.underlineStyle] as? Int ?? 0) != 0
+                    || WovenColors.documentColorHex(attributes[.foregroundColor] as? NSColor) != defaultForegroundHex {
+                    styled.append(run)
+                }
+            }
+        }
+        for run in styled {
+            storage.removeAttribute(.underlineStyle, range: run)
+            storage.addAttribute(.foregroundColor, value: WovenColors.noteForeground(.labelColor), range: run)
+        }
+        return !styled.isEmpty
     }
 
     static func parse(_ attributed: NSAttributedString, basedOn source: NoteDocument) -> NoteDocument {
@@ -2338,13 +2363,15 @@ private enum NoteAttributedDocument {
             font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
         }
         if run.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        let link = run.link.flatMap(URL.init(string:))
+        // A link is drawn in the link style; see `clearLinkFormatting`.
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: WovenColors.noteForeground(color(from: run.foregroundHex) ?? .labelColor),
+            .foregroundColor: WovenColors.noteForeground(link == nil ? color(from: run.foregroundHex) ?? .labelColor : .labelColor),
         ]
-        if run.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if run.underline, link == nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let color = color(from: run.highlightHex) { attributes[.backgroundColor] = WovenColors.noteBackground(color) }
-        if let link = run.link.flatMap(URL.init(string:)) { attributes[.link] = link }
+        if let link { attributes[.link] = link }
         if let link = run.databaseLink, let encoded = try? JSONEncoder().encode(link) {
             attributes[.noteDatabaseLink] = encoded
             attributes[.noteDatabaseValueID] = run.databaseValueID

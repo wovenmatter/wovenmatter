@@ -152,10 +152,11 @@ public enum Schema {
       .text("folder_id"),
       // Where the runtime works on the owning machine.
       .text("directory", ""),
-      // The last model, thinking level and permission mode chosen.
+      // The last model, thinking level, permission mode and speed chosen.
       .text("model"),
       .text("thinking"),
       .text("permission"),
+      .text("speed"),
       .integer("archived", 0),
       // When it was last moved to Trash.
       .integer("archived_at", 0),
@@ -278,6 +279,24 @@ public enum Schema {
     // One API key sealed for one machine. `id` is `name:machine_id`, so
     // sealing the same key twice for a machine writes one row.
     Table("sealed_secrets", .newestWins, [
+      .text("name", ""),
+      .text("machine_id", ""),
+      .blob("sealed"),
+    ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
+    // One tab of the in-app browser, which every Mac shows. `machine_id` is
+    // the machine whose loopback its localhost is; `shown_on` the Mac whose
+    // page last reported its address.
+    Table("browser_tabs", .newestWins, [
+      .text("url", ""),
+      .text("title", ""),
+      .text("machine_id", ""),
+      .text("session_id"),
+      .text("shown_on", ""),
+      .integer("opened_at", 0),
+    ], parents: [Parent(column: "machine_id", table: "machines")]),
+    // One browser cookie sealed for one Mac, as a sealed secret is. `name` is
+    // a digest of its domain, path and name.
+    Table("browser_cookies", .newestWins, [
       .text("name", ""),
       .text("machine_id", ""),
       .blob("sealed"),

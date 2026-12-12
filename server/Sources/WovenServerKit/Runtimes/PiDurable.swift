@@ -49,6 +49,11 @@ public final class PiDurableRuntime: Runtime {
     let credentials = credentials
     let profile = ACPProfile(
       kind: .piDurable, executable: node, arguments: [entry.path], environment: environment,
+      launchFiles: { [data, agent, entry] in
+        let manifest = "node_modules/@earendil-works/pi-durable/package.json"
+        return RuntimeFiles([entry.path, agent.appendingPathComponent(manifest).path,
+                             data.appendingPathComponent("sdk/current/" + manifest).path])
+      },
       handleRequest: { method, _ in
         let secrets = credentials.current
         switch method {
@@ -96,17 +101,13 @@ public final class PiDurableRuntime: Runtime {
   public func status() async -> RuntimeStatus {
     let name = "Pi Durable"
     guard Resources.node != nil else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Node is not installed.") }
-    // An SDK update installed with `update-sdk` is what new sessions load.
-    let package = "node_modules/@earendil-works/pi-durable/package.json"
-    let manifests = [data.appendingPathComponent("sdk/current").appendingPathComponent(package),
-                     agent.appendingPathComponent(package)]
-    guard let version = manifests.lazy.compactMap({ try? Data(contentsOf: $0) })
-            .compactMap({ (try? JSONDecoder().decode([String: JSONValue].self, from: $0))?["version"]?.string }).first else {
-      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK is not installed.")
+    let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil)
+    guard let version = result?["sdkVersion"]?.string else {
+      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK could not load.")
     }
     // A model server's models need no sign-in.
     let servers = (try? await credentials.current?.localModelServers()) ?? []
-    let signIns = await self.signIns()
+    let signIns = await self.signIns(result)
     return RuntimeStatus(runtime: kind, name: name, installed: true, version: version,
                          signedIn: servers.isEmpty ? signIns.map { $0.contains { $0.connected } } : true)
   }
@@ -129,7 +130,11 @@ public final class PiDurableRuntime: Runtime {
 
   /// Every provider Pi Durable reaches, with whether this machine is connected.
   func signIns() async -> [SignIn]? {
-    guard let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil),
+    await signIns(try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil))
+  }
+
+  private func signIns(_ response: JSONValue?) async -> [SignIn]? {
+    guard let result = response,
           let providers = result["providers"]?.array else { return nil }
     let secrets = credentials.current
     // The Claude subscription is Claude Code's own sign-in on this machine. Its saved

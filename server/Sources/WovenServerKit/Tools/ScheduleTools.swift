@@ -31,16 +31,17 @@ private let taskFields: [String: JSONValue] = [
   "prompt": text("What the agent is told on each run: everything it needs."),
   "startsAt": text("The first run, as ISO 8601 with a time zone offset, e.g. 2026-11-21T09:00:00-08:00."),
   "timeZone": text("The IANA time zone repeats keep to, e.g. America/Los_Angeles (default: the machine's)."),
-  "repeatUnit": .object(["type": .string("string"), "enum": .array(repeatUnits.map(JSONValue.string)),
-                         "description": .string("Repeat every `repeatInterval` of these; omit to run once.")]),
-  "repeatInterval": integer("How many units between runs (default 1)."),
+  "repeatUnit": .object(["type": .string("string"), "enum": .array((repeatUnits + ["none"]).map(JSONValue.string)),
+                         "description": .string("Repeat every `repeatInterval` of these; use none to stop repeating.")]),
+  "repeatInterval": integer("How many units between runs (1 to 10000). Editing just this value keeps the unit."),
   "runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
   "projectID": text("Run in this project, in its current folder on the device running it."),
   "machineID": text("The preferred device: it runs there while that is online, else on the project's first online device. Default: the project's default device, else this one."),
-  "model": text("A model of that runtime; default its default."),
+  "details": text("Optional description shown alongside the title."),
+  "directory": text("Absolute working directory on the running device. If unavailable, use the project folder."),
   "newSessionEachRun": flag("Start a new session for every run instead of continuing one."),
   "enabled": flag("Whether it runs (default true)."),
-]
+].merging(choiceInputs) { first, _ in first }
 
 private func date(_ value: String?, _ key: String) throws -> Date? {
   guard let value else { return nil }
@@ -51,21 +52,48 @@ private func date(_ value: String?, _ key: String) throws -> Date? {
   throw ToolFailure("`\(key)` is not an ISO 8601 time with an offset: \(value).")
 }
 
-private func recurrence(_ arguments: Arguments) throws -> Recurrence?? {
-  guard let unit = arguments.optionalString("repeatUnit") else { return nil }
-  if unit.isEmpty || unit == "none" { return .some(nil) }
-  guard let value = Recurrence.Unit(rawValue: unit) else { throw ToolFailure("repeatUnit is one of \(repeatUnits.joined(separator: ", ")).") }
-  return .some(Recurrence(unit: value, interval: arguments.int("repeatInterval") ?? 1))
+private extension ToolRequest {
+  /// Both task tools use the same settings. Omission on edit keeps the stored
+  /// value, while an explicit empty choice goes back to the runtime default.
+  func applyTaskSettings(to draft: inout ScheduleDraft) async throws {
+    if let details = arguments.optionalString("details") { draft.details = details }
+    if let directory = arguments.optionalString("directory") { draft.directory = directory.isEmpty ? nil : directory }
+    if let unit = arguments.optionalString("repeatUnit") {
+      if unit.isEmpty || unit == "none" {
+        draft.recurrence = nil
+      } else if let value = Recurrence.Unit(rawValue: unit) {
+        draft.recurrence = Recurrence(unit: value, interval: draft.recurrence?.interval ?? 1)
+      } else {
+        throw ToolFailure("Unknown repeat unit \(unit).")
+      }
+    }
+    if let interval = arguments.int("repeatInterval") {
+      guard draft.recurrence != nil else { throw ToolFailure("A repeat interval needs a repeat unit.") }
+      draft.recurrence?.interval = interval
+    }
+
+    guard let runtime = draft.runtime else { throw ToolFailure("A task needs a runtime.") }
+    let choices = tools.sessions.named(try arguments.sessionChoices(), kind: runtime, current: draft.model)
+    if arguments.optionalString("model") != nil { draft.model = choices.model }
+    if Arguments.thinkingNames.contains(where: { arguments.optionalString($0) != nil }) { draft.thinking = choices.thinking }
+    if arguments.optionalString("permission") != nil { draft.permission = choices.permission }
+    if let mode = draft.permission, caller.isChatSession {
+      let ranks = PermissionRanks(await tools.sessions.runtime(runtime)?.permissionRanks)
+      guard ranks.rank(mode) <= (caller.permissionRank ?? 0) else {
+        throw ToolFailure("The scheduled permission mode cannot be broader than your own.")
+      }
+    }
+  }
 }
 
-/// A scheduler entry as a result shows it. `machineID` (a task's preferred device) is
-/// given when it is another machine, and `nextFireAt` and `lastError` when known here.
+/// A listing previews long prompts. Looking up one id returns its full text.
 private let entryShape = Shape([
   "id": Field.string, "kind": Field.choice(scheduleKinds), "title": Field.string,
   "startsAt": Field.string, "timeZone": Field.string, "repeatUnit": Field.string, "repeatInterval": Field.integer,
   "runtime": Field.string, "sessionID": Field.string, "newSessionEachRun": Field.boolean, "disabled": Field.boolean,
   "machineID": Field.string, "projectID": Field.string, "nextFireAt": Field.string, "lastError": Field.string,
-  "prompt": Field.string,
+  "prompt": Field.string, "details": Field.string, "directory": Field.string,
+  "model": Field.string, "thinking": Field.string, "permission": Field.string,
 ], required: ["id"])
 
 private let scheduleListing = Shape(["schedules": Field.list(entryShape)], required: ["schedules"])
@@ -74,17 +102,20 @@ private let scheduleListing = Shape(["schedules": Field.list(entryShape)], requi
 private let scheduleActionShape = Shape(["scheduleID": Field.string, "firesAt": Field.string], required: ["scheduleID"])
 private let deletedShape = Shape(["scheduleID": Field.string], required: ["scheduleID"])
 
-private func fields(_ entry: ScheduleEntry, here: String) -> JSONValue {
+private func fields(_ entry: ScheduleEntry, full: Bool) -> JSONValue {
   let draft = entry.draft
   return entryShape([
     "id": .string(entry.id), "kind": .string(entry.kind.rawValue), "title": .text(draft.title), "startsAt": .time(draft.startsAt),
     "timeZone": .text(draft.timeZone), "repeatUnit": draft.recurrence.map { .string($0.unit.rawValue) },
     "repeatInterval": draft.recurrence.map { .count($0.interval) }, "runtime": draft.runtime.map { .string($0.rawValue) },
     "sessionID": draft.sessionID.map(JSONValue.string), "newSessionEachRun": .bool(draft.newSessionEachRun),
-    "disabled": .bool(!draft.enabled), "machineID": entry.machineID == here ? nil : .string(entry.machineID),
+    "disabled": .bool(!draft.enabled), "machineID": .string(entry.machineID),
     "projectID": draft.projectID.map(JSONValue.string),
     "nextFireAt": entry.state?.nextFireAt.map(JSONValue.time), "lastError": .text(entry.state?.lastError),
-    "prompt": .text(String(draft.prompt.prefix(200))),
+    "details": .text(full ? draft.details : String(draft.details.prefix(200))),
+    "prompt": .text(full ? draft.prompt : String(draft.prompt.prefix(200))),
+    "directory": .text(draft.directory), "model": .text(draft.model),
+    "thinking": .text(draft.thinking), "permission": .text(draft.permission),
   ])
 }
 
@@ -105,17 +136,23 @@ let scheduleTools: [WovenTool] = [
   WovenTool(
     name: "list_schedules",
     description: "The scheduler's entries on every machine: scheduled tasks, timers and wake-ups, with id, kind, title, when, repeat, runtime and, for this machine's, when each fires next.",
-    input: schema(["kind": .object(["type": .string("string"), "enum": .array(scheduleKinds.map(JSONValue.string)),
+    input: schema(["scheduleID": text("Return just this entry with its full prompt and description instead of 200-character previews."),
+                   "kind": .object(["type": .string("string"), "enum": .array(scheduleKinds.map(JSONValue.string)),
                                     "description": .string("Only this kind.")])]),
     output: scheduleListing.schema,
     readOnly: true,
     forBots: false,
     groups: [.scheduledTasks, .timers],
     run: { call in
-      var entries = try await call.tools.library.schedules()
+      let id = call.arguments.optionalString("scheduleID")
+      var entries: [ScheduleEntry]
+      if let id {
+        entries = try await call.tools.library.schedule(id).map { [$0] } ?? []
+      } else {
+        entries = try await call.tools.library.schedules()
+      }
       if let kind = call.arguments.optionalString("kind") { entries = entries.filter { $0.kind.rawValue == kind } }
-      let here = call.tools.machineID
-      return scheduleListing.result(["schedules": .array(entries.prefix(200).map { fields($0, here: here) })])
+      return scheduleListing.result(["schedules": .array(entries.prefix(200).map { fields($0, full: id != nil) })])
     }),
   WovenTool(
     name: "create_scheduled_task",
@@ -127,20 +164,20 @@ let scheduleTools: [WovenTool] = [
     run: { call in
       let tools = call.tools
       let arguments = call.arguments
-      let draft = ScheduleDraft(
+      var draft = ScheduleDraft(
         machineID: arguments.optionalString("machineID") ?? "", kind: .task, title: try arguments.string("title"),
         prompt: try arguments.string("prompt"), newSessionEachRun: arguments.bool("newSessionEachRun") ?? false,
         runtime: RuntimeKind(rawValue: try arguments.string("runtime")), projectID: arguments.optionalString("projectID"),
-        model: arguments.optionalString("model"), startsAt: try date(arguments.string("startsAt"), "startsAt")!,
+        startsAt: try date(arguments.string("startsAt"), "startsAt")!,
         timeZone: arguments.optionalString("timeZone") ?? TimeZone.current.identifier,
-        recurrence: try recurrence(arguments) ?? nil,
         enabled: arguments.bool("enabled") ?? true)
+      try await call.applyTaskSettings(to: &draft)
       let entry = try await ScheduleBook.save(nil, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
       return scheduleActionShape.result(["scheduleID": .string(entry.id), "firesAt": firesAt(entry)])
     }),
   WovenTool(
     name: "change_scheduled_task",
-    description: "Change a scheduled task: give its id and only the fields to change.",
+    description: "Change a scheduled task: give its id and only the fields to change. Clear details, directory, projectID, model, thinking or permission with an empty string. Session settings apply when starting a new session.",
     input: schema(taskFields
       .merging(["scheduleID": text("The task, from `list_schedules`.")]) { first, _ in first }, required: ["scheduleID"]),
     output: scheduleActionShape.schema,
@@ -158,9 +195,8 @@ let scheduleTools: [WovenTool] = [
       if let prompt = arguments.optionalString("prompt") { draft.prompt = prompt }
       if let startsAt = try date(arguments.optionalString("startsAt"), "startsAt") { draft.startsAt = startsAt }
       if let timeZone = arguments.optionalString("timeZone") { draft.timeZone = timeZone }
-      if let recurrence = try recurrence(arguments) { draft.recurrence = recurrence }
       if let runtime = arguments.optionalString("runtime") { draft.runtime = RuntimeKind(rawValue: runtime) }
-      if let model = arguments.optionalString("model") { draft.model = model.isEmpty ? nil : model }
+      try await call.applyTaskSettings(to: &draft)
       if let each = arguments.bool("newSessionEachRun") { draft.newSessionEachRun = each }
       if let enabled = arguments.bool("enabled") { draft.enabled = enabled }
       let saved = try await ScheduleBook.save(id, draft, by: call.caller.sessionID, library: tools.library, sessions: tools.sessions)
