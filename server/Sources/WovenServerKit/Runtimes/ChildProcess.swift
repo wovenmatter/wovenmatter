@@ -43,6 +43,10 @@ final class ChildProcess: Sendable {
     self.process = process
     self.pid = process.processIdentifier
     self.input = stdin.fileHandleForWriting
+    #if canImport(Darwin)
+    // A write to a runtime that has just exited fails, rather than ending this process.
+    _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    #endif
     let (lines, continuation) = AsyncStream<String>.makeStream()
     self.lines = lines
     let output = stdout.fileHandleForReading

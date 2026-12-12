@@ -152,10 +152,11 @@ public enum Schema {
       .text("folder_id"),
       // Where the runtime works on the owning machine.
       .text("directory", ""),
-      // The last model, thinking level and permission mode chosen.
+      // The last model, thinking level, permission mode and speed chosen.
       .text("model"),
       .text("thinking"),
       .text("permission"),
+      .text("speed"),
       .integer("archived", 0),
       // When it was last moved to Trash.
       .integer("archived_at", 0),

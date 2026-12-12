@@ -50,6 +50,7 @@ final class SessionStore {
         settings.model = requested.model ?? settings.model
         settings.thinking = requested.thinking ?? settings.thinking
         settings.permission = requested.permission ?? settings.permission
+        settings.speed = requested.speed ?? settings.speed
         return settings
     }
     /// A first open with no options known to its owner keeps the seeded lists.
@@ -92,7 +93,7 @@ final class SessionStore {
     /// Changes the owner has answered, in order, and why it refused those it refused.
     @ObservationIgnored private var changesAnswered = 0
     @ObservationIgnored private var refusals: [Int: any Error] = [:]
-    @ObservationIgnored private var latestChange = (model: 0, thinking: 0, permission: 0)
+    @ObservationIgnored private var latestChange = (model: 0, thinking: 0, permission: 0, speed: 0)
     private(set) var goal: WorkspaceGoal?
     private(set) var error: String?
     /// Its first view has arrived, or could not, so a chat switched to it shows it whole.
@@ -516,13 +517,15 @@ final class SessionStore {
         if change.model != nil { requested.model = change.model; latestChange.model = number }
         if change.thinking != nil { requested.thinking = change.thinking; latestChange.thinking = number }
         if change.permission != nil { requested.permission = change.permission; latestChange.permission = number }
+        if change.speed != nil { requested.speed = change.speed; latestChange.speed = number }
         let previous = settingsChanges
         let task = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             let refusal = await command { server in
                 let configuration = try await server.call(ConfigureSession(
-                    sessionID: self.sessionID, model: change.model, thinking: change.thinking, permission: change.permission))
+                    sessionID: self.sessionID, model: change.model, thinking: change.thinking, permission: change.permission,
+                    speed: change.speed))
                 self.apply(configuration)
             }
             changesAnswered = number
@@ -531,6 +534,7 @@ final class SessionStore {
             if latestChange.model == number { requested.model = nil }
             if latestChange.thinking == number { requested.thinking = nil }
             if latestChange.permission == number { requested.permission = nil }
+            if latestChange.speed == number { requested.speed = nil }
         }
         settingsChanges = task
         await task.value

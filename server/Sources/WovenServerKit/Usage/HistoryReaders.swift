@@ -91,7 +91,7 @@ enum HistoryReader {
     case "session_meta":
       guard state.session == nil, let id = text(payload["id"]) else { return [] }
       state.session = id
-      state.woven = text(payload["originator"]) == "Woven Matter"
+      state.woven = text(payload["originator"]) == ACPProfile.clientName
       let spawn = ((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"] as? [String: Any]
       state.owner = text(spawn?["parent_thread_id"]) ?? id
       return []

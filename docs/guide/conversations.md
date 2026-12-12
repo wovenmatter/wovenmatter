@@ -3,7 +3,10 @@
 Choose **New chat** and select an agent. This Mac's agents come first, then
 the agents of your other machines, each with its machine's name; a chat runs
 on its agent's machine. Select a model and thinking level where the harness
-offers them.
+offers them. The model menu also offers the model's faster speeds where your
+ChatGPT plan includes them, in Codex and in Pi Durable: Fast, and Ultrafast on
+models that offer it. A speed chosen before the first message is the one it
+runs at.
 
 The composer shows the chat's project and, beside it, its device. Before the
 first message, the project selector lists **No project** and every

@@ -16,6 +16,7 @@ import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
 import { availableModels, defaultThinkingLevel, localLimitError, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
+import { speedNames, standard } from './speed.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
 
@@ -107,6 +108,17 @@ const usageTotals = state => {
   return total;
 };
 
+// `models` with each streamed request at the speed `speed()` gives, where its model offers it.
+export function atSpeed(models, speeds, speed) {
+  return new Proxy(models, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target);
+      if (key !== 'streamSimple' || typeof value !== 'function') return typeof value === 'function' ? value.bind(target) : value;
+      return (model, input, options) => value.call(target, model, input, speeds.apply(model, speed(), options));
+    },
+  });
+}
+
 export class Session {
   // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so changes to code
   // mode and local model limits apply from the next turn.
@@ -122,6 +134,7 @@ export class Session {
     this.models = models; this.settings = settings; this.readSettings = readSettings; this.sessionId = sessionId; this.cwd = cwd;
     this.send = update => notify('session/update', { sessionId, update });
     this.busy = false;
+    this.speed = standard;
   }
   async start(path, mcpServers, systemPrompt) {
     this.mcp = await connectMcp(mcpServers, this.cwd);
@@ -156,9 +169,11 @@ export class Session {
   }
   async begin(database, registry) {
     // Each compaction summary's usage is saved with its time once it returns.
-    const models = await createUsageTable(database)
+    const counted = await createUsageTable(database)
       ? countingSummaries(this.models.runtime, reply => saveSummaryUsage(database, this.sessionId, reply))
       : this.models.runtime;
+    // Every request of the chat runs at its speed; compaction summaries at the standard one.
+    const models = atSpeed(counted, this.models.speeds, () => this.speed);
     this.harness = await Harness.open(this.storage, {
       models, registry,
       env: target => new NodeExecutionEnv({ cwd: target.cwd ?? this.cwd }),
@@ -175,8 +190,12 @@ export class Session {
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
     this.harness.resume();
-    void refreshCatalogs(this.models).then(async changed => {
-      if (changed) await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
+    await this.models.speeds.ready(await this.currentModel());
+    void Promise.all([refreshCatalogs(this.models), this.models.speeds.refresh()]).then(async changed => {
+      if (!changed.some(Boolean)) return;
+      // A speed the account's catalog no longer offers the model goes back to the standard one.
+      if (!this.models.speeds.offered(await this.currentModel()).includes(this.speed)) this.speed = standard;
+      await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});
   }
   // The conversation's code mode, from what its agent selects.
@@ -232,10 +251,14 @@ export class Session {
       const name = value[0].toUpperCase() + value.slice(1);
       return value === serverDefault ? { value, name: `${name} (default)`, description: "The model server's default" } : { value, name };
     };
+    const speeds = this.models.speeds.offered(current);
     return [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ? modelReference(current) : null, options },
       ...(levels.length > 1 ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: levels.includes(thinkingLevel) ? thinkingLevel : levels[0],
         options: levels.map(level) }] : []),
+      // The speed is the chat's while its process runs; Woven gives it again when the chat opens.
+      ...(speeds.length > 1 ? [{ id: 'speed', name: 'Speed', category: 'speed', type: 'select', currentValue: speeds.includes(this.speed) ? this.speed : standard,
+        options: speeds.map(value => ({ value, name: speedNames[value] })) }] : []),
     ];
   }
   async setConfigOption(configId, value) {
@@ -249,9 +272,16 @@ export class Session {
       const { thinkingLevel } = await this.agentState();
       const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
       await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
+      // The account's tiers, read when a ChatGPT model is first chosen, so the options it answers with offer its
+      // speeds. A speed carries over to a model that offers it, as the harnesses carry theirs.
+      await this.models.speeds.ready(model);
+      if (!this.models.speeds.offered(model).includes(this.speed)) this.speed = standard;
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
       await this.conversation.configure({ thinkingLevel: value }, context);
+    } else if (configId === 'speed') {
+      if (!this.models.speeds.offered(await this.currentModel()).includes(value)) throw new AgentError('That speed is not available for this model.', -32602);
+      this.speed = value;
     } else throw new AgentError('Unknown option.', -32602);
     return this.configOptions();
   }
