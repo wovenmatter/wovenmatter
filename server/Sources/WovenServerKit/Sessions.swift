@@ -170,7 +170,7 @@ final class RuntimeConfigurations: Sendable {
   /// can say what this installation and account offer.
   func prepare(_ start: inout RuntimeStart, for kind: RuntimeKind) {
     start.offeredModels = own(kind)?.models.map(\.id) ?? []
-    if let model = start.launchModel { start.offeredThinking = levels.withLock { $0[kind]?[model]?.map(\.id) ?? [] } }
+    if let model = start.launchModel { start.offeredThinking = own(kind)?.modelThinkingLevels?[model]?.map(\.id) ?? [] }
   }
 
   /// The thinking levels `model` itself last offered, here or on any machine.

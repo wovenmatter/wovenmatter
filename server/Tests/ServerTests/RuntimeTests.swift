@@ -232,14 +232,15 @@ func codexResumesOnTheChatsModel() async throws {
 @Test func codexAndGrokLaunchWithTheEffortOfferedForThisModelHere() throws {
   let catalog = RuntimeConfigurations()
   let model = SessionOption(id: "large", name: "Large")
-  let offered = SessionConfiguration(model: model.id, models: [model], thinkingLevels: [SessionOption(id: "high", name: "High")])
+  var offered = SessionConfiguration(model: model.id, models: [model])
+  offered.modelThinkingLevels = [model.id: [SessionOption(id: "high", name: "High")]]
   var start = RuntimeStart(sessionID: "chat", directory: "/", nativeHandle: "thread",
                            choices: SessionChoices(model: model.id, thinking: "high"))
-  catalog.set(.codex, offered)
+  catalog.replace(.codex, offered)
   catalog.prepare(&start, for: .codex)
   let config = try #require(codexEnvironment(start)["CODEX_CONFIG"])
   #expect(try JSONDecoder().decode([String: String].self, from: Data(config.utf8)) == ["model": "large", "model_reasoning_effort": "high"])
-  catalog.set(.grokBuild, offered)
+  catalog.replace(.grokBuild, offered)
   catalog.prepare(&start, for: .grokBuild)
   #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large", "--reasoning-effort", "high"])
   start.choices.thinking = "unknown"
