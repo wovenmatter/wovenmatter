@@ -1284,6 +1284,7 @@ struct WorkspaceView: View {
             projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
             deviceName: model.machines.machine(id: draft.machineID)?.name,
             devices: newChatDevices(draft),
+            worktree: newChatWorktree(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
                     var groups = draft.tools ?? defaultTools
@@ -1303,6 +1304,7 @@ struct WorkspaceView: View {
                     draft.move(to: folder, on: machineID, harness: harness)
                 }
             },
+            onSelectWorktree: { worktree in updateNewChat(in: panelID) { $0.worktree = worktree } },
             onSelectHarness: { choice in
                 switch choice.state {
                 case .available: updateNewChat(in: panelID) { $0.choose(choice.runtimeKind.runtime) }
@@ -1312,6 +1314,14 @@ struct WorkspaceView: View {
             },
             onChange: { change in updateNewChat(in: panelID) { $0.chosen.merge(change) } }
         )
+    }
+
+    /// Whether a new chat starts in a new worktree, as chosen in it, else as
+    /// its project's setting says; nil while its folder is not known to be in
+    /// a git repository.
+    private func newChatWorktree(_ draft: NewChatDraft) -> Bool? {
+        guard let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == true else { return nil }
+        return draft.worktree ?? model.settings.newChatWorktree(projectID: model.workspace.folder(id: folderID)?.projectID)
     }
 
     /// The devices a new chat can run on: its project's (every device's in All
@@ -1343,7 +1353,12 @@ struct WorkspaceView: View {
             : nil
         Task { @MainActor in
             do {
-                let conversationID = try await model.workspace.startChat(draft, input: AgentMessageInput(
+                // Sent before its folder was known to be in a git repository.
+                if let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
+                    await model.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
+                }
+                let worktree = newChatWorktree(draft) == true
+                let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
                     text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
                 NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
                 if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }

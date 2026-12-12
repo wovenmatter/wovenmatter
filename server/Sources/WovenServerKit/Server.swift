@@ -497,7 +497,7 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
     do {
       return try await sessions.start(runtime: request.runtime, title: request.title, folderID: request.folderID, given: given,
-                                      tools: request.tools, byPerson: true) { host in
+                                      tools: request.tools, byPerson: true, worktree: request.worktree) { host in
         if let goal {
           _ = try await Goals.set(host.sessionID, goal: goal, sessions: sessions, library: library)
         } else {

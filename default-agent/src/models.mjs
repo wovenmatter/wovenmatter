@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
+import { estimateContextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import { registerClaude } from './claude.mjs';
 import { Speeds } from './speed.mjs';
 
@@ -85,37 +87,63 @@ export async function refreshCatalogs({ runtime, credentials }) {
   return before !== JSON.stringify(ids.map(id => runtime.getModels(id).map(model => model.id)));
 }
 
-// A context window in tokens, or undefined when `value` is not a usable one.
-export function contextWindowOf(value) {
+function tokenLimit(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1 ? value : undefined;
 }
 
-// What Pi Durable plans for when a saved server gives no usable context window for a model.
-// Woven sends every model's window (its own `LocalModelServer.unknownContextWindow` when none
-// is known, the same number), and the SDK needs a number to compact by.
-export const unknownContextWindow = 16384;
+// Keep incomplete models selectable so a saved choice never silently routes to another provider.
+export function localLimitError(model) {
+  if (!model.provider.startsWith('local-server-')) return;
+  const missing = [];
+  if (!tokenLimit(model.contextWindow)) missing.push('context window');
+  if (!tokenLimit(model.maxTokens)) missing.push('maximum output tokens');
+  if (missing.length) return `Before using ${model.name}, enter the ${missing.join(' and ')} in Settings → Subscriptions & API Keys or have the server report ${missing.length === 1 ? 'it' : 'both'} and check again.`;
+}
+
+const responses = openAIResponsesApi();
+function streamLocal(model, context, options) {
+  const error = localLimitError(model);
+  if (error) throw new Error(error);
+  // Count the last measured prefix plus new messages and tools, just as Pi does.
+  // A compaction request can ask for less than the model's output ceiling.
+  const remaining = model.contextWindow - estimateContextTokens(context).tokens;
+  if (remaining <= 0) throw new Error(`No room for a reply in ${model.name}'s context window. Shorten the input or start a new chat.`);
+  const maxTokens = Math.min(model.maxTokens, remaining, options?.maxTokens ?? model.maxTokens);
+  // The Responses adapter can omit the field or raise a small budget to its own
+  // minimum. Set the final payload explicitly, including on summary calls.
+  return responses.streamSimple(model, context, { ...options, maxTokens,
+    async onPayload(payload, target) {
+      const body = await options?.onPayload?.(payload, target) ?? payload;
+      return { ...body, max_output_tokens: maxTokens };
+    },
+  });
+}
 
 // OpenAI Responses-compatible model servers on this machine or the tailnet. Each is
 // a provider `local-server-<uuid>` whose API key comes with the other credentials.
-// `contextWindows` gives a window per model id: the one the person set, else the one
+// `contextWindows` and `maxOutputTokens` give the limits the person set, else those
 // the server's catalog reported. `names` gives the name to show per model id, as Settings
 // shows it. `reasoning` gives what each model's catalog entry
 // reported about reasoning (`reportedReasoning`); a model without it does not reason
 // as far as Pi Durable knows, so its requests name no effort and the server uses its own.
 export function registerLocalServers(runtime, servers = []) {
-  for (const server of Array.isArray(servers) ? servers : []) {
+  if (!Array.isArray(servers)) return;
+  for (const { id } of runtime.getProviders()) {
+    if (id.startsWith('local-server-') && !servers.some(server => server?.id === id)) runtime.unregisterProvider(id);
+  }
+  for (const server of servers) {
     if (!/^local-server-[a-f0-9-]{36}$/.test(server?.id ?? '') || typeof server.url !== 'string' || !Array.isArray(server.models)) continue;
-    const windows = server.contextWindows && typeof server.contextWindows === 'object' ? server.contextWindows : {};
+    const limit = (values, id) => values && typeof values === 'object' && Object.hasOwn(values, id) ? tokenLimit(values[id]) : undefined;
     const names = server.names && typeof server.names === 'object' ? server.names : {};
     const nameOf = id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].trim() ? names[id].trim() : id;
     const reasoning = server.reasoning && typeof server.reasoning === 'object' ? server.reasoning : {};
     runtime.registerProvider(server.id, {
-      name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true,
+      name: new URL(server.url).host, baseUrl: server.url, api: 'openai-responses', authHeader: true, streamSimple: streamLocal,
       models: server.models.map(id => {
         const thinking = localThinking(Object.hasOwn(reasoning, id) ? reasoning[id] : undefined);
         return { id, name: nameOf(id), reasoning: Boolean(thinking), ...thinking, input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: contextWindowOf(Object.hasOwn(windows, id) ? windows[id] : undefined) ?? unknownContextWindow, maxTokens: 4096 };
+          contextWindow: limit(server.contextWindows, id), maxTokens: limit(server.maxOutputTokens, id) };
       }),
     });
   }
@@ -151,9 +179,20 @@ export function localThinking(reported) {
 // llama.cpp's `meta.n_ctx_train` is the length a model was trained on, not what the server
 // serves, so it is not read.
 export function reportedContextWindow(entry) {
-  const windows = [entry?.max_model_len, entry?.context_length, entry?.context_window, entry?.top_provider?.context_length, entry?.meta?.n_ctx]
-    .map(contextWindowOf).filter(Boolean);
-  return windows.length ? Math.min(...windows) : undefined;
+  return smallestLimit(entry?.loaded_context_length, entry?.max_model_len, entry?.context_length,
+    entry?.context_window, entry?.top_provider?.context_length, entry?.meta?.n_ctx);
+}
+
+// Only explicit generation ceilings. A training length, context size, or default
+// sampling parameter says nothing about the maximum length of a reply.
+export function reportedMaxOutputTokens(entry) {
+  return smallestLimit(...[entry, entry?.top_provider, entry?.meta].flatMap(source =>
+    [source?.max_output_tokens, source?.max_completion_tokens, source?.max_new_tokens]));
+}
+
+function smallestLimit(...values) {
+  const limits = values.map(tokenLimit).filter(Boolean);
+  return limits.length ? Math.min(...limits) : undefined;
 }
 
 // The display name a model server's catalog entry gives, such as Magnitude's `name`: one line,
@@ -179,8 +218,8 @@ export function reportedReasoning(entry) {
     ...(typeof reasoning.mandatory === 'boolean' ? { mandatory: reasoning.mandatory } : {}) };
 }
 
-// Checks a model server: its catalog, with the context window, display name and reasoning of
-// each model that reports them, then a tiny unsaved Responses turn.
+// Checks a model server: its catalog, then a tiny unsaved Responses turn
+// only when a model reports both limits. Discovery must work without them.
 export async function probeLocalServer(address, key) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
@@ -210,21 +249,27 @@ export async function probeLocalServer(address, key) {
   const models = [...new Set(entries.map(model => model.id))];
   if (!models.length || models.length > 1000) throw new Error('The server did not return a usable model catalog. Load a model and reconnect.');
   const contextWindows = {};
+  const maxOutputTokens = {};
   const names = {};
   const reasoning = {};
   for (const entry of entries) {
     const window = reportedContextWindow(entry);
     if (window && !Object.hasOwn(contextWindows, entry.id)) contextWindows[entry.id] = window;
+    const output = reportedMaxOutputTokens(entry);
+    if (output && !Object.hasOwn(maxOutputTokens, entry.id)) maxOutputTokens[entry.id] = output;
     const name = reportedName(entry);
     if (name && !Object.hasOwn(names, entry.id)) names[entry.id] = name;
     const reported = reportedReasoning(entry);
     if (reported && !Object.hasOwn(reasoning, entry.id)) reasoning[entry.id] = reported;
   }
-  const reply = await request('/responses', { model: models[0], input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
+  const result = { url: base, models, contextWindows, maxOutputTokens, names, reasoning };
+  const model = models.find(id => Object.hasOwn(contextWindows, id) && Object.hasOwn(maxOutputTokens, id));
+  if (!model) return result;
+  const reply = await request('/responses', { model, input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');
   }
-  return { url: base, models, contextWindows, names, reasoning };
+  return result;
 }
 
 export const modelReference = model => `${model.provider}/${model.id}`;

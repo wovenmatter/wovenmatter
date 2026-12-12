@@ -171,15 +171,20 @@ extension Library {
     }
   }
 
-  /// Removes a project, the ones that joined it, and their folders. Their chats,
-  /// notes and apps stay, in no project. One that has itself joined another is not
-  /// removed: the person removed what it was, not what it joined.
+  /// Removes a project, the ones that joined it, and their folders, and unsets
+  /// where their new chats start. Their chats, notes and apps stay, in no project.
+  /// One that has itself joined another is not removed: the person removed what it
+  /// was, not what it joined.
   public func deleteProject(_ id: String) async throws {
     try await write { writer in
       let map = try ProjectMap(writer.db)
       guard let live = map.live(id) else { return }
       guard live == id else { throw LibraryError(.invalid, "That project has joined another.") }
-      for project in map.ids where map.live(project) == live { try writer.delete("projects", id: project) }
+      for project in map.ids where map.live(project) == live {
+        try writer.delete("projects", id: project)
+        // Written even when none has arrived here, so one chosen before the removal loses to it.
+        _ = try writer.put("settings", id: newChatWorktreeSetting(project), ["value": .text("null")])
+      }
     }
   }
 

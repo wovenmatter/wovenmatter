@@ -259,18 +259,25 @@ actor Secrets {
     return try JSONDecoder().decode([SavedModelServer].self, from: data)
   }
 
-  func setLocalModelServers(_ servers: [SavedModelServer]) throws {
+  /// Merge changes on the secrets actor so a slow catalog check cannot undo an override.
+  func updateLocalModelServers<T: Sendable>(_ change: @Sendable (inout [SavedModelServer]) throws -> T) throws -> T {
+    var servers = try localModelServers()
+    let result = try change(&servers)
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
+    return result
   }
 
-  /// The model servers as Pi Durable registers them, without their keys, with
-  /// each model's name and context window as Settings shows them (the window
-  /// `unknownContextWindow` when none is known), and the reported reasoning of
-  /// each model that has it.
+  /// Pi Durable gets the same limits as Settings. Keep incomplete models discoverable.
   func piLocalServers() -> JSONValue {
     .array(((try? localModelServers()) ?? []).map { saved in
       let server = saved.server
-      let windows = server.models.map { model in (model, JSONValue.integer(Int64(server.effectiveContextWindow(of: model)))) }
+      func limits(_ kind: LocalModelServer.Limit) -> JSONValue {
+        var values: [String: JSONValue] = [:]
+        for model in server.models {
+          values[model] = server.limit(kind, of: model).tokens.map { .integer(Int64($0)) }
+        }
+        return .object(values)
+      }
       let names = server.models.map { model in (model, JSONValue.string(server.displayName(of: model))) }
       let reasoning = server.models.compactMap { model in server.reportedReasoning?[model].map { reported in
         var fields: [String: JSONValue] = ["efforts": .array(reported.efforts.map(JSONValue.string))]
@@ -280,7 +287,7 @@ actor Secrets {
         return (model, JSONValue.object(fields))
       } }
       return .object(["id": .string(server.id), "url": .string(server.url), "models": .array(server.models.map(JSONValue.string)),
-                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first })),
+                      "contextWindows": limits(.contextWindow), "maxOutputTokens": limits(.maxOutputTokens),
                       "names": .object(Dictionary(names, uniquingKeysWith: { first, _ in first })),
                       "reasoning": .object(Dictionary(reasoning, uniquingKeysWith: { first, _ in first }))])
     })

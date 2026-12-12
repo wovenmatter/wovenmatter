@@ -218,3 +218,30 @@ struct RuntimeOptionsUnknown: LocalizedError {
     let runtime: AgentRuntimeKind
     var errorDescription: String? { "Start a chat with \(runtime.displayName) on this machine to see its options." }
 }
+
+/// Whether a new chat in a git repository starts in a new worktree rather than
+/// in its folder: the synced setting for every project (`newChatWorktreeSetting`),
+/// unless its project has its own.
+extension SettingsStore {
+    /// For every project; true unless set to start new chats in their folder.
+    var newChatWorktree: Bool { values[newChatWorktreeSetting()] != .bool(false) }
+
+    /// A project's own choice; nil when it follows the one for every project.
+    func newChatWorktree(override projectID: String) -> Bool? {
+        if case .bool(let worktree) = values[newChatWorktreeSetting(projectID)] { worktree } else { nil }
+    }
+
+    /// Where a new chat in `projectID` starts.
+    func newChatWorktree(projectID: String?) -> Bool {
+        projectID.flatMap { newChatWorktree(override: $0) } ?? newChatWorktree
+    }
+
+    func setNewChatWorktree(_ worktree: Bool) async throws {
+        try await set(newChatWorktreeSetting(), to: worktree ? .null : .bool(false))
+    }
+
+    /// Nil makes `projectID` follow the choice for every project.
+    func setNewChatWorktree(_ worktree: Bool?, projectID: String) async throws {
+        try await set(newChatWorktreeSetting(projectID), to: worktree.map(WovenProtocol.JSONValue.bool) ?? .null)
+    }
+}

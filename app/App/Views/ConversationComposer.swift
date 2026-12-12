@@ -140,6 +140,11 @@ struct ConversationComposer: View {
     var deviceFixedHelp = "The device is fixed after the first message."
     var onSelectDevice: ((String) -> Void)? = nil
     var onSelectProject: ((String?) -> Void)? = nil
+    /// A new chat in a git repository: whether it works in a new worktree
+    /// rather than in its folder. Nil hides the choice.
+    var worktree: Bool? = nil
+    var worktreeSelectionDisabled = false
+    var onSelectWorktree: ((Bool) -> Void)? = nil
     /// The harnesses of the chat's machine, under its models.
     var harnesses: [ComposerHarness] = []
     var onSelectHarness: ((ComposerHarness) -> Void)? = nil
@@ -171,6 +176,8 @@ struct ConversationComposer: View {
     private var isCollapsed: Bool {
         collapseOverride ?? startsCollapsed
     }
+
+    static func worktreeLabel(_ worktree: Bool) -> String { worktree ? "New worktree" : "Local" }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -221,6 +228,30 @@ struct ConversationComposer: View {
                         .disabled(deviceSelectionDisabled)
                         .help(deviceSelectionDisabled ? deviceFixedHelp : "Choose the device this chat runs on")
                         .accessibilityLabel("Chat device: \(deviceLabel)")
+                    }
+                    if let worktree {
+                        Menu {
+                            ForEach([false, true], id: \.self) { choice in
+                                Button { onSelectWorktree?(choice) } label: {
+                                    if choice == worktree {
+                                        Label(Self.worktreeLabel(choice), systemImage: "checkmark")
+                                    } else {
+                                        Text(Self.worktreeLabel(choice))
+                                    }
+                                }
+                                .disabled(choice == worktree)
+                            }
+                        } label: {
+                            Label(Self.worktreeLabel(worktree), systemImage: "arrow.triangle.branch")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(worktreeSelectionDisabled ? .hidden : .visible)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .disabled(worktreeSelectionDisabled)
+                        .help("Choose where this chat works")
+                        .accessibilityLabel("Chat works in: \(Self.worktreeLabel(worktree))")
                     }
                     Spacer(minLength: 0)
                 }
