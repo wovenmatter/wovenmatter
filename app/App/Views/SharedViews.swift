@@ -481,7 +481,7 @@ struct ConversationRow: View {
     let isRunning: Bool
     @Binding var detailCardState: ConversationDetailCardState
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
-    /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
+    /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// The chat's pin in the Inbox, in the Inbox.
     var inboxPin: RowPin? = nil
@@ -492,6 +492,7 @@ struct ConversationRow: View {
 
     var body: some View {
         let conversation = presentation.conversation
+        let hoverAction = hovered ? inboxAction : nil
         let activityPresentation = ConversationActivityPresentation.resolve(
             isRunning: isRunning,
             reduceMotion: reduceMotion
@@ -524,12 +525,12 @@ struct ConversationRow: View {
                 selected: selected,
                 hovered: hovered,
                 activity: activityPresentation,
-                showsSettle: hovered && inboxAction != nil
+                hoverAction: hoverAction
             )
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
         .overlay(alignment: .topTrailing) {
-            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+            if let hoverAction { InboxRowActionButton(rowAction: hoverAction) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
@@ -621,8 +622,7 @@ struct UnreadDot: View {
     }
 }
 
-/// A chat row's two lines and background: the title with its indicators, unread dot
-/// and time, then the agent or bot under it. Chat rows and bot chat rows share it.
+/// Chats and bot chats show the title and indicators above the agent or bot and time.
 struct ConversationRowLabel: View {
     let title: String
     let subtitle: String
@@ -635,8 +635,7 @@ struct ConversationRowLabel: View {
     let selected: Bool
     let hovered: Bool
     let activity: ConversationActivityPresentation
-    /// The time gives its place to the settle button laid over the row.
-    var showsSettle = false
+    var hoverAction: InboxRowAction? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -645,14 +644,13 @@ struct ConversationRowLabel: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
-                Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
                 if unread { UnreadDot() }
-                Text(time)
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .monospacedDigit()
-                    .opacity(showsSettle ? 0 : 1)
+                if let hoverAction {
+                    // Reserve the overlaid button's width without changing the row height.
+                    hoverAction.label.hidden().frame(height: 0)
+                }
             }
             HStack(spacing: 5) {
                 Group {
@@ -668,6 +666,12 @@ struct ConversationRowLabel: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
+                Spacer(minLength: 0)
+                Text(time)
+                    .font(.system(size: 11))
+                    .foregroundStyle(WovenPalette.foreground)
+                    .monospacedDigit()
+                    .fixedSize()
             }
         }
         .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
@@ -700,7 +704,7 @@ struct BotChatRow: View {
     let chat: BotChatSummary
     let selected: Bool
     let isRunning: Bool
-    /// Settle or Un-settle, from a button that replaces the time on hover.
+    /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
@@ -714,6 +718,7 @@ struct BotChatRow: View {
         case .forumThread: ("Forum", .messageSquare, "Untitled thread")
         }
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
+        let hoverAction = hovered ? inboxAction : nil
         Button(action: action) {
             ConversationRowLabel(
                 title: title,
@@ -724,12 +729,12 @@ struct BotChatRow: View {
                 selected: selected,
                 hovered: hovered,
                 activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
-                showsSettle: hovered && inboxAction != nil
+                hoverAction: hoverAction
             )
         }
         .buttonStyle(RailButtonStyle())
         .overlay(alignment: .topTrailing) {
-            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+            if let hoverAction { InboxRowActionButton(rowAction: hoverAction) }
         }
         .contextMenu {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
@@ -755,11 +760,22 @@ struct InboxRowAction {
     let glyph: LucideGlyph
     let action: () -> Void
 
+    @MainActor var label: some View {
+        HStack(spacing: 4) {
+            LucideIcon(glyph: glyph, size: 12)
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.horizontal, 6)
+        .fixedSize()
+    }
+
     static func settle(_ action: @escaping () -> Void) -> Self { Self(title: "Settle", glyph: .check, action: action) }
     static func unsettle(_ action: @escaping () -> Void) -> Self { Self(title: "Un-settle", glyph: .rotate, action: action) }
 }
 
-/// An Inbox row's hover button, an icon and its word in the place of the row's time.
+/// An Inbox row's hover button above the time.
 struct InboxRowActionButton: View {
     @Environment(\.wovenTheme) private var theme
     @State private var hovered = false
@@ -767,17 +783,11 @@ struct InboxRowActionButton: View {
 
     var body: some View {
         Button(action: rowAction.action) {
-            HStack(spacing: 4) {
-                LucideIcon(glyph: rowAction.glyph, size: 12)
-                Text(rowAction.title)
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 6)
-            .frame(height: 22)
-            .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            rowAction.label
+                .frame(height: 22)
+                .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
