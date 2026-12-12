@@ -367,10 +367,11 @@ behind one adapter interface in the server and are treated alike:
   folder's place in the repository, which that branch must hold. No git
   hook runs, and Git LFS files are fetched as a checkout fetches them. A
   chat removed because it did not start takes its worktree and branch
-  with it; otherwise they stay, as the ones moves make do. The choice is
-  the project's synced setting `newChat.worktree.<project>`, which the
-  composer changes and every new chat there starts with; without one a
-  chat works in the folder.
+  with it; otherwise they stay, as the ones moves make do. A new chat
+  starts with its project's synced setting `newChat.worktree.<project>`,
+  else the one for every project, `newChat.worktree`, else New worktree;
+  choosing in the composer changes only that chat. Removing a project
+  unsets its setting.
 - Starting a runtime's process can take seconds, and nothing waits for it
   that need not. Creating a session replies once it is saved with its
   choices, in the same write, and its runtime starts in the background

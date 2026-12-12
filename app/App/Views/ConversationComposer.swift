@@ -175,7 +175,7 @@ struct ConversationComposer: View {
         collapseOverride ?? startsCollapsed
     }
 
-    private static func worktreeLabel(_ worktree: Bool) -> String { worktree ? "New worktree" : "Local" }
+    static func worktreeLabel(_ worktree: Bool) -> String { worktree ? "New worktree" : "Local" }
 
     var body: some View {
         VStack(spacing: 6) {

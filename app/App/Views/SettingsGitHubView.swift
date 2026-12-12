@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Settings → GitHub: shared credentials and commit identity.
+/// Settings → GitHub: shared credentials and commit identity, and where new
+/// chats in git repositories start.
 struct SettingsGitHubView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
@@ -14,6 +15,8 @@ struct SettingsGitHubView: View {
     @State private var name: String?
     @State private var email: String?
     @State private var confirmation: Confirmation?
+    @State private var savingWorktree = false
+    @State private var worktreeError: String?
 
     private enum Confirmation: Identifiable {
         case replace, remove, removeToken
@@ -71,6 +74,7 @@ struct SettingsGitHubView: View {
             } else {
                 SettingsEmpty("Loading…")
             }
+            newChatsSection
         }
         .task { await store.loadGitHub() }
         .onDisappear { privateKey = ""; pasting = false; token = ""; editingToken = false }
@@ -254,6 +258,51 @@ struct SettingsGitHubView: View {
                 .disabled(!changed || store.githubBusy)
             }
             .padding(.top, 4)
+        }
+    }
+
+    // MARK: New chats
+
+    /// The folders new chats in each project start from on its devices online now.
+    private var currentFolders: [WorkspaceFolderRecord] {
+        model.workspace.projectList.flatMap(\.folders)
+            .filter { $0.isCurrent && model.machines.machine(id: $0.machineID)?.isOnline == true }
+    }
+
+    private var newChatsSection: some View {
+        let repositories = model.workspace.folderRepositories
+        let projects = model.workspace.projectList.filter { $0.folders.contains { repositories[$0.id] == true } }
+        return SettingsSection(title: "New chats") {
+            SettingsRow(title: "Start in") {
+                SettingsPicker("Start in", selection: Binding(get: { store.newChatWorktree }, set: { worktree in
+                    saveWorktree { try await store.setNewChatWorktree(worktree) }
+                }), options: [false, true], label: ConversationComposer.worktreeLabel)
+            }
+            ForEach(projects) { project in
+                SettingsRow(title: project.name) {
+                    SettingsPicker(project.name, selection: Binding(get: { store.newChatWorktree(override: project.id) }, set: { worktree in
+                        saveWorktree { try await store.setNewChatWorktree(worktree, projectID: project.id) }
+                    }), options: [nil, false, true]) { $0.map(ConversationComposer.worktreeLabel) ?? "Default" }
+                }
+            }
+            if let worktreeError { SettingsError(worktreeError) }
+        }
+        .disabled(savingWorktree || !store.isCurrent)
+        .task(id: currentFolders.map(\.id)) {
+            await withTaskGroup(of: Void.self) { group in
+                for folder in currentFolders where repositories[folder.id] == nil {
+                    group.addTask { await model.workspace.loadFolderRepository(folder.id, machineID: folder.machineID) }
+                }
+            }
+        }
+    }
+
+    private func saveWorktree(_ save: @escaping () async throws -> Void) {
+        savingWorktree = true
+        worktreeError = nil
+        Task {
+            defer { savingWorktree = false }
+            do { try await save() } catch { worktreeError = error.localizedDescription }
         }
     }
 

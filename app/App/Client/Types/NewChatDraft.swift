@@ -14,6 +14,8 @@ struct NewChatDraft: Equatable {
     var chosen = SessionSettingsChange()
     /// The Woven tools chosen in it; nil for its runtime's defaults for new chats.
     var tools: Set<WorkspaceToolGroup>?
+    /// Whether it starts in a new worktree, as chosen in it; nil for its project's setting.
+    var worktree: Bool?
 
     /// Where its text and attachments are kept among the chats' drafts.
     static func draftKey(_ panelID: ChatPanelID) -> String { "new-chat:" + panelID.rawValue }

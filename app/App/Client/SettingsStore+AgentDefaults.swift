@@ -216,20 +216,29 @@ struct RuntimeOptionsUnknown: LocalizedError {
     var errorDescription: String? { "Start a chat with \(runtime.displayName) on this machine to see its options." }
 }
 
-/// Whether a new chat in a project works in a new worktree of its git
-/// repository: the synced setting `newChat.worktree.<projectID>`, the
-/// choice last made in a new chat's composer there. Without one, it works
-/// in the folder itself.
+/// Whether a new chat in a git repository starts in a new worktree rather than
+/// in its folder: the synced setting for every project (`newChatWorktreeSetting`),
+/// unless its project has its own.
 extension SettingsStore {
-    private static func newChatWorktreeKey(_ projectID: String) -> String { "newChat.worktree." + projectID }
+    /// For every project; true unless set to start new chats in their folder.
+    var newChatWorktree: Bool { values[newChatWorktreeSetting()] != .bool(false) }
 
-    func newChatWorktree(projectID: String?) -> Bool {
-        guard let projectID, case .bool(let worktree) = values[Self.newChatWorktreeKey(projectID)] else { return false }
-        return worktree
+    /// A project's own choice; nil when it follows the one for every project.
+    func newChatWorktree(override projectID: String) -> Bool? {
+        if case .bool(let worktree) = values[newChatWorktreeSetting(projectID)] { worktree } else { nil }
     }
 
-    func rememberNewChatWorktree(_ worktree: Bool, projectID: String) async {
-        guard newChatWorktree(projectID: projectID) != worktree else { return }
-        try? await set(Self.newChatWorktreeKey(projectID), to: worktree ? .bool(true) : .null)
+    /// Where a new chat in `projectID` starts.
+    func newChatWorktree(projectID: String?) -> Bool {
+        projectID.flatMap { newChatWorktree(override: $0) } ?? newChatWorktree
+    }
+
+    func setNewChatWorktree(_ worktree: Bool) async throws {
+        try await set(newChatWorktreeSetting(), to: worktree ? .null : .bool(false))
+    }
+
+    /// Nil makes `projectID` follow the choice for every project.
+    func setNewChatWorktree(_ worktree: Bool?, projectID: String) async throws {
+        try await set(newChatWorktreeSetting(projectID), to: worktree.map(WovenProtocol.JSONValue.bool) ?? .null)
     }
 }

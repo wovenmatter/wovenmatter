@@ -129,6 +129,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   try await sync(mac, from: laptop)
 
   _ = try await laptop.createFolder(name: "Work", path: "/site", projectID: work.projectID)
+  try await laptop.setSetting(newChatWorktreeSetting(work.projectID), to: .bool(false))
   try await mac.deleteProject(work.projectID)
   try await sync(mac, from: laptop)
   try await sync(laptop, from: mac)
@@ -138,6 +139,7 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
     #expect(projects.map(\.id) == [site.projectID])
     #expect(projects.first?.folders.map(\.id) == [site.id])
     #expect(try await library.artifact(note.artifact.id).artifact.projectID == site.projectID)
+    #expect(try await library.setting(newChatWorktreeSetting(work.projectID)) == nil)
   }
 }
 

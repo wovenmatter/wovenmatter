@@ -36,6 +36,14 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
 /// by the machine's own name, which stays as it is.
 public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
+/// The setting for whether a new chat in a git repository starts in a new worktree
+/// rather than in its folder: for every project, or with `projectID` for that one,
+/// where it wins over the one for every project. Unset, a project follows the one
+/// for every project, and that one starts new chats in a new worktree.
+public func newChatWorktreeSetting(_ projectID: String? = nil) -> String {
+  projectID.map { "newChat.worktree.\($0)" } ?? "newChat.worktree"
+}
+
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
   public var machine: Machine
