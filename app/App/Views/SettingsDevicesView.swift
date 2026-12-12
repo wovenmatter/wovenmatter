@@ -5,6 +5,7 @@ import WovenProtocol
 /// Every machine in one list. Machine details open in place; agents' install,
 /// sign-in, and update controls live on each agent page.
 struct SettingsDevicesView: View {
+    @Environment(\.wovenTheme) private var theme
     @Bindable var model: MachinesStore
     let application: ApplicationModel
     var reservesRailControlSpace = false
@@ -95,7 +96,7 @@ struct SettingsDevicesView: View {
                 }.scrollIndicators(.never)
             }
             .padding(24).frame(width: 760, height: 520)
-            .foregroundStyle(WovenPalette.foreground).background(WovenPalette.background)
+            .foregroundStyle(WovenPalette.foreground).background(theme.palette.surface)
         }
         .onChange(of: hostName + userName) { _, _ in
             acknowledgedMachineAccess = false

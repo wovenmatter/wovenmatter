@@ -796,7 +796,7 @@ struct WorkspaceView: View {
                     .foregroundStyle(WovenPalette.foreground)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(WovenPalette.background.opacity(0.94))
+                    .background(theme.palette.surface.opacity(0.94))
                     .clipShape(Capsule())
                     .overlay { Capsule().stroke(theme.palette.border, lineWidth: 1) }
                     .shadow(color: WovenPalette.foreground.opacity(0.08), radius: 16, y: 8)

@@ -43,6 +43,7 @@ struct ConversationEmptyState: View {
 }
 
 struct InlineError: View {
+    @Environment(\.wovenTheme) private var theme
     let text: String
 
     var body: some View {
@@ -57,7 +58,7 @@ struct InlineError: View {
         .padding(.vertical, 9)
         .background(WovenPalette.danger.opacity(0.07))
         // Shown above the composer too, where the chat scrolls beneath it.
-        .background(WovenPalette.background)
+        .background(theme.palette.surface)
         .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
     }
 }
@@ -1085,7 +1086,7 @@ struct PillButtonStyle: ButtonStyle {
                     ? theme.palette.themeSoft
                     : isEnabled && isHovering
                         ? theme.palette.themeWhisper
-                        : WovenPalette.background.opacity(reduceTransparency ? 1 : 0.7)
+                        : theme.palette.surface.opacity(reduceTransparency ? 1 : 0.7)
             )
             .clipShape(Capsule())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)

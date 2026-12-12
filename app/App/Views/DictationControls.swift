@@ -49,6 +49,7 @@ struct DictationMicrophone: View {
 }
 
 struct DictationFeedback: View {
+    @Environment(\.wovenTheme) private var theme
     private var dictation: DictationModel { .shared }
     var body: some View {
         if dictation.isBusy || dictation.error != nil || dictation.retainedTranscript != nil {
@@ -64,7 +65,7 @@ struct DictationFeedback: View {
                     .buttonStyle(SettingsQuietButtonStyle())
             }
             .padding(12)
-            .background(WovenPalette.background)
+            .background(theme.palette.surface)
             .clipShape(DesktopShapes.card)
             .frame(maxWidth: 540)
         }

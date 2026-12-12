@@ -572,7 +572,7 @@ private struct UsageChartTooltip: View {
         .frame(minWidth: 148)
         .fixedSize()
         .background(
-            WovenPalette.background,
+            theme.palette.surface,
             in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
         )
         .overlay {

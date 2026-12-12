@@ -14,8 +14,13 @@ when an intentional design change is accepted.
 - **Colors and geometry:** use `WovenTheme`, `WovenPalette`,
   `WovenMetrics` in [WovenStyle.swift](../app/App/Views/WovenStyle.swift),
   and `DesktopShapes` in `DesktopDesign.swift`. Preserve the
-  Green and Cognac light themes. Dark uses warm charcoal, forest-tinted rails,
-  cream text, and lighter green/Cognac accents from shared `WovenColors`.
+  Green and Cognac light themes. Dark Green (formerly Dark) keeps its warm
+  charcoal workspace and forest rails. Light and Dark use neutral surfaces
+  with green actions. Dark Cognac pairs warm charcoal with copper accents.
+  In General, align the light previews above their dark counterparts. Each
+  preview selects a complete theme in one click. Keep the same names and
+  order in Appearance. Use the palette for raised surfaces and its color
+  scheme for native controls and shared ink.
   The selected theme controls native appearance on macOS, iPhone, and iPad.
   Filled primary actions retain British Racing Green. Keep spacing, radii, and
   surface treatments consistent with adjacent screens; keep exact values in code.
@@ -24,7 +29,7 @@ when an intentional design change is accepted.
   numeric displays.
 - **Text links:** use `WovenPalette.success` (`#0D8F5A`) for conversation
   Markdown links and SwiftUI external-link labels so they stand out against the
-  body text. The shared token supplies lighter green in Dark. Links in text
+  body text. The shared token supplies lighter green in dark themes. Links in text
   show the arrow pointer, not the text I-beam.
 - **Composer selectors:** use title-case popout headings, such as `Thinking Level`,
   without all-caps styling or expanded letter spacing. Keep saved-default actions
@@ -373,7 +378,7 @@ when an intentional design change is accepted.
   height, with matching button frames and minimal space between hover fills and
   dividers. Use the shared asset-toolbar metrics, including for tab-close and
   sidebar reveal buttons. Keep a single ellipsis menu without a second chevron.
-- **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in Green and Cognac, cream in Dark) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in Dark. Shared controls use the sidebar foreground environment only inside the rails.
+- **Sidebar foregrounds:** use `WovenPalette.foreground` (`#0A1F16` in light themes, cream in dark themes) for text and interface icons in both rails, including section headings, metadata, and pinned indicators. Keep colored agent/harness logos in their original colors; monochrome marks use a contrasting foreground in dark themes. Shared controls use the sidebar foreground environment only inside the rails.
 - **Sidebar labels:** capitalize only the first word of every label in both rails:
   rows, section headings, context menu items, popover titles and their buttons,
   button help and status words (New chat, Set up bots, Scheduled tasks, All
@@ -511,8 +516,8 @@ when an intentional design change is accepted.
   plain native editing on the theme-whisper surface, matching sidebar chat search.
   Never use `.textFieldStyle(.roundedBorder)`, native blue focus outlines, or a
   custom bright focus border on app forms. Do not disable focus or keyboard
-  navigation to hide a ring. Inspect both focused and unfocused states in Green,
-  Cognac, and Dark, including secure fields. Native system dialogs
+  navigation to hide a ring. Inspect both focused and unfocused states in every
+  theme, including secure fields. Native system dialogs
   and document content are outside this rule.
 - **Dark content:** apply the theme to app-owned surfaces, including native
   editors, tables, charts, sheets, and popovers. Adapt note ink and highlights

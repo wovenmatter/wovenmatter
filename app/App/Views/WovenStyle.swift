@@ -233,9 +233,12 @@ struct HarnessLogoIcon: View {
 }
 
 enum WovenTheme: String, CaseIterable, Identifiable {
+    case light
     case green
     case cognac
-    case dark
+    case neutralDark
+    case dark // Preserve the original Dark preference.
+    case darkCognac
 
     static let storageKey = "wovenmatter.theme"
 
@@ -243,19 +246,37 @@ enum WovenTheme: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .light: "Light"
         case .green: "Green"
         case .cognac: "Cognac"
-        case .dark: "Dark"
+        case .neutralDark: "Dark"
+        case .dark: "Dark Green"
+        case .darkCognac: "Dark Cognac"
         }
     }
 
-    var colorScheme: ColorScheme { self == .dark ? .dark : .light }
+    var colorScheme: ColorScheme {
+        switch self {
+        case .light, .green, .cognac: .light
+        case .neutralDark, .dark, .darkCognac: .dark
+        }
+    }
 
     var palette: WovenPalette {
         switch self {
+        case .light:
+            solid(workspace: 0xFCFCFD, rail: 0xF3F4F5, surface: 0xFFFFFF,
+                  border: 0xE1E3E5, accent: 0x004225, tint: 0x202124)
+        case .neutralDark:
+            solid(workspace: 0x060607, rail: 0x111113, surface: 0x19191C,
+                  border: 0x2C2C30, accent: WovenColors.darkGreen, tint: 0xFFFFFF)
+        case .darkCognac:
+            solid(workspace: 0x1C1918, rail: 0x282220, surface: 0x322B28,
+                  border: 0x493C35, accent: WovenColors.darkCognac, tint: WovenColors.darkCognac)
         case .green:
             WovenPalette(
-                workspace: .hex(0xFFFFFF),
+                surface: .white,
+                workspaceHex: 0xFFFFFF,
                 railFill: .hex(0x004225, opacity: 0.10),
                 railRim: .hex(0xFFFFFF, opacity: 0.48),
                 railInnerLight: .hex(0xFFFFFF, opacity: 0.10),
@@ -273,7 +294,8 @@ enum WovenTheme: String, CaseIterable, Identifiable {
             )
         case .cognac:
             WovenPalette(
-                workspace: .hex(0xF7F6F3),
+                surface: .white,
+                workspaceHex: 0xF7F6F3,
                 railFill: .hex(0xFFFFFF, opacity: 0.88),
                 railRim: .clear,
                 railInnerLight: .hex(0xFFFFFF, opacity: 0.72),
@@ -290,24 +312,34 @@ enum WovenTheme: String, CaseIterable, Identifiable {
                 input: .hex(0x9A5A2A, opacity: 0.08)
             )
         case .dark:
-            WovenPalette(
-                workspace: .hex(WovenColors.darkWorkspace),
-                railFill: .hex(WovenColors.darkRail),
-                railRim: .hex(0x3B443B, opacity: 0.65),
-                railInnerLight: .clear,
-                railEdge: .clear,
-                railHoverRim: .hex(0x526553, opacity: 0.75),
-                railHoverInner: .clear,
-                railReducedFill: .hex(WovenColors.darkRail),
-                themeAccent: .hex(WovenColors.darkGreen),
-                themeWhisper: .hex(WovenColors.darkGreen, opacity: 0.05),
-                themeSoft: .hex(WovenColors.darkGreen, opacity: 0.10),
-                themeStrong: .hex(WovenColors.darkGreen, opacity: 0.18),
-                themeRing: .hex(WovenColors.darkGreen, opacity: 0.42),
-                border: .hex(0x3B443B),
-                input: .hex(WovenColors.darkSurface)
-            )
+            solid(workspace: WovenColors.darkWorkspace, rail: WovenColors.darkRail,
+                  surface: WovenColors.darkSurface, border: 0x3B443B, hover: 0x526553,
+                  accent: WovenColors.darkGreen, tint: WovenColors.darkGreen)
         }
+    }
+
+    private func solid(workspace: UInt32, rail: UInt32, surface: UInt32,
+                       border: UInt32, hover: UInt32? = nil,
+                       accent: UInt32, tint: UInt32) -> WovenPalette {
+        let dark = colorScheme == .dark
+        return WovenPalette(
+            surface: .hex(surface),
+            workspaceHex: workspace,
+            railFill: .hex(rail),
+            railRim: .hex(border, opacity: 0.65),
+            railInnerLight: .clear,
+            railEdge: .clear,
+            railHoverRim: .hex(hover ?? accent, opacity: hover == nil ? 0.32 : 0.75),
+            railHoverInner: .clear,
+            railReducedFill: .hex(rail),
+            themeAccent: .hex(accent),
+            themeWhisper: .hex(tint, opacity: 0.05),
+            themeSoft: .hex(tint, opacity: 0.10),
+            themeStrong: .hex(tint, opacity: dark ? 0.18 : 0.13),
+            themeRing: .hex(accent, opacity: 0.42),
+            border: .hex(border),
+            input: dark ? .hex(surface) : .hex(tint, opacity: 0.09)
+        )
     }
 }
 
@@ -318,6 +350,7 @@ struct WovenPalette {
     static let primaryFill = Color(wovenColor: WovenColors.primaryFill)
     static let primaryForeground = Color(wovenColor: WovenColors.primaryForeground)
     static let background = Color(wovenColor: WovenColors.background)
+
     static let muted = primary.opacity(0.07)
     static let success = Color(wovenColor: WovenColors.success)
     static let warning = Color(wovenColor: WovenColors.warning)
@@ -332,7 +365,9 @@ struct WovenPalette {
     static let usagePink = Color.adaptiveHex(0xE05D8B, dark: 0xE8789F)
     static let usageUnknown = Color.adaptiveHex(0x8A8F98, dark: 0xB0B5BE)
 
-    let workspace: Color
+    let surface: Color
+    let workspaceHex: UInt32
+    var workspace: Color { .hex(workspaceHex) }
     let railFill: Color
     let railRim: Color
     let railInnerLight: Color
@@ -505,7 +540,7 @@ struct WovenPrimaryButtonStyle: ButtonStyle {
             )
             .clipShape(RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .overlay {
-                if theme == .dark {
+                if theme.colorScheme == .dark {
                     RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous)
                         .stroke(theme.palette.themeRing, lineWidth: 1)
                 }
@@ -610,7 +645,7 @@ private struct WovenSegmentButtonStyle: ButtonStyle {
                 ZStack {
                     shape.fill(
                         isSelected
-                            ? (accentSelection ? WovenPalette.primary : WovenPalette.background.opacity(reduceTransparency ? 1 : 0.96))
+                            ? (accentSelection ? WovenPalette.primary : theme.palette.surface.opacity(reduceTransparency ? 1 : 0.96))
                             : .clear
                     )
                     shape.fill(interactionColor(isPressed: configuration.isPressed))

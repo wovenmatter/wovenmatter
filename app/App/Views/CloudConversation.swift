@@ -610,7 +610,7 @@ struct CloudConversation: View {
             .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
             .background(theme.palette.themeWhisper,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-            .background(WovenPalette.background,
+            .background(theme.palette.surface,
                 in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             .help("Open Pi Durable settings")
         }
@@ -1754,6 +1754,7 @@ struct ConversationUserMessage: View {
 }
 
 struct PersistedAttachmentChip: View {
+    @Environment(\.wovenTheme) private var theme
     let icon: String
     let title: String
     let detail: String
@@ -1773,7 +1774,7 @@ struct PersistedAttachmentChip: View {
         .font(.system(size: 11.5, weight: .medium))
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .background(WovenPalette.background.opacity(0.75))
+        .background(theme.palette.surface.opacity(0.75))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
@@ -1795,7 +1796,7 @@ private struct MacAccessNotice: View {
                     .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 12, minimumHeight: 32))
                     .background(theme.palette.themeWhisper,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .background(WovenPalette.background,
+                    .background(theme.palette.surface,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
                     .help("Open Settings → Permissions & Access")
             } else {
@@ -1804,7 +1805,7 @@ private struct MacAccessNotice: View {
                     .frame(minHeight: 32)
                     .background(theme.palette.themeWhisper,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
-                    .background(WovenPalette.background,
+                    .background(theme.palette.surface,
                         in: RoundedRectangle(cornerRadius: WovenMetrics.controlRadius, style: .continuous))
             }
         }
