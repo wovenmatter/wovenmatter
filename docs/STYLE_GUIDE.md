@@ -485,9 +485,11 @@ when an intentional design change is accepted.
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
   those waiting on the person first; it is gone while nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
-  marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
-  default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
-  new in a settled thread brings it back. Settling the open thread opens the next one, and
+  marks it read and moves it to the top of **Settled**, most recently settled first.
+  This shelf at the bottom is collapsed by default, shows ten rows and then Show more,
+  and offers **Un-settle** on hover. Anything new in a settled thread brings it back.
+  A new turn puts it in **Working**, then back in the main list when the turn ends.
+  Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
   bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group

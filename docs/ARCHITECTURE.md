@@ -952,10 +952,12 @@ device.
 
 The Inbox lists every chat, bot chat and Forum room the person has not
 settled, from every project. It is drawn from what the UI already reads
-and has no request of its own. Settling is
-a session's `settled_at`, synced like `read_at`: the newest item when it was
-settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox. A subagent's chat is left out while
+and has no request of its own. Settling saves the newest shown item's time
+in `settled_at`, like `read_at`, and the settle action's clock stamp in
+`settled_order`. The Settled shelf lists the latest settle first. A newer
+shown item brings the session back. Starting a turn clears both fields even
+when the turn starts without a message, so the chat leaves Working for the
+main Inbox when the turn ends. A subagent's chat is left out while
 its parent looks after it (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,

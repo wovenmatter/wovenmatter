@@ -369,7 +369,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled,
+            pinOrder: session.pinOrder, isArchived: session.archived, settledOrder: session.settledOrder,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
@@ -467,7 +467,8 @@ final class WorkspaceStore {
     /// comes, unpins it there and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
         updateInInbox([UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled)]) { record, _ in
-            record.isSettled = settled
+            // Pending settles sort ahead of saved clock stamps until the server lists them.
+            record.settledOrder = settled ? "pending-\(Date().timeIntervalSince1970)" : nil
             if settled {
                 record.unread = false
                 record.inboxPinOrder = 0
@@ -480,7 +481,7 @@ final class WorkspaceStore {
     func setInboxPinned(id: String, pinned: Bool) {
         updateInInbox([UpdateSession(sessionID: id, inboxPinned: pinned)]) { record, _ in
             record.inboxPinOrder = pinned ? Int64(Date().timeIntervalSince1970 * 1000) : 0
-            if pinned { record.isSettled = false }
+            if pinned { record.settledOrder = nil }
         }
     }
 

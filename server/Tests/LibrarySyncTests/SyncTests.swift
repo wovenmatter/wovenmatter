@@ -518,3 +518,25 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   await a.close()
   await b.close()
 }
+
+@Test func settlingOrdersChatsAcrossMachinesIndependentlyOfActivity() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  let chat = try await a.createSession(runtime: .codex, title: "Older chat")
+  let forum = BotMirror.Chat(sessionID: "forum:a:1", botID: nil, conversationID: 1, kind: .forum,
+                             parentConversationID: nil, title: "Forum", pinned: false, createdAt: Date().addingTimeInterval(60))
+  try await a.saveBotMirror(BotMirror(bot: nil, chats: [forum], items: [], checkpoint: "forum", upTo: 0))
+  let first = try #require(try await a.updateSession(forum.sessionID, settled: true).settledOrder)
+  try await sync(b, from: a)
+  let second = try #require(try await b.updateSession(chat.id, settled: true).settledOrder)
+  #expect(second > first)
+  try await sync(a, from: b)
+  #expect(try await a.session(chat.id)?.settledOrder == second)
+  #expect(try await a.updateSession(forum.sessionID, title: "Renamed", read: true).settledOrder == first)
+  #expect(try await a.updateSession(forum.sessionID, settled: false).settledOrder == nil)
+  let again = try #require(try await a.updateSession(forum.sessionID, settled: true).settledOrder)
+  #expect(again > second)
+
+  let transfer = try await a.botsTransferExpected()
+  try await b.carryBotChats(transfer.chats, sessions: "b")
+  #expect(try await b.session("forum:b:1")?.settledOrder == again)
+}

@@ -119,7 +119,7 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let lastActivityAt: Date
     let unread: Bool
     /// Settled in the Inbox, and nothing newer has come since.
-    let isSettled: Bool
+    let settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
     let inboxPinOrder: Int64
 

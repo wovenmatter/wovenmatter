@@ -45,6 +45,9 @@ final class Writer {
 
   static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+  /// Orders an action independently of later writes to its row.
+  func nextStamp() -> String { clock.tick() }
+
   /// Runs `body` in one transaction. Returns its result, the counter after,
   /// and whether the counter moved. On failure the clock and counter go back.
   func transaction<T>(_ body: (Writer) throws -> T) throws -> (T, Int64, Bool) {
