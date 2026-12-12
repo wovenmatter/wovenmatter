@@ -5,7 +5,7 @@ import WovenProtocol
 @testable import WovenServerKit
 
 /// A stand-in for Pi Durable's control process whose server check reports the
-/// file `catalog` beside it: its models and their context windows.
+/// file `catalog` beside it: its models and their token limits.
 private let probeControl = """
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -19,7 +19,7 @@ lines.on('line', line => {
 """
 
 @Test(.enabled(if: Resources.node != nil))
-func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() async throws {
+func modelServerLimitsComeFromItsCatalogOrThePersonAndReachPiDurable() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-model-servers-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let agent = folder.appendingPathComponent("agent", isDirectory: true)
@@ -47,49 +47,58 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
   // The earlier server still lists, with no context window known.
   let listed = try await client.call(ListLocalModelServers())
   #expect(listed.map(\.id) == [earlier])
-  #expect(listed.first?.contextWindow(of: "old") == nil)
-  #expect(listed.first?.contextWindowSource(of: "old") == .unknown)
-  #expect(listed.first?.effectiveContextWindow(of: "old") == LocalModelServer.unknownContextWindow)
+  #expect(listed.first?.limit(.contextWindow, of: "old").tokens == nil)
+  #expect(listed.first?.limit(.maxOutputTokens, of: "old").tokens == nil)
   #expect(listed.first?.displayName(of: "old") == "old")
 
   // One model reports 65,536 tokens and its name; the other, like OpenAI's catalog, only its id.
-  try #"{"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":65536,"bare":0},"names":{"qwen-64k":" Qwen 64K ","bare":"bare"}}"#
+  try #"{"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":65536,"bare":0},"maxOutputTokens":{"qwen-64k":24576,"bare":1.5,"unlisted":5},"names":{"qwen-64k":" Qwen 64K ","bare":"bare"}}"#
     .write(to: catalog, atomically: true, encoding: .utf8)
   var connected = try await client.call(ConnectLocalModelServer(url: "http://127.0.0.1:8/v1", key: "key"))
   #expect(connected.reportedContextWindows == ["qwen-64k": 65536])
+  #expect(connected.reportedMaxOutputTokens == ["qwen-64k": 24576])
+  #expect(connected.limit(.maxOutputTokens, of: "qwen-64k").tokens == 24576)
   #expect(connected.reportedNames == ["qwen-64k": "Qwen 64K"])
   #expect(connected.displayName(of: "qwen-64k") == "Qwen 64K")
   #expect(connected.displayName(of: "bare") == "bare")
-  #expect(connected.contextWindowSource(of: "qwen-64k") == .reported)
-  #expect(connected.contextWindow(of: "qwen-64k") == 65536)
-  #expect(connected.contextWindow(of: "bare") == nil)
+  #expect(connected.limit(.contextWindow, of: "qwen-64k").tokens == 65536)
+  #expect(connected.limit(.contextWindow, of: "bare").tokens == nil)
 
   // The person gives the id-only model its window; a count that is not one, or a model not listed, is refused.
-  connected = try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: 32768))
-  #expect(connected.contextWindow(of: "bare") == 32768)
-  #expect(connected.contextWindowSource(of: "bare") == .override)
-  await #expect(throws: (any Error).self) { try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: 0)) }
-  await #expect(throws: (any Error).self) { try await client.call(SetLocalModelContextWindow(id: connected.id, model: "gone", tokens: 4096)) }
+  connected = try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .contextWindow, tokens: 32768))
+  #expect(connected.limit(.contextWindow, of: "bare").tokens == 32768)
+  await #expect(throws: (any Error).self) { try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .contextWindow, tokens: 0)) }
+  await #expect(throws: (any Error).self) { try await client.call(SetLocalModelLimit(id: connected.id, model: "gone", limit: .contextWindow, tokens: 4096)) }
+
+  connected = try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .maxOutputTokens, tokens: 8192))
+  await #expect(throws: (any Error).self) {
+    try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .maxOutputTokens, tokens: -1))
+  }
 
   // Checking again takes the catalog afresh, names included, and keeps what the person set. This time the server reports
   // reasoning: kept as reported, without names that are not efforts, a default it does not list, or a model it
   // does not list.
   try #"""
-  {"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":131072},"names":{"bare":"Bare Model"},"reasoning":{
+  {"models":["qwen-64k","bare"],"contextWindows":{"qwen-64k":131072},"maxOutputTokens":{"bare":12288},"names":{"bare":"Bare Model"},"reasoning":{
     "qwen-64k":{"efforts":["none","low","high","xhigh","has space"],"defaultEffort":"high","defaultEnabled":true,"mandatory":false},
     "bare":{"efforts":[],"defaultEffort":"high"},"gone":{"efforts":["low"]}}}
   """#.write(to: catalog, atomically: true, encoding: .utf8)
   connected = try await client.call(ConnectLocalModelServer(url: "", key: "", replacing: connected.id))
   #expect(connected.reportedContextWindows == ["qwen-64k": 131072])
   #expect(connected.contextWindows == ["bare": 32768])
+  #expect(connected.reportedMaxOutputTokens == ["bare": 12288])
+  #expect(connected.limit(.maxOutputTokens, of: "bare").override == 8192)
+  #expect(connected.limit(.maxOutputTokens, of: "qwen-64k").tokens == nil)
   #expect(connected.reportedNames == ["bare": "Bare Model"])
   #expect(connected.reportedReasoning == ["qwen-64k": LocalModelReasoning(efforts: ["none", "low", "high", "xhigh"], defaultEffort: "high",
                                                                           defaultEnabled: true, mandatory: false)])
   #expect(try await client.call(ListLocalModelServers()).first { $0.id == connected.id }?.reportedReasoning == connected.reportedReasoning)
 
-  // Pi Durable is given each model's name and window as Settings shows them: the small default for one without any.
+  // Pi Durable is given each model's name and limits as Settings shows them. Unknown values stay absent.
   let pi = await server.secretsForTests.piLocalServers().array ?? []
-  #expect(pi.first { $0["id"]?.string == earlier }?["contextWindows"] == .object(["old": .integer(16384)]))
+  #expect(pi.first { $0["id"]?.string == earlier }?["contextWindows"] == .object([:]))
+  #expect(pi.first { $0["id"]?.string == earlier }?["maxOutputTokens"] == .object([:]))
+  #expect(pi.first { $0["id"]?.string == connected.id }?["maxOutputTokens"] == .object(["bare": .integer(8192)]))
   #expect(pi.first { $0["id"]?.string == connected.id }?["contextWindows"] == .object(["qwen-64k": .integer(131072), "bare": .integer(32768)]))
   #expect(pi.first { $0["id"]?.string == connected.id }?["names"] == .object(["qwen-64k": .string("qwen 64k"), "bare": .string("Bare Model")]))
   // And the reasoning each model reported; a server saved before reasoning was kept gives none.
@@ -98,10 +107,30 @@ func modelServerContextWindowsComeFromItsCatalogOrThePersonAndReachPiDurable() a
     "efforts": .array(["none", "low", "high", "xhigh"].map(JSONValue.string)), "defaultEffort": .string("high"),
     "defaultEnabled": .bool(true), "mandatory": .bool(false)])]))
 
+  connected = try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .maxOutputTokens, tokens: nil))
+  #expect(connected.maxOutputTokens == nil)
+  #expect(connected.limit(.maxOutputTokens, of: "bare").tokens == 12288)
+  #expect(connected.limit(.contextWindow, of: "bare").tokens == 32768)
+
   // Clearing the window the person set leaves the model without one again.
-  connected = try await client.call(SetLocalModelContextWindow(id: connected.id, model: "bare", tokens: nil))
+  connected = try await client.call(SetLocalModelLimit(id: connected.id, model: "bare", limit: .contextWindow, tokens: nil))
   #expect(connected.contextWindows == nil)
-  #expect(connected.contextWindow(of: "bare") == nil)
+  #expect(connected.limit(.contextWindow, of: "bare").tokens == nil)
+}
+
+@Test func savedLimitsResolveIndependentlyAndIgnoreInvalidCounts() throws {
+  // Existing servers can have both kinds of context value but no output metadata.
+  var server = try JSONDecoder().decode(LocalModelServer.self, from: Data(#"""
+  {"id":"local-server-x","url":"http://127.0.0.1:1/v1","models":["m"],"verifiedAt":0,
+   "reportedContextWindows":{"m":65536},"contextWindows":{"m":32768}}
+  """#.utf8))
+  #expect(server.limit(.contextWindow, of: "m").tokens == 32768)
+  #expect(server.limit(.maxOutputTokens, of: "m").tokens == nil)
+  server.contextWindows = ["m": 0]
+  server.reportedMaxOutputTokens = ["m": -1]
+  server.maxOutputTokens = ["m": 2147483648]
+  #expect(server.limit(.contextWindow, of: "m").tokens == 65536)
+  #expect(server.limit(.maxOutputTokens, of: "m").tokens == nil)
 }
 
 @Test func modelServerModelsReadAsNamesWhenTheirServerGivesOnlyIds() {

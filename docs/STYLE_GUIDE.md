@@ -231,10 +231,11 @@ when an intentional design change is accepted.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
-  small selectable monospace with a copy button, and on the right the context
-  window Pi Durable uses with its source (Reported by server, Your override, or
-  Default). One model's Override context window editor opens at a time, on the
-  theme-whisper surface, saying what the number does and when it applies.
+  small selectable monospace with a copy button, then the context
+  window and maximum output tokens with each source (Reported by server,
+  Your override, or Missing). Say which missing limits must be entered or
+  reported before use. Each override clears independently. One editor opens
+  at a time on the theme-whisper surface and explains when the limit applies.
 - **GitHub:** one SSH key, access token, and git identity for agents and bots
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
