@@ -64,7 +64,7 @@ def inspect_state(sha, draft_id=None):
     tag = successor(base)
     pages = json.loads(output('gh', 'api', '--paginate', '--slurp', api + '?per_page=100'))
     releases = [item for page in pages for item in page]
-    drafts = [item for item in releases if item['draft']]
+    drafts = [item for item in releases if item['draft'] and item['tag_name'] == tag]
     public = [item for item in releases if not item['draft'] and not item['prerelease']]
     require([item['id'] for item in public if item['tag_name'] == base] == [latest['id']]
             and all(item['published_at'] <= latest['published_at'] for item in public),
@@ -84,7 +84,7 @@ def inspect_state(sha, draft_id=None):
         require(not drafts and tag not in tags and not output('git', 'tag', '--list', tag),
                 'Conflicting draft or tag. Investigate before proceeding')
     else:
-        require(len(drafts) == 1 and drafts[0]['id'] == draft_id and drafts[0]['tag_name'] == tag
+        require(len(drafts) == 1 and drafts[0]['id'] == draft_id
                 and drafts[0]['target_commitish'] == sha and not drafts[0]['prerelease']
                 and drafts[0]['body'] == PLACEHOLDER and tags.get(tag) == sha,
                 'Scheduled draft or tag changed')

@@ -72,15 +72,27 @@ class Policy(unittest.TestCase):
 
     def test_conflicts(self):
         latest = dict(id=17, tag_name=STATE[0], draft=False, prerelease=False, published_at='today')
-        def inspect(extra='', drafts=None):
+        def inspect(extra='', drafts=None, draft_id=None):
             self.output.side_effect = [SHA, '', '', '', json.dumps(latest),
                                        json.dumps([[latest] + (drafts or [])]),
                                        f'{OLD} refs/tags/v0.6.9\n' + extra, '', '']
-            return job.inspect_state(SHA)
+            return job.inspect_state(SHA, draft_id)
         self.assertEqual(inspect(), STATE)
         self.assertRaises(SystemExit, inspect, f'{OLD} refs/tags/v0.7.0')
         self.assertRaises(SystemExit, inspect, f'{SHA} refs/tags/v0.5.0')
-        self.assertRaises(SystemExit, inspect, '', [dict(draft=True, tag_name='v0.7.0')])
+        historical = dict(draft=True, id=8, tag_name='v0.3.0-build547')
+        current = dict(draft=True, id=9, tag_name=STATE[3], target_commitish=SHA,
+                       prerelease=False, body=job.PLACEHOLDER)
+        self.assertEqual(inspect(drafts=[historical]), STATE)
+        self.assertRaises(SystemExit, inspect, '', [historical, current])
+
+        # After shipping, only this run's draft may be published.
+        ref = f'{SHA} refs/tags/{STATE[3]}'
+        self.assertEqual(inspect(ref, [historical, current], 9), STATE)
+        for drafts in ([historical], [current, dict(current, id=10)], [dict(current, id=10)],
+                       [dict(current, target_commitish=OLD)], [dict(current, body='changed')]):
+            with self.subTest(drafts=drafts):
+                self.assertRaises(SystemExit, inspect, ref, drafts, 9)
 
     def test_security(self):
         self.enter(patch.object(Path, 'read_text', return_value='--security-only'))
