@@ -11,7 +11,7 @@ struct ConversationSubagentOrigin: View {
     static let height: CGFloat = 16
 
     var body: some View {
-        let title = model?.workspace.conversation(id: parentID)?.title ?? "another chat"
+        let title = (model?.workspace.conversation(id: parentID) ?? model?.workspace.botChat(id: parentID))?.title ?? "another chat"
         ConversationSystemDivider(label: "Subagent of") {
             Button { open(parentID) } label: {
                 Text(title)

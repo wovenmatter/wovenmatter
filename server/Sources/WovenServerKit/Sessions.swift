@@ -1553,6 +1553,11 @@ actor SessionHost {
       // A goal cleared or replaced meanwhile has nothing more to send toward it.
       if let goal, try await library.session(sessionID)?.goal != goal { return }
     }
+    // A bot that started this session hears its last reply when the turn ends.
+    let reportsToAuthor = if let botID = author?.botID, override == nil,
+      let session = try? await library.session(sessionID), session.wakesParent {
+      (try? await library.reportsToBot(botID, sessionID: sessionID)) == true
+    } else { false }
     let delivered = override ?? author.map { author in
       let thread = author.botConversation.flatMap { conversation in
         conversation.threadTitle.map { " in its thread “\($0)” (conversation \(conversation.id))" }
@@ -1564,7 +1569,9 @@ actor SessionHost {
       } else {
         "an agent outside Woven Matter"
       }
-      let reply = if author.botID != nil {
+      let reply = if reportsToAuthor {
+        " It started this session: your last reply reaches it as your report when your turn ends, so do not message it the result."
+      } else if author.botID != nil {
         thread == nil ? " Use `message_bot` to reply." : " `message_bot` replies to that thread by default."
       } else { "" }
       return "This message is from \(from), not the person.\(reply)\n\n" + text
@@ -2018,9 +2025,23 @@ actor SessionHost {
       prompts.append(prompt)
       broadcast(.awaiting(prompt))
       post()
-      subagents?.promptOpened(sessionID, prompt)
+      subagents?.promptOpened(sessionID, Self.forManager(prompt))
       leave()
     }
+  }
+
+  /// Woven asks it itself (`ask`), rather than the runtime.
+  func asksItself(_ promptID: String) -> Bool { ownPrompts[promptID] != nil }
+
+  /// Its open prompts as the session that started it sees them (`forManager`).
+  var openPromptsForManager: [Prompt] { prompts.map { ownPrompts[$0.id] == nil ? $0 : Self.forManager($0) } }
+
+  /// Woven's own approval, such as a move, is the person's: it offers a
+  /// manager nothing to allow once.
+  private static func forManager(_ prompt: Prompt) -> Prompt {
+    var told = prompt
+    told.options = prompt.options.map { PromptOption(id: $0.id, name: $0.name, detail: $0.detail) }
+    return told
   }
 
   /// Moves the chat (`body`) once the running turn ends, as its agent asked

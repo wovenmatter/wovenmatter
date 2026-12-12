@@ -116,7 +116,7 @@ final class WorkspaceStore {
             overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
         }
         // A subagent that now waits for the person's approval is theirs.
-        overview.conversations = Self.quieted(overview.conversations)
+        overview.conversations = Self.quieted(overview.conversations, botChats: overview.botChats)
         if overview != workspaceOverview { workspaceOverview = overview }
     }
 
@@ -200,12 +200,13 @@ final class WorkspaceStore {
         _ = try? await owner.call(InterruptTurn(sessionID: sessionID))
     }
 
-    /// Marks the subagents their parents look after: those whose parent is
-    /// listed and not archived, unless they wait for the person's approval.
-    /// They are never unread. One whose parent is archived or gone is the
-    /// person's again.
-    private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
-        let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
+    /// Marks the subagents their parents look after: those whose parent, a
+    /// chat or the bot chat a bot started it from, is listed and not
+    /// archived, unless they wait for the person's approval. They are never
+    /// unread. One whose parent is archived or gone is the person's again.
+    private static func quieted(_ conversations: [WorkspaceConversationRecord],
+                                botChats: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+        let parents = Set((conversations + botChats).filter { !$0.isArchived }.map(\.id))
         return conversations.map { chat in
             var chat = chat
             chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
@@ -278,7 +279,7 @@ final class WorkspaceStore {
             }
             let overview = WorkspaceOverview(
                 projects: projects.map(Self.projectRecord),
-                conversations: Self.quieted(conversations),
+                conversations: Self.quieted(conversations, botChats: botRecords),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
@@ -338,7 +339,7 @@ final class WorkspaceStore {
             unlistedSessions.removeAll { byID[$0.session.id] != nil }
         }
         var updated = current
-        updated.conversations = Self.quieted(ordered(conversations))
+        updated.conversations = Self.quieted(ordered(conversations), botChats: botChats)
         updated.botChats = ordered(botChats)
         if updated != current { workspaceOverview = updated }
     }

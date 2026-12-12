@@ -176,10 +176,11 @@ struct WorkspaceView: View {
         model.workspace.workspaceOverview
     }
 
-    /// The chats the sidebar and chat lists show: each that has a message.
+    /// The chats the sidebar and chat lists show: each that has a message,
+    /// and each another chat or a bot started, from the moment it exists.
     /// An open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter(\.hasMessages)
+        (overview?.conversations ?? []).filter { $0.hasMessages || $0.parentID != nil }
     }
 
     /// The notes the sidebar lists.
@@ -339,7 +340,12 @@ struct WorkspaceView: View {
         .environment(\.openURL, windowActions.forwarding(openURL: { openLink($0) }))
         .environment(\.openWorkspaceConversation, windowActions.forwarding(openConversation: { id in
             destination = .workspace
-            selectConversation(id)
+            // A bot chat that started a chat opens as the bot's chat.
+            if let chat = model.bots.savedChats.first(where: { $0.session.id == id }) {
+                selectBot(botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID))
+            } else {
+                selectConversation(id)
+            }
         }))
         .preferredColorScheme(theme.colorScheme)
         .tint(WovenPalette.primary)
@@ -823,14 +829,8 @@ struct WorkspaceView: View {
     /// its message; a chat no longer in the sidebar shows the message alone.
     private func showInConversation(_ item: WorkspaceLibraryItem) {
         if let chat = item.item.bot {
-            let host = model.bots.hostMachineID ?? item.item.machineID
-            let target: BotTarget
-            switch chat.kind {
-            case .main: target = BotTarget(machineID: host, botID: chat.botID ?? "")
-            case .thread: target = BotTarget(machineID: host, botID: chat.botID ?? "", conversationID: chat.conversationID)
-            case .forum: target = .forum(machineID: host)
-            case .forumThread: target = .forum(machineID: host, roomID: chat.conversationID)
-            }
+            let target = botTarget(chat.kind, botID: chat.botID, conversationID: chat.conversationID,
+                                   host: model.bots.hostMachineID ?? item.item.machineID)
             model.bots.pendingMessage = BotMessageTarget(botID: target.botID, conversationID: chat.conversationID,
                                                          entry: chat.entry, sequence: item.item.sequence)
             selectBot(target)
@@ -840,6 +840,18 @@ struct WorkspaceView: View {
             selectConversation(item.conversationID)
         } else {
             archivedLibrarySource = item
+        }
+    }
+
+    /// Where a bot chat or Forum room opens, on the machine that runs the bots.
+    private func botTarget(_ kind: SavedBotChat.Kind, botID: String?, conversationID: Int,
+                           host: String? = nil) -> BotTarget {
+        let host = host ?? model.bots.hostMachineID ?? ""
+        switch kind {
+        case .main: return BotTarget(machineID: host, botID: botID ?? "")
+        case .thread: return BotTarget(machineID: host, botID: botID ?? "", conversationID: conversationID)
+        case .forum: return .forum(machineID: host)
+        case .forumThread: return .forum(machineID: host, roomID: conversationID)
         }
     }
 

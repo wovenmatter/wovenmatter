@@ -586,8 +586,14 @@ it.
 Every session a chat session starts with `start_session` is that chat's
 subagent: the new session's synced row names its parent (`parent_id`) and
 whether its results wake the parent (`parent_wakes`, from the call's `wake`,
-on unless set off), both written once, when it is created. Sessions the
-person or a bot starts have no parent, and bots get none of what follows.
+on unless set off), both written once, when it is created. A start that
+names no project works in the project of the chat that starts it: in that
+chat's own folder on its machine, else in the project's folder on the
+machine given, else in none. A started session is listed from the moment
+it exists, before its first message goes in. Sessions the person starts
+have no parent. A bot's start makes the session the subagent of the bot
+chat it spoke from (its main chat from the Forum), which gets its reports
+and questions and none of the rest that follows: no limits, waits or Stop.
 A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
@@ -636,14 +642,43 @@ person can open, answer, change and stop.
   tried again after 30 seconds, then after twice as long each time; after
   four tries the chat says, once, that it did not go, and something new to
   report, or a turn of the parent that ends, tries again. One saved but lost says so in the chat.
+  A bot chat's report is the same message for one session, sent by the
+  bots host's server through the bots runtime to the bot in that chat, and
+  counting the bot's messages from any of its chats as asks. A session
+  whose bot chat is gone (its thread deleted, or saved under a new session
+  as the bots moved host) reports to the chat that holds its conversation
+  now, else the bot's main chat, found from its first message's author; a
+  turn that ended before its chat went counts as reported, as that chat's
+  record went with it. A bot's start in a thread the host has not saved
+  yet names the session the thread will be saved under. The
+  runtime takes each session's turn once by a delivery id made from the
+  session and its turn's end, which the bots keep as they move, and the
+  `subagentReport` notice is saved in the bot chat after it, so neither a
+  restart nor a move sends anything twice. One that did not go is tried
+  again until it goes, at most four minutes apart. A bot's message to a
+  session that reports to it says so, so the session's agent does not also
+  message it the result.
 - **Questions.** A subagent's question or form is told to its parent with its
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the
   subagent's synced transcript shows the turn it was asked in has ended,
-  as when its server stopped with it open. The parent may answer it with
-  `answer_session`, and cannot decline. An approval is the person's alone
-  and wakes no parent, as a harness may ask one for each tool call; the
-  parent sees it in `read_session` and `wait_session`. A subagent with
+  as when its server stopped with it open. The parent answers it itself
+  with `answer_session`, and cannot decline; only when it truly needs the
+  person does it ask them, in its own chat, and answer with what they say.
+  A bot chat is told as it is told reports, by a delivery id made from the
+  session, the prompt and the conversation, so one open as its thread is
+  deleted is told again in the chat that takes it, and its bot answers with
+  `answer_session` too; a
+  question of a session whose bot chat is gone is told to the bots host,
+  and said again there when the bots move. A question answered, by the
+  parent or the person, is no longer open, so the other's answer is refused
+  and nothing more is told. An approval wakes only a parent that may give
+  it, as a harness may ask one for each tool call: a chat whose own
+  permission mode asks for nothing (the ceiling of its subagents'), or a
+  bot chat, whose bot's starts have no ceiling. That parent may allow it
+  once, by its allow-once option, and nothing broader; any other approval,
+  and Woven's own (a move), is the person's alone, in the subagent's chat.
+  Every parent sees one in `read_session` and `wait_session`. A subagent with
   several prompts open has each told and forgotten apart, and waits on an
   approval before a question. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
@@ -1110,9 +1145,11 @@ window holds, and returns a screenshot; it saves nothing.
   `read_session` also says what a session waits on, whether it waits on
   its own subagents, its last turn's result, its parent and its subagents,
   and `start_session` says what to do next. The tool descriptions do not
-  teach the workflow, and a bot reads them as before; the instructions for
-  chat sessions teach it.
-- A session reports back with `message_bot`. It uses that bot's most recent
+  teach the workflow, and `start_session` tells a bot its result comes to
+  it; the instructions for chat sessions teach the rest.
+- A session a bot started with its reports on reports each turn the bot
+  asked for by itself (see Subagents). Any other session reports back with
+  `message_bot`. It uses that bot's most recent
   sending chat and falls back to the main chat when the thread was deleted,
   the last message came from the Forum or the bot never wrote to the session.
   A caller can instead choose an existing thread (`threadID`) or the main
