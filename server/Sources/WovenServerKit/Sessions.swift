@@ -1580,7 +1580,10 @@ actor SessionHost {
     let parked = try await library.parkedNativeSession(sessionID, runtime: target.kind)
     let choices = SessionManager.switchChoices(earlier: parked?.choices, firstUse: change.firstUse, picked: change.picked)
     var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: parked?.handle,
-                             choices: SessionChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission),
+                             // A speed is the harness's own: the chat starts the other at its standard one,
+                             // also where its earlier session there ran at another.
+                             choices: SessionChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                                     speed: ACPState.standardSpeed.id),
                              tools: await change.tools?())
     let left = runtime.kind, movesBefore = moves
     let name = Self.harnessName(target.kind)
@@ -2000,6 +2003,8 @@ actor SessionHost {
       return (shown, run == .running)
     }
     guard runtime.kind == kind else { throw Self.switchedError }
+    // A speed chosen now replaces the saved one, also one the model does not list.
+    if choices.speed != nil { saved.speed = nil }
     guard run == .running else {
       try await apply(choices, to: live)
       await saveChoices()
@@ -2575,19 +2580,21 @@ actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   /// A thinking level belongs to its model: another model with none shown
-  /// keeps none, and so does a running model with none selected. A running
-  /// model without speeds keeps no speed, so none comes back with another.
+  /// keeps none, and so does a running model with none selected. A speed
+  /// belongs to the chat: one the running model does not list now (its
+  /// account's catalog not read yet, or a model without it) stays saved,
+  /// and is given again as the runtime next opens.
   private func saveChoices() async {
     let shown = shown
     let otherModel = shown.model != nil && shown.model != saved.model
     let noneSelected = live != nil && shown.model != nil && shown.thinking == nil
     let clearing = otherModel || noneSelected
-    let clearingSpeed = live != nil && shown.speed == nil
+    let unlisted = live != nil && saved.speed.map { speed in !configuration.speeds.contains { $0.id == speed } } == true
+    let speed = pending.speed ?? (unlisted ? saved.speed : shown.speed ?? saved.speed)
     saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (clearing ? nil : saved.thinking),
-                           permission: shown.permission ?? saved.permission,
-                           speed: shown.speed ?? (clearingSpeed ? nil : saved.speed))
+                           permission: shown.permission ?? saved.permission, speed: speed)
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission,
-                                         speed: shown.speed, clearingThinking: clearing, clearingSpeed: clearingSpeed)
+                                         speed: speed, clearingThinking: clearing)
   }
 
   /// The person's choices took: those, as saved now, are what the runtime

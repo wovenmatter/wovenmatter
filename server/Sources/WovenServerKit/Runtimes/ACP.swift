@@ -340,8 +340,9 @@ actor ACPState {
   private var speedOption: String?
   private var speedSwitches: Set<String> = []
   /// The speed options last reported, and whether the sign-in's speeds are a
-  /// subscription's: Codex on an API key or another provider's account pays
-  /// for a faster speed outside any plan, so it offers none.
+  /// subscription's: Codex offers them on a ChatGPT account, and none on an
+  /// API key, a gateway or another provider's account, which pay for a
+  /// faster speed outside any plan. Until Codex says, they are offered.
   private var speedOptions: [JSONValue] = []
   private var subscriptionSignIn = true
 
@@ -753,8 +754,9 @@ actor ACPState {
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
     case .notification("_auth/status_update", let params):
-      // Codex's sign-in, as it changes.
-      subscriptionSignIn = !["api_key", "external"].contains(params["authStatus"]?["kind"]?.string ?? "")
+      // Codex's sign-in, as it changes; signed out runs nothing.
+      guard let kind = params["authStatus"]?["kind"]?.string else { return }
+      subscriptionSignIn = kind == "account" || kind == "none"
       capture(.object([:]))
     case .notification(let method, let params):
       await profile.handleNotification?(method, params)

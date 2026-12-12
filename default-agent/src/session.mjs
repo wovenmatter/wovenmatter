@@ -173,7 +173,7 @@ export class Session {
       ? countingSummaries(this.models.runtime, reply => saveSummaryUsage(database, this.sessionId, reply))
       : this.models.runtime;
     // Every request of the chat runs at its speed; compaction summaries at the standard one.
-    const models = this.models.speeds ? atSpeed(counted, this.models.speeds, () => this.speed) : counted;
+    const models = atSpeed(counted, this.models.speeds, () => this.speed);
     this.harness = await Harness.open(this.storage, {
       models, registry,
       env: target => new NodeExecutionEnv({ cwd: target.cwd ?? this.cwd }),
@@ -190,11 +190,11 @@ export class Session {
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
     this.harness.resume();
-    await this.models.speeds?.ready(await this.currentModel());
-    void Promise.all([refreshCatalogs(this.models), this.models.speeds?.refresh()]).then(async changed => {
+    await this.models.speeds.ready(await this.currentModel());
+    void Promise.all([refreshCatalogs(this.models), this.models.speeds.refresh()]).then(async changed => {
       if (!changed.some(Boolean)) return;
       // A speed the account's catalog no longer offers the model goes back to the standard one.
-      if (!(this.models.speeds?.offered(await this.currentModel()) ?? [standard]).includes(this.speed)) this.speed = standard;
+      if (!this.models.speeds.offered(await this.currentModel()).includes(this.speed)) this.speed = standard;
       await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});
   }
@@ -251,7 +251,7 @@ export class Session {
       const name = value[0].toUpperCase() + value.slice(1);
       return value === serverDefault ? { value, name: `${name} (default)`, description: "The model server's default" } : { value, name };
     };
-    const speeds = this.models.speeds?.offered(current) ?? [standard];
+    const speeds = this.models.speeds.offered(current);
     return [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ? modelReference(current) : null, options },
       ...(levels.length > 1 ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: levels.includes(thinkingLevel) ? thinkingLevel : levels[0],
@@ -273,12 +273,12 @@ export class Session {
       const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
       await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
       // A speed carries over to a model that offers it, as the harnesses carry theirs.
-      if (!(this.models.speeds?.offered(model) ?? [standard]).includes(this.speed)) this.speed = standard;
+      if (!this.models.speeds.offered(model).includes(this.speed)) this.speed = standard;
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
       await this.conversation.configure({ thinkingLevel: value }, context);
     } else if (configId === 'speed') {
-      if (!(this.models.speeds?.offered(await this.currentModel()) ?? [standard]).includes(value)) throw new AgentError('That speed is not available for this model.', -32602);
+      if (!this.models.speeds.offered(await this.currentModel()).includes(value)) throw new AgentError('That speed is not available for this model.', -32602);
       this.speed = value;
     } else throw new AgentError('Unknown option.', -32602);
     return this.configOptions();

@@ -112,15 +112,14 @@ extension Library {
 
   /// Records the model, thinking level, permission mode and speed a session
   /// runs with now. Nil leaves one as it is; `clearingThinking` removes a
-  /// level that no longer goes with the model, `clearingSpeed` a speed.
+  /// level that no longer goes with the model.
   public func setSessionChoices(_ id: String, model: String?, thinking: String?, permission: String?,
-                                speed: String? = nil, clearingThinking: Bool = false,
-                                clearingSpeed: Bool = false) async throws {
+                                speed: String? = nil, clearingThinking: Bool = false) async throws {
     var values: [String: SQLValue] = [:]
     if let model { values["model"] = .text(model) }
     if let thinking { values["thinking"] = .text(thinking) } else if clearingThinking { values["thinking"] = .null }
     if let permission { values["permission"] = .text(permission) }
-    if let speed { values["speed"] = .text(speed) } else if clearingSpeed { values["speed"] = .null }
+    if let speed { values["speed"] = .text(speed) }
     let changes = values
     try await write { writer in
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No session \(id).") }
