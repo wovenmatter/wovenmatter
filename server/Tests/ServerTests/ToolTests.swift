@@ -270,9 +270,9 @@ func aTabsLoopbackReachesNothingElse() async throws {
 }
 
 /// A sign-in made in the browser on one Mac reaches every other, sealed for
-/// each; signing out reaches them too. Loopback cookies stay where they were
-/// set, nothing reaches a Mac while sign-in sync is off, and only a Mac's own
-/// window reads them.
+/// each; signing out reaches them too. A Mac behind on a sign-in does not
+/// undo it. Loopback cookies stay where they were set, nothing reaches a Mac
+/// while sign-in sync is off, and only a Mac's own window reads them.
 @Test(.timeLimit(.minutes(1)))
 func browserSignInsReachEveryMac() async throws {
   let (a, b) = try await twoLinkedMachines()
@@ -283,20 +283,38 @@ func browserSignInsReachEveryMac() async throws {
                               httpOnly: true, expires: Date().timeIntervalSince1970 + 3600)
   let shared = BrowserCookie(name: "sid", value: "secret-b", domain: ".example.com", path: "/", secure: true, httpOnly: false)
   let devServer = BrowserCookie(name: "sid", value: "dev", domain: "localhost", path: "/", secure: false, httpOnly: true)
-  _ = try await onA.call(SaveBrowserCookies(set: [session, shared, devServer], removed: []))
+  func set(_ cookie: BrowserCookie, was: BrowserCookie? = nil) -> BrowserCookieChange {
+    BrowserCookieChange(key: cookie.key, cookie: cookie, was: was)
+  }
+  _ = try await onA.call(SaveBrowserCookies(changes: [set(session), set(shared), set(devServer)]))
 
   try await until { Set(try await onB.call(ListBrowserCookies())) == [session, shared] }
   #expect(Set(try await onA.call(ListBrowserCookies())) == [session, shared])
 
-  _ = try await onB.call(SaveBrowserCookies(set: [], removed: [session.key]))
+  _ = try await onB.call(SaveBrowserCookies(changes: [BrowserCookieChange(key: session.key, cookie: nil, was: session)]))
   try await until { try await onA.call(ListBrowserCookies()) == [shared] }
 
+  // A Mac that has not heard of a newer sign-in does not undo it.
+  var newer = shared, stale = shared
+  newer.value = "secret-c"
+  stale.value = "secret-d"
+  _ = try await onB.call(SaveBrowserCookies(changes: [set(newer, was: shared)]))
+  try await until { try await onA.call(ListBrowserCookies()) == [newer] }
+  #expect(try await onA.call(SaveBrowserCookies(changes: [set(stale, was: shared)])) == [newer])
+
   _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(false)))
-  try await until { try await onB.call(ListBrowserCookies()).isEmpty }
+  try await until { (try? await onB.call(ListBrowserCookies())) == nil }
 
   let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
   _ = try await asServer.open(Hello(role: .server, machine: Machine(id: a.server.machineID, name: "Laptop"), appVersion: appVersion))
   await #expect(throws: ProtocolError.self) { _ = try await asServer.call(ListBrowserCookies()) }
+  // Nor does another program of the same user read them.
+  let other = Process()
+  other.executableURL = URL(fileURLWithPath: "/bin/sleep")
+  other.arguments = ["5"]
+  try other.run()
+  defer { other.terminate() }
+  #expect(!runsThisProgram(other.processIdentifier))
 }
 
 /// The browser's tabs are one set on every Mac: each shows where a tab is,

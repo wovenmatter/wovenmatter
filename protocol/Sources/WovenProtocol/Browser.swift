@@ -123,31 +123,44 @@ public struct BrowserCookie: Codable, Sendable, Hashable, CustomStringConvertibl
 }
 
 /// The sign-ins the browser shares on every Mac: the cookies sealed for this
-/// machine, except loopback ones, or none while sign-in sync is off. Only
-/// this Mac's own UI asks.
+/// machine, except loopback ones. Refused while sign-in sync is off. Only
+/// this Mac's own window asks.
 public struct ListBrowserCookies: Request {
   public static let method = "browser.cookies"
   public typealias Reply = [BrowserCookie]
   public init() {}
 }
 
-/// Cookies the browser set or changed, and ones it removed, for every Mac.
-/// Loopback cookies are refused. Only this Mac's own UI asks.
+/// A cookie the browser set, changed or removed (`cookie` nil). `was` is the
+/// cookie this Mac last agreed on with its server, nil when there was none:
+/// the change is kept only while the server still holds that, so a Mac that
+/// has not yet heard of a newer sign-in does not undo it.
+public struct BrowserCookieChange: Codable, Sendable, Hashable {
+  public var key: BrowserCookie.Key
+  public var cookie: BrowserCookie?
+  public var was: BrowserCookie?
+
+  public init(key: BrowserCookie.Key, cookie: BrowserCookie?, was: BrowserCookie?) {
+    self.key = key
+    self.cookie = cookie
+    self.was = was
+  }
+}
+
+/// Changes the browser made to cookies, for every Mac; loopback cookies are
+/// left out. Answers what the Macs now share, as `ListBrowserCookies` does.
+/// Refused while sign-in sync is off. Only this Mac's own window asks.
 public struct SaveBrowserCookies: Request {
   public static let method = "browser.saveCookies"
-  public typealias Reply = Done
-  public var set: [BrowserCookie]
-  public var removed: [BrowserCookie.Key]
-  public init(set: [BrowserCookie], removed: [BrowserCookie.Key]) {
-    self.set = set
-    self.removed = removed
-  }
+  public typealias Reply = [BrowserCookie]
+  public var changes: [BrowserCookieChange]
+  public init(changes: [BrowserCookieChange]) { self.changes = changes }
 
-  /// The most cookies one request carries.
+  /// The most changes one request carries.
   public static let limit = 4096
 }
 
-/// Removes every shared sign-in, on every Mac. Only this Mac's own UI asks.
+/// Removes every shared sign-in, on every Mac. Only this Mac's own window asks.
 public struct ClearBrowserCookies: Request {
   public static let method = "browser.clearCookies"
   public typealias Reply = Done

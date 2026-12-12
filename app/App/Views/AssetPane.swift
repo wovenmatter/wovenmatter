@@ -33,10 +33,11 @@ struct AssetPane: View {
                                         if let machine = assets.machine(of: tab) {
                                             Text(machineName(machine)).lineLimit(1)
                                                 .foregroundStyle(WovenPalette.mutedForeground)
-                                                .layoutPriority(-1)
+                                                .layoutPriority(1)
                                         }
                                     }
-                                    .padding(.leading, 9).frame(maxWidth: 140, alignment: .leading)
+                                    .padding(.leading, 9)
+                                    .frame(maxWidth: assets.machine(of: tab) == nil ? 140 : 220, alignment: .leading)
                                     .frame(height: WovenMetrics.assetToolbarControlHeight)
                                     .contentShape(Rectangle())
                                 }.buttonStyle(.plain)

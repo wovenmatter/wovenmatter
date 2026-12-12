@@ -242,7 +242,8 @@ public final class WovenServer: Sendable {
     do {
       if let path = options.socketPath {
         listeners.append(try await Listener.start(.unix(path: path)) { transport, _ in
-          await pending.accept(transport, origin: .local, router: router, hello: hello)
+          let thisProgram = transport.peerProcess.map(runsThisProgram) ?? false
+          await pending.accept(transport, origin: .local(thisProgram: thisProgram), router: router, hello: hello)
         })
       }
       // Identified before the upgrade, so a caller from outside the tailnet

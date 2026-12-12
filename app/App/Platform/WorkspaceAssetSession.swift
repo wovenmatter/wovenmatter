@@ -62,6 +62,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             let id = UUID()
             pages[id] = page
             try tabs.open(.browser(id))
+            newTabPages.insert(ObjectIdentifier(page))
             externalFallbacks[id] = fallback
             if load { page.loadURL(Self.reachable(url)) }
             if let owner = page.machine ?? thisMachine {
@@ -92,7 +93,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             guard let page = try createPage(machine: machine) else { return }
             pages[id] = page
             externalFallbacks[id] = nil
-            reported[id] = nil
+            follow(id, to: url)
             page.loadURL(url)
             old.close()
             pageRevision &+= 1
@@ -111,6 +112,9 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     /// here: such a tab opens again only when chosen again.
     @ObservationIgnored private var closingHere: Set<ObjectIdentifier> = []
     @ObservationIgnored private var failedHere: Set<UUID> = []
+    /// Pages of tabs opened here that have yet to start: a tab whose first
+    /// page cannot start closes everywhere.
+    @ObservationIgnored private var newTabPages: Set<ObjectIdentifier> = []
 
     /// Opens the shown tab's page, unless it could not open here before.
     func showing(_ id: UUID) {
@@ -118,18 +122,21 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
 
     /// The tab's page on this Mac. A tab not open here opens at its address,
-    /// with its machine; one another Mac showed since opens what that Mac
-    /// showed last. Nil for a tab that no longer exists.
+    /// with its machine; one another Mac went somewhere with since this page
+    /// last followed it goes there too, unless it is loading. Nil for a tab
+    /// that no longer exists.
     @discardableResult
     func activate(_ id: UUID) -> WMBrowserPage? {
         failedHere.remove(id)
         guard let tab = syncedTabs[id] else { return pages[id] }
         let machine = elsewhere(tab.machineID)
         if let page = pages[id] {
-            guard tab.shownOn != thisMachine, !tab.shownOn.isEmpty else { return page }
+            guard tab.shownOn != thisMachine, !tab.shownOn.isEmpty, !page.loading,
+                  page.machine != machine || followed[id]?.row != tab.url else { return page }
             if page.machine != machine {
                 replacePage(id, machine: machine, url: tab.url)
-            } else if page.url != tab.url {
+            } else {
+                follow(id, to: tab.url)
                 page.loadURL(tab.url)
             }
             return pages[id]
@@ -137,6 +144,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         do {
             guard let page = try createPage(machine: machine) else { return nil }
             pages[id] = page
+            follow(id, to: tab.url)
             page.loadURL(Self.reachable(tab.url))
             pageRevision &+= 1
             return page
@@ -287,21 +295,32 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
     }
 
-    /// What each page here last reported, so only its own navigation is recorded.
-    @ObservationIgnored private var reported: [UUID: (url: String, title: String)] = [:]
+    /// For each page here: the tab's address it last followed or recorded
+    /// (`row`), and where the page itself last was (`page`, nil until its
+    /// first load after following ends, which is where that address led).
+    @ObservationIgnored private var followed: [UUID: (row: String, page: String?)] = [:]
 
-    /// Records a page's address and title once it has loaded, for every Mac:
-    /// only when the page here went somewhere, never because another Mac did.
+    private func follow(_ id: UUID, to url: String) { followed[id] = (url, nil) }
+
+    /// Records a page's address once it has loaded, for every Mac: only when
+    /// the page here went somewhere itself, never where following another
+    /// Mac led it. Its title is recorded while this Mac shows the tab.
     private func pageReported(_ id: UUID, _ page: WMBrowserPage) {
         guard !page.loading, !page.closing, !page.closed, var tab = syncedTabs[id] else { return }
-        if let last = reported[id], last == (page.url, page.title) { return }
-        reported[id] = (page.url, page.title)
-        // A blank page never replaces an address.
-        guard page.url != "about:blank" || tab.url == "about:blank" else { return }
-        guard page.url != tab.url || (!page.title.isEmpty && page.title != tab.title) else { return }
-        tab.url = page.url
-        if !page.title.isEmpty { tab.title = page.title }
-        tab.shownOn = thisMachine ?? tab.shownOn
+        if let last = followed[id], last.page == nil {
+            followed[id] = (last.row, page.url)
+        } else if followed[id]?.page != page.url {
+            followed[id] = (page.url, page.url)
+            // A blank page never replaces an address.
+            guard page.url != "about:blank" || tab.url == "about:blank" else { return }
+            tab.url = page.url
+            if !page.title.isEmpty { tab.title = page.title }
+            tab.shownOn = thisMachine ?? tab.shownOn
+            save(tab)
+            return
+        }
+        guard tab.shownOn == thisMachine, !page.title.isEmpty, page.title != tab.title else { return }
+        tab.title = page.title
         save(tab)
     }
 
@@ -360,6 +379,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         guard let id = pages.first(where: { $0.value === page })?.key else { return }
         // A tab whose browser exists has started; it no longer needs a fallback.
         if !externalFallbacks.isEmpty, page.ready { externalFallbacks.removeValue(forKey: id) }
+        if page.ready { newTabPages.remove(ObjectIdentifier(page)) }
         pageReported(id, page)
         if !page.loading { readSignInsSoon() }
     }
@@ -367,10 +387,12 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     func browserPageDidClose(_ page: WMBrowserPage) {
         guard let id = pages.first(where: { $0.value === page })?.key else { return }
         pages.removeValue(forKey: id)
-        reported[id] = nil
-        // A page that could not open here leaves its tab for every Mac, and in the strip.
+        followed[id] = nil
+        // A page that could not open here leaves a tab that was there before
+        // it for every Mac, and in the strip.
         let couldNotOpen = page.failureReason != nil || closingHere.remove(ObjectIdentifier(page)) != nil
-        if couldNotOpen, syncedTabs[id] != nil {
+        let newTab = newTabPages.remove(ObjectIdentifier(page)) != nil
+        if couldNotOpen, !newTab, syncedTabs[id] != nil {
             failedHere.insert(id)
             pageRevision &+= 1
         } else {
@@ -406,14 +428,20 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         SecKeychainSetUserInteractionAllowed(false)
         WMBrowserRuntime.shared().darkMode = UserDefaults.standard.bool(forKey: Self.darkModeKey)
         try WMBrowserRuntime.shared().start(withProfilePath: nil)
-        if WMBrowserRuntime.shared().startingCookies == nil { Task { await reloadSignIns() } }
+        if !browsing {
+            browsing = true
+            Task { await reloadSignIns() }
+        }
     }
 
     // MARK: Sign-ins on every Mac
 
     @ObservationIgnored private weak var settings: SettingsStore?
-    /// The cookies this Mac and its server last agreed on, by key.
-    @ObservationIgnored private var signIns: [BrowserCookie.Key: BrowserCookie] = [:]
+    /// Whether the browser has started: sign-ins are read only once it has.
+    @ObservationIgnored private var browsing = false
+    /// The cookies this Mac and its server last agreed on, by key; nil until
+    /// they first have, and while sign-in sync is off.
+    @ObservationIgnored private var signIns: [BrowserCookie.Key: BrowserCookie]?
     /// Each profile's cookies at its last read, by profile ("" for this Mac's).
     @ObservationIgnored private var lastRead: [String: Set<BrowserCookie.Key>] = [:]
     /// Reads and writes of sign-ins run one at a time, in order.
@@ -433,30 +461,36 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         await task.value
     }
 
-    /// Takes in what the server now holds: what changed since this Mac last
-    /// agreed with it goes into every profile.
+    /// Takes in what the server now holds.
     func reloadSignIns() async {
+        guard browsing else { return }
         await signInStep { [self] in
             let runtime = WMBrowserRuntime.shared()
-            guard signInSync, let server else {
-                signIns = [:]
-                lastRead = [:]
+            guard signInSync, let server, let list = try? await server.call(ListBrowserCookies()) else {
+                if !signInSync {
+                    signIns = nil
+                    lastRead = [:]
+                }
                 if runtime.startingCookies == nil { runtime.startingCookies = [] }
                 return
             }
-            guard let list = try? await server.call(ListBrowserCookies()) else {
-                if runtime.startingCookies == nil { runtime.startingCookies = [] }
-                return
-            }
-            let held = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-            let changed = held.values.filter { signIns[$0.key] != $0 }
-            let removed = signIns.keys.filter { held[$0] == nil }
-            signIns = held
-            runtime.startingCookies = held.values.map(Self.dictionary)
-            if !changed.isEmpty || !removed.isEmpty {
-                runtime.applyCookies(changed.map(Self.dictionary), removing: removed.map(Self.dictionary))
-            }
+            agree(on: list)
             keepReading()
+        }
+    }
+
+    /// Makes what the server holds this Mac's agreement, and puts what changed
+    /// since the last one into every profile.
+    private func agree(on list: [BrowserCookie]) {
+        let held = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let before = signIns ?? [:]
+        let changed = held.values.filter { before[$0.key] != $0 }
+        let removed = before.keys.filter { held[$0] == nil }
+        signIns = held
+        let runtime = WMBrowserRuntime.shared()
+        runtime.startingCookies = held.values.map(Self.dictionary)
+        if !changed.isEmpty || !removed.isEmpty {
+            runtime.applyCookies(changed.map(Self.dictionary), removing: removed.map(Self.dictionary))
         }
     }
 
@@ -484,53 +518,67 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
     }
 
-    /// Finds what pages set or removed in any profile since the last read,
-    /// and sends it to the other profiles and the server. A cookie that
-    /// expired is not a removal: each Mac lets it expire.
+    /// Finds what pages set or removed in any profile since the last read
+    /// and sends it to the server, which answers what every Mac now shares.
+    /// A cookie that expired is not a removal: each Mac lets it expire.
     private func readSignIns() async {
         await signInStep { [self] in
             let runtime = WMBrowserRuntime.shared()
-            guard signInSync, let server, runtime.startingCookies != nil else { return }
+            guard signInSync, let server, var agreed = signIns else { return }
             let profiles: [String: [BrowserCookie]] = await withCheckedContinuation { continuation in
                 runtime.readCookies { read in
                     continuation.resume(returning: read.mapValues { $0.compactMap(Self.cookie) })
                 }
             }
             let now = Date().timeIntervalSince1970
-            var set: [BrowserCookie.Key: BrowserCookie] = [:]
-            var removed: Set<BrowserCookie.Key> = []
+            var changes: [BrowserCookie.Key: BrowserCookieChange] = [:]
+            var removals: [BrowserCookie.Key: BrowserCookieChange] = [:]
+            var reads = lastRead
+            var lost = false
             for (profile, read) in profiles {
-                let cookies = read.filter { !$0.isLoopback }
-                let keys = Set(cookies.map(\.key))
-                let before = lastRead[profile]
-                // A profile that seems to have lost many cookies at once, and
-                // every one of them, was not read; signing out of one site leaves others.
-                if keys.isEmpty, let before, before.count >= 5 { continue }
-                lastRead[profile] = keys
-                for cookie in cookies where !(signIns[cookie.key].map { $0.matches(cookie, now: now) } ?? false) {
-                    set[cookie.key] = cookie
+                // A cookie kept apart per site (partitioned) appears once per
+                // site; one key is shared only when it is one cookie.
+                let counted = Dictionary(grouping: read.filter { !$0.isLoopback }, by: \.key)
+                let cookies = counted.values.compactMap { $0.count == 1 ? $0[0] : nil }
+                let keys = Set(counted.keys)
+                let gone = (lastRead[profile] ?? []).subtracting(keys).filter { key in
+                    guard let held = agreed[key] else { return false }
+                    if let expires = held.expires, expires <= now + 5 { agreed[key] = nil; return false }
+                    return true
                 }
-                for key in (before ?? []).subtracting(keys) {
-                    guard let agreed = signIns[key] else { continue }
-                    if let expires = agreed.expires, expires <= now + 5 { signIns[key] = nil; continue }
-                    removed.insert(key)
+                // Signing out of one site leaves the others. A profile that
+                // lost several sites, or all of many cookies, at once was
+                // lost, not signed out: it gets every sign-in again.
+                let sites = Set(gone.map { $0.domain.split(separator: ".").suffix(2).joined(separator: ".") })
+                if sites.count >= 3 || (keys.isEmpty && gone.count >= 5) {
+                    lost = true
+                    reads[profile] = nil
+                    continue
+                }
+                reads[profile] = keys
+                for cookie in cookies where !(agreed[cookie.key].map { $0.matches(cookie, now: now) } ?? false) {
+                    changes[cookie.key] = BrowserCookieChange(key: cookie.key, cookie: cookie, was: agreed[cookie.key])
+                }
+                for key in gone {
+                    removals[key] = BrowserCookieChange(key: key, cookie: nil, was: agreed[key])
                 }
             }
-            removed.subtract(set.keys)
-            guard !set.isEmpty || !removed.isEmpty else { return }
-            for (key, cookie) in set { signIns[key] = cookie }
-            for key in removed { signIns[key] = nil }
-            runtime.startingCookies = signIns.values.map(Self.dictionary)
-            runtime.applyCookies(set.values.map(Self.dictionary), removing: removed.map(Self.dictionary))
-            var sets = Array(set.values)[...], removals = Array(removed)[...]
-            while !sets.isEmpty || !removals.isEmpty {
-                let taking = min(sets.count, SaveBrowserCookies.limit)
-                let request = SaveBrowserCookies(set: Array(sets.prefix(taking)),
-                                                 removed: Array(removals.prefix(SaveBrowserCookies.limit - taking)))
-                sets = sets.dropFirst(request.set.count)
-                removals = removals.dropFirst(request.removed.count)
-                _ = try? await server.call(request)
+            signIns = agreed
+            if lost { runtime.applyCookies(agreed.values.map(Self.dictionary), removing: []) }
+            let all = Array(changes.values) + removals.filter { changes[$0.key] == nil }.map(\.value)
+            guard !all.isEmpty else {
+                lastRead = reads
+                return
             }
+            var answer: [BrowserCookie]?
+            for start in stride(from: 0, to: all.count, by: SaveBrowserCookies.limit) {
+                let chunk = Array(all[start..<min(start + SaveBrowserCookies.limit, all.count)])
+                guard let reply = try? await server.call(SaveBrowserCookies(changes: chunk)) else { return }
+                answer = reply
+            }
+            // Only what the server took becomes agreed; it is read again otherwise.
+            lastRead = reads
+            if let answer { agree(on: answer) }
         }
     }
 
@@ -540,10 +588,19 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         let everywhere = signInSync
         Task {
             await signInStep { [self] in
-                signIns = [:]
                 lastRead = [:]
-                WMBrowserRuntime.shared().startingCookies = []
-                if everywhere { _ = try? await server?.call(ClearBrowserCookies()) }
+                guard everywhere, signIns != nil, let server else {
+                    WMBrowserRuntime.shared().startingCookies = []
+                    return
+                }
+                do {
+                    _ = try await server.call(ClearBrowserCookies())
+                    agree(on: [])
+                } catch {
+                    // The sign-ins stay on every Mac, so this one gets them back.
+                    if let held = signIns { WMBrowserRuntime.shared().applyCookies(held.values.map(Self.dictionary), removing: []) }
+                    notice = error.localizedDescription
+                }
             }
         }
     }
@@ -570,15 +627,14 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
 
     /// Closes every page for quit, first sending the server what pages set
-    /// since the last read. No tab closes.
+    /// since the last read, for at most two seconds. No tab closes.
     func shutdown() async -> Bool {
         quitting = true
         let flushed = Task { await readSignIns() }
-        _ = await withTaskGroup(of: Void.self) { group in
-            group.addTask { await flushed.value }
-            group.addTask { try? await Task.sleep(for: .seconds(2)) }
-            await group.next()
-            group.cancelAll()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = Once(continuation)
+            Task { await flushed.value; once.resume() }
+            Task { try? await Task.sleep(for: .seconds(2)); once.resume() }
         }
         let closed = await withCheckedContinuation { continuation in
             WMBrowserRuntime.shared().shutdown { continuation.resume(returning: $0) }
@@ -586,14 +642,14 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         if !closed { quitting = false }
         return closed
     }
+}
 
-    static func prepareForRestart() async -> Bool {
-        await withCheckedContinuation { continuation in
-            WMBrowserRuntime.shared().prepareForTermination { continuation.resume(returning: $0) }
-        }
-    }
-
-    static func cancelPreparedRestart() {
-        WMBrowserRuntime.shared().cancelPreparedTermination()
+/// Resumes a continuation the first time it is asked.
+@MainActor private final class Once {
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+    func resume() {
+        continuation?.resume()
+        continuation = nil
     }
 }

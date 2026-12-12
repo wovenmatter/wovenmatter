@@ -304,7 +304,7 @@ final class WovenTools: Sendable {
 
   /// How the server's own handlers see a tool's request: a local caller.
   var localCaller: Caller {
-    Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"), appVersion: ""))
+    Caller(origin: .local(thisProgram: false), hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"), appVersion: ""))
   }
 }
 

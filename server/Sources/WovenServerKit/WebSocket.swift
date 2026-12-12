@@ -85,7 +85,11 @@ final class WebSocketTransport: MessageTransport {
   private let queued = Counter()
   private let waiters = Waiters()
 
-  init(channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, isClient: Bool) {
+  /// The process on the other end of a Unix socket, when known.
+  let peerProcess: Int32?
+
+  init(channel: NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, isClient: Bool, peerProcess: Int32? = nil) {
+    self.peerProcess = peerProcess
     let (incoming, received) = AsyncThrowingStream<String, any Error>.makeStream()
     let (frames, outbound) = AsyncStream<Outgoing>.makeStream()
     self.incoming = incoming
@@ -194,9 +198,19 @@ final class WebSocketTransport: MessageTransport {
 }
 
 private enum Upgrade: Sendable {
-  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, caller: String?)
+  case websocket(NIOAsyncChannel<WebSocketFrame, WebSocketFrame>, caller: String?, process: Int32?)
   case notUpgraded
 }
+
+/// The process ID of a Unix socket's peer.
+#if canImport(Darwin)
+private let peerProcessOption = ChannelOptions.Types.SocketOption(level: NIOBSDSocket.OptionLevel(rawValue: SOL_LOCAL),
+                                                                  name: NIOBSDSocket.Option(rawValue: LOCAL_PEERPID))
+#else
+// `struct ucred` begins with the process ID.
+private let peerProcessOption = ChannelOptions.Types.SocketOption(level: .socket,
+                                                                  name: NIOBSDSocket.Option(rawValue: SO_PEERCRED))
+#endif
 
 private func addAggregator(_ channel: any Channel) throws {
   try channel.pipeline.syncOperations.addHandler(NIOWebSocketFrameAggregator(
@@ -382,7 +396,10 @@ final class Listener: Sendable {
               let limit = try channel.pipeline.syncOperations.context(handlerType: HandshakeSizeLimit.self)
               channel.pipeline.syncOperations.removeHandler(context: limit, promise: nil)
               try addAggregator(channel)
-              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), caller: caller.value)
+              // The process on the other end of a Unix socket.
+              let process = peer == nil ? try? channel.syncOptions?.getOption(peerProcessOption) : nil
+              return Upgrade.websocket(try NIOAsyncChannel(wrappingChannelSynchronously: channel), caller: caller.value,
+                                       process: process)
             }
           })
         let upgrade = try channel.pipeline.syncOperations.configureUpgradableHTTPServerPipeline(
@@ -412,8 +429,8 @@ final class Listener: Sendable {
         try await withThrowingDiscardingTaskGroup { group in
           for try await upgrade in inbound {
             group.addTask {
-              guard case .websocket(let channel, let caller) = try? await upgrade.get() else { return }
-              await accept(WebSocketTransport(channel: channel, isClient: false), caller)
+              guard case .websocket(let channel, let caller, let process) = try? await upgrade.get() else { return }
+              await accept(WebSocketTransport(channel: channel, isClient: false, peerProcess: process), caller)
             }
           }
         }

@@ -16,12 +16,14 @@ The browser tabs are one set on every Mac, in the synced table `browser_tabs`
 whose localhost it reaches, the session that opened it, and the Mac whose page
 last reported its address. Every Mac's strip shows every tab, named for its
 machine when that is not this Mac. A tab opens its page on a Mac only once it
-is chosen there or an agent uses it there; a page already open opens the
-address another Mac showed since. Pixels and page state beyond the address do
-not cross; the address keeps no user information or fragment. A page records
-its address only when it went somewhere itself, so two Macs showing one tab
-never send it back and forth. Closing a tab, by the person, an agent or the
-page, closes it on every Mac; quitting closes no tab.
+is chosen there or an agent uses it there; a page already open, and not
+loading, goes where another Mac went since it last followed. Pixels and page
+state beyond the address do not cross; the address keeps no user information
+or fragment. A page records its address only when it went somewhere itself,
+not where following another Mac led it, and its title only while this Mac is
+the one that last showed the tab, so two Macs showing one tab never send it
+back and forth. Closing a tab, by the person, an agent or the page, closes it
+on every Mac; quitting closes no tab.
 
 The browser is Chromium through CEF (`app/Browser`). Helpers start the macOS
 sandbox before loading CEF. Pages have no Woven bridge, no remote debugging
@@ -42,8 +44,9 @@ one-shot before-waiting observer ordered after Core Animation's commit
 observer. That ordering is observed, not a promise that a frame was displayed
 or that input was handled in between. A framework that fails to load can be
 tried again; a failed `CefInitialize` is final until Woven Matter restarts, and
-a quit that arrives during it waits for it to return. A tab Chromium cannot
-start closes with the reason. A bot's link then opens in the default browser,
+a quit that arrives during it waits for it to return. A new tab Chromium
+cannot start closes with the reason, on every Mac; a tab that was there
+before stays, for another Mac, and opens here again only once chosen again. A bot's link then opens in the default browser,
 unless the person stopped it or entered another address. An agent's `open`
 returns the tab at once; its actions wait for the page, and report the reason
 if it could not start.
@@ -58,30 +61,40 @@ Chromium's profiles stay in memory and write nothing to disk: Chromium cannot
 seal site data at rest, and a saved profile would need the Keychain, which the
 app never opens for it. Site storage lasts until the app quits. Cookies, which
 hold most sign-ins, are kept by this Mac's server instead and shared with every
-Mac while **Sync sign-ins across your Macs** (Settings → Browser, the synced
+Mac, session cookies included, which therefore outlast a quit, while **Sync sign-ins across your Macs** (Settings → Browser, the synced
 setting `browser.signInSync`) is on, which it is unless turned off, as the
 GitHub credentials are for each new place.
 
 - **At rest.** Each cookie is one row of `browser_cookies`, sealed separately
   for every machine with its public key, exactly as a sealed secret is
   (ARCHITECTURE: Sign-ins and secrets); every machine stores its copy, the
-  switch decides only whether the browser uses them. A row's name is an HMAC
-  of the cookie's domain, path and name under a key sealed in the same table,
-  so the library never says which sites hold sign-ins, and a sealed value
-  opens only under its own row's name. Two machines that make the key at once
-  settle on the newest, and cookies under the other's names move over.
-- **Into Chromium.** Only this Mac's own UI, over the local socket, asks its
-  server for the cookies (`ListBrowserCookies`), opened; none while the switch
-  is off. Every profile, this Mac's and each other machine's, imports them
-  before its first page opens.
+  switch decides only whether the browser uses them. A row's name is a
+  SHA-256 digest of the cookie's domain, path and name, and a sealed value
+  opens only under its own row's name.
+- **Into Chromium.** Only this Mac's own window asks its server for the
+  cookies (`ListBrowserCookies`), opened: a caller over the local socket
+  whose process the server checks, by its code signature, runs the same
+  signed program as the server. Another program of the same user is refused,
+  as is every caller while the switch is off. On Linux, which has no window,
+  no other process gets them. Every profile, this Mac's and each other
+  machine's, imports them before its first page opens; the browser asks for
+  them only once it has started.
 - **Out of Chromium.** CEF reports no cookie changes, so the UI reads every
   profile every three seconds and after each page load, and sends what pages
-  set or removed (`SaveBrowserCookies`) to its server and to its other
-  profiles. A cookie that expired is not a removal: each Mac lets it expire.
-  An expiry a site pushes back on each request is sent again only once it has
-  moved by an hour, or a tenth of its time left. A read that suddenly finds
-  no cookies at all is taken for a failed read, not a sign-out. Quitting sends
-  what was set since the last read first.
+  set or removed (`SaveBrowserCookies`) to its server, which answers what
+  every Mac now shares; that goes into every profile. Each change names the
+  cookie this Mac last agreed on with its server, and the server keeps the
+  change only while it still holds that, so a Mac that has not yet heard of a
+  newer sign-in does not undo it. Nothing is agreed until the server accepts
+  it; what it did not take is read and sent again. A cookie that expired is
+  not a removal: each Mac lets it expire. An expiry a site pushes back on
+  each request is sent again only once it has moved by an hour, or a tenth of
+  its time left. A cookie kept apart per site (partitioned), which appears
+  more than once in a profile, is not shared. A profile that loses cookies of
+  three sites or more at once, or all of five or more, was lost rather than
+  signed out: it gets every sign-in back instead of signing every Mac out.
+  Quitting sends what was set since the last read first, for at most two
+  seconds.
 - **Loopback stays apart.** Cookies of `localhost`, names under `.localhost`,
   `127.x` and `::1` belong to one machine's dev servers. They are never sent
   to the server, which refuses them too, so they stay in the profile they were
