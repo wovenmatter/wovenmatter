@@ -1,0 +1,200 @@
+"""Offline release policy tests. No GitHub, provider, signing or build calls."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('scheduled', SCRIPTS / 'scheduled-release.py')
+job = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(job)
+SHA = 'b' * 40
+OLD = 'a' * 40
+STATE = ('v0.6.9', OLD, 17, 'v0.7.0', SHA)
+NOTES = """[![Download Woven Matter for Apple silicon](https://img.shields.io/badge/Download-Woven_Matter_for_Apple_silicon-000000?logo=apple&logoColor=white)](https://github.com/wovenmatter/wovenmatter/releases/download/v0.7.0/WovenMatter_0.7.0_arm64.dmg)
+
+## New features
+
+- Export a note.
+
+## Improvements and fixes
+
+- Search now finds archived notes.
+- Fixed a crash when reopening a project.
+
+[Full changelog](https://github.com/wovenmatter/wovenmatter/compare/v0.6.9...v0.7.0)
+
+## How to update
+
+Go to Settings > Updates to check for and install the update."""
+
+
+class Policy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.notes = Path(temp.name) / 'notes.md'
+        self.notes.write_text(NOTES)
+        self.enter(patch.dict(os.environ, HOME=temp.name))
+        self.run_command = self.enter(patch.object(job, 'run'))
+        self.output = self.enter(patch.object(job, 'output'))
+        self.enter(patch.object(job.os, 'chdir'))
+        self.enter(patch.object(job.time, 'sleep'))
+
+    def enter(self, context):
+        self.addCleanup(context.stop)
+        return context.start()
+
+    def invoke(self, *args):
+        with patch.object(sys, 'argv', ['runner', *args]):
+            job.main()
+
+    def test_versions(self):
+        for tag, next_tag in [('v0.6.8', 'v0.6.9'), ('v0.6.9', 'v0.7.0'),
+                              ('v0.9.9', 'v0.10.0'), ('v0.99.9', 'v0.100.0')]:
+            self.assertEqual(job.successor(tag), next_tag)
+        for tag in ('v1.0.0', 'v0.3.10', 'beta'):
+            self.assertRaises(SystemExit, job.successor, tag)
+
+    def test_notes(self):
+        parts = NOTES.split('\n\n')
+        for middle in ([], parts[1:3], parts[3:5], parts[1:5]):
+            job.validate_notes('\n\n'.join(parts[:1] + middle + parts[-3:]), STATE[0], STATE[3])
+        for body in ('Intro\n\n' + NOTES, NOTES.replace('- Export a note.', ''),
+                     NOTES.replace('v0.7.0', 'latest'), NOTES.replace('New features', 'Highlights')):
+            self.assertRaises(SystemExit, job.validate_notes, body, STATE[0], STATE[3])
+
+    def test_conflicts(self):
+        latest = dict(id=17, tag_name=STATE[0], draft=False, prerelease=False, published_at='today')
+        def inspect(extra='', drafts=None):
+            self.output.side_effect = [SHA, '', '', '', json.dumps(latest),
+                                       json.dumps([[latest] + (drafts or [])]),
+                                       f'{OLD} refs/tags/v0.6.9\n' + extra, '', '']
+            return job.inspect_state(SHA)
+        self.assertEqual(inspect(), STATE)
+        self.assertRaises(SystemExit, inspect, f'{OLD} refs/tags/v0.7.0')
+        self.assertRaises(SystemExit, inspect, f'{SHA} refs/tags/v0.5.0')
+        self.assertRaises(SystemExit, inspect, '', [dict(draft=True, tag_name='v0.7.0')])
+
+    def test_security(self):
+        self.enter(patch.object(Path, 'read_text', return_value='--security-only'))
+        for codes in ([0], [1], [2, 0], [2, 2], [3]):
+            results = [subprocess.CompletedProcess([], code, 'assessment') for code in codes]
+            with patch.object(subprocess, 'run', side_effect=results) as check:
+                if codes[-1] > 1:
+                    self.assertRaises(SystemExit, job.security)
+                else:
+                    self.assertEqual(job.security(), (codes[-1], 'assessment'))
+                self.assertEqual(check.call_count, len(codes))
+                self.assertEqual(check.call_args.args[0][-1], '--security-only')
+
+    def test_authority_and_triage(self):
+        self.output.return_value = SHA
+        inspect = self.enter(patch.object(job, 'inspect_state', return_value=STATE))
+        security = self.enter(patch.object(job, 'security', return_value=(1, 'report')))
+        execute = self.enter(patch.object(job, 'execute'))
+        token = hashlib.sha256(json.dumps([STATE, 1, 'report']).encode()).hexdigest()
+        args = ['execute', '--notes', str(self.notes), '--plan', token]
+        self.assertRaises(SystemExit, self.invoke, *args)
+        args.append('--standing-authority')
+        self.assertRaises(SystemExit, self.invoke, *args)
+        args.append('--triaged-nonblocking')
+        security.return_value = (1, 'changed')
+        self.assertRaises(SystemExit, self.invoke, *args)
+        execute.assert_not_called()
+        security.return_value = (1, 'report')
+        self.invoke(*args)
+        execute.assert_called_once_with(STATE, NOTES)
+        inspect.return_value = (STATE[0], SHA, *STATE[2:])
+        security.reset_mock()
+        self.invoke('plan')
+        security.assert_not_called()
+
+    def test_guard(self):
+        self.enter(patch.object(job, 'inspect_state', return_value=STATE))
+        os.environ['WOVEN_SCHEDULED_STATE'] = json.dumps([STATE, 9, hashlib.sha256(NOTES.encode()).hexdigest()])
+        args = ['guard', '--tag', STATE[3], '--sha', SHA, '--notes', str(self.notes)]
+        self.invoke(*args)
+        for index in (2, 4):
+            changed = args.copy()
+            changed[index] += '0'
+            self.assertRaises(SystemExit, self.invoke, *changed)
+        self.notes.write_text(NOTES + ' changed')
+        self.assertRaises(SystemExit, self.invoke, *args)
+
+    def test_execution(self):
+        self.enter(patch.object(job, 'inspect_state', return_value=STATE))
+        self.enter(patch.object(job, 'refs', return_value={STATE[3]: SHA}))
+        self.output.return_value = json.dumps([dict(headSha=SHA, status='completed', conclusion='success')])
+        def fake(*args):
+            if args[1] == 'ship':
+                work = Path(os.environ['WOVEN_SCHEDULED_WORK'])
+                work.mkdir()
+                (work / 'draft-id').write_text('9')
+        self.run_command.side_effect = fake
+        job.execute(STATE, NOTES)
+        self.assertEqual([c.args[1] for c in self.run_command.call_args_list],
+                         ['build', 'ship', '--verify-only', '--scheduled-notes'])
+        self.assertEqual(os.environ['WOVEN_SCHEDULED_SHA'], SHA)
+        self.output.return_value = json.dumps([dict(headSha=SHA, status='completed', conclusion='failure')])
+        self.assertRaises(SystemExit, job.wait_for_signing, STATE[3], SHA)
+
+    def test_failed_build_deregisters_owned_worktree(self):
+        def fail(*args):
+            source = Path(os.environ['WOVEN_SCHEDULED_WORK']) / 'source'
+            source.mkdir(parents=True)
+            (source / '.git').touch()
+            raise RuntimeError('failed build')
+        self.run_command.side_effect = fail
+        self.assertRaises(RuntimeError, job.execute, STATE, NOTES)
+        self.output.assert_called_once_with('git', 'worktree', 'remove', '--force',
+                                            os.environ['WOVEN_SCHEDULED_WORK'] + '/source')
+
+    def test_annotated_and_lightweight_tags(self):
+        self.output.return_value = (f'{OLD} refs/tags/v0.7.0^{{}}\n'
+                                    f'{SHA} refs/tags/v0.7.0\n{SHA} refs/tags/v0.6.9')
+        self.assertEqual(job.refs(), {'v0.7.0': OLD, 'v0.6.9': SHA})
+
+    def test_existing_scheduled_directory_is_untouched(self):
+        root = self.notes.parent
+        scripts = root / 'scripts'
+        scripts.mkdir()
+        for name, body in [('git', 'exit 0'), ('gh', 'exit 1'), ('check-release-access.sh', 'exit 0')]:
+            stub = scripts / name
+            stub.write_text('#!/bin/sh\n' + body + '\n')
+            stub.chmod(0o755)
+        for name in ('cut-release.sh', 'release-lock.py'):
+            (scripts / name).write_bytes((SCRIPTS / name).read_bytes())
+        work = root / 'existing'
+        work.mkdir()
+        sentinel = work / 'keep'
+        sentinel.touch()
+        env = dict(HOME=str(root), PATH=f'{scripts}:/usr/bin:/bin',
+                   WOVEN_SCHEDULED_WORK=str(work), WOVEN_SCHEDULED_SHA=SHA)
+        result = subprocess.run(['bash', str(scripts / 'cut-release.sh'), 'build', '0.7.0'],
+                                env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'existing', result.stderr)
+        self.assertTrue(sentinel.is_file())
+
+    def test_lock_and_manual_gate(self):
+        lock = [sys.executable, str(SCRIPTS / 'release-lock.py')]
+        result = subprocess.run(lock + [sys.executable, '-c',
+            'import os, subprocess, sys; del os.environ["WOVEN_RELEASE_FD"]; '
+            'sys.exit(subprocess.call(sys.argv[1:]))', *lock, 'true'], capture_output=True)
+        self.assertIn(b'Another desktop release', result.stderr)
+        env = dict(HOME=os.environ['HOME'], PATH='/usr/bin:/bin')
+        result = subprocess.run(['bash', str(SCRIPTS / 'publish-release.sh'), '--scheduled-notes',
+                                 str(self.notes), STATE[3], SHA], env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'standing-authority', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
