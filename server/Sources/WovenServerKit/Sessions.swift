@@ -330,6 +330,10 @@ actor SessionManager {
     "This machine has no \(name) runtime. It has \(runtimes.keys.map(\.rawValue).sorted().joined(separator: ", "))."
   }
   var allRuntimes: [any Runtime] { Array(runtimes.values) }
+  func installed(_ kind: RuntimeKind) {
+    for host in hosts.values { Task { await host.checkUpdate(kind) } }
+  }
+
   func runtime(_ kind: RuntimeKind) -> (any Runtime)? { runtimes[kind] }
 
   /// What `kind` offers a new chat on this machine, read again once each
@@ -1146,6 +1150,9 @@ actor SessionHost {
   /// nil without Woven tools.
   private var tools: (@Sendable () async -> ToolAccess?)?
   private var live: (any RuntimeSession)?
+  private var retiredHandle: String?
+
+  private var changesInFlight = 0
   /// The runtime while it opens, which everyone who needs it meanwhile
   /// waits for, so it opens once (`openLive`).
   private var opening: Opening?
@@ -1369,7 +1376,10 @@ actor SessionHost {
     let emptyBefore = change == nil ? nil : (try? await library.hasItems(sessionID)) == false
     if let change {
       try await switchHarness(change)
-    } else if live == nil, run == .idle {
+    } else if run == .idle {
+      await retireIfIdle()
+    }
+    if change == nil, live == nil, run == .idle {
       // A runtime that is not running can take seconds to open. The lane is
       // free meanwhile (`openLive`), so what was decided is decided again: a
       // turn the runtime started by itself as it opened is steered, say.
@@ -2019,6 +2029,7 @@ actor SessionHost {
     guard run != .nativeSessionGone else { throw Self.goneError }
     // Choices are for one harness: while the lane is free, the chat may switch to another.
     let kind = runtime.kind
+    await retireIfIdle()
     let live = try await openLive(lettingGo: true)
     guard !choices.isEmpty else {
       await saveChoices()
@@ -2031,6 +2042,8 @@ actor SessionHost {
       return (shown, false)
     }
     let current = generation
+    changesInFlight += 1
+    defer { changesInFlight -= 1 }
     leave()
     var reported: SessionConfiguration?
     var failure: (any Error)?
@@ -2308,6 +2321,7 @@ actor SessionHost {
       await endTurn(taken: failure == nil || stopAsked)
       // Before anything starts the next turn.
       await applyPending()
+      await retireIfIdle()
       if runtimeTurn {
         runtimeTurn = false
         return
@@ -2407,6 +2421,7 @@ actor SessionHost {
     let native = try await library.nativeSession(for: sessionID)
     // A continued chat has no handle until its new native session opens.
     let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
+    let updating = handle != nil && handle == retiredHandle
     let newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
@@ -2416,8 +2431,18 @@ actor SessionHost {
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {
       do {
-        return try await runtime.open(start)
+        let opened = try await runtime.open(start)
+        if updating {
+          let actual = await opened.configuration
+          let accepted = SessionChoices(model: actual.model, thinking: actual.thinking, permission: actual.permission)
+          guard opened.nativeHandle == handle, choices.removing(accepted).isEmpty else {
+            await opened.stop()
+            throw RuntimeError.failed("The updated runtime could not restore the native session and its saved choices.")
+          }
+        }
+        return opened
       } catch RuntimeError.nativeSessionGone {
+        if updating { throw RuntimeError.nativeSessionGone }
         // Nothing was ever said in this chat, or the native session has
         // taken no part in it yet (as a continued chat's before its first
         // turn), so a new one, given the conversation so far, loses nothing.
@@ -2457,7 +2482,8 @@ actor SessionHost {
         try await nativeSessionGone()
         throw Self.goneError
       }
-      throw ProtocolError(.failed, "\(runtime.kind.rawValue) could not start: \(error)")
+      let action = opening.handle == nil ? "start" : "resume this session"
+      throw ProtocolError(.failed, "\(runtime.kind.rawValue) could not \(action): \(error)")
     }
     // A session deleted while its runtime opened is not written to; the
     // deletion ends this host once it reaches it.
@@ -2481,6 +2507,7 @@ actor SessionHost {
     generation += 1
     let current = generation
     live = opened
+    retiredHandle = nil
     // It started with the saved choices, pending ones included. Whatever it
     // did not take is what is saved and shown now.
     pending = SessionChoices()
@@ -2507,6 +2534,24 @@ actor SessionHost {
     self.opening = nil
     if case .success(let opened) = await opening.task.result { await opened.stop() }
     broadcast(.configuration(shown))
+  }
+
+  func checkUpdate(_ kind: RuntimeKind) async {
+    await enter()
+    defer { leave() }
+    if runtime.kind == kind { await retireIfIdle() }
+  }
+
+  /// Under the session lane. Defer to the next interaction if the process
+  /// still owns work, including work that continues beyond a turn boundary.
+  private func retireIfIdle() async {
+    guard run == .idle, !closed, !moving, pendingMove == nil, prompts.isEmpty,
+          inProgress.isEmpty, pending.isEmpty, changesInFlight == 0, let process = live as? any UpdatableSession,
+          process.outdated, let agents = try? await library.subagents(of: sessionID),
+          !agents.contains(where: { $0.working || $0.waitingOnSubagents }),
+          await process.idleForUpdate() else { return }
+    retiredHandle = process.nativeHandle
+    await shutDown()
   }
 
   private func shutDown() async {

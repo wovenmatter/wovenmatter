@@ -249,7 +249,13 @@ behind one adapter interface in the server and are treated alike:
 - The runtime keeps its own native log, in its own storage, in its own format.
   Pi Durable and bots use their SDK's stock SQLite storage in their own files.
 - The server keeps the runtime's process alive between turns, as a terminal
-  would. It does not stop and replay it after each turn.
+  would. It does not stop and replay it after each turn. After a CLI,
+  adapter or SDK changes, the server retires the old process only when
+  idle, checking again at turn end and before the next input or settings
+  change. Work left running, questions, tools and subagents defer this.
+  The next interaction loads the same native session with its saved
+  choices. If that fails, the interaction fails explicitly. OpenCode
+  shares a process per installation while older sessions finish.
 - While a turn runs, the server streams text and tool activity to subscribed
   clients as it arrives.
 - A message sent while a turn runs steers that turn: it goes to the runtime

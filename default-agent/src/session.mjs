@@ -255,6 +255,11 @@ export class Session {
     } else throw new AgentError('Unknown option.', -32602);
     return this.configOptions();
   }
+  async idleForUpdate() {
+    const live = await this.harness.inspect(context);
+    return !this.busy && !live.tasks.length && !live.submissions.length;
+  }
+
   async prompt(blocks) {
     if (this.busy) throw new AgentError('This session is already answering. Wait or cancel it first.');
     this.busy = true;

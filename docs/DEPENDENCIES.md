@@ -145,9 +145,11 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 Settings can update Pi Durable's SDK packages (`default-agent/src/sdk.mjs`):
 it installs their latest releases, without optional packages, into a fresh
 folder in the server's data folder, checks that they load, and points
-`sdk/current` at it. Running sessions keep the packages they started with;
-new ones use the update. The update and the one before it are kept. The bots
-runtime on that machine uses the same copy. A failed update is discarded and
+`sdk/current` at it. Pi and bots use the whole bundled graph if the update
+is incomplete or older than any bundled SDK package. Running sessions
+finish their work before resuming on the selected copy. Bots on that
+machine restart once idle. Retired SDK and adapter copies stay available
+for lazy imports until a later update after their server exits. A failed update is discarded and
 leaves the working copy active.
 
 Agent CLIs are the person's own native installs: Woven Matter installs a

@@ -347,6 +347,8 @@ export class MemoryExtractor {
     throw failure;
   }
 
+  get busy(): boolean { return !!this.#worker; }
+
   /** Resolves once the queue is empty (tests, shutdown). */
   async idle(): Promise<void> {
     while (this.#worker) await this.#worker;
