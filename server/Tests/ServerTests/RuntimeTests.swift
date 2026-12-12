@@ -142,6 +142,10 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "fast-mode")).speed == "fast-mode")
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "ultrafast-mode")).speed == "ultrafast-mode")
   #expect(try await machine.server.library.session(session.id)?.speed == "ultrafast-mode")
+  // A model without this speed temporarily runs at its own.
+  _ = try await client.call(ConfigureSession(sessionID: session.id, model: "fake-small"))
+  #expect(try await machine.server.library.session(session.id)?.speed == "ultrafast-mode")
+  #expect(try await client.call(ConfigureSession(sessionID: session.id, model: "fake-large")).speed == "ultrafast-mode")
   // A speed the model does not offer is left alone.
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "turbo")).speed == "ultrafast-mode")
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "standard")).speed == "standard")
@@ -172,7 +176,7 @@ func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: Strin
 func speedsAreKnownBeforeAnySessionStarts() async throws {
   let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-  let first = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  let first = try await TestMachine.start(runtime: try fakeRuntime(store: store, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] }))
   let client = try await first.connect()
   let offered = try #require(try await client.call(GetRuntimeConfiguration(runtime: .codex)))
   #expect(offered.modelSpeeds.mapValues { $0.map(\.id) }
@@ -185,6 +189,8 @@ func speedsAreKnownBeforeAnySessionStarts() async throws {
   let handle = try #require(try await first.server.library.nativeSession(for: fast.id)?.handle)
   #expect(try String(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("speed"), encoding: .utf8)
     == "ultrafast-mode")
+  let setup = try Data(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("setup"))
+  #expect(try JSONDecoder().decode([[String: String]].self, from: setup).last == ["configId": "ultrafast-mode", "value": "on"])
   // The runtime last reports another model, whose speeds are not the chat's.
   let other = try await client.call(StartSession(runtime: .codex, title: "Other", model: "fake-small", text: "hello"))
   _ = try await itemsOnceTurnsEnded(1, client, other.id)
@@ -221,6 +227,69 @@ func codexResumesOnTheChatsModel() async throws {
   }
   #expect(try await resume("fake-large") == "fake-large")
   #expect(try await resume("retired") == nil)
+}
+
+@Test func codexAndGrokLaunchWithTheEffortOfferedForThisModelHere() throws {
+  let catalog = RuntimeConfigurations()
+  let model = SessionOption(id: "large", name: "Large")
+  var offered = SessionConfiguration(model: model.id, models: [model])
+  offered.modelThinkingLevels = [model.id: [SessionOption(id: "high", name: "High")]]
+  var start = RuntimeStart(sessionID: "chat", directory: "/", nativeHandle: "thread",
+                           choices: SessionChoices(model: model.id, thinking: "high"))
+  catalog.replace(.codex, offered)
+  catalog.prepare(&start, for: .codex)
+  let config = try #require(codexEnvironment(start)["CODEX_CONFIG"])
+  #expect(try JSONDecoder().decode([String: String].self, from: Data(config.utf8)) == ["model": "large", "model_reasoning_effort": "high"])
+  catalog.replace(.grokBuild, offered)
+  catalog.prepare(&start, for: .grokBuild)
+  #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large", "--reasoning-effort", "high"])
+  start.choices.thinking = "unknown"
+  #expect(grokFlags(start, permission: "plan") == ["--permission-mode", "plan", "--model", "large"])
+}
+
+/// A resumed adapter gets the choices in the load request, before any live change.
+@Test(.timeLimit(.minutes(1)), arguments: [RuntimeKind.codex, .claudeCode, .piDurable])
+func acpRestoresChoicesDuringSetup(kind: RuntimeKind) async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, kind: kind, environment: { _ in ["FAKE_ACP_RECORD_SETUP": "yes"] })
+  let opened = try await runtime.open(RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: nil))
+  await opened.stop()
+  let choices = SessionChoices(model: "fake-large", thinking: "high", permission: "ask", speed: "standard")
+  let start = RuntimeStart(sessionID: "chat", directory: store.path, nativeHandle: opened.nativeHandle, choices: choices)
+  await (try await runtime.open(start)).stop()
+  let file = store.appendingPathComponent(opened.nativeHandle).appendingPathExtension("setup")
+  let options = try JSONDecoder().decode([[String: String]].self, from: Data(contentsOf: file))
+  let effort = kind == .codex ? "reasoning_effort" : kind == .claudeCode ? "effort" : "thinking"
+  var expected = [["configId": "model", "value": "fake-large"], ["configId": effort, "value": "high"]]
+  if kind != .piDurable { expected.append(["configId": "mode", "value": "ask"]) }
+  if kind == .piDurable { expected.append(["configId": "speed", "value": "standard"]) }
+  if kind == .codex { expected += ["fast-mode", "ultrafast-mode"].map { ["configId": $0, "value": "off"] } }
+  #expect(options == expected)
+}
+
+/// A refused mode blocks the turn and stays saved until the person
+/// chooses a different mode, even if the refusal persists.
+@Test(.timeLimit(.minutes(1)))
+func aFailedRestoreDoesNotRunOrForgetTheChoice() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, environment: { $0.nativeHandle == nil ? [:] : ["FAKE_ACP_REFUSE": "mode"] })
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: .codex, title: "Kept"))
+  try await turn(client, chat.id, "one")
+  _ = try await client.call(ConfigureSession(sessionID: chat.id, permission: "auto"))
+  _ = try await client.call(StopSession(sessionID: chat.id))
+  await #expect(throws: ProtocolError.self) { _ = try await client.call(SendTurn(sessionID: chat.id, text: "two")) }
+  #expect(try await machine.server.library.session(chat.id)?.permission == "auto")
+  #expect(try await client.call(SessionItems(sessionID: chat.id)).count == 4)
+  let changed = try await client.call(ConfigureSession(sessionID: chat.id, permission: "ask"))
+  #expect(changed.permission == "ask")
+  #expect(try await machine.server.library.session(chat.id)?.permission == "ask")
+  try await turn(client, chat.id, "two")
+  #expect(assistantTexts(try await client.call(SessionItems(sessionID: chat.id))).last?.hasSuffix("turn 2: two") == true)
 }
 
 /// A Pi Durable turn's reply reports what it used, which is not saved: its

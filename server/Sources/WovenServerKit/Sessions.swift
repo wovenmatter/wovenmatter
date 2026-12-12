@@ -166,6 +166,13 @@ final class RuntimeConfigurations: Sendable {
   /// What `kind` last reported on this machine, if it has run here.
   func own(_ kind: RuntimeKind) -> SessionConfiguration? { known.withLock { $0[kind] } }
 
+  /// Only the local catalog can authorize a CLI flag, before the session
+  /// can say what this installation and account offer.
+  func prepare(_ start: inout RuntimeStart, for kind: RuntimeKind) {
+    start.offeredModels = own(kind)?.models.map(\.id) ?? []
+    if let model = start.launchModel { start.offeredThinking = own(kind)?.modelThinkingLevels?[model]?.map(\.id) ?? [] }
+  }
+
   /// The thinking levels `model` itself last offered, here or on any machine.
   func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
     if let own = own(kind) {
@@ -656,7 +663,7 @@ actor SessionManager {
     if let thinking = asked.thinking { choices.thinking = thinking }
     if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
-                                                  model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                                  model: choices.model, thinking: choices.thinking, permission: choices.permission, speed: asked.speed,
                                                   tools: tools, parentID: parent?.id, wakesParent: parent?.wakes ?? false)
     if byPerson {
       createdByPerson.insert(id)
@@ -954,7 +961,8 @@ actor SessionManager {
     let (moved, _) = try await host.move(resumes: goesOn) { lastSequence, wasRunning in
       let directory = try await library.session(sessionID)?.directory ?? session.directory
       let code = said ? try await Self.pack(directory, library: library) : nil
-      let take = TakeSession(sessionID: sessionID, folderID: folderID, lastSequence: lastSequence, code: code, clone: clone,
+      guard let stamp = try await library.row("sessions", id: sessionID)?.stamp else { throw ProtocolError(.notFound, "No session \(sessionID).") }
+      let take = TakeSession(sessionID: sessionID, folderID: folderID, lastSequence: lastSequence, stamp: stamp, code: code, clone: clone,
                              continuation: carriedOn(wasRunning))
       let moved = try await handOff.take(take, machineID)
       // The other machine owns it now, so nothing here may fail the move; sync settles the rest.
@@ -1032,7 +1040,7 @@ actor SessionManager {
       throw ProtocolError(.failed, "This chat is already moving here.")
     }
     defer { taking.remove(request.sessionID) }
-    guard let session = try await waitForSession(request.sessionID, through: request.lastSequence, ownedBy: owner) else {
+    guard let session = try await waitForSession(request.sessionID, through: request.lastSequence, stamp: request.stamp, ownedBy: owner) else {
       throw ProtocolError(.failed, "This machine has not received the whole chat yet. Try again in a moment.")
     }
     guard runtimes[session.runtime] != nil, session.runtime != .bots else {
@@ -1191,11 +1199,12 @@ actor SessionManager {
   /// The session, once this library holds it, owned by `owner`, and its
   /// items up to `sequence`, which sync brings from the machine handing it
   /// over; nil when they have not all come within half a minute.
-  private func waitForSession(_ sessionID: String, through sequence: Int, ownedBy owner: String) async throws -> Session? {
+  private func waitForSession(_ sessionID: String, through sequence: Int, stamp: String, ownedBy owner: String) async throws -> Session? {
     let changes = library.changes()
     let library = library
     @Sendable func arrived() async throws -> Session? {
-      guard let session = try await library.session(sessionID), session.machineID == owner else { return nil }
+      guard let received = try await library.row("sessions", id: sessionID)?.stamp, received >= stamp,
+            let session = try await library.session(sessionID), session.machineID == owner else { return nil }
       let last = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
       return last >= sequence ? session : nil
     }
@@ -1776,17 +1785,17 @@ actor SessionHost {
                              choices: SessionChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission,
                                                      speed: ACPState.standardSpeed.id),
                              tools: await change.tools?())
-    start.offeredModels = configurations.own(target.kind)?.models.map(\.id) ?? []
+    configurations.prepare(&start, for: target.kind)
     let left = runtime.kind, movesBefore = moves
     let name = Self.harnessName(target.kind)
     leave()
     var result: Result<any RuntimeSession, any Error>
     do {
       do {
-        result = .success(try await target.open(start))
+        result = .success(try await Self.restore(target, start))
       } catch RuntimeError.nativeSessionGone where start.nativeHandle != nil {
         start.nativeHandle = nil
-        result = .success(try await target.open(start))
+        result = .success(try await Self.restore(target, start))
       }
     } catch {
       result = .failure(error)
@@ -2190,14 +2199,20 @@ actor SessionHost {
     // Choices are for one harness: while the lane is free, the chat may switch to another.
     let kind = runtime.kind
     await retireIfIdle()
-    let live = try await openLive(lettingGo: true)
+    let live = try await openLive(lettingGo: true, changing: choices)
     guard !choices.isEmpty else {
       await saveChoices()
       return (shown, run == .running)
     }
     guard runtime.kind == kind else { throw Self.switchedError }
     // A speed chosen now replaces the saved one, also one the model does not list.
-    if choices.speed != nil { saved.speed = nil }
+    var choices = choices
+    if choices.speed != nil {
+      saved.speed = nil
+    } else if choices.model != nil, let speed = saved.speed, !configuration.speeds.contains(where: { $0.id == speed }) {
+      // A speed the previous model lacked may be available again.
+      choices.speed = speed
+    }
     guard run == .running else {
       try await apply(choices, to: live)
       await saveChoices()
@@ -2469,6 +2484,9 @@ actor SessionHost {
     case .promptResolved(let id):
       resolvePrompt(id)
     case .configuration(let configuration):
+      // A change can already have returned its final configuration while
+      // reports of the individual settings are still in the stream.
+      guard let live, await live.configuration == configuration else { return }
       adopt(configuration)
       await saveChoices()
     case .turnFinished(let failure):
@@ -2555,10 +2573,13 @@ actor SessionHost {
   /// can be seconds, so the chat can be opened meanwhile; the caller then
   /// decides again what it decided before. Without it the lane stays held,
   /// for a caller in the middle of something that must follow the open.
-  private func openLive(lettingGo: Bool = false) async throws -> any RuntimeSession {
+  private func openLive(lettingGo: Bool = false, changing: SessionChoices = SessionChoices()) async throws -> any RuntimeSession {
+    let kind = runtime.kind
     while true {
+      if !changing.isEmpty, runtime.kind != kind { throw Self.switchedError }
       if let live { return live }
-      let opening = try await currentOpening()
+      let joined = self.opening != nil
+      let opening = try await currentOpening(changing: changing)
       let result: Result<any RuntimeSession, any Error>
       if lettingGo {
         leave()
@@ -2567,15 +2588,32 @@ actor SessionHost {
       } else {
         result = await opening.task.result
       }
-      if let opened = try await settle(opening, result) { return opened }
+      do {
+        if let opened = try await settle(opening, result) { return opened }
+      } catch let error as ProtocolError where joined && !changing.isEmpty && error.code == .failed {
+        // The opening already in flight may have failed on the very
+        // choice this caller is replacing. Open with its change below.
+        continue
+      }
       // Another caller back first took a failed open and said why; this one
       // opens it again, as a caller after a failed open always has.
     }
   }
 
+  /// A choice the runtime no longer offers can fall back. A failed change
+  /// to one it still offers must not silently run and save another choice.
+  private static func restore(_ runtime: any Runtime, _ start: RuntimeStart) async throws -> any RuntimeSession {
+    let opened = try await runtime.open(start)
+    if let reason = refusal(start.choices, await opened.configuration, onlyOffered: true) {
+      if start.nativeHandle == nil { await runtime.discard(opened) } else { await opened.stop() }
+      throw RuntimeError.failed(reason)
+    }
+    return opened
+  }
+
   /// The opening under way, or a new one. Under the lane, so two never start
   /// together. Its task touches nothing of the host.
-  private func currentOpening() async throws -> Opening {
+  private func currentOpening(changing: SessionChoices) async throws -> Opening {
     if let opening { return opening }
     guard !closed else { throw Self.closedError }
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
@@ -2588,15 +2626,17 @@ actor SessionHost {
     let updating = handle != nil && handle == retiredHandle
     let newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
-    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
+    // A refused choice stays saved until a replacement takes. Check the
+    // replacement itself on resume, along with the other saved choices.
+    let choices = saved.merging(changing)
     var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
                              choices: choices, tools: await tools?())
-    start.offeredModels = configurations.own(runtime.kind)?.models.map(\.id) ?? []
+    configurations.prepare(&start, for: runtime.kind)
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {
       do {
-        let opened = try await runtime.open(start)
+        let opened = try await native == nil ? runtime.open(start) : Self.restore(runtime, start)
         if updating {
           let actual = await opened.configuration
           let accepted = SessionChoices(model: actual.model, thinking: actual.thinking, permission: actual.permission, speed: actual.speed)
@@ -2614,7 +2654,7 @@ actor SessionHost {
         if !newToChat, try await library.hasItems(sessionID) { throw RuntimeError.nativeSessionGone }
         var fresh = start
         fresh.nativeHandle = nil
-        return try await runtime.open(fresh)
+        return try await Self.restore(runtime, fresh)
       }
     })
     self.opening = opening

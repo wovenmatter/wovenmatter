@@ -83,11 +83,11 @@ extension Library {
   /// asked for ends if `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
-                            thinking: String? = nil, permission: String? = nil,
+                            thinking: String? = nil, permission: String? = nil, speed: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
                             wakesParent: Bool = false) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
-                          directory: directory, model: model, thinking: thinking, permission: permission,
+                          directory: directory, model: model, thinking: thinking, permission: permission, speed: speed,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
                           parentID: parentID, wakesParent: parentID != nil && wakesParent)
     let toolsValue: SQLValue = try tools.map {
@@ -99,7 +99,7 @@ extension Library {
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
-        "permission": permission.map(SQLValue.text) ?? .null, "tools": toolsValue,
+        "permission": permission.map(SQLValue.text) ?? .null, "speed": speed.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ]
       if let parentID {
         values["parent_id"] = .text(parentID)

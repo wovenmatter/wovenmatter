@@ -57,7 +57,7 @@ function stream(model, context, options = {}) {
       out.push({ type: 'toolcall_start', contentIndex: 0, partial: message });
       out.push({ type: 'toolcall_end', contentIndex: 0, toolCall: call, partial: message });
     } else if (last.role === 'user' && text.includes('slowly')) {
-      const call = { type: 'toolCall', id: 'call-slow', name: 'bash', arguments: { command: 'sleep 1' } };
+      const call = { type: 'toolCall', id: text.includes('report model') ? 'report-model' : 'call-slow', name: 'bash', arguments: { command: 'sleep 1' } };
       message.content.push(call); message.stopReason = 'toolUse';
       out.push({ type: 'toolcall_start', contentIndex: 0, partial: message });
       out.push({ type: 'toolcall_end', contentIndex: 0, toolCall: call, partial: message });
@@ -65,6 +65,7 @@ function stream(model, context, options = {}) {
       const images = Array.isArray(last.content) ? last.content.filter(block => block.type === 'image').length : 0;
       const reply = last.role === 'user' && text === 'tools?' ? `tools: ${effective(context).tools.map(tool => tool.name).join(',')}`
         : last.role === 'user' && text === 'prompt?' ? `prompt: ${effective(context).prompt}`
+        : last.toolCallId === 'report-model' ? model.id
         : `echo: ${text} (turn ${turn})${images ? ` [images: ${images}]` : ''}`;
       message.content.push({ type: 'text', text: '' });
       out.push({ type: 'text_start', contentIndex: 0, partial: message });

@@ -167,7 +167,10 @@ extension SessionManager {
         // Not asked for, so a refusal of it leaves the runtime's own level.
         try? await change(SessionChoices(thinking: level))
       }
-      if let speed = given.speed, speed != shown.speed { try await change(SessionChoices(speed: speed)) }
+      if let speed = given.speed, speed != shown.speed {
+        if shown.speeds.contains(where: { $0.id == speed }) { asked.speed = speed }
+        try await change(SessionChoices(speed: speed))
+      }
       if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
     } catch {
       let (now, running, pending) = await host.inEffect()
@@ -191,10 +194,14 @@ private func summary(_ choices: SessionChoices) -> String {
 }
 
 /// What the runtime runs with instead of a choice asked, if it did not take one.
-private func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration) -> String? {
-  let missed = [("model", asked.model, taken.model), ("thinking level", asked.thinking, taken.thinking),
-                ("permission mode", asked.permission, taken.permission)]
-    .filter { $0.1 != nil && $0.1 != $0.2 }
+func refusal(_ asked: SessionChoices, _ taken: SessionConfiguration, onlyOffered: Bool = false) -> String? {
+  let missed = [("model", asked.model, taken.model, taken.models),
+                ("thinking level", asked.thinking, taken.thinking, taken.thinkingLevels),
+                ("permission mode", asked.permission, taken.permission, taken.permissionModes),
+                ("speed", asked.speed, taken.speed, taken.speeds)]
+    .filter { _, asked, actual, options in
+      asked != nil && asked != actual && (!onlyOffered || options.contains { $0.id == asked })
+    }
   guard !missed.isEmpty else { return nil }
   return missed.map { "It runs \($0.0) \($0.2 ?? "unset") instead of \($0.1!)." }.joined(separator: " ")
 }

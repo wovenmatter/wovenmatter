@@ -414,6 +414,8 @@ final class OpenCodeSession: UpdatableSession {
     var running = false
     var ended = false
     var reloading = false
+    var reads = 0
+    var applied = 0
   }
 
   let nativeHandle: String
@@ -665,6 +667,7 @@ final class OpenCodeSession: UpdatableSession {
 
   /// Reads the session's model, variant and agent, and what each can be.
   func reloadConfiguration() async throws {
+    let read = state.withLock { $0.reads += 1; return $0.reads }
     let location = ["location[directory]": directory]
     async let info = client.call("GET", path)
     async let models = client.call("GET", "/api/model", query: location)
@@ -711,6 +714,9 @@ final class OpenCodeSession: UpdatableSession {
       },
       commands: offered.map { SessionCommand(name: $0["name"]?.string ?? "", detail: $0["description"]?.string) })
     state.withLock {
+      // An event's background read can finish after a later picker change.
+      guard read > $0.applied else { return }
+      $0.applied = read
       $0.configuration = configuration
       $0.variants = variants
     }

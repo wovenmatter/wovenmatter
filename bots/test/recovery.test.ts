@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { describe, expect, it } from "vitest";
 import type { Bot, RecoveryReport } from "../src/bots.ts";
+import { ProfileStore } from "../src/profiles.ts";
 import { displayEntry } from "../src/transcript.ts";
-import { openTestManager, tempDir } from "./helpers.ts";
+import { openTestManager, profileOf, tempDir } from "./helpers.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -44,7 +45,10 @@ describe("crash recovery", () => {
       await first.close();
 
       const reports: RecoveryReport[] = [];
+      // Only the new profile's model exists after the restart.
+      const profile = profileOf({ provider: "faux", modelId: "replacement" });
       const second = await openTestManager(path, {
+        profiles: new ProfileStore({ defaultId: profile.id, profiles: [profile] }),
         onRecovered: (_bot, report) => reports.push(report),
       });
       try {

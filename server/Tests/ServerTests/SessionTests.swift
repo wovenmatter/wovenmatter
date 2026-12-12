@@ -854,6 +854,27 @@ func movingAChatToAnotherFolderGoesOnInANewNativeSessionThere() async throws {
   #expect(await machine.server.sessions.board.current.allSatisfy { $0.run != .running })
 }
 
+/// An idle chat's choices may be newer than its last item. Hold back
+/// that sync page until the destination has been asked to take the chat.
+@Test(.timeLimit(.minutes(1)))
+func movingWaitsForChoicesMadeAfterTheLastMessage() async throws {
+  let a = try await TestServer.start(runtime: StandInRuntime())
+  let b = try await TestServer.start(runtime: StandInRuntime())
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let owner = a.server.library, destination = b.server.library
+  let chat = try await owner.createSession(runtime: StandInRuntime.kind, title: "Chat", thinking: "low")
+  let page = try await owner.pull(after: 0)
+  try await destination.apply(page, from: owner.machineID)
+  try await owner.setSessionChoices(chat.id, model: nil, thinking: "high", permission: nil)
+  let stamp = try #require(try await owner.row("sessions", id: chat.id)?.stamp)
+  let take = TakeSession(sessionID: chat.id, folderID: nil, lastSequence: 0, stamp: stamp)
+  async let moved = b.server.sessions.take(take, bundle: nil, from: owner.machineID)
+  try await Task.sleep(for: .milliseconds(100))
+  try await destination.apply(owner.pull(after: page.next), from: owner.machineID)
+  let received = try await moved
+  #expect(received.thinking == "high")
+}
+
 @Test(.timeLimit(.minutes(1)))
 func movingAChatToAnotherMachineHandsTheSameChatToIt() async throws {
   let tailnetA = StandInTailnet(), tailnetB = StandInTailnet()
