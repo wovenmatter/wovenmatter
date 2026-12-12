@@ -120,7 +120,9 @@ final class RuntimeConfigurations: Sendable {
       guard known[kind] != options else { return }
       known[kind] = options
       Self.write(known, to: file)
-      publish(kind, options, onlyIfMissing: false)
+      // A first chat may seed a missing synced list and fill gaps in its
+      // levels. It cannot replace any machine's discovered catalog.
+      publish(kind, options, onlyIfMissing: true, observation: true)
     }
   }
 
@@ -142,6 +144,7 @@ final class RuntimeConfigurations: Sendable {
   /// models. Keep an empty local report and leave other machines' lists alone.
   func unavailable(_ kind: RuntimeKind) {
     known.withLock { known in
+      _ = offered.withLock { $0.insert(kind) }
       let empty = SessionConfiguration()
       guard known[kind] != empty else { return }
       known[kind] = empty
@@ -160,12 +163,22 @@ final class RuntimeConfigurations: Sendable {
     }
   }
 
+  /// A draft must never mistake another machine's fallback for local discovery.
+  func localOptions(_ kind: RuntimeKind) -> SessionConfiguration? {
+    guard let options = own(kind), !options.models.isEmpty || !options.permissionModes.isEmpty else { return nil }
+    return options
+  }
+
   /// What `kind` last reported on this machine, if it has run here.
   func own(_ kind: RuntimeKind) -> SessionConfiguration? { known.withLock { $0[kind] } }
 
   /// The thinking levels `model` itself last offered, here or on any machine.
   func thinkingLevels(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
-    configuration(kind)?.modelThinkingLevels?[model]
+    if let own = own(kind) {
+      guard own.models.contains(where: { $0.id == model }) else { return nil }
+      if let levels = own.modelThinkingLevels?[model] { return levels }
+    }
+    return shared.withLock { $0[kind]?.modelThinkingLevels[model] }
   }
 
   /// A harness with the model and thinking level a session reports, or for
@@ -251,12 +264,21 @@ final class RuntimeConfigurations: Sendable {
 
   /// Publish a discovery as one snapshot. Keep the levels of other machines'
   /// models, replacing every local model's levels, including an empty list.
-  private func publish(_ kind: RuntimeKind, _ configuration: SessionConfiguration, onlyIfMissing: Bool) {
+  private func publish(_ kind: RuntimeKind, _ configuration: SessionConfiguration, onlyIfMissing: Bool, observation: Bool = false) {
     enqueue { library in
       let key = RuntimeOptions.setting(kind)
       let stored = try? await library.setting(key)
-      guard !onlyIfMissing || stored == nil else { return }
       let current = stored.flatMap { try? $0.value.decode(RuntimeOptions.self) }
+      if onlyIfMissing, stored != nil {
+        guard observation, var options = current else { return }
+        for (model, levels) in configuration.modelThinkingLevels ?? [:]
+          where options.modelThinkingLevels[model] == nil && options.models.contains(where: { $0.id == model }) {
+          options.modelThinkingLevels[model] = levels
+        }
+        guard options != current, let value = try? JSONValue(encoding: options) else { return }
+        _ = try? await library.setSetting(key, to: value)
+        return
+      }
       var levels = current?.modelThinkingLevels ?? [:]
       for (model, offered) in configuration.modelThinkingLevels ?? [:] { levels[model] = offered }
       let options = RuntimeOptions(models: configuration.models, thinkingLevels: configuration.thinkingLevels,
@@ -364,8 +386,7 @@ actor SessionManager {
   func offers(_ kind: RuntimeKind) async -> SessionConfiguration? {
     let read = refreshIfDue(kind, at: .now)
     if configurations.own(kind) == nil { await read?.value }
-    await configurations.refresh(kind)
-    return configurations.configuration(kind)
+    return configurations.localOptions(kind)
   }
 
   /// Recheck providers that change their catalogs without a CLI update,
@@ -434,15 +455,14 @@ actor SessionManager {
     try board.admit()
     defer { board.admitted() }
     try await runtime.install()
-    readAgain(kind)
+    readAgain(kind, checkLocalServers: false)
     if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
     await discoveries[kind]?.reading?.value
     guard let state = discoveries[kind], let status = state.status, status.isReady, !closing else {
       throw ProtocolError(.failed, "The harness was not ready after installation.")
     }
-    if let failure = state.failure {
-      throw ProtocolError(.failed, "The harness was installed. " + failure)
-    }
+    // Catalog errors are reported independently. Retrying an already
+    // successful SDK installation cannot repair an offline provider.
     return status
   }
 
@@ -508,8 +528,10 @@ actor SessionManager {
         configurations.unavailable(kind)
       }
       discoveries[kind]?.failure = failure
-      if failure == nil { discoveries[kind]?.lastSuccess = Date() }
-      discoveries[kind]?.nextRead = .now + .seconds(failure == nil && available ? 1800 : 300)
+      // A usable catalog can have a warning for a saved server or a
+      // single model. Only retry the whole probe early when it failed.
+      if options != nil { discoveries[kind]?.lastSuccess = Date() }
+      discoveries[kind]?.nextRead = .now + .seconds(options != nil ? 1800 : 300)
       optionChanges.send(kind)
     }
     discoveries[kind]?.reading = nil

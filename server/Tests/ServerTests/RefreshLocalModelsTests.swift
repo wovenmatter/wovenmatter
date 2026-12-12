@@ -49,6 +49,10 @@ import WovenProtocol
   #expect(runtime.selectedSDK.root != nil && runtime.selectedSDK.version == "1.10.0")
   try write("1.10.0", to: agent)
   #expect(runtime.selectedSDK.root == nil)
+  try write("1.10.0-beta.1", to: installed)
+  #expect(runtime.selectedSDK.root == nil)
+  try write("1.10.0+build", to: installed)
+  #expect(runtime.selectedSDK.root == nil)
   try write("1.11.0", to: agent)
   #expect(runtime.selectedSDK.root == nil && runtime.selectedSDK.version == "1.11.0")
 }
