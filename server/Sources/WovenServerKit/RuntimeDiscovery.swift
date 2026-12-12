@@ -41,9 +41,7 @@ func registerRuntimeDiscovery(_ router: inout Router, sessions: SessionManager) 
     var list: [RuntimeDiscovery] = []
     for runtime in await sessions.allRuntimes {
       if request.refresh { await sessions.readAgain(runtime.kind) }
-      let state = await sessions.discovery(runtime.kind)
-      list.append(RuntimeDiscovery(runtime: runtime.kind, lastSuccess: state.lastSuccess,
-                                   refreshing: state.refreshing, failure: state.failure))
+      list.append(await sessions.discovery(runtime.kind))
     }
     return list.sorted { $0.runtime.rawValue < $1.runtime.rawValue }
   }

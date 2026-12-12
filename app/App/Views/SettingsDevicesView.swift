@@ -55,6 +55,7 @@ struct SettingsDevicesView: View {
             } else if let selectedMachine {
                 machineSection(selectedMachine)
                 agentsSection(selectedMachine)
+                ServerDiagnostics(model: model, machine: selectedMachine)
                 detailsSection(selectedMachine)
                 if let error = model.serverErrors[selectedMachine.id] { SettingsError(error) }
             } else if addingMachine {
@@ -79,23 +80,7 @@ struct SettingsDevicesView: View {
     private var devicePresentations: some View {
         devicesPage
         .sheet(item: $logsMachine) { machine in
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("\(machine.name) logs").font(.settingsSection)
-                    Spacer()
-                    Button("Refresh") { model.loadLogs(on: machine.id) }
-                    Button("Done") { logsMachine = nil }
-                }.buttonStyle(SettingsQuietButtonStyle())
-                if let error = model.serverErrors[machine.id] { SettingsError(error) }
-                ScrollView {
-                    Text(model.serverLogs[machine.id] ?? "Loading logs…")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.scrollIndicators(.never)
-            }
-            .padding(24).frame(width: 760, height: 520)
-            .foregroundStyle(WovenPalette.foreground).background(WovenPalette.background)
+            ServerLogSheet(model: model, machine: machine)
         }
         .onChange(of: hostName + userName) { _, _ in
             acknowledgedMachineAccess = false

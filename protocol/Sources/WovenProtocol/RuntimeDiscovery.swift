@@ -15,6 +15,9 @@ public struct RuntimeDiscovery: Codable, Sendable, Hashable {
   public var lastSuccess: Date?
   public var refreshing: Bool
   public var failure: String?
+  public var installed: Bool?
+  public var signedIn: Bool?
+  public var modelCount: Int?
   public init(runtime: RuntimeKind, lastSuccess: Date?, refreshing: Bool, failure: String?) {
     self.runtime = runtime
     self.lastSuccess = lastSuccess
