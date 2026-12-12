@@ -426,7 +426,7 @@ actor SessionManager {
                                   refreshing: state?.reading != nil, failure: state?.failure)
     report.installed = state?.status?.installed
     report.signedIn = state?.status?.signedIn
-    report.modelCount = configurations.own(kind)?.models.count
+    if state?.lastSuccess != nil { report.modelCount = configurations.own(kind)?.models.count }
     return report
   }
 

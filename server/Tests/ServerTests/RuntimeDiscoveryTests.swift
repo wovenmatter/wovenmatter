@@ -247,7 +247,10 @@ func diagnosticsReadWithoutProbingAndExposeRefreshAndFailure() async throws {
   defer { try? FileManager.default.removeItem(at: folder) }
   let runtime = ChangingRuntime()
   let (server, client) = try await start(runtime, folder: folder)
+  let chat = SessionConfiguration(model: "old", models: [SessionOption(id: "old", name: "Old")])
+  server.sessions.configurations.observe(runtime.kind, chat)
   let untouched = try await client.call(GetRuntimeDiscovery())
+  #expect(untouched.first?.modelCount == nil)
   #expect(untouched.first?.lastSuccess == nil && runtime.state.withLock { $0.reads } == 0)
   _ = try await client.call(GetRuntimeDiscovery(refresh: true))
   try await waitUntil { await !server.sessions.discovery(runtime.kind).refreshing }
