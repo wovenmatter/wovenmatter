@@ -1385,5 +1385,6 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
 func chatSessionsAloneAreTaughtSubagents() {
   #expect(WovenInstructions.text.contains("A session you start is your subagent"))
   #expect(!WovenInstructions.forBots.contains("subagent"))
-  #expect(WovenInstructions.text.utf8.count - WovenInstructions.forBots.utf8.count < 1_200)
+  // What chats alone are taught (subagents, the simulator, pull requests) stays short.
+  #expect(WovenInstructions.text.utf8.count - WovenInstructions.forBots.utf8.count < 1_500)
 }
