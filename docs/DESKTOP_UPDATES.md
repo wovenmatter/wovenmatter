@@ -94,8 +94,11 @@ documentation. Increment the patch digit, carrying into the minor number
 
 The plan binds the public release ID, tag and commit, target version, main
 commit and security report. Later main advances wait for the next run. The
-Mac holds one local release lock throughout execution. Existing drafts,
-conflicting tags, changed baselines and signing failures stop automation.
+Mac holds one local release lock throughout execution. A draft for the
+planned tag stops a new run. Drafts for other tags are left alone. Before
+publication the runner requires exactly one draft for the planned tag,
+with the ID and source commit it recorded. Conflicting tags, changed
+baselines and signing failures also stop automation.
 Investigate partial releases before retrying. Never automatically replace
 or delete their drafts or tags. Scheduled publication uses the runner's
 `--scheduled-notes` path after private verification. Only manual approval
