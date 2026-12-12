@@ -932,7 +932,7 @@ static bool InitializeCef(NSString *path, CefRefPtr<CefApp> app, NSString **temp
   CefString(&settings.log_file) = Cef([storage.root stringByAppendingPathComponent:@"chromium.log"]);
   if (!CefInitialize(CefMainArgs(argc, argv), settings, app, nullptr)) return false;
   CefString preferenceError;
-  auto enabled = CefValue::Create(); enabled->SetBool(true);
+  auto enabled = CefValue::Create(); enabled->SetBool(false);
   auto context = CefRequestContext::GetGlobalContext();
   context->SetPreference("credentials_enable_service", enabled, preferenceError);
   context->SetPreference("profile.password_manager_enabled", enabled, preferenceError);
@@ -1162,12 +1162,22 @@ static NSString *const CredentialPromptFailure =
   done();
   return NO;
 }
+- (NSArray<NSString *> *)cookieProfiles {
+  NSMutableArray *profiles = [NSMutableArray new];
+  for (const auto &state : cookieState_) [profiles addObject:@(state.first.c_str())];
+  return profiles;
+}
 - (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed {
+  [self applyCookies:cookies removing:removed toProfile:nil];
+}
+- (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed
+           toProfile:(NSString *)profile {
   NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
   std::set<std::string> keys;
   for (NSDictionary *cookie in removed)
     keys.insert(CookieKey(CookieText(cookie, @"domain"), CookieText(cookie, @"path"), CookieText(cookie, @"name")));
   for (const auto &state : cookieState_) {
+    if (profile && state.first != profile.UTF8String) continue;
     auto context = [self cookieContext:state.first];
     auto manager = context ? context->GetCookieManager(nullptr) : nullptr;
     if (!manager) continue;

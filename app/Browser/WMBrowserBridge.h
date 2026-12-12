@@ -76,6 +76,10 @@ NS_ASSUME_NONNULL_BEGIN
 // The cookies each profile starts with. A profile's pages wait until it has
 // them, so set this before the first page opens, and again as they change.
 @property(nonatomic, copy, nullable) NSArray<NSDictionary *> *startingCookies;
+// Includes profiles still importing their starting cookies.
+@property(nonatomic, readonly) NSArray<NSString *> *cookieProfiles;
+- (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed
+           toProfile:(nullable NSString *)profile;
 // Sets `cookies` and removes `removed` (by domain, path and name) in every
 // profile that has started.
 - (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed;
