@@ -125,6 +125,22 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   #expect(GitHubCLI.pullRequest(value, viewer: "agent").remarks.map(\.author) == ["trey", "sam"])
 }
 
+/// Checks pass once all have been done for a while, and one cancelled and not run again passes nothing.
+@Test func checksPassOnceAllHaveSettled() {
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+  func read(_ checks: [(String, String, Double)]) -> PullRequestLink.Checks? {
+    let rollup = checks.map { name, conclusion, ago in
+      JSONValue.object(["name": .string(name), "status": .string("COMPLETED"), "conclusion": .string(conclusion),
+                        "done": .string(ISO8601DateFormatter().string(from: now.addingTimeInterval(-ago)))])
+    }
+    return GitHubCLI.pullRequest(.object(["state": .string("OPEN"), "checks": .array(rollup)]), viewer: "agent", now: now).checks
+  }
+  #expect(read([("build", "SUCCESS", 300), ("test", "SUCCESS", 120)]) == .passing)
+  #expect(read([("build", "SUCCESS", 300), ("test", "SUCCESS", 10)]) == .pending)
+  #expect(read([("build", "SUCCESS", 300), ("test", "CANCELLED", 300)]) == .failing)
+  #expect(read([("test", "CANCELLED", 300), ("test", "SUCCESS", 120)]) == .passing)
+}
+
 @Test func aWatchedPullRequestWakesItsChatOnceForEachChange() async throws {
   let github = FakeGitHub(), store = StandInRuntime.NativeStore()
   let url = "https://github.com/acme/widgets/pull/7"

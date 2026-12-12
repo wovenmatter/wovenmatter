@@ -35,7 +35,7 @@ final class GitHubCLI: GitHubReading {
       {title, state, isDraft, head: .headRefOid, base: .baseRefName, mergeable, author: (.author.login // ""), \
       mergedBy: (.mergedBy.login // ""), mergeCommit: (.mergeCommit.oid // ""), \
       checks: [.statusCheckRollup[]? | {name: (.name // .context // ""), workflow: (.workflowName // ""), status: (.status // ""), \
-      conclusion: (.conclusion // .state // ""), url: (.detailsUrl // .targetUrl // "")}], \
+      conclusion: (.conclusion // .state // ""), url: (.detailsUrl // .targetUrl // ""), done: (.completedAt // .createdAt // "")}], \
       remarks: ([.comments[]? | {author: (.author.login // ""), at: .createdAt, text: ((.body // "")[0:300]), url: (.url // "")}] \
       + [.reviews[]? | select(.submittedAt != null and (.state != "APPROVED" or (.body // "") != "")) \
       | {author: (.author.login // ""), at: .submittedAt, \
@@ -63,25 +63,37 @@ final class GitHubCLI: GitHubReading {
   /// A pull request as `gh pr view` gives it, through the filter above.
   /// Remarks by the account `gh` reads as are the agent's own, and an
   /// approval with nothing said asks for nothing.
-  static func pullRequest(_ value: JSONValue, viewer: String) -> PullRequestRead {
+  /// Checks that all finished within `settling` of `now` still count as
+  /// running: a job that waits on another can appear only once that one
+  /// is done, and a pass is told once.
+  static func pullRequest(_ value: JSONValue, viewer: String, now: Date = Date(),
+                          settling: TimeInterval = 60) -> PullRequestRead {
     let own = viewer.lowercased()
     var failing: [PullRequestRead.Check] = []
     var pending = false
+    var passed = Set<String>(), cancelled = Set<String>()
+    var newest = Date.distantPast
     let checks = value["checks"]?.array ?? []
     for check in checks {
       let status = (check["status"]?.string ?? "").uppercased()
       let conclusion = (check["conclusion"]?.string ?? "").uppercased()
+      let name = check["name"]?.string ?? "", workflow = check["workflow"]?.string ?? ""
+      if let done = check["done"]?.string.flatMap(Self.date) { newest = max(newest, done) }
       // A cancelled check was mostly replaced by a newer run of it: it fails nothing.
       if ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"].contains(conclusion) {
-        let name = check["name"]?.string ?? "", workflow = check["workflow"]?.string ?? ""
         failing.append(PullRequestRead.Check(name: workflow.isEmpty || workflow == name ? name : "\(workflow) / \(name)",
                                              url: check["url"]?.string ?? ""))
       } else if conclusion == "CANCELLED" {
-        continue
+        cancelled.insert(name)
       } else if (!status.isEmpty && status != "COMPLETED") || ["PENDING", "EXPECTED", ""].contains(conclusion) {
         pending = true
+      } else {
+        passed.insert(name)
       }
     }
+    // One cancelled and not run again passes nothing, though it fails nothing either.
+    let unfinished = !cancelled.subtracting(passed).isEmpty
+    if !pending, failing.isEmpty, !unfinished, now.timeIntervalSince(newest) < settling { pending = true }
     let state: PullRequestLink.State = switch value["state"]?.string {
     case "MERGED": .merged
     case "CLOSED": .closed
@@ -96,7 +108,7 @@ final class GitHubCLI: GitHubReading {
     func text(_ key: String) -> String? { value[key]?.string.flatMap { $0.isEmpty ? nil : $0 } }
     return PullRequestRead(
       title: value["title"]?.string ?? "", state: state, head: value["head"]?.string ?? "", base: value["base"]?.string ?? "",
-      checks: checks.isEmpty ? nil : !failing.isEmpty ? .failing : pending ? .pending : .passing, failing: failing,
+      checks: checks.isEmpty ? nil : !failing.isEmpty || unfinished ? .failing : pending ? .pending : .passing, failing: failing,
       conflict: value["mergeable"]?.string == "UNKNOWN" ? nil : value["mergeable"]?.string == "CONFLICTING", remarks: remarks,
       mergedBy: text("mergedBy"),
       mergeCommit: text("mergeCommit"))
@@ -216,7 +228,8 @@ struct PullRequestNews: Sendable, Equatable {
         summary.append(failing.count == 1 ? "\(failing[0].name) failed" : "\(failing.count) checks failed")
       }
       if passed {
-        lines.append("- Every check passed on \(read.head.prefix(7)).")
+        lines.append("- Every check passed on \(read.head.prefix(7)): nothing to fix. Unless your task has more to do on it, "
+          + "tell the person it is ready to merge.")
         summary.append("checks passed")
       }
       if conflict {
@@ -233,9 +246,9 @@ struct PullRequestNews: Sendable, Equatable {
           + "comments on lines with `gh api repos/\(row.repository)/pulls/\(row.number)/comments`.")
         summary.append(remarks.count == 1 ? "a comment from \(remarks[0].author)" : "\(remarks.count) comments")
       }
-      let quiet = failing.isEmpty && !passed && !conflict
-      let quietWakes = quiet ? row.told.quietWakes + 1 : 0
-      let ends = quietWakes >= quietWakeLimit
+      // A pass neither counts toward the comment-only limit nor resets it.
+      let quietWakes = !failing.isEmpty || conflict ? 0 : remarks.isEmpty ? row.told.quietWakes : row.told.quietWakes + 1
+      let ends = !remarks.isEmpty && quietWakes >= quietWakeLimit
       if ends {
         lines.append("- That is \(quietWakeLimit) wakes in a row for comments alone, so Woven Matter stopped watching it. "
           + "Call `watch_pull_request` to watch it again.")
@@ -252,7 +265,7 @@ struct PullRequestNews: Sendable, Equatable {
     // Only news of an open pull request asks for work on it.
     let tail = !news.contains(where: { $0.mark.head != nil })
       ? ""
-      : "\n\nAct on each item as your task requires, push, and end your turn: Woven Matter wakes you again on the next "
+      : "\n\nAct on each item as your task requires, push any fix, and end your turn: Woven Matter wakes you again on the next "
         + "change. Do not poll with `gh` or wait on CI. Hand the pull request back to the person once your work on it is done."
     return "This message is from Woven Matter, not the person: news from GitHub on what you watch.\n\n"
       + news.map { $0.lines.joined(separator: "\n") }.joined(separator: "\n\n") + tail
@@ -497,6 +510,8 @@ extension PullRequestWatcher {
     let read = kind == .run ? try await reader.run(repository, number) : try await reader.pullRequest(repository, number)
     let canonical = Self.address(kind, repository, number)
     let open = read.state == .open || read.state == .draft
+    let id = Library.pullRequestID(sessionID: sessionID, kind: kind, repository: repository, number: number)
+    let watchedAlready = try await library.pullRequestRow(id)?.watching == true
     var row = try await library.linkPullRequest(sessionID: sessionID, kind: kind, repository: repository, number: number,
                                                 url: canonical, watching: open)
     row = try await library.savePullRequestRead(row.id, read) ?? row
@@ -514,10 +529,11 @@ extension PullRequestWatcher {
       return (row, "This pull request is already \(read.state.rawValue), so there is nothing to watch. Report that and end your turn.")
     }
     var next: [String] = []
-    if read.checks == .passing {
+    // A watch already on tells what this read found once the turn ends.
+    if !watchedAlready, read.checks == .passing {
       next.append("Every check already passes on \(read.head.prefix(7)); the watch wakes you only for later changes.")
     }
-    if !read.failing.isEmpty {
+    if !watchedAlready, !read.failing.isEmpty {
       next.append("Checks already fail on \(read.head.prefix(7)): \(read.failing.map(\.name).joined(separator: ", ")). "
         + "Act on that now; the watch wakes you only for later changes.")
     }
@@ -525,7 +541,7 @@ extension PullRequestWatcher {
       next.append("It already conflicts with \(read.base). Act on that now.")
     }
     next.append("Woven Matter wakes you when a check fails, every check passes, the branch conflicts with its base, "
-      + "someone comments or reviews, or someone else merges it. Hand the pull request to the person now and end your turn: do not wait on CI "
+      + "anyone but your own GitHub account comments or reviews, or someone else merges it. Hand the pull request to the person now and end your turn: do not wait on CI "
       + "or poll with `gh`.")
     return (row, next.joined(separator: " "))
   }

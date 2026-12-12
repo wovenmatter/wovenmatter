@@ -739,15 +739,17 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 
 - **Waking.** What a read finds that the chat was not told wakes it through
   `SessionHost.send`, all of one pass in one message: checks newly failing
-  on its head, every check passing on it, a new conflict with its base, and
-  new comments and reviews by anyone but the account `gh` uses (agents post
-  as it; an approval with nothing said asks nothing). Checks that were
-  cancelled only show on its link. A busy chat hears it when
+  on its head, every check passing on it once none has finished for a
+  minute (a job that waits on another appears only after it), a new
+  conflict with its base, and new comments and reviews by anyone but the
+  account `gh` uses (agents post as it; an approval with nothing said asks
+  nothing). A cancelled check not run again only shows on its link. A busy chat hears it when
   its turn ends, never as a steer, and a stopped one hears it too: it is new
   work. The notice that wakes it (`pullRequestUpdate`) carries what it told
   (`PullRequestMark`), written to the link in the same write, so nothing is
   told twice, after a restart or on another owner; news the runtime did not
-  take is put back to be told again. Ten comment-only wakes in a row end a
+  take is put back to be told again. Ten comment-only wakes in a row (a pass
+  neither counts nor resets them) end a
   watch, and a watched run wakes its chat once, when it finishes. Reads that
   fail wait twice as long each time, and eight in a row end the watch. The
   agent hands the pull request to the person without waiting on CI.
