@@ -151,6 +151,8 @@ public enum ServerCommand {
         to: options.dataFolder.appendingPathComponent("server-ready"), options: .atomic)
     }
     #endif
+    let started = (server.hello.startedAt ?? Date()).ISO8601Format()
+    FileHandle.standardError.write(Data("woven-server: ready at \(started), app \(appVersion), build \(appBuild ?? "bundled"), pid \(getpid())\n".utf8))
     let address = await server.address
     FileHandle.standardOutput.write(Data(("woven-server: machine \(server.machineID) on \(socketPath ?? "no socket")"
           + (address.map { ", \($0.host):\($0.port)" } ?? "") + "\n").utf8))

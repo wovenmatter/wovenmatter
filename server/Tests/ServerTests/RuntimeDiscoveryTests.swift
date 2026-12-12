@@ -210,3 +210,24 @@ func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
   #expect(await pi.noProvidersEnabled())
   await library.close()
 }
+
+@Test(.timeLimit(.minutes(1)))
+func diagnosticsReadWithoutProbingAndExposeRefreshAndFailure() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let runtime = ChangingRuntime()
+  let (server, client) = try await start(runtime, folder: folder)
+  let untouched = try await client.call(GetRuntimeDiscovery())
+  #expect(untouched.first?.lastSuccess == nil && runtime.state.withLock { $0.reads } == 0)
+  _ = try await client.call(GetRuntimeDiscovery(refresh: true))
+  try await waitUntil { await !server.sessions.discovery(runtime.kind).refreshing }
+  let healthy = try #require(try await client.call(GetRuntimeDiscovery()).first)
+  #expect(healthy.installed == true && healthy.signedIn == true && healthy.modelCount == 2)
+  #expect(healthy.lastSuccess != nil && healthy.failure == nil)
+  runtime.state.withLock { $0.failed = true }
+  _ = try await client.call(GetRuntimeDiscovery(refresh: true))
+  try await waitUntil { await !server.sessions.discovery(runtime.kind).refreshing }
+  let failed = try #require(try await client.call(GetRuntimeDiscovery()).first)
+  #expect(failed.lastSuccess == healthy.lastSuccess && failed.failure != nil && failed.modelCount == 2)
+  await server.stop()
+}

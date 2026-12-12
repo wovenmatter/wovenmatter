@@ -7,6 +7,7 @@ struct SettingsBackgroundServerView: View {
     var onBack: () -> Void
     @State private var confirmationAction: ServerAction?
     @State private var error: String?
+    @State private var logsMachine: Machine?
     @State private var actionInProgress: ServerAction?
 
     private enum ServerAction { case start, stop, restart }
@@ -28,7 +29,13 @@ struct SettingsBackgroundServerView: View {
                 serverRow
                 if let error { SettingsError(error) }
             }
+            if let machine = model.thisMachine {
+                ServerDiagnostics(model: model, machine: machine)
+            }
             SettingsKeepWorkingSection(model: model)
+        }
+        .sheet(item: $logsMachine) { machine in
+            ServerLogSheet(model: model, machine: machine)
         }
         .alert("Stop current work?", isPresented: Binding(get: { confirmationAction != nil }, set: { if !$0 { confirmationAction = nil } })) {
             Button("Cancel", role: .cancel) { confirmationAction = nil }
@@ -57,6 +64,11 @@ struct SettingsBackgroundServerView: View {
                     if state == .stopped {
                         Button("Start") { perform(.start) }
                     } else if state == .online {
+                        Button("View logs") {
+                            guard let machine = model.thisMachine else { return }
+                            model.loadLogs(on: machine.id)
+                            logsMachine = machine
+                        }
                         Button("Stop", role: .destructive) { perform(.stop) }
                         Button("Restart") { perform(.restart) }
                     }

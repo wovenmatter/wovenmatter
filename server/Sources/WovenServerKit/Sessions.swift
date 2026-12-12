@@ -399,9 +399,14 @@ actor SessionManager {
   }
   private var discoveries: [RuntimeKind: Discovery] = [:]
 
-  func discovery(_ kind: RuntimeKind) -> (lastSuccess: Date?, refreshing: Bool, failure: String?) {
+  func discovery(_ kind: RuntimeKind) -> RuntimeDiscovery {
     let state = discoveries[kind]
-    return (state?.lastSuccess, state?.reading != nil, state?.failure)
+    var report = RuntimeDiscovery(runtime: kind, lastSuccess: state?.lastSuccess,
+                                  refreshing: state?.reading != nil, failure: state?.failure)
+    report.installed = state?.status?.installed
+    report.signedIn = state?.status?.signedIn
+    report.modelCount = configurations.own(kind)?.models.count
+    return report
   }
 
   /// Wait for the first sync before writing this machine's options and
