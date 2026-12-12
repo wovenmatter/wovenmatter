@@ -658,21 +658,35 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
                              expires: read["expires"] as? Double)
     }
 
-    /// Closes every page for quit, first sending the server what pages set
-    /// since the last read, for at most two seconds. No tab closes.
-    func shutdown() async -> Bool {
-        quitting = true
-        let flushed = Task { await readSignIns() }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let once = Once(continuation)
-            Task { await flushed.value; once.resume() }
-            Task { try? await Task.sleep(for: .seconds(2)); once.resume() }
+    /// Flush sign-ins while the server is still available. During an update
+    /// the browser can veto the handoff, and AppKit finalizes it later.
+    func shutdown(preparingForRestart: Bool = false) async -> Bool {
+        if !quitting {
+            quitting = true
+            let flushed = Task { await readSignIns() }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let once = Once(continuation)
+                Task { await flushed.value; once.resume() }
+                Task { try? await Task.sleep(for: .seconds(2)); once.resume() }
+            }
         }
         let closed = await withCheckedContinuation { continuation in
-            WMBrowserRuntime.shared().shutdown { continuation.resume(returning: $0) }
+            if preparingForRestart {
+                WMBrowserRuntime.shared().prepareForTermination { continuation.resume(returning: $0) }
+            } else {
+                WMBrowserRuntime.shared().shutdown { continuation.resume(returning: $0) }
+            }
         }
-        if !closed { quitting = false }
+        if !closed { cancelPreparedRestart() }
         return closed
+    }
+
+    func cancelPreparedRestart() {
+        guard quitting else { return }
+        WMBrowserRuntime.shared().cancelPreparedTermination()
+        quitting = false
+        // Closing the pages removed their local views, not the synced tabs.
+        Task { await reloadTabs() }
     }
 }
 

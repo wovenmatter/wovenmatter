@@ -28,15 +28,30 @@ public struct Hello: Codable, Sendable, Hashable {
   public var role: Role
   public var machine: Machine
   public var appVersion: String
+  /// The build of the signed app, when running from one. Only its own UI
+  /// requires the same build. Other machines can be on other releases.
+  public var appBuild: String?
+  /// Fresh for every server start, including a restart on the same release.
+  public var serverID: String?
+  public var startedAt: Date?
   /// A server's library shape (its synced tables and columns, as one digest).
   /// Two servers with the same shape sync whatever their releases.
   public var libraryShape: String?
 
-  public init(role: Role, machine: Machine, appVersion: String, libraryShape: String? = nil) {
+  public init(role: Role, machine: Machine, appVersion: String, libraryShape: String? = nil,
+              appBuild: String? = nil, serverID: String? = nil, startedAt: Date? = nil) {
     self.role = role
     self.machine = machine
     self.appVersion = appVersion
     self.libraryShape = libraryShape
+    self.appBuild = appBuild
+    self.serverID = serverID
+    self.startedAt = startedAt
+  }
+
+  /// A local connection must be to the server in the running app.
+  public func isServer(for app: Hello) -> Bool {
+    role == .server && serverID != nil && appVersion == app.appVersion && appBuild == app.appBuild
   }
 }
 

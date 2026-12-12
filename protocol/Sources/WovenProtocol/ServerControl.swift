@@ -58,3 +58,18 @@ public struct IdleSleepPolicy: Codable, Sendable, Hashable {
 
   public static func settingKey(machineID: String) -> String { "power.idleSleep.\(machineID)" }
 }
+
+/// Check for work an app update would interrupt. Only the local updater can ask to stop.
+public struct PrepareAppUpdate: Request {
+  public static let method = "server.prepareAppUpdate"
+  public typealias Reply = Done
+  public var stop: Bool
+  public var confirmed: Bool
+  /// The installing Mac has staged the files and is about to restart systemd.
+  public var staged: Bool
+  public init(stop: Bool = false, confirmed: Bool = false, staged: Bool = false) {
+    self.staged = staged
+    self.stop = stop
+    self.confirmed = confirmed
+  }
+}

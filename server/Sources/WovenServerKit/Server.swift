@@ -23,6 +23,7 @@ public final class WovenServer: Sendable {
     /// when the address changes.
     public var tailnetPort: Int?
     public var appVersion: String
+    public var appBuild: String?
     /// This machine's name the first time the library is created.
     public var machineName: String
     public var tailnet: any Tailnet
@@ -120,6 +121,7 @@ public final class WovenServer: Sendable {
   let socketPath: String?
 
   public static func start(_ options: Options) async throws -> WovenServer {
+    let startedAt = Date()
     let library = try await Library.open(folder: options.dataFolder, machineName: options.machineName)
     guard let machine = try await library.machine(library.machineID) else {
       throw ProtocolError(.failed, "The library has no row for this machine.")
@@ -135,7 +137,8 @@ public final class WovenServer: Sendable {
     _ = try await secrets.browserWindowKey()
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
-    let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
+    let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape,
+                      appBuild: options.appBuild, serverID: UUID().uuidString.lowercased(), startedAt: startedAt)
     let toolKeys = ToolKeys(socketPath: try SocketFolder.path("tools.sock", for: options.dataFolder))
     let gateway = GatewayService(library: library, secrets: secrets)
     let sessions = SessionManager(library: library, runtimes: options.runtimes,
@@ -216,7 +219,8 @@ public final class WovenServer: Sendable {
     let install: LinuxInstall? = nil
     #endif
     registerMachineInstall(&routes, library: library, peers: peers, tailnet: options.tailnet, install: install)
-    registerServerControl(&routes, library: library, sessions: sessions, peers: peers, tailnet: options.tailnet,
+    registerServerControl(&routes, library: library, sessions: sessions, bots: bots, peers: peers, tailnet: options.tailnet,
+                          serverID: hello.serverID,
                           dataFolder: options.dataFolder, instance: options.instance, install: install)
     let keepAwake = KeepAwake(library: library)
     let stores: [(kind: PiStoreKind, url: URL)] = [
@@ -283,7 +287,6 @@ public final class WovenServer: Sendable {
                              tailnetListener: tailnetListener,
                              endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
                              subagents: tools.subagents, loopback: loopback, browser: browser)
-    pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
     await scheduler.start()
@@ -292,6 +295,8 @@ public final class WovenServer: Sendable {
     await usage?.start()
     await analytics.start()
     server.watchLibrary()
+    // A hello is the readiness signal. Do not admit clients partway through startup.
+    pending.server.withLock { $0 = server }
     return server
   }
 
