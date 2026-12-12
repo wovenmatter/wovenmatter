@@ -181,11 +181,13 @@ func speedsAreKnownBeforeAnySessionStarts() async throws {
   let fast = try await client.call(StartSession(runtime: .codex, title: "Chat", model: "fake-large", speed: "ultrafast-mode",
                                                 text: "hello"))
   // Its first turn ran at it.
+  _ = try await itemsOnceTurnsEnded(1, client, fast.id)
   let handle = try #require(try await first.server.library.nativeSession(for: fast.id)?.handle)
   #expect(try String(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("speed"), encoding: .utf8)
     == "ultrafast-mode")
   // The runtime last reports another model, whose speeds are not the chat's.
-  _ = try await client.call(StartSession(runtime: .codex, title: "Other", model: "fake-small", text: "hello"))
+  let other = try await client.call(StartSession(runtime: .codex, title: "Other", model: "fake-small", text: "hello"))
+  _ = try await itemsOnceTurnsEnded(1, client, other.id)
   await first.server.stop()
 
   let second = try await TestMachine.start(folder: first.folder, runtime: try fakeRuntime(store: store))
