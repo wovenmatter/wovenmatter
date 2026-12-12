@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fastModeRefused, noteFastMode } from '../src/claude.mjs';
 import { atSpeed } from '../src/session.mjs';
 import { Speeds, parseCodexSpeeds } from '../src/speed.mjs';
 
@@ -15,14 +14,14 @@ const catalog = { models: [
   { slug: 'gpt-luna', service_tiers: [] },
 ] };
 
-async function speeds(t, { account = 'one', claude, dataDirectory, getAuth, fetch } = {}) {
+async function speeds(t, { account = 'one', dataDirectory, getAuth, fetch } = {}) {
   if (!dataDirectory) {
     dataDirectory = await mkdtemp(join(tmpdir(), 'woven-speed-'));
     t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   }
   const asked = [];
   const value = new Speeds({
-    dataDirectory, claude,
+    dataDirectory,
     runtime: { getAuth: getAuth ?? (async () => ({ auth: { apiKey: token(account) }, source: 'test' })) },
     codexRelease: async () => '1.2.3',
     fetch: async (url, init) => { asked.push({ url, init }); return fetch ? fetch() : new Response(JSON.stringify(catalog)); },
@@ -87,22 +86,4 @@ test('a ChatGPT request at a faster speed names its service tier, and one at sta
   // A speed the model does not offer this account is not sent.
   assert.equal((await at('ultrafast').streamSimple(astra, 'hi', {})).service_tier, undefined);
   assert.equal((await at('standard').streamSimple(sol, 'hi', {})).service_tier, undefined);
-});
-
-test('Claude offers Fast mode where Claude Code supports it, until Claude says the account cannot use it', async t => {
-  const state = { fastModeRefusedAt: 0 };
-  const claude = { supportsFastMode: id => !fastModeRefused(state) && id === 'opus' };
-  const { value } = await speeds(t, { claude });
-  const opus = { provider: 'claude-subscription', id: 'opus' };
-  assert.deepEqual(value.offered(opus), ['standard', 'fast']);
-  assert.deepEqual(value.offered({ provider: 'claude-subscription', id: 'haiku' }), ['standard']);
-  assert.equal(value.apply(opus, 'fast', {}).fastMode, true);
-  noteFastMode(state, { type: 'system', subtype: 'init', fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' });
-  assert.deepEqual(value.offered(opus), ['standard', 'fast']);
-  noteFastMode(state, { type: 'result', fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' });
-  assert.deepEqual(value.offered(opus), ['standard']);
-  assert.equal(value.apply(opus, 'fast', {}).fastMode, undefined);
-  // Until an hour on, when Claude is asked again.
-  state.fastModeRefusedAt -= 60 * 60 * 1000;
-  assert.deepEqual(value.offered(opus), ['standard', 'fast']);
 });

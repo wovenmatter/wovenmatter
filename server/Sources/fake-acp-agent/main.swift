@@ -133,6 +133,10 @@ while let line = readLine() {
     let capabilities = params["clientCapabilities"] as? [String: Any]
     compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
     send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
+    // The sign-in, as Codex's adapter says it.
+    if let kind = ProcessInfo.processInfo.environment["FAKE_ACP_SIGN_IN"] {
+      send(["method": "_auth/status_update", "params": ["authStatus": ["kind": kind]]])
+    }
   case "session/new":
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)

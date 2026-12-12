@@ -2,11 +2,10 @@ import { execFile } from 'node:child_process';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { claudeProvider } from './claude.mjs';
 
-// The speeds a chat's model can run at, for the subscription that serves it: Claude's Fast mode
-// and ChatGPT's Fast and Ultrafast tiers. A speed is offered only where the account can use it,
-// and the standard speed is always first.
+// The speeds a ChatGPT subscription's model can run at: the Fast and Ultrafast service tiers that
+// the account's Codex catalog lists for it, which depend on the plan and the model. A speed is
+// offered only where the catalog lists it, and the standard speed is always first.
 export const standard = 'standard';
 export const speedNames = { [standard]: 'Standard', fast: 'Fast', ultrafast: 'Ultrafast' };
 const order = Object.keys(speedNames);
@@ -55,17 +54,15 @@ async function installedCodexRelease() {
 
 export class Speeds {
   // `fetch` and `codexRelease` are replaced in tests, which reach no provider.
-  constructor({ dataDirectory, runtime, claude, fetch = globalThis.fetch, codexRelease = installedCodexRelease }) {
+  constructor({ dataDirectory, runtime, fetch = globalThis.fetch, codexRelease = installedCodexRelease }) {
     this.file = join(dataDirectory, 'codex-speeds.json');
-    this.runtime = runtime; this.claude = claude; this.fetch = fetch; this.codexRelease = codexRelease;
+    this.runtime = runtime; this.fetch = fetch; this.codexRelease = codexRelease;
     this.codex = undefined; this.loading = undefined;
   }
 
   // The speeds `model` offers this account, standard first; only the standard speed when it has no other.
   offered(model) {
-    let faster = [];
-    if (model?.provider === claudeProvider && this.claude?.supportsFastMode(model.id)) faster = ['fast'];
-    if (model?.provider === codexProvider && this.codex) faster = this.codex.models[model.id] ?? [];
+    const faster = model?.provider === codexProvider && this.codex ? this.codex.models[model.id] ?? [] : [];
     return [standard, ...faster];
   }
 
@@ -151,7 +148,6 @@ export class Speeds {
   // Request options that run `model` at `speed`, when it offers it; else the options as they were.
   apply(model, speed, options) {
     if (speed === standard || !this.offered(model).includes(speed)) return options;
-    if (model.provider === claudeProvider) return { ...options, fastMode: true };
     // Pi's request options leave the service tier out, so it is set on the request itself.
     const tier = codexTiers[speed];
     const payload = options?.onPayload;

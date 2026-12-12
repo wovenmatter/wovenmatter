@@ -98,7 +98,11 @@ struct Harness: Decodable, Sendable {
 /// Adapters, Pi Durable's data and runtime logs live under `dataFolder`.
 public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
   [
-    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH") { error in
+    // Codex's model catalog, which lists the speeds each model offers the
+    // account, is the one for Woven's originator from the moment it starts,
+    // as its requests are (`clientInfo`), not the plain CLI's.
+    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH",
+               environment: ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE": ACPProfile.clientName]) { error in
       error.code == ACPError.notFound || (error.code == -32603 && error.message.localizedCaseInsensitiveContains("no rollout found"))
     },
     acpHarness(.claudeCode, dataFolder: dataFolder, cliVariable: "CLAUDE_CODE_EXECUTABLE") { $0.code == ACPError.notFound },
@@ -118,7 +122,8 @@ private func logFile(_ dataFolder: URL, _ kind: RuntimeKind, _ sessionID: String
 /// person's own CLI. The server installs the adapter itself, with the npm that
 /// ships beside it, as soon as it sees the CLI without one, and a session that
 /// starts meanwhile waits for it. Installing an adapter never touches the CLI.
-func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: [String]? = Resources.npm,
+func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, environment: [String: String] = [:],
+                npm: [String]? = Resources.npm,
                 findCLI: @escaping @Sendable (String) -> String? = { ChildProcess.find($0) },
                 missing: @escaping @Sendable (ACPError) -> Bool) -> ACPRuntime {
   let prefix = dataFolder.appendingPathComponent("harnesses", isDirectory: true)
@@ -139,7 +144,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: 
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
-    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: [cliVariable: cli],
+    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment.merging([cliVariable: cli]) { $1 },
                       isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }

@@ -56,6 +56,9 @@ struct ACPProfile: Sendable {
   var logFile: URL?
   /// The Woven MCP and instructions for the native session.
   var tools: ToolAccess?
+
+  /// The name Woven gives itself to an agent.
+  static let clientName = "Woven Matter"
 }
 
 /// The ACP extension a runtime takes mid-turn input through.
@@ -231,7 +234,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
       let initialized = try await connection.request("initialize", .object([
         "protocolVersion": .integer(Int64(profile.protocolVersion)),
         "clientCapabilities": profile.clientCapabilities,
-        "clientInfo": .object(["name": .string("Woven Matter"), "version": .string("1")]),
+        "clientInfo": .object(["name": .string(ACPProfile.clientName), "version": .string("1")]),
       ]))
       // The Woven MCP as a stdio server, and Woven's instructions as ACP's
       // system prompt addition, or Grok's rules where that is not offered.
@@ -336,6 +339,11 @@ actor ACPState {
   /// switch per faster speed (Fast mode, Ultrafast mode), by option id.
   private var speedOption: String?
   private var speedSwitches: Set<String> = []
+  /// The speed options last reported, and whether the sign-in's speeds are a
+  /// subscription's: Codex on an API key or another provider's account pays
+  /// for a faster speed outside any plan, so it offers none.
+  private var speedOptions: [JSONValue] = []
+  private var subscriptionSignIn = true
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -637,13 +645,16 @@ actor ACPState {
     if let id = configuration.speed, speedSwitches.contains(id) { try await set(id, .string("off")) }
   }
 
+  /// The runtimes whose speeds come with a subscription: Codex's and Pi
+  /// Durable's ChatGPT tiers, which the account's model catalog lists for
+  /// each model its plan includes them on. Another runtime's speed options
+  /// (Claude Code's Fast mode, billed as extra usage) are not offered.
+  static let speedRuntimes: Set<RuntimeKind> = [.codex, .piDurable]
+
   /// The speed and speeds the `speed` options say. An option whose values
   /// are speeds gives them as they are. Otherwise each switch adds its own
   /// speed after the standard one, and the speed is the switch that is on.
-  /// With `saysRefusals` (Claude Code), a switch that reads off with the
-  /// reason it cannot serve this account ("Faster responses on supported
-  /// models — not available on the free plan") is left out.
-  static func speeds(_ options: [JSONValue], saysRefusals: Bool) -> (speed: String?, speeds: [SessionOption], select: String?, switches: Set<String>) {
+  static func speeds(_ options: [JSONValue]) -> (speed: String?, speeds: [SessionOption], select: String?, switches: Set<String>) {
     let isSwitch = { (option: JSONValue) in Set(choices(option["options"]).map(\.id)) == ["off", "on"] }
     if let select = options.first(where: { !isSwitch($0) }), let id = select["id"]?.string {
       let speeds = choices(select["options"])
@@ -655,12 +666,10 @@ actor ACPState {
     for option in options {
       guard let id = option["id"]?.string else { continue }
       let on = option["currentValue"]?.string == "on"
-      let detail = option["description"]?.string
-      if saysRefusals, !on, detail?.contains(" — ") == true { continue }
       if on { speed = id }
       var name = option["name"]?.string ?? id
       if name.hasSuffix(" mode") { name.removeLast(" mode".count) }
-      speeds.append(SessionOption(id: id, name: name, detail: detail))
+      speeds.append(SessionOption(id: id, name: name, detail: option["description"]?.string))
       switches.insert(id)
     }
     return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [])
@@ -675,7 +684,7 @@ actor ACPState {
       modelOption = nil
       thinkingOption = nil
       permissionOption = nil
-      var speedOptions: [JSONValue] = []
+      speedOptions = []
       for option in options {
         guard let id = option["id"]?.string else { continue }
         let current = option["currentValue"]?.string
@@ -693,7 +702,7 @@ actor ACPState {
           permissionOption = id
           configuration.permission = current
           configuration.permissionModes = values
-        case "speed":
+        case "speed" where Self.speedRuntimes.contains(profile.kind):
           speedOptions.append(option)
         default: continue
         }
@@ -702,8 +711,8 @@ actor ACPState {
         configuration.thinking = nil
         configuration.thinkingLevels = []
       }
-      (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(speedOptions, saysRefusals: profile.kind == .claudeCode)
     }
+    (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(subscriptionSignIn ? speedOptions : [])
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true
       configuration.model = models["currentModelId"]?.string
@@ -743,6 +752,10 @@ actor ACPState {
       emit.yield(.promptResolved(id: promptID))
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
+    case .notification("_auth/status_update", let params):
+      // Codex's sign-in, as it changes.
+      subscriptionSignIn = !["api_key", "external"].contains(params["authStatus"]?["kind"]?.string ?? "")
+      capture(.object([:]))
     case .notification(let method, let params):
       await profile.handleNotification?(method, params)
     case .request(let id, "session/request_permission", let params):

@@ -371,11 +371,12 @@ behind one adapter interface in the server and are treated alike:
   it. A last model or mode the runtime on that machine has said it lacks
   is left to the runtime, and so is a last model of Pi Durable or OpenCode,
   whose models are each machine's own, until that machine has offered it.
-  A speed (Claude Code's Fast mode, Codex's Fast and Ultrafast, Pi
-  Durable's speeds on a Claude or ChatGPT subscription) is the chat's own:
-  saved with it and given to its runtime as it opens, never carried to a
-  new chat or another harness, and offered only for a model whose runtime
-  says the account can use it.
+  A speed (Fast and Ultrafast, the ChatGPT service tiers, in Codex and in
+  Pi Durable on a ChatGPT subscription) is the chat's own: saved with it
+  and given to its runtime as it opens, never carried to a new chat or
+  another harness, and offered only for a model whose tiers the account's
+  Codex model catalog lists for its plan. Speeds a subscription does not
+  include (Claude's Fast mode, any speed on an API key) are not offered.
   While a runtime starts for a new session or resumes for a message, a
   client that subscribes gets its snapshot at once, with the saved choices
   and the options the runtime last reported on its machine, or, where it

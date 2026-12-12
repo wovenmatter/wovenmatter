@@ -192,7 +192,10 @@ export class Session {
     this.harness.resume();
     await this.models.speeds?.ready(await this.currentModel());
     void Promise.all([refreshCatalogs(this.models), this.models.speeds?.refresh()]).then(async changed => {
-      if (changed.some(Boolean)) await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
+      if (!changed.some(Boolean)) return;
+      // A speed the account's catalog no longer offers the model goes back to the standard one.
+      if (!(this.models.speeds?.offered(await this.currentModel()) ?? [standard]).includes(this.speed)) this.speed = standard;
+      await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});
   }
   // The conversation's code mode, from what its agent selects.
@@ -280,13 +283,6 @@ export class Session {
     } else throw new AgentError('Unknown option.', -32602);
     return this.configOptions();
   }
-  // A speed the model stopped offering, as Claude says an account cannot use Fast mode, goes back
-  // to the standard one, and every view hears it.
-  async settleSpeed() {
-    if (this.speed === standard || this.models.speeds?.offered(await this.currentModel()).includes(this.speed)) return;
-    this.speed = standard;
-    await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
-  }
   async prompt(blocks) {
     if (this.busy) throw new AgentError('This session is already answering. Wait or cancel it first.');
     this.busy = true;
@@ -312,10 +308,7 @@ export class Session {
       if (settled.reason === 'aborted') return { stopReason: 'cancelled', usage, _meta: { model: modelReference(await this.currentModel()) } };
       const detail = typeof settled.detail === 'string' ? settled.detail : settled.detail?.message;
       throw new AgentError(humanMessage(detail ?? `The model did not answer (${settled.reason}).`));
-    } finally {
-      this.busy = false;
-      await this.settleSpeed().catch(() => {});
-    }
+    } finally { this.busy = false; }
   }
   // ACP's `_session/steering`: the message joins the run working on the prompt, after its
   // current tool round, and that prompt answers once for both. With no run working it takes

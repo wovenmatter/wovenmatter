@@ -32,10 +32,12 @@ private func fakeAgent() throws -> String {
 
 /// An ACP runtime that runs the fake agent, keeping its native sessions in `store`.
 /// `capabilities` replaces the client capabilities Woven sends, when given.
-private func fakeRuntime(store: URL, kind: RuntimeKind = .codex, capabilities: JSONValue? = nil) throws -> ACPRuntime {
+private func fakeRuntime(store: URL, kind: RuntimeKind = .codex, capabilities: JSONValue? = nil,
+                         environment: [String: String] = [:]) throws -> ACPRuntime {
   let executable = try fakeAgent()
   return ACPRuntime(kind: kind, profile: { _ in
-    var profile = ACPProfile(kind: kind, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path])
+    var profile = ACPProfile(kind: kind, executable: executable, arguments: [],
+                             environment: environment.merging(["FAKE_ACP_STORE": store.path]) { $1 })
     if let capabilities { profile.clientCapabilities = capabilities }
     return profile
   }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: {})
@@ -142,15 +144,21 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
   // A speed the model does not offer is left alone.
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "turbo")).speed == "ultrafast-mode")
   #expect(try await client.call(ConfigureSession(sessionID: session.id, speed: "standard")).speed == "standard")
+}
 
-  // A Claude Code switch that is off and says why the account cannot use it is not offered.
-  let value = { (text: String) in JSONValue.string(text) }
-  let refused = ACPState.speeds([.object([
-    "id": value("fast"), "name": value("Fast mode"), "category": value("speed"), "type": value("select"),
-    "currentValue": value("off"), "description": value("Faster responses on supported models — not available on the free plan"),
-    "options": .array(["off", "on"].map { .object(["value": value($0), "name": value($0.capitalized)]) }),
-  ])], saysRefusals: true)
-  #expect(refused.speeds.isEmpty && refused.speed == nil)
+/// Speeds are a subscription's: Claude Code's Fast mode, billed as extra
+/// usage, is not offered, and neither are Codex's on an API key.
+@Test(.timeLimit(.minutes(1)), arguments: [(RuntimeKind.claudeCode, "account"), (.codex, "api_key")])
+func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: String) async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, kind: kind, environment: ["FAKE_ACP_SIGN_IN": signIn])
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let session = try await client.call(CreateSession(runtime: kind, title: "Chat"))
+  let shown = try await client.call(ConfigureSession(sessionID: session.id, speed: "fast-mode"))
+  #expect(shown.speeds.isEmpty && shown.speed == nil)
 }
 
 /// A Pi Durable turn's reply reports what it used, which is not saved: its
