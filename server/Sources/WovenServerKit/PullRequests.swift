@@ -61,10 +61,10 @@ final class GitHubCLI: GitHubReading {
   }
 
   /// A pull request as `gh pr view` gives it, through the filter above.
-  /// Remarks by the account `gh` reads as or the pull request's author are
-  /// the agent's own, and an approval with nothing said asks for nothing.
+  /// Remarks by the account `gh` reads as are the agent's own, and an
+  /// approval with nothing said asks for nothing.
   static func pullRequest(_ value: JSONValue, viewer: String) -> PullRequestRead {
-    let own = [viewer, value["author"]?.string ?? ""].filter { !$0.isEmpty }.map { $0.lowercased() }
+    let own = viewer.lowercased()
     var failing: [PullRequestRead.Check] = []
     var pending = false
     let checks = value["checks"]?.array ?? []
@@ -88,7 +88,7 @@ final class GitHubCLI: GitHubReading {
     default: value["isDraft"]?.bool == true ? .draft : .open
     }
     let remarks = (value["remarks"]?.array ?? []).compactMap { remark -> PullRequestRead.Remark? in
-      guard let author = remark["author"]?.string, !own.contains(author.lowercased()),
+      guard let author = remark["author"]?.string, author.lowercased() != own,
             let at = remark["at"]?.string.flatMap(Self.date) else { return nil }
       let url = remark["url"]?.string ?? ""
       return PullRequestRead.Remark(author: author, at: at, text: remark["text"]?.string ?? "", url: url.isEmpty ? nil : url)
@@ -164,9 +164,9 @@ struct PullRequestNews: Sendable, Equatable {
 
   /// Compares what was last read of a watched link with what its chat was
   /// told: nil when there is nothing new. A pull request wakes its chat for
-  /// checks newly failing on its head, a new conflict with its base, new
-  /// comments or reviews by someone else, and a merge by someone else. Checks
-  /// that pass wake nobody: the chip shows them. One closed by someone else
+  /// checks newly failing on its head, every check passing on it, a new
+  /// conflict with its base, new comments or reviews by anyone but the
+  /// agent's account, and a merge by someone else. One closed by someone else
   /// only says so; one the agent merged or closed itself ends the watch in
   /// silence. A run wakes its chat once, when it finishes.
   static func of(_ row: PullRequestRow) -> PullRequestNews? {
@@ -201,9 +201,10 @@ struct PullRequestNews: Sendable, Equatable {
     case .open, .draft:
       let failing = read.failing.filter { !row.told.failing.contains($0.name) }
       let conflict = read.conflict == true && !row.told.conflict
+      let passed = read.checks == .passing && !row.told.passed
       // What it told is saved to the millisecond.
       let remarks = read.remarks.filter { $0.at >= (row.told.remarksThrough ?? .distantPast).addingTimeInterval(0.001) }
-      guard !failing.isEmpty || conflict || !remarks.isEmpty else { return nil }
+      guard !failing.isEmpty || passed || conflict || !remarks.isEmpty else { return nil }
       var lines = ["The \(name):"]
       var summary: [String] = []
       if !failing.isEmpty {
@@ -213,6 +214,10 @@ struct PullRequestNews: Sendable, Equatable {
           lines.append("  Read a failed run's log with `gh run view \(run.number) --repo \(run.repository) --log-failed`.")
         }
         summary.append(failing.count == 1 ? "\(failing[0].name) failed" : "\(failing.count) checks failed")
+      }
+      if passed {
+        lines.append("- Every check passed on \(read.head.prefix(7)).")
+        summary.append("checks passed")
       }
       if conflict {
         lines.append("- It now conflicts with \(read.base.isEmpty ? "its base branch" : read.base).")
@@ -228,7 +233,7 @@ struct PullRequestNews: Sendable, Equatable {
           + "comments on lines with `gh api repos/\(row.repository)/pulls/\(row.number)/comments`.")
         summary.append(remarks.count == 1 ? "a comment from \(remarks[0].author)" : "\(remarks.count) comments")
       }
-      let quiet = failing.isEmpty && !conflict
+      let quiet = failing.isEmpty && !passed && !conflict
       let quietWakes = quiet ? row.told.quietWakes + 1 : 0
       let ends = quietWakes >= quietWakeLimit
       if ends {
@@ -237,7 +242,7 @@ struct PullRequestNews: Sendable, Equatable {
       }
       let mark = PullRequestMark(
         id: row.id, url: row.url, head: read.head, failing: read.failing.map(\.name), conflict: read.conflict == true,
-        remarksThrough: remarks.map(\.at).max() ?? row.told.remarksThrough, quietWakes: quietWakes, ends: ends ? true : nil)
+        passed: read.checks == .passing, remarksThrough: remarks.map(\.at).max() ?? row.told.remarksThrough, quietWakes: quietWakes, ends: ends ? true : nil)
       return PullRequestNews(lines: lines, summary: "#\(row.number): " + summary.joined(separator: ", "), wakes: true, mark: mark)
     }
   }
@@ -509,6 +514,9 @@ extension PullRequestWatcher {
       return (row, "This pull request is already \(read.state.rawValue), so there is nothing to watch. Report that and end your turn.")
     }
     var next: [String] = []
+    if read.checks == .passing {
+      next.append("Every check already passes on \(read.head.prefix(7)); the watch wakes you only for later changes.")
+    }
     if !read.failing.isEmpty {
       next.append("Checks already fail on \(read.head.prefix(7)): \(read.failing.map(\.name).joined(separator: ", ")). "
         + "Act on that now; the watch wakes you only for later changes.")
@@ -516,8 +524,8 @@ extension PullRequestWatcher {
     if read.conflict == true {
       next.append("It already conflicts with \(read.base). Act on that now.")
     }
-    next.append("Woven Matter wakes you when a check fails, the branch conflicts with its base, someone else comments or "
-      + "reviews, or someone merges it. Hand the pull request to the person now and end your turn: do not wait on CI "
+    next.append("Woven Matter wakes you when a check fails, every check passes, the branch conflicts with its base, "
+      + "someone comments or reviews, or someone else merges it. Hand the pull request to the person now and end your turn: do not wait on CI "
       + "or poll with `gh`.")
     return (row, next.joined(separator: " "))
   }

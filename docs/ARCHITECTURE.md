@@ -739,10 +739,10 @@ every ten minutes, and soon after its agent pushes or runs `gh pr` or `gh run`.
 
 - **Waking.** What a read finds that the chat was not told wakes it through
   `SessionHost.send`, all of one pass in one message: checks newly failing
-  on its head, a new conflict with its base, and new comments and reviews
-  by anyone but the account `gh` uses and the pull request's author (agents
-  post as them; an approval with nothing said asks nothing). Checks that
-  pass or were cancelled only show on its link. A busy chat hears it when
+  on its head, every check passing on it, a new conflict with its base, and
+  new comments and reviews by anyone but the account `gh` uses (agents post
+  as it; an approval with nothing said asks nothing). Checks that were
+  cancelled only show on its link. A busy chat hears it when
   its turn ends, never as a steer, and a stopped one hears it too: it is new
   work. The notice that wakes it (`pullRequestUpdate`) carries what it told
   (`PullRequestMark`), written to the link in the same write, so nothing is

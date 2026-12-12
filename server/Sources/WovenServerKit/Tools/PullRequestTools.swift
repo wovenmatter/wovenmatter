@@ -30,7 +30,7 @@ private func fields(_ row: PullRequestRow, next: String? = nil) -> [String: JSON
 let pullRequestTools: [WovenTool] = [
   WovenTool(
     name: "watch_pull_request",
-    description: "Watch a pull request, or a GitHub Actions run such as a release, so news of it wakes this chat; returns its state and what to do next.\nA pull request wakes you when a check fails, it conflicts with its base, someone else comments or reviews, or someone else merges it; passing checks do not. A run wakes you once, when it finishes. Do not wait on CI or poll with `gh pr checks --watch` or `gh run watch`: end your turn. Pull requests you open with `gh pr create` are linked to this chat already.",
+    description: "Watch a pull request, or a GitHub Actions run such as a release, so news of it wakes this chat; returns its state and what to do next.\nA pull request wakes you when a check fails, every check passes, it conflicts with its base, someone comments or reviews, or someone else merges it. A run wakes you once, when it finishes. Do not wait on CI or poll with `gh pr checks --watch` or `gh run watch`: end your turn. Pull requests you open with `gh pr create` are linked to this chat already.",
     input: schema(urlField, required: ["url"]),
     output: watchShape.schema,
     forBots: false,

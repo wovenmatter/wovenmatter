@@ -373,12 +373,13 @@ public enum Schema {
       .integer("read_at", 0),
       // What the chat was told while it watches: 0 in `told` until the
       // watch's first read is recorded, then the head, the failing checks,
-      // the conflict and the newest comment told of (ms), and how many
+      // the conflict, all checks passing, the newest comment told of (ms), and how many
       // wakes in a row told of comments alone.
       .integer("told", 0),
       .text("told_head", ""),
       .text("told_failing", "[]"),
       .integer("told_conflict", 0),
+      .integer("told_passed", 0),
       .integer("told_remarks", 0),
       .integer("quiet_wakes", 0),
       // The chat's agent merged or closed it, so no news of that wakes it.

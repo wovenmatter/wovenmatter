@@ -72,6 +72,8 @@ public struct PullRequestMark: Codable, Sendable, Hashable {
   public var failing: [String]?
   /// It told of a conflict with the base branch.
   public var conflict: Bool?
+  /// It told that every check passed on that head.
+  public var passed: Bool?
   /// The newest comment or review it told of.
   public var remarksThrough: Date?
   /// Wakes in a row that told of comments alone.
@@ -83,12 +85,13 @@ public struct PullRequestMark: Codable, Sendable, Hashable {
   public var settles: Bool?
 
   public init(id: String, url: String, head: String? = nil, failing: [String]? = nil, conflict: Bool? = nil,
-              remarksThrough: Date? = nil, quietWakes: Int? = nil, ends: Bool? = nil, settles: Bool? = nil) {
+              passed: Bool? = nil, remarksThrough: Date? = nil, quietWakes: Int? = nil, ends: Bool? = nil, settles: Bool? = nil) {
     self.id = id
     self.url = url
     self.head = head
     self.failing = failing
     self.conflict = conflict
+    self.passed = passed
     self.remarksThrough = remarksThrough
     self.quietWakes = quietWakes
     self.ends = ends

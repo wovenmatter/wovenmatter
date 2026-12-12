@@ -81,6 +81,8 @@ public struct PullRequestRow: Sendable, Hashable {
     public var head: String
     public var failing: [String]
     public var conflict: Bool
+    /// Every check passed on `head`, and it said so.
+    public var passed: Bool
     public var remarksThrough: Date?
     public var quietWakes: Int
   }
@@ -235,7 +237,7 @@ extension Library {
               row.text("machine_id") == writer.machineID else { continue }
         let values: [String: SQLValue] = [
           "told_head": .text(told.told.head), "told_failing": .text(Self.json(told.told.failing)),
-          "told_conflict": .integer(told.told.conflict ? 1 : 0),
+          "told_conflict": .integer(told.told.conflict ? 1 : 0), "told_passed": .integer(told.told.passed ? 1 : 0),
           "told_remarks": .integer(told.told.remarksThrough.map(Self.millis) ?? 0),
           "quiet_wakes": .integer(Int64(told.told.quietWakes)), "watching": .integer(told.watching ? 1 : 0),
           "settles": .integer(told.settles ? 1 : 0),
@@ -273,6 +275,7 @@ extension Library {
           values["told_head"] = .text(read.head)
           values["told_failing"] = .text(Self.json(names))
           values["told_conflict"] = .integer(conflict ? 1 : 0)
+          values["told_passed"] = .integer(read.checks == .passing ? 1 : 0)
           values["told_remarks"] = .integer(read.remarks.map { Self.millis($0.at) }.max() ?? 0)
         } else {
           if row.text("told_head") != read.head {
@@ -283,6 +286,8 @@ extension Library {
             values["told_failing"] = .text(Self.json(told.filter(names.contains)))
           }
           if read.conflict == false { values["told_conflict"] = .integer(0) }
+          // Checks running again on the head, or a new head, pass anew.
+          if read.checks != .passing || row.text("told_head") != read.head { values["told_passed"] = .integer(0) }
         }
       }
       let changed = values.filter { row[$0.key] != $0.value }
@@ -347,6 +352,7 @@ extension Library {
         if let head = mark.head { values["told_head"] = .text(head) }
         if let failing = mark.failing { values["told_failing"] = .text(json(failing)) }
         if let conflict = mark.conflict { values["told_conflict"] = .integer(conflict ? 1 : 0) }
+        if let passed = mark.passed { values["told_passed"] = .integer(passed ? 1 : 0) }
         if let through = mark.remarksThrough { values["told_remarks"] = .integer(millis(through)) }
         if let quiet = mark.quietWakes { values["quiet_wakes"] = .integer(Int64(quiet)) }
         if mark.ends == true { values["watching"] = .integer(0) }
@@ -410,7 +416,7 @@ extension Library {
       linkedAt: row.date("linked_at"), read: read,
       told: PullRequestRow.Told(baseline: row.bool("told"), head: row.text("told_head") ?? "",
                                 failing: strings(row.text("told_failing")), conflict: row.bool("told_conflict"),
-                                remarksThrough: through > 0 ? Date(timeIntervalSince1970: Double(through) / 1000) : nil,
+                                passed: row.bool("told_passed"), remarksThrough: through > 0 ? Date(timeIntervalSince1970: Double(through) / 1000) : nil,
                                 quietWakes: Int(row.integer("quiet_wakes") ?? 0)),
       closedByAgent: row.bool("closed_by_agent"), settles: row.bool("settles"))
   }

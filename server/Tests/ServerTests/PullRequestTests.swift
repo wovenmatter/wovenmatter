@@ -117,6 +117,14 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   #expect(GitHubCommands.endedPullRequests(shell(.string("rg 'gh pr merge' docs"))) == nil)
 }
 
+/// Only the agent's own account is left out: the pull request's author speaks too.
+@Test func onlyTheAgentsOwnCommentsAreLeftOut() {
+  let remark = { (author: String) in JSONValue.object(["author": .string(author), "at": .string("2026-12-12T10:00:00Z"), "text": .string("Hi")]) }
+  let value = JSONValue.object(["title": .string("Fix"), "state": .string("OPEN"), "author": .string("trey"),
+                                "remarks": .array([remark("Agent"), remark("trey"), remark("sam")])])
+  #expect(GitHubCLI.pullRequest(value, viewer: "agent").remarks.map(\.author) == ["trey", "sam"])
+}
+
 @Test func aWatchedPullRequestWakesItsChatOnceForEachChange() async throws {
   let github = FakeGitHub(), store = StandInRuntime.NativeStore()
   let url = "https://github.com/acme/widgets/pull/7"
@@ -146,12 +154,15 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   _ = try await machine.call("watch_pull_request", as: chat, url: url)
   #expect(try await machine.rows(chat).first?.told.failing == ["lint", "build"])
 
-  // Checks passing only show on its link.
+  // Every check passing wakes it once.
   github.set("acme/widgets#7", open(remarks: [remark]))
   try await machine.readSoon(chat)
-  #expect(try await eventually { try await machine.rows(chat).first?.read?.checks == .passing })
+  #expect(try await eventually { try await machine.updates(chat).count == 2 })
+  #expect(try #require(try await machine.updates(chat).last).text.contains("checks passed"))
+  #expect(try await eventually { !machine.isRunning(chat) })
+  try await machine.readSoon(chat)
   try await settle()
-  #expect(try await machine.updates(chat).count == 1)
+  #expect(try await machine.updates(chat).count == 2)
 
   // Nothing is said twice after a restart.
   let folder = machine.folder
@@ -160,12 +171,12 @@ private func settle() async throws { try await Task.sleep(for: .milliseconds(600
   defer { machine.server.stopLater() }
   try await machine.readSoon(chat)
   try await settle()
-  #expect(try await machine.updates(chat).count == 1)
+  #expect(try await machine.updates(chat).count == 2)
 
   // A check that fails again after passing wakes it again.
   github.set("acme/widgets#7", open(failing: ["lint"], remarks: [remark]))
   try await machine.readSoon(chat)
-  #expect(try await eventually { try await machine.updates(chat).count == 2 })
+  #expect(try await eventually { try await machine.updates(chat).count == 3 })
   #expect(try await machine.server.library.session(chat)?.pullRequests?.first?.watching == true)
 }
 
