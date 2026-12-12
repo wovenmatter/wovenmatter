@@ -36,7 +36,7 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
     await ready;
     if (method === 'initialize') return {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true }, sessionCapabilities: { systemPrompt: {} } },
+      agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true }, sessionCapabilities: { systemPrompt: {}, options: {} } },
       agentInfo: { name: 'pi-durable', title: 'Pi Durable', version: 'current' },
       authMethods: [],
       _meta: { steering: { supported: true } },
@@ -46,7 +46,7 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
       const sessionId = create ? randomUUID() : params.sessionId;
       if (sessions.has(sessionId)) throw new AgentError('This session is already open.');
       const settings = await readSettings().catch(() => ({}));
-      const session = await Session.open({ models, settings, readSettings, dataDirectory: data, sessionId, cwd: params.cwd, mcpServers: params.mcpServers, systemPrompt: appended(params.systemPrompt), notify: rpc.notify, create });
+      const session = await Session.open({ models, settings, readSettings, dataDirectory: data, sessionId, cwd: params.cwd, mcpServers: params.mcpServers, systemPrompt: appended(params.systemPrompt), configOptions: params.configOptions, notify: rpc.notify, create });
       sessions.set(sessionId, session);
       const configOptions = await session.configOptions();
       return create ? { sessionId, configOptions } : { configOptions };

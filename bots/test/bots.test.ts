@@ -30,6 +30,25 @@ describe("bot lifecycle", () => {
     await dir.cleanup();
   });
 
+  it("forks old messages with the bot's current model and reasoning", async () => {
+    const t = await openTestManager(join(dir.path, "bots.sqlite"));
+    try {
+      const bot = await t.manager.get((await t.manager.create("Ada")).id);
+      await (await bot.send("hello")).submission.wait(ctx);
+      const main = await bot.main();
+      const [last] = (await main.entries({ order: "descending" }, 1, undefined, ctx)).items;
+      if (!last) throw new Error("empty main");
+      const model = { provider: "faux", modelId: "replacement" };
+      await bot.applyModel(model, "low");
+      const thread = await bot.fork({ entryId: Number(last.id) });
+      const agent = await (await bot.conversation(thread.conversationId)).agent(ctx);
+      expect(agent.model).toEqual(model);
+      expect(agent.thinkingLevel).toBe("low");
+    } finally {
+      await t.close();
+    }
+  });
+
   it("creates and lists bots, each with a main-channel conversation", async () => {
     const t = await openTestManager(join(dir.path, "bots.sqlite"));
     try {

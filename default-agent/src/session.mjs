@@ -122,12 +122,12 @@ export function atSpeed(models, speeds, speed) {
 export class Session {
   // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so changes to code
   // mode and local model limits apply from the next turn.
-  static async open({ models, settings = {}, readSettings = async () => settings, dataDirectory, sessionId, cwd, mcpServers, systemPrompt, notify, create }) {
+  static async open({ models, settings = {}, readSettings = async () => settings, dataDirectory, sessionId, cwd, mcpServers, systemPrompt, configOptions, notify, create }) {
     const path = databasePath(dataDirectory);
     if (!create && (!uuid.test(sessionId ?? '') || !sessionExists(path, sessionId))) throw new AgentError('There is no Pi Durable session with that ID.', SESSION_NOT_FOUND);
     const root = await directory(cwd);
     const session = new Session(models, settings, readSettings, sessionId, root, notify);
-    await session.start(path, mcpServers ?? [], systemPrompt);
+    await session.start(path, mcpServers ?? [], systemPrompt, configOptions);
     return session;
   }
   constructor(models, settings, readSettings, sessionId, cwd, notify) {
@@ -136,7 +136,7 @@ export class Session {
     this.busy = false;
     this.speed = standard;
   }
-  async start(path, mcpServers, systemPrompt) {
+  async start(path, mcpServers, systemPrompt, configOptions = []) {
     this.mcp = await connectMcp(mcpServers, this.cwd);
     const instructions = await projectInstructions(this.cwd);
     const registry = createRegistry();
@@ -159,7 +159,7 @@ export class Session {
     const database = await openNodeSqliteDatabase(path);
     this.storage = await SqliteStorage.open(database, { prefix: tablePrefix(this.sessionId) });
     try {
-      await this.begin(database, registry);
+      await this.begin(database, registry, configOptions);
     } catch (error) {
       // A session that could not start leaves its store closed.
       await this.harness?.close(context).catch(() => {});
@@ -167,7 +167,7 @@ export class Session {
       throw error;
     }
   }
-  async begin(database, registry) {
+  async begin(database, registry, configOptions) {
     // Each compaction summary's usage is saved with its time once it returns.
     const counted = await createUsageTable(database)
       ? countingSummaries(this.models.runtime, reply => saveSummaryUsage(database, this.sessionId, reply))
@@ -188,9 +188,16 @@ export class Session {
     await this.applyContextWindows(this.settings);
     this.projection = new Projection(this.send);
     this.projection.attach(await this.conversation.watch(context));
-    // Work a crash or restart left unfinished continues now.
-    this.harness.resume();
+    // Work left unfinished can make a request as soon as scheduling resumes.
+    // Apply the chat's choices first, leaving each unavailable option alone.
+    await this.ensureModel();
     await this.models.speeds.ready(await this.currentModel());
+    for (const { configId, value } of configOptions) {
+      try { await this.applyOption(configId, value); } catch (error) {
+        if (!(error instanceof AgentError && error.code === -32602)) throw error;
+      }
+    }
+    this.harness.resume();
     void Promise.all([refreshCatalogs(this.models), this.models.speeds.refresh()]).then(async changed => {
       if (!changed.some(Boolean)) return;
       // A speed the account's catalog no longer offers the model goes back to the standard one.
@@ -262,15 +269,21 @@ export class Session {
     ];
   }
   async setConfigOption(configId, value) {
+    await this.applyOption(configId, value);
+    return this.configOptions();
+  }
+  async applyOption(configId, value) {
     // Also during a turn: pi-durable applies a change from the turn's next model request.
     if (configId === 'model') {
       const slash = String(value).indexOf('/');
       const model = slash > 0 ? this.models.runtime.getModel(value.slice(0, slash), value.slice(slash + 1)) : undefined;
       if (!model) throw new AgentError('That model is not available.', -32602);
+      const current = await this.currentModel();
+      if (current && modelReference(current) === value) return;
       // A level the person chose carries over when the new model offers it. Otherwise, including when the level
       // was only the last model's default, the new model starts on its own default.
       const { thinkingLevel } = await this.agentState();
-      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
+      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(current);
       await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
       // The account's tiers, read when a ChatGPT model is first chosen, so the options it answers with offer its
       // speeds. A speed carries over to a model that offers it, as the harnesses carry theirs.
@@ -278,12 +291,11 @@ export class Session {
       if (!this.models.speeds.offered(model).includes(this.speed)) this.speed = standard;
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
-      await this.conversation.configure({ thinkingLevel: value }, context);
+      if ((await this.agentState()).thinkingLevel !== value) await this.conversation.configure({ thinkingLevel: value }, context);
     } else if (configId === 'speed') {
       if (!this.models.speeds.offered(await this.currentModel()).includes(value)) throw new AgentError('That speed is not available for this model.', -32602);
       this.speed = value;
     } else throw new AgentError('Unknown option.', -32602);
-    return this.configOptions();
   }
   async idleForUpdate() {
     const live = await this.harness.inspect(context);

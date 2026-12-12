@@ -448,7 +448,8 @@ public struct CheckTakeSession: Request {
 }
 
 /// From the server that owns a chat to the server of the machine it moves
-/// to: that machine takes it, once its library holds every item up to
+/// to: that machine takes it once its library holds the session row through
+/// `stamp` (including choices made after the last turn) and every item up to
 /// `lastSequence`, and owns it from then on. `code` is the git work that
 /// comes along, cloning its repository there first when `clone` says so;
 /// `continuation`, when set, starts a turn there at once.
@@ -458,14 +459,16 @@ public struct TakeSession: Request {
   public var sessionID: String
   public var folderID: String?
   public var lastSequence: Int
+  public var stamp: String
   public var code: CarriedCode?
   public var clone: Bool
   public var continuation: String?
-  public init(sessionID: String, folderID: String?, lastSequence: Int, code: CarriedCode? = nil, clone: Bool = false,
+  public init(sessionID: String, folderID: String?, lastSequence: Int, stamp: String, code: CarriedCode? = nil, clone: Bool = false,
               continuation: String? = nil) {
     self.sessionID = sessionID
     self.folderID = folderID
     self.lastSequence = lastSequence
+    self.stamp = stamp
     self.code = code
     self.clone = clone
     self.continuation = continuation
