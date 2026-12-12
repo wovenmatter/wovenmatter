@@ -2139,6 +2139,10 @@
             "wakeUp"
           ],
           "type" : "string"
+        },
+        "scheduleID" : {
+          "description" : "Return just this entry with its full prompt and description instead of 200-character previews.",
+          "type" : "string"
         }
       },
       "required" : [
@@ -2152,6 +2156,12 @@
         "schedules" : {
           "items" : {
             "properties" : {
+              "details" : {
+                "type" : "string"
+              },
+              "directory" : {
+                "type" : "string"
+              },
               "disabled" : {
                 "type" : "boolean"
               },
@@ -2172,10 +2182,16 @@
               "machineID" : {
                 "type" : "string"
               },
+              "model" : {
+                "type" : "string"
+              },
               "newSessionEachRun" : {
                 "type" : "boolean"
               },
               "nextFireAt" : {
+                "type" : "string"
+              },
+              "permission" : {
                 "type" : "string"
               },
               "projectID" : {
@@ -2197,6 +2213,9 @@
                 "type" : "string"
               },
               "startsAt" : {
+                "type" : "string"
+              },
+              "thinking" : {
                 "type" : "string"
               },
               "timeZone" : {
@@ -2227,6 +2246,18 @@
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
+        "details" : {
+          "description" : "Optional description shown alongside the title.",
+          "type" : "string"
+        },
+        "directory" : {
+          "description" : "Absolute working directory on the running device. If unavailable, use the project folder.",
+          "type" : "string"
+        },
+        "effort" : {
+          "description" : "The effort level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "enabled" : {
           "description" : "Whether it runs (default true).",
           "type" : "boolean"
@@ -2236,12 +2267,16 @@
           "type" : "string"
         },
         "model" : {
-          "description" : "A model of that runtime; default its default.",
+          "description" : "The model, by its id or name as `list_models` shows it.",
           "type" : "string"
         },
         "newSessionEachRun" : {
           "description" : "Start a new session for every run instead of continuing one.",
           "type" : "boolean"
+        },
+        "permission" : {
+          "description" : "The permission mode, by its id or name as `list_models` shows it.",
+          "type" : "string"
         },
         "projectID" : {
           "description" : "Run in this project, in its current folder on the device running it.",
@@ -2251,18 +2286,23 @@
           "description" : "What the agent is told on each run: everything it needs.",
           "type" : "string"
         },
+        "reasoning" : {
+          "description" : "The reasoning level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "repeatInterval" : {
-          "description" : "How many units between runs (default 1).",
+          "description" : "How many units between runs (1 to 10000). Editing just this value keeps the unit.",
           "type" : "integer"
         },
         "repeatUnit" : {
-          "description" : "Repeat every `repeatInterval` of these; omit to run once.",
+          "description" : "Repeat every `repeatInterval` of these; use none to stop repeating.",
           "enum" : [
             "minute",
             "hour",
             "day",
             "week",
-            "month"
+            "month",
+            "none"
           ],
           "type" : "string"
         },
@@ -2272,6 +2312,10 @@
         },
         "startsAt" : {
           "description" : "The first run, as ISO 8601 with a time zone offset, e.g. 2026-11-21T09:00:00-08:00.",
+          "type" : "string"
+        },
+        "thinking" : {
+          "description" : "The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it.",
           "type" : "string"
         },
         "timeZone" : {
@@ -2309,11 +2353,23 @@
     "readOnly" : false
   },
   {
-    "description" : "Change a scheduled task: give its id and only the fields to change.",
+    "description" : "Change a scheduled task: give its id and only the fields to change. Clear details, directory, projectID, model, thinking or permission with an empty string. Session settings apply when starting a new session.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
       "properties" : {
+        "details" : {
+          "description" : "Optional description shown alongside the title.",
+          "type" : "string"
+        },
+        "directory" : {
+          "description" : "Absolute working directory on the running device. If unavailable, use the project folder.",
+          "type" : "string"
+        },
+        "effort" : {
+          "description" : "The effort level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "enabled" : {
           "description" : "Whether it runs (default true).",
           "type" : "boolean"
@@ -2323,12 +2379,16 @@
           "type" : "string"
         },
         "model" : {
-          "description" : "A model of that runtime; default its default.",
+          "description" : "The model, by its id or name as `list_models` shows it.",
           "type" : "string"
         },
         "newSessionEachRun" : {
           "description" : "Start a new session for every run instead of continuing one.",
           "type" : "boolean"
+        },
+        "permission" : {
+          "description" : "The permission mode, by its id or name as `list_models` shows it.",
+          "type" : "string"
         },
         "projectID" : {
           "description" : "Run in this project, in its current folder on the device running it.",
@@ -2338,18 +2398,23 @@
           "description" : "What the agent is told on each run: everything it needs.",
           "type" : "string"
         },
+        "reasoning" : {
+          "description" : "The reasoning level: the same setting as `thinking`.",
+          "type" : "string"
+        },
         "repeatInterval" : {
-          "description" : "How many units between runs (default 1).",
+          "description" : "How many units between runs (1 to 10000). Editing just this value keeps the unit.",
           "type" : "integer"
         },
         "repeatUnit" : {
-          "description" : "Repeat every `repeatInterval` of these; omit to run once.",
+          "description" : "Repeat every `repeatInterval` of these; use none to stop repeating.",
           "enum" : [
             "minute",
             "hour",
             "day",
             "week",
-            "month"
+            "month",
+            "none"
           ],
           "type" : "string"
         },
@@ -2363,6 +2428,10 @@
         },
         "startsAt" : {
           "description" : "The first run, as ISO 8601 with a time zone offset, e.g. 2026-11-21T09:00:00-08:00.",
+          "type" : "string"
+        },
+        "thinking" : {
+          "description" : "The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it.",
           "type" : "string"
         },
         "timeZone" : {
