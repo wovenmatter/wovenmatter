@@ -3,11 +3,9 @@
 Woven Matter stays on current upstream releases without forcing app releases
 for every package update. Three separate mechanisms do that:
 
-1. **Source maintenance** is run manually or by a separately configured agent
-   on an owned machine. It proposes current stable releases, majors included,
-   as pull requests. CI and review gate acceptance. Nothing merges, releases,
-   publishes, or deploys automatically. This repository installs no dependency
-   scheduler or GitHub-hosted proposal automation.
+1. **Source maintenance** runs in Woven Matter on an owned Mac. It proposes
+   current stable releases, majors included, in one manually merged PR.
+   The task is configured separately from this repository and CI.
 2. **Builds and tests** install the committed npm lockfiles with `npm ci`,
    resolve Swift packages only from the committed `Package.resolved` files, and
    consume the recorded native selections. Dependency refresh belongs in
@@ -22,6 +20,8 @@ for every package update. Three separate mechanisms do that:
 | --- | --- | --- |
 | `package.json` minimum-only ranges (`>=version`) | Declaration. The floor is the current tested release; there is no upper cap on stable releases. | Maintenance PRs raise floors, including majors |
 | `default-agent/package-lock.json`, `bots/package-lock.json`, `harnesses/npm-runtime/package-lock.json` | Exact tested snapshot with integrity hashes, installed with `npm ci` | The same PRs |
+| `library/Package.resolved` | The library's Swift graph, including swift-crypto and swift-asn1 | `swift package resolve --package-path library` during maintenance |
+| `docs/assets/lucide-provenance.json` | Lucide icon source and recorded selection | Regenerate icons, notices and provenance together |
 | `server/Package.resolved` | The server's Swift graph: swift-nio, swift-crypto and their transitive packages (swift-asn1, swift-atomics, swift-collections, swift-system) | `swift package resolve` during maintenance |
 | `app/Package.resolved` (and its copy in the Xcode workspace) | The app's combined SwiftPM/Xcode graph: Sparkle plus the server's graph, which the app links at its server entry | `xcodebuild -resolvePackageDependencies` during maintenance, after `server/Package.resolved` |
 | `default-agent/.node-version` and the Node checksums in `scripts/prepare-default-agent.sh` | One current stable Node release and its official macOS archive SHA-256 values | Maintenance PR, all copies together |
@@ -48,8 +48,9 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   conditioned on `.linux`, so Apple builds never compile it). Both are
   minimum-only ranges (`"x.y.z"..<"1000.0.0"`). `protocol/` has no
   dependencies. Never hand-edit a `Package.resolved`: run
+  `swift package resolve --package-path library` and
   `swift package resolve --package-path server`, then
-  `xcodebuild -resolvePackageDependencies` for the app, so the two graphs
+  `xcodebuild -resolvePackageDependencies` for the app, so all graphs
   agree. Tests use `--force-resolved-versions` and app builds use
   `-onlyUsePackageVersionsFromResolvedFile`, so nothing selects new versions
   during a build. On Linux, `CSQLite` links the distribution's SQLite for tests
@@ -172,20 +173,30 @@ There is no pinned selection to maintain.
 
 ## Source maintenance
 
-Maintenance belongs in an owner-run agent task or a manual session. Do not add
-Dependabot or GitHub-hosted dependency proposal schedules.
+The daily Woven Matter task runs at **6 AM Eastern** (`America/New_York`).
+Manual maintenance follows the same procedure. Keep scheduling outside GitHub
+and the repository. Do not add Dependabot.
 
-- Scan the dependency declarations and runtime records above against current
-  upstream releases, including GitHub Actions. If there are no updates, finish
-  without changing the tree.
-- Prepare updates in an isolated worktree based on current `main`. Keep
-  declarations, lockfiles, Swift graphs, runtime checksums and notices
-  coherent, using package-manager tooling. Keep Pi packages and Chord on one
-  fully published release.
-- Review breaking changes, including majors and 0.x minors, and fix affected
-  code. Validate with `scripts/test-changes.sh`.
-- Open one focused PR with the changes and validation results. Never
-  auto-merge, release, or deploy.
+1. Start from current `origin/main` in an isolated worktree. Check for the
+   existing open dependency maintenance PR targeting `main`. Preserve its
+   pending work and review feedback when bringing it up to date.
+2. Run `scripts/release-check.py` on the Mac. Read the report even on exit 0.
+   Review every desktop record above, including direct development packages,
+   exact action pins, image and toolchain copies, and the runner choices below.
+   Retry incomplete lookups and report unresolved gaps. Never infer that a
+   missing result means a selection is current. Leave `ios/` alone.
+3. Update all available stable top-level selections together, including majors.
+   Take upstream packages with their own pins. Keep Pi and Chord on one fully
+   published release. Use package managers for lockfiles and Swift graphs.
+   Regenerate and verify checksums, signatures, notices, generated resources
+   and provenance together. Check all copies against each other.
+4. Review breaking changes, including 0.x minors, adapt affected code and run
+   `scripts/test-changes.sh` plus the relevant platform checks above. Rerun
+   the full report. Explain any deferred update and its compatibility or
+   security reason, findings, and validation results in the PR.
+5. Update that same open PR or create one if needed. With no changes, open
+   nothing. Leave merge to a person after CI and review. This task has no
+   authority to release, install, publish or deploy.
 
 ## GitHub Actions
 
@@ -201,12 +212,33 @@ runner labels during maintenance.
 
 ## Releases
 
-Cutting a release starts with `scripts/release-check.py` on a maintainer Mac,
-never on GitHub: anything still behind is updated in one development PR, and
-known vulnerabilities in shipped code are reported for a decision before the
-build. The release ships the selections committed on its release commit: `npm
-ci` and frozen Swift resolution never select newer versions during packaging,
-so the shipped graph is the tested graph.
+Run `scripts/release-check.py --security-only` on the Mac at the selected
+release commit. It reads production npm lockfile audits, Swift advisories
+from OSV and the Node security flags for the pinned major. A newer Node
+release alone is informational. Ordinary version lookups, including the CEF
+build index, run only during maintenance. Release preparation never refreshes
+dependencies, opens a maintenance PR or waits for one to merge.
+
+Both modes print a report and use these exit codes.
+
+- **0** means all requested checks completed without security findings.
+  Ordinary updates may still be listed.
+- **1** means findings need triage. Check the advisory, severity, evidence
+  of exploitation and whether affected code ships. Report low and moderate
+  findings without delaying release. Hold for a confirmed high or critical
+  issue affecting shipped code or a known exploited vulnerability. Check
+  exploitation separately, including for lower severity findings. The script
+  does not determine exploitability or grant approval.
+- **2** means at least one requested check was incomplete, even if others
+  found vulnerabilities. Retry the required checks. Hold if the security
+  check remains incomplete. A failed daily freshness lookup does not block
+  a release.
+
+Packaging uses the committed lockfiles, frozen Swift graphs and runtime
+records. Manual releases retain the repository's explicit approvals, including
+approval of the verified private draft and its description before publication.
+A scheduled release requires separate authorization and verification of its
+draft and artifacts. The maintenance schedule grants no such authorization.
 
 ## Delivery
 
