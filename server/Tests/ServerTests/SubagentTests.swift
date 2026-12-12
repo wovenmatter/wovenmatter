@@ -20,8 +20,8 @@ private actor Holds {
 /// they say: `hold:WORD` waits for `release(WORD)`, `reply:TEXT` replies
 /// with TEXT, `big:N` replies with N bytes, `gate:WORD` holds each steer of
 /// the turn until `release(WORD)`, `Ask me:` asks a question, `Approve
-/// me:` asks for an approval and `Ask both:` asks a question, then for an
-/// approval. It hears every turn and steer. With `failsOpen`, no session of
+/// me:` asks for an approval, to allow once or always, and `Ask both:` asks
+/// a question, then for an approval. It hears every turn and steer. With `failsOpen`, no session of
 /// it opens; with `opensAfter`, each waits for `release` of that word to open.
 private final class Crew: Runtime {
   static let modes = [SessionOption(id: "plan", name: "Plan"), SessionOption(id: "ask", name: "Ask"),
@@ -109,8 +109,10 @@ private final class CrewSession: RuntimeSession {
     for (cue, kinds) in [("Ask me:", [Prompt.Kind.question]), ("Approve me:", [.approval]), ("Ask both:", [.question, .approval])]
     where text.contains(cue) {
       for kind in kinds {
-        emit.yield(.prompt(Prompt(id: "\(kind.rawValue)-\(number)", kind: kind, text: "Which colour?",
-                                  options: [PromptOption(id: "red", name: "Red"), PromptOption(id: "blue", name: "Blue")])))
+        let options = kind == .approval
+          ? [PromptOption(id: "once", name: "Allow once", allowsOnce: true), PromptOption(id: "always", name: "Always allow")]
+          : [PromptOption(id: "red", name: "Red"), PromptOption(id: "blue", name: "Blue")]
+        emit.yield(.prompt(Prompt(id: "\(kind.rawValue)-\(number)", kind: kind, text: "Which colour?", options: options)))
       }
       return
     }
@@ -305,7 +307,7 @@ func aChatSessionsNewSessionIsItsSubagentAndOthersAreUnchanged() async throws {
   #expect(try await machine.server.library.session(botChild)?.parentID == nil)
   #expect(byBot.structuredContent?["next"] == nil)
   let botTools = tools.listing(forBots: true).compactMap { $0["name"]?.string }
-  #expect(!botTools.contains("wait_session") && !botTools.contains("answer_session") && botTools.contains("start_session"))
+  #expect(!botTools.contains("wait_session") && botTools.contains("answer_session") && botTools.contains("start_session"))
   let refused = await tools.call("wait_session", arguments: .object([:]), caller: ToolCaller(machineID: machine.server.machineID,
                                                                                               botID: "bot"))
   #expect(refused.isError)
@@ -909,7 +911,7 @@ func aSubagentWithAQuestionAndAnApprovalOpenWaitsOnTheApprovalAndItsParentGetsTh
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])
   defer { machine.server.stopLater() }
-  let lead = try await machine.chat(crew, "Lead")
+  let lead = try await machine.chat(crew, "Lead", permission: "edit")
   let child = try await machine.start(crew, from: lead.id, title: "Asker", message: "Ask both:")
   #expect(try await eventually {
     machine.server.sessions.board.current.contains { $0.sessionID == child && $0.awaiting == .approval }
@@ -1251,11 +1253,11 @@ func aParentAnswersASubagentsQuestionOnAnotherMachine() async throws {
 }
 
 @Test(.timeLimit(.minutes(1)))
-func anApprovalWakesNoParentAndIsThePersonsToGive() async throws {
+func anApprovalAboveTheParentsOwnModeWakesItNotAndIsThePersonsToGive() async throws {
   let crew = Crew("crewA")
   let machine = try await Node.start([crew])
   defer { machine.server.stopLater() }
-  let lead = try await machine.chat(crew, "Lead")
+  let lead = try await machine.chat(crew, "Lead", permission: "auto")
   let child = try await machine.start(crew, from: lead.id, title: "Needs approval", message: "Approve me: delete it?")
   #expect(try await eventually { await machine.server.sessions.openHost(for: child)?.openPrompts.first != nil })
   let prompt = try #require(await machine.server.sessions.openHost(for: child)?.openPrompts.first)
@@ -1264,7 +1266,7 @@ func anApprovalWakesNoParentAndIsThePersonsToGive() async throws {
   #expect(crew.heard(lead.id).isEmpty)
   #expect(try await machine.reports(lead.id).isEmpty)
   let refused = try await machine.call("answer_session", as: lead.id, [
-    "sessionID": .string(child), "promptID": .string(prompt.id), "option": .string("red")])
+    "sessionID": .string(child), "promptID": .string(prompt.id), "option": .string("once")])
   #expect(refused.isError && text(refused).contains("only the person gives"), "\(text(refused))")
   // The parent sees it waits on the person, and a wait returns with it.
   let read = try await machine.call("read_session", as: lead.id, ["sessionID": .string(lead.id)])
@@ -1277,9 +1279,100 @@ func anApprovalWakesNoParentAndIsThePersonsToGive() async throws {
   #expect(try await machine.reports(lead.id).isEmpty)
 
   // Once the person approves, the turn's result wakes the parent, as any does.
-  _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: prompt.id, answer: .option("red")))
+  _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: prompt.id, answer: .option("once")))
   #expect(try await eventually { crew.heard(lead.id).count == 1 })
   #expect(try await machine.reports(lead.id).first?.subagents?.map(\.outcome) == [.finished])
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aParentWhoseOwnModeAsksForNothingAllowsItsSubagentsApprovalOnceOnly() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let lead = try await machine.chat(crew, "Lead", permission: "full")
+  let child = try await machine.start(crew, from: lead.id, title: "Needs approval", message: "Approve me: delete it?",
+                                      more: ["permission": .string("ask")])
+  #expect(try await eventually { crew.heard(lead.id).count == 1 })
+  let asked = crew.heard(lead.id)[0]
+  #expect(asked.contains("approval (promptID approval-1)") && asked.contains("option once"), "\(asked)")
+  try await settle()
+  #expect(crew.heard(lead.id).count == 1)
+  let broader = try await machine.call("answer_session", as: lead.id, [
+    "sessionID": .string(child), "promptID": .string("approval-1"), "option": .string("always")])
+  #expect(broader.isError && text(broader).contains("only once"), "\(text(broader))")
+  let allowed = try await machine.call("answer_session", as: lead.id, [
+    "sessionID": .string(child), "promptID": .string("approval-1"), "option": .string("once")])
+  #expect(!allowed.isError, "\(text(allowed))")
+  #expect(try await eventually { crew.heard(lead.id).count == 2 })
+  #expect(crew.heard(lead.id)[1].contains("Answered"), "\(crew.heard(lead.id)[1])")
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
+  let crew = Crew("crewA")
+  let machine = try await Node.start([crew])
+  defer { machine.server.stopLater() }
+  let prefix = "bot:\(UUID().uuidString):b1"
+  let threadID = "\(prefix):7", mainID = "\(prefix):1"
+  try await machine.server.library.saveBotMirror(BotMirror(
+    bot: BotMirror.Bot(id: "b1", name: "Scout", manager: false, managerID: nil, orchestrator: false, trashed: false, createdAt: Date()),
+    chats: [BotMirror.Chat(sessionID: mainID, botID: "b1", conversationID: 1, kind: .main, parentConversationID: nil, title: "Scout",
+                           pinned: false, createdAt: Date()),
+            BotMirror.Chat(sessionID: threadID, botID: "b1", conversationID: 7, kind: .thread, parentConversationID: 1,
+                           title: "Colours", pinned: false, createdAt: Date())],
+    items: [], checkpoint: "bot:b1", upTo: 0))
+  let tools = try await machine.tools
+  let sent = Mutex<[JSONValue]>([])
+  await tools.subagents.setBotDelivery { request in
+    sent.withLock { $0.append(request) }
+    return .object([:])
+  }
+  let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Colours"))
+  func call(_ name: String, _ arguments: [String: JSONValue]) async -> ToolResult {
+    await tools.call(name, arguments: .object(arguments), caller: bot)
+  }
+  let started = await call("start_session", ["runtime": .string("crewA"), "title": .string("Asker"),
+                                             "message": .string("Ask me: which colour?")])
+  let child = try #require(started.structuredContent?["sessionID"]?.string, "\(text(started))")
+
+  // Its question reaches the bot in its thread once, saved there.
+  #expect(try await eventually { sent.withLock { $0.count } == 1 })
+  let asked = try #require(sent.withLock { $0.first })
+  #expect(asked["conversationId"] == .integer(7) && asked["from"]?["sessionId"]?.string == child, "\(asked)")
+  #expect(asked["text"]?.string?.contains("promptID question-1") == true
+          && asked["text"]?.string?.contains("Answer it yourself") == true, "\(asked)")
+  #expect(try await machine.reports(threadID).first?.subagents?.first?.outcome == .question)
+  try await settle()
+  #expect(sent.withLock { $0.count } == 1)
+
+  // Its answer unblocks the session, whose finished turn then reports.
+  let answered = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-1"),
+                                               "option": .string("red")])
+  #expect(!answered.isError, "\(text(answered))")
+  #expect(try await eventually { try await machine.notices(child, .answeredByParent).first?.text == "Answered by “Scout”." })
+  #expect(try await eventually { sent.withLock { $0.count } == 2 })
+  #expect(sent.withLock { $0[1]["text"]?.string?.contains("Answered") } == true)
+
+  // With its thread deleted, its next question reaches the bot's main chat; one the person answered first is not answered again.
+  try await machine.server.library.deleteSession(threadID)
+  try await settle()
+  _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Ask me: which shape?")])
+  #expect(try await eventually { sent.withLock { $0.count } == 3 })
+  #expect(sent.withLock { $0[2]["conversationId"] } == .integer(1) && sent.withLock { $0[2]["text"]?.string?.contains("question-2") } == true)
+  _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: "question-2", answer: .option("blue")))
+  let late = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")])
+  #expect(late.isError && text(late).contains("no longer waits"), "\(text(late))")
+
+  // An approval it may allow once, and nothing broader.
+  #expect(try await eventually { sent.withLock { $0.count } == 4 })
+  _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Approve me: delete it?")])
+  #expect(try await eventually { sent.withLock { $0.count } == 5 })
+  #expect(sent.withLock { $0[4]["text"]?.string?.contains("allow it once") } == true, "\(sent.withLock { $0[4] })")
+  let broader = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("always")])
+  #expect(broader.isError && text(broader).contains("only once"), "\(text(broader))")
+  let allowed = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("once")])
+  #expect(!allowed.isError, "\(text(allowed))")
+  #expect(try await eventually { sent.withLock { $0.count } == 6 })
 }
 
 // MARK: Instructions

@@ -16,8 +16,8 @@ enum WovenInstructions {
     harness, model or machine, or its own chat; choose its runtime, model and thinking level with `list_models`. \
     Start several at once for independent parts. Each one's result wakes you when its turn ends: don't poll or wait \
     on it; go on, and end your turn when nothing is left. Use `wait_session` only when you cannot go on without a \
-    result. Answer a subagent's question with `answer_session` only when the answer follows from the task; otherwise \
-    ask the person. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
+    result. Answer a subagent's question yourself with `answer_session`; only if you truly need the person, ask them \
+    here, then answer it. Stop those you no longer need with `stop_session`. As a subagent, do the work yourself and start \
     no subagents unless your task says to; your last reply is your report.
 
     """)
@@ -27,7 +27,9 @@ enum WovenInstructions {
     `preview_html` can check it first; put images in it as data URIs, since local files are not embedded from a bot.
     """, reports: """
     A session you start reports to the chat you started it from (your main chat from the Forum) each time a turn \
-    you asked for ends, with its result: don't poll it or ask it to report back. `read_session` shows how it is doing.
+    you asked for ends, with its result: don't poll it or ask it to report back. `read_session` shows how it is doing. \
+    A question it stops on comes to you too: answer it yourself with `answer_session`; only if you truly need the \
+    person, ask them in this conversation, then answer it.
     """)
 
   /// For OpenCode, whose Code Mode offers Woven's tools only to scripts in

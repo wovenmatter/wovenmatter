@@ -217,8 +217,9 @@ final class WovenTools: Sendable {
     Set(names.compactMap { $0.string.flatMap(ToolGroup.init(rawValue:)) })
   }
 
-  /// The tools whose sessions may run with no more permission than the chat session that calls them.
-  static let ceilingTools: Set<String> = ["start_session", "configure_session"]
+  /// The tools whose sessions may run with no more permission than the chat session that calls them,
+  /// or be given no approval its own mode would ask the person for.
+  static let ceilingTools: Set<String> = ["start_session", "configure_session", "answer_session"]
 
   /// With `timeout`, an owner that does not answer within it fails the call,
   /// which it may still carry out.

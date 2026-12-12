@@ -323,7 +323,7 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "start_session",
-    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends: a bot hears it in the chat it started the session from.",
+    description: "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends, and each question it stops on comes to you to answer: a bot hears them in the chat it started the session from.",
     input: schema(["runtime": text("The runtime, as `list_places` names it (codex, claudeCode, grokBuild, openCode, piDurable)."),
                    "title": text("A short title."), "message": text("The first message: everything the agent needs."),
                    "projectID": text("Work in this project, in its folder on the machine; default the project of the chat that starts it."),
@@ -384,13 +384,14 @@ private let sessionTools: [WovenTool] = [
       }
       let seconds = min(max(call.arguments.int("timeout") ?? 30, 1), 45)
       let (progress, prompts, timedOut) = await tools.subagents.wait(own, for: children, timeout: .seconds(seconds))
+      let approves = await tools.subagents.mayApprove(own)
       let states = await tools.runStates(of: Set(progress.map(\.session.machineID)))
       var listed: [JSONValue] = []
       for child in progress {
         var fields = await tools.subagentEntry(child, states: states)
         if let prompt = prompts[child.session.id] {
-          fields["promptID"] = prompt.kind == .approval ? nil : .string(prompt.id)
-          fields["question"] = .string(Subagents.question(prompt))
+          fields["promptID"] = Subagents.tells(prompt, approves) ? .string(prompt.id) : nil
+          fields["question"] = .string(Subagents.question(prompt, mayApprove: approves))
         } else if child.settled, !child.waitingOnSubagents, let turn = try? await tools.library.finishedTurn(of: child.session.id) {
           fields["outcome"] = .string(turn.outcome.rawValue)
           fields["result"] = .string(Subagents.result(turn))
@@ -404,19 +405,19 @@ private let sessionTools: [WovenTool] = [
     }),
   WovenTool(
     name: "answer_session",
-    description: "Answer the question one of your subagents waits on, as the person would in its chat: an option's id, a written answer, or a form's values, by the `promptID` its question gave.\nOnly a question or form, never an approval, which only the person gives. Answer only what follows from the task or the person's instructions; otherwise ask the person first.",
-    input: schema(["sessionID": text("Your subagent."), "promptID": text("The question it waits on."),
+    description: "Answer the question a session you started waits on, as the person would in its chat: an option's id, a written answer, or a form's values, by the `promptID` its question gave.\nAnswer it yourself from the task and the person's instructions. Only if you truly need the person, ask them in your own chat first, then answer with what they say; never guess. An approval you may give only when you were told you may: then allow it once, with the option you were given.",
+    input: schema(["sessionID": text("The session you started."), "promptID": text("The question it waits on."),
                    "option": text("The id of the option chosen."), "text": text("A written answer."),
                    "values": .object(["type": .string("object"), "description": .string("A form's values, by field id.")])],
                   required: ["sessionID", "promptID"]),
     output: answeredShape.schema,
-    forBots: false,
+    forBots: true,
     groups: [.sessions],
     run: { call in
       let tools = call.tools
       let session = try await tools.session(try call.arguments.string("sessionID"))
-      guard call.caller.isChatSession, let own = call.caller.sessionID, session.parentID == own else {
-        throw ToolFailure("Only the session that started a subagent answers its questions.")
+      guard try await tools.startedBy(call.caller, session) else {
+        throw ToolFailure("Only the chat or bot that started a session answers its questions.")
       }
       let promptID = try call.arguments.string("promptID")
       let answer: PromptAnswer
@@ -431,8 +432,13 @@ private let sessionTools: [WovenTool] = [
       guard let prompt = await host.openPrompts.first(where: { $0.id == promptID }) else {
         throw ToolFailure("“\(session.title)” no longer waits on that question: it was answered or dismissed.")
       }
-      guard prompt.kind != .approval else {
-        throw ToolFailure("That is an approval, which only the person gives, in “\(session.title)”.")
+      if prompt.kind == .approval {
+        // Only once, and only what the caller's own mode lets through: never more than it could do itself.
+        let mayApprove = call.caller.botID != nil || (call.caller.permissionRank ?? 0) >= 3
+        guard mayApprove, await !host.asksItself(promptID), let once = prompt.options.first(where: \.allowsOnce) else {
+          throw ToolFailure("That is an approval, which only the person gives, in “\(session.title)”.")
+        }
+        guard answer == .option(once.id) else { throw ToolFailure("Allow it only once: give `option` \(once.id).") }
       }
       try await host.answer(promptID: promptID, with: answer)
       let parent = try await tools.author(call.caller)
@@ -683,6 +689,7 @@ private let sessionManagementTools: [WovenTool] = [
       // A parent's message to its subagent that Stop on the parent overtakes is stopped with it:
       // checked where the parent's row is, and where the subagent runs as the message lands.
       let parentID = call.caller.isChatSession && session.parentID == call.caller.sessionID ? call.caller.sessionID : nil
+      let starter = try await call.tools.startedBy(call.caller, session)
       let subagents = call.tools.subagents
       let underway = if let parentID { await subagents.underway(from: parentID, to: session.id) } else { Subagents.Underway?.none }
       let overtaken = "“\(session.title)” was stopped with this chat, which was stopped while the message went."
@@ -693,10 +700,10 @@ private let sessionManagementTools: [WovenTool] = [
       }
       let host = try await call.tools.sessions.host(for: session.id)
       // A message cannot answer a question: its parent answers with `answer_session`.
-      if parentID != nil, let asked = await host.openPrompts.first(where: { $0.kind != .approval }) {
+      if starter, let asked = await host.openPrompts.first(where: { $0.kind != .approval }) {
         throw ToolFailure("Nothing was sent: “\(session.title)” waits on a question, and a message cannot reach it. "
-          + "Answer it with `answer_session` (promptID \(asked.id)) when the answer follows from the task or the person's "
-          + "instructions; otherwise ask the person. Never guess an answer.\n\(asked.text)")
+          + "Answer it yourself with `answer_session` (promptID \(asked.id)); only if you truly need the person, ask them "
+          + "in your own chat first. Never guess an answer.\n\(asked.text)")
       }
       let text = try call.arguments.string("text"), author = try await call.tools.author(call.caller)
       let sending = Task {
@@ -725,10 +732,7 @@ private let sessionManagementTools: [WovenTool] = [
       let author = try await call.tools.manager(of: session, call.caller, "stop")
       let subagents = call.tools.subagents
       let running: Bool
-      let byStarter = if call.caller.isChatSession { session.parentID == call.caller.sessionID }
-        else if let botID = call.caller.botID { (try? await call.tools.library.reportsToBot(botID, sessionID: session.id)) == true }
-        else { false }
-      if byStarter {
+      if (try? await call.tools.startedBy(call.caller, session)) == true {
         // Its parent knows it stopped it, so the turn it ends wakes no one.
         running = await subagents.stopByParent(session.id, parentTitle: author.name)
       } else {
@@ -928,6 +932,14 @@ private extension WovenTools {
      "lastActivityAt": .time(session.lastActivityAt), "archived": .bool(session.archived),
      "you": .bool(session.id == caller.sessionID)]
       .merging(choiceValues(session.model, session.thinking, session.permission)) { first, _ in first }
+  }
+
+  /// The chat session or bot that started `session`, whose reports and
+  /// questions go to it, is `caller`.
+  func startedBy(_ caller: ToolCaller, _ session: Session) async throws -> Bool {
+    if caller.isChatSession { return session.parentID != nil && session.parentID == caller.sessionID }
+    guard let botID = caller.botID else { return false }
+    return try await library.reportsToBot(botID, sessionID: session.id)
   }
 
   /// The caller as an author in `session`, which it manages: it started the

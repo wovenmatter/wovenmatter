@@ -250,7 +250,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends: a bot hears it in the chat it started the session from.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends, and each question it stops on comes to you to answer: a bot hears them in the chat it started the session from.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -442,7 +442,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Answer the question one of your subagents waits on, as the person would in its chat: an option's id, a written answer, or a form's values, by the `promptID` its question gave.\nOnly a question or form, never an approval, which only the person gives. Answer only what follows from the task or the person's instructions; otherwise ask the person first.",
+    "description" : "Answer the question a session you started waits on, as the person would in its chat: an option's id, a written answer, or a form's values, by the `promptID` its question gave.\nAnswer it yourself from the task and the person's instructions. Only if you truly need the person, ask them in your own chat first, then answer with what they say; never guess. An approval you may give only when you were told you may: then allow it once, with the option you were given.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -456,7 +456,7 @@
           "type" : "string"
         },
         "sessionID" : {
-          "description" : "Your subagent.",
+          "description" : "The session you started.",
           "type" : "string"
         },
         "text" : {

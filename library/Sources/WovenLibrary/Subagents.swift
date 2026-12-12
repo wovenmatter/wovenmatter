@@ -224,6 +224,19 @@ extension Library {
     }
   }
 
+  /// The machine hosting the bot that wrote the session's first message,
+  /// which takes what the session asks once its bot chat is gone.
+  public func botsHost(startedBy sessionID: String) async throws -> String? {
+    try await read { db in
+      try db.query("""
+        SELECT b.machine_id FROM bots b WHERE b.deleted = 0 AND b.id = (
+          SELECT json_extract(author, '$.botID') FROM session_items
+          WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
+          ORDER BY sequence LIMIT 1)
+        """, [.text(sessionID)]).first?.text("machine_id")
+    }
+  }
+
   /// Sessions a bot this machine hosts started from a chat that is gone (its
   /// thread deleted, or saved under another session as the bots moved here),
   /// which wake it: each with that bot and conversation, when its chat went

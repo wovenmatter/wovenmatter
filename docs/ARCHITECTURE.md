@@ -521,7 +521,7 @@ machine given, else in none. A started session is listed from the moment
 it exists, before its first message goes in. Sessions the person starts
 have no parent. A bot's start makes the session the subagent of the bot
 chat it spoke from (its main chat from the Forum), which gets its reports
-and none of the rest that follows: no limits, questions, waits or Stop.
+and questions and none of the rest that follows: no limits, waits or Stop.
 A subagent is an ordinary chat on its own runtime and machine, which the
 person can open, answer, change and stop.
 
@@ -590,10 +590,21 @@ person can open, answer, change and stop.
   prompt's id and options, once per prompt, saved in the same kind of notice,
   and told again when the owners reconnect; one is forgotten once the
   subagent's synced transcript shows the turn it was asked in has ended,
-  as when its server stopped with it open. The parent may answer it with
-  `answer_session`, and cannot decline. An approval is the person's alone
-  and wakes no parent, as a harness may ask one for each tool call; the
-  parent sees it in `read_session` and `wait_session`. A subagent with
+  as when its server stopped with it open. The parent answers it itself
+  with `answer_session`, and cannot decline; only when it truly needs the
+  person does it ask them, in its own chat, and answer with what they say.
+  A bot chat is told as it is told reports, by a delivery id made from the
+  session and the prompt, and its bot answers with `answer_session` too; a
+  question of a session whose bot chat is gone is told to the bots host,
+  and said again there when the bots move. A question answered, by the
+  parent or the person, is no longer open, so the other's answer is refused
+  and nothing more is told. An approval wakes only a parent that may give
+  it, as a harness may ask one for each tool call: a chat whose own
+  permission mode asks for nothing (the ceiling of its subagents'), or a
+  bot chat, whose bot's starts have no ceiling. That parent may allow it
+  once, by its allow-once option, and nothing broader; any other approval,
+  and Woven's own (a move), is the person's alone, in the subagent's chat.
+  Every parent sees one in `read_session` and `wait_session`. A subagent with
   several prompts open has each told and forgotten apart, and waits on an
   approval before a question. `send_to_session` from the parent to a subagent with an open
   question is refused. The subagent's chat shows who answered.
