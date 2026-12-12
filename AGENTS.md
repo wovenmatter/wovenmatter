@@ -25,13 +25,14 @@
   build folder. Tests must not consume provider services.
 - Keep one-off audit reports, generated coverage inventories, and review evidence
   out of Git. Record results in PR descriptions or external build artifacts.
-- Release, installation, publication, and delivery require an explicit request.
-  Always build and verify a private draft, then present its user-facing release
-  description to Trey and wait for his explicit approval before publication.
-  Version confirmation alone does not authorize publication. Releases are built
-  on this Mac with `scripts/cut-release.sh build` and `ship`; GitHub only signs
-  and notarizes them. Release preparation never reruns CI.
-  For releases, use `.agents/skills/cut-release-wovenmatter/SKILL.md`.
+- Manual releases, installation, publication and delivery require an explicit
+  request. For manual publication verify the private draft and obtain Trey's
+  explicit approval of the exact description for that commit. Version
+  confirmation alone is insufficient. Only the separately authorized Mac Mini
+  scheduled desktop job may publish under standing authority, without per-run
+  approval. Never use `--approved-notes` for that job. Both paths build locally,
+  sign and notarize on GitHub, verify privately, and read back publication.
+  Follow `.agents/skills/cut-release-wovenmatter/SKILL.md`.
 - `ios/` is not part of the build. Leave it alone.
 
 ## Dependencies
@@ -58,8 +59,9 @@ Follow [the dependency policy](docs/DEPENDENCIES.md).
   dependency upkeep belongs in Codex or on an owned machine, configured
   separately from repository CI.
 - Bundled signed or offline components reach users only through app delivery.
-- When cutting a release, first run `scripts/release-check.py` on this Mac, never
-  on GitHub. Update anything outdated in one development PR and report known
-  vulnerabilities, as the release skill describes. Release builds consume the
-  lockfiles and runtime records committed on the release commit without
-  resolving fresh versions.
+- Release preparation uses only `scripts/release-check.py --security-only` on
+  the Mac against the exact release commit. Report ordinary findings, hold for
+  confirmed serious exposure in shipped code, known exploitation or incomplete
+  required checks after retry. Consume committed selections. Keep freshness
+  checks, updates and dependency PRs in maintenance. Never wait for a merge
+  or trigger, rerun or wait for CI as part of release preparation.

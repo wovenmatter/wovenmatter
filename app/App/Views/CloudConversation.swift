@@ -306,7 +306,7 @@ struct CloudConversation: View {
                     guard isActivePanel, let session, conversation != nil else { return }
                     session.pick(RuntimeKind(rawValue: raw.trimmingCharacters(in: .whitespaces)))
                 }
-                // `choose:model=ID`, `choose:thinking=ID` or `choose:permission=ID`
+                // `choose:model=ID`, `choose:thinking=ID`, `choose:speed=ID` or `choose:permission=ID`
                 // chooses as the composer's menus do, in this chat or the new chat.
                 .debugCommand("choose:") { value in
                     guard isActivePanel else { return }
@@ -315,6 +315,7 @@ struct CloudConversation: View {
                     let change = switch parts[0] {
                     case "model": SessionSettingsChange(model: parts[1])
                     case "thinking": SessionSettingsChange(thinking: parts[1])
+                    case "speed": SessionSettingsChange(speed: parts[1])
                     default: SessionSettingsChange(permission: parts[1])
                     }
                     if conversation != nil { choose(change) } else { newChat?.onChange(change) }
@@ -661,6 +662,7 @@ struct CloudConversation: View {
             onSelectModel: { newChat.onChange(SessionSettingsChange(model: $0)) },
             onSelectThinking: { newChat.onChange(SessionSettingsChange(thinking: $0)) },
             onSelectPermission: { newChat.onChange(SessionSettingsChange(permission: $0)) },
+            onSelectSpeed: { newChat.onChange(SessionSettingsChange(speed: $0)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in
@@ -680,6 +682,9 @@ struct CloudConversation: View {
             deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
             onSelectProject: newChat.onSelectProject,
+            worktree: newChat.worktree,
+            worktreeSelectionDisabled: sendInProgress,
+            onSelectWorktree: newChat.onSelectWorktree,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
@@ -689,6 +694,11 @@ struct CloudConversation: View {
                                     connected: model.machines.connection(for: newChat.draft.machineID) != nil,
                                     options: model.settings.runtimeOptions[newChat.draft.runtime])) {
             await loadOptions(of: newChat)
+        }
+        // Again when its device comes online.
+        .task(id: [newChat.draft.folderID, model.machines.machine(id: newChat.draft.machineID)?.isOnline.description]) {
+            guard let folderID = newChat.draft.folderID else { return }
+            await model.workspace.loadFolderRepository(folderID, machineID: newChat.draft.machineID)
         }
     }
 
@@ -761,6 +771,7 @@ struct CloudConversation: View {
             onSelectModel: { selection in choose(SessionSettingsChange(model: selection)) },
             onSelectThinking: { selection in choose(SessionSettingsChange(thinking: selection)) },
             onSelectPermission: { selection in choose(SessionSettingsChange(permission: selection)) },
+            onSelectSpeed: { selection in updateSettings(SessionSettingsChange(speed: selection)) },
             onAttachmentAction: onAttachmentAction,
             onRemoveAttachment: onRemoveAttachment,
             onOpenAttachment: { file in

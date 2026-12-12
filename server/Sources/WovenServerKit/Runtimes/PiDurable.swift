@@ -40,39 +40,7 @@ public final class PiDurableRuntime: Runtime {
   }
 
   private var entry: URL { agent.appendingPathComponent("src/main.mjs") }
-  private var environment: [String: String] {
-    var environment = ["WOVEN_PI_DATA": data.path]
-    if let root = selectedSDK.root { environment["WOVEN_PI_SDK"] = root.path }
-    return environment
-  }
-
-  // A separately updated SDK can outlive the app that installed it. Recheck
-  // for each child and give Node the resolved folder, so status and new
-  // sessions agree even when the bundle caught up with the external SDK.
-  var selectedSDK: (root: URL?, version: String?) {
-    let external = data.appendingPathComponent("sdk/current").resolvingSymlinksInPath()
-    func version(_ root: URL) -> String? {
-      let file = root.appendingPathComponent("node_modules/@earendil-works/pi-durable/package.json")
-      guard let bytes = try? Data(contentsOf: file) else { return nil }
-      return (try? JSONDecoder().decode([String: JSONValue].self, from: bytes))?["version"]?.string
-    }
-    func newer(_ installed: String, than bundled: String) -> Bool {
-      // Ignore build metadata. A stable npm release wins over a matching prerelease.
-      func parts(_ version: String) -> [Substring] {
-        version.prefix { $0 != "+" }.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-      }
-      let a = parts(installed), b = parts(bundled)
-      let order = String(a[0]).compare(String(b[0]), options: .numeric)
-      if order != .orderedSame { return order == .orderedDescending }
-      if a.count != b.count { return a.count < b.count }
-      return a.count > 1 && String(a[1]).compare(String(b[1]), options: .numeric) == .orderedDescending
-    }
-    let bundled = version(agent)
-    if let installed = version(external), bundled.map({ newer(installed, than: $0) }) ?? true {
-      return (external, installed)
-    }
-    return (nil, bundled)
-  }
+  private var environment: [String: String] { ["WOVEN_PI_DATA": data.path] }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     guard let node = Resources.node else { throw RuntimeError.failed("Pi Durable needs Node, which is not on this machine.") }
@@ -83,6 +51,11 @@ public final class PiDurableRuntime: Runtime {
     if start.sessionID == "options" { childEnvironment["WOVEN_PI_DISCOVERY"] = "1" }
     let profile = ACPProfile(
       kind: .piDurable, executable: node, arguments: [entry.path], environment: childEnvironment,
+      launchFiles: { [data, agent, entry] in
+        let manifest = "node_modules/@earendil-works/pi-durable/package.json"
+        return RuntimeFiles([entry.path, agent.appendingPathComponent(manifest).path,
+                             data.appendingPathComponent("sdk/current/" + manifest).path])
+      },
       handleRequest: { method, _ in
         let secrets = credentials.current
         switch method {
@@ -130,12 +103,13 @@ public final class PiDurableRuntime: Runtime {
   public func status() async -> RuntimeStatus {
     let name = "Pi Durable"
     guard Resources.node != nil else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Node is not installed.") }
-    guard let version = selectedSDK.version else {
-      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK is not installed.")
+    let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil)
+    guard let version = result?["sdkVersion"]?.string else {
+      return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK could not load.")
     }
     // A model server's models need no sign-in.
     let servers = (try? await credentials.current?.localModelServers()) ?? []
-    let signIns = await self.signIns()
+    let signIns = await self.signIns(result)
     return RuntimeStatus(runtime: kind, name: name, installed: true, version: version,
                          signedIn: servers.isEmpty ? signIns.map { $0.contains { $0.connected } } : true)
   }
@@ -158,7 +132,11 @@ public final class PiDurableRuntime: Runtime {
 
   /// Every provider Pi Durable reaches, with whether this machine is connected.
   func signIns() async -> [SignIn]? {
-    guard let result = try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil),
+    await signIns(try? await control(.object(["action": .string("providers")]), events: { _ in }, answers: nil))
+  }
+
+  private func signIns(_ response: JSONValue?) async -> [SignIn]? {
+    guard let result = response,
           let providers = result["providers"]?.array else { return nil }
     let secrets = credentials.current
     // The Claude subscription is Claude Code's own sign-in on this machine. Its saved

@@ -104,6 +104,9 @@ public struct StartSession: Request {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  /// One of the model's speeds (`SessionConfiguration.modelSpeeds`), for
+  /// its first turn on; one the model does not offer is left alone.
+  public var speed: String?
   /// The groups of Woven tools it may use.
   public var tools: Set<ToolGroup>?
   public var text: String
@@ -112,20 +115,25 @@ public struct StartSession: Request {
   public var context: String?
   /// The machine whose app the person sent it from, as `SendTurn.fromMachine`.
   public var fromMachine: String?
+  /// It works in a new worktree of its folder's git repository, on a new
+  /// branch from the default branch of `origin`, rather than in the folder.
+  public var worktree: Bool
   public init(runtime: RuntimeKind, title: String, folderID: String? = nil, model: String? = nil, thinking: String? = nil,
-              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
-              context: String? = nil, fromMachine: String? = nil) {
+              permission: String? = nil, speed: String? = nil, tools: Set<ToolGroup>? = nil, text: String,
+              attachments: [Attachment] = [], context: String? = nil, fromMachine: String? = nil, worktree: Bool = false) {
     self.runtime = runtime
     self.title = title
     self.folderID = folderID
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
     self.tools = tools
     self.text = text
     self.attachments = attachments
     self.context = context
     self.fromMachine = fromMachine
+    self.worktree = worktree
   }
 }
 
@@ -326,7 +334,7 @@ public struct SendTurn: Request {
   }
 }
 
-/// Changes a session's model, thinking level or permission mode. Fields left
+/// Changes a session's model, thinking level, permission mode or speed. Fields left
 /// nil stay. Starts the runtime's process if it is not running. Replies with
 /// the configuration the runtime confirmed.
 public struct ConfigureSession: Request {
@@ -336,11 +344,15 @@ public struct ConfigureSession: Request {
   public var model: String?
   public var thinking: String?
   public var permission: String?
-  public init(sessionID: String, model: String? = nil, thinking: String? = nil, permission: String? = nil) {
+  /// One of the configuration's `speeds`.
+  public var speed: String?
+  public init(sessionID: String, model: String? = nil, thinking: String? = nil, permission: String? = nil,
+              speed: String? = nil) {
     self.sessionID = sessionID
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
   }
 }
 
@@ -599,6 +611,20 @@ public struct DeleteFolder: Request {
     self.deleteDirectory = deleteDirectory
     self.projectID = projectID
   }
+}
+
+/// Whether a folder of the machine of the server asked is in a git
+/// repository with a commit, so a new chat there may work in a new worktree.
+public struct CheckFolderRepository: Request {
+  public static let method = "folders.repository"
+  public typealias Reply = FolderRepository
+  public var folderID: String
+  public init(folderID: String) { self.folderID = folderID }
+}
+
+public struct FolderRepository: Codable, Sendable, Hashable {
+  public var isRepository: Bool
+  public init(isRepository: Bool) { self.isRepository = isRepository }
 }
 
 /// The directories directly inside `path` on the machine of the server asked

@@ -58,7 +58,16 @@ extension SettingsStore {
                                                 last: last, levels: { options?.modelThinkingLevels[$0] })
         if let thinking = chosen.thinking { choices.thinking = thinking }
         if let permission = chosen.permission { choices.permission = permission }
-        return sessionSettings(choices: choices, options: options)
+        var settings = sessionSettings(choices: choices, options: options)
+        // The model's speeds on that machine's sign-in, as its server last read them.
+        if let model = choices.model, let speeds = here?.modelSpeeds[model], speeds.count > 1 {
+            settings?.speeds = speeds.map(\.id)
+            settings?.speedOptionMetadata = Dictionary(
+                speeds.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },
+                uniquingKeysWith: { first, _ in first })
+            settings?.speed = chosen.speed
+        }
+        return settings
     }
 
     /// A chat's choices with the options and slash commands its runtime last
@@ -201,23 +210,26 @@ extension SettingsStore {
 
 extension SessionSettings {
     /// Settings from a runtime's own choices and option lists.
-    init(model: String?, thinking: String?, permission: String?, models: [SessionOption], thinkingLevels: [SessionOption],
-         permissionModes: [SessionOption], commands: [SessionCommand] = []) {
+    init(model: String?, thinking: String?, permission: String?, speed: String? = nil, models: [SessionOption],
+         thinkingLevels: [SessionOption], permissionModes: [SessionOption], speeds: [SessionOption] = [],
+         commands: [SessionCommand] = []) {
         func metadata(_ options: [SessionOption]) -> [String: SessionOptionMetadata] {
             Dictionary(options.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },
                        uniquingKeysWith: { first, _ in first })
         }
-        self.init(model: model, thinking: thinking, permission: permission, modelOptions: models.map(\.id),
+        self.init(model: model, thinking: thinking, permission: permission, speed: speed, modelOptions: models.map(\.id),
                   thinkingLevels: thinkingLevels.map(\.id), permissionOptions: permissionModes.map(\.id),
-                  modelOptionMetadata: metadata(models), thinkingOptionMetadata: metadata(thinkingLevels),
-                  permissionOptionMetadata: metadata(permissionModes),
+                  speeds: speeds.map(\.id), modelOptionMetadata: metadata(models),
+                  thinkingOptionMetadata: metadata(thinkingLevels), permissionOptionMetadata: metadata(permissionModes),
+                  speedOptionMetadata: metadata(speeds),
                   slashCommands: commands.map { SessionSlashCommand(name: $0.name, detail: $0.detail, argumentHint: $0.hint) })
     }
 
     init(_ configuration: SessionConfiguration) {
         self.init(model: configuration.model, thinking: configuration.thinking, permission: configuration.permission,
-                  models: configuration.models, thinkingLevels: configuration.thinkingLevels,
-                  permissionModes: configuration.permissionModes, commands: configuration.commands)
+                  speed: configuration.speed, models: configuration.models, thinkingLevels: configuration.thinkingLevels,
+                  permissionModes: configuration.permissionModes, speeds: configuration.speeds,
+                  commands: configuration.commands)
     }
 }
 
@@ -225,4 +237,31 @@ extension SessionSettings {
 struct RuntimeOptionsUnknown: LocalizedError {
     let runtime: AgentRuntimeKind
     var errorDescription: String? { "Start a chat with \(runtime.displayName) on this machine to see its options." }
+}
+
+/// Whether a new chat in a git repository starts in a new worktree rather than
+/// in its folder: the synced setting for every project (`newChatWorktreeSetting`),
+/// unless its project has its own.
+extension SettingsStore {
+    /// For every project; true unless set to start new chats in their folder.
+    var newChatWorktree: Bool { values[newChatWorktreeSetting()] != .bool(false) }
+
+    /// A project's own choice; nil when it follows the one for every project.
+    func newChatWorktree(override projectID: String) -> Bool? {
+        if case .bool(let worktree) = values[newChatWorktreeSetting(projectID)] { worktree } else { nil }
+    }
+
+    /// Where a new chat in `projectID` starts.
+    func newChatWorktree(projectID: String?) -> Bool {
+        projectID.flatMap { newChatWorktree(override: $0) } ?? newChatWorktree
+    }
+
+    func setNewChatWorktree(_ worktree: Bool) async throws {
+        try await set(newChatWorktreeSetting(), to: worktree ? .null : .bool(false))
+    }
+
+    /// Nil makes `projectID` follow the choice for every project.
+    func setNewChatWorktree(_ worktree: Bool?, projectID: String) async throws {
+        try await set(newChatWorktreeSetting(projectID), to: worktree.map(WovenProtocol.JSONValue.bool) ?? .null)
+    }
 }

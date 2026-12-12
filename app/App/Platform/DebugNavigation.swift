@@ -362,13 +362,19 @@ enum DebugNavigationSignal {
             last = point
         }
 
+        /// Posted to the app's frontmost window under the point, a popover
+        /// over the main window included, as a real click lands.
         static func post(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) {
             guard let content = window.contentView else { return }
             let local = NSPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
+            let screen = window.convertPoint(toScreen: content.convert(local, to: nil))
+            let target = (NSWindow.windowNumbers(options: []) ?? [])
+                .compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+                .first { $0.isVisible && $0.frame.contains(screen) } ?? window
             number += 1
             guard let event = NSEvent.mouseEvent(
-                with: type, location: content.convert(local, to: nil), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                with: type, location: target.convertPoint(fromScreen: screen), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
                 eventNumber: number, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
             NSApp.postEvent(event, atStart: false)
         }

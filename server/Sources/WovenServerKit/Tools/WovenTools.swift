@@ -211,7 +211,7 @@ final class WovenTools: Sendable {
   }
 
   /// The tools whose sessions may run with no more permission than the chat session that calls them.
-  static let ceilingTools: Set<String> = ["start_session", "configure_session"]
+  static let ceilingTools: Set<String> = ["start_session", "configure_session", "create_scheduled_task", "change_scheduled_task"]
 
   /// With `timeout`, an owner that does not answer within it fails the call,
   /// which it may still carry out.
