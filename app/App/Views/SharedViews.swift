@@ -486,6 +486,8 @@ struct ConversationRow: View {
     /// The chat's pin in the Inbox, in the Inbox.
     var inboxPin: RowPin? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
+    /// The chevron that shows or hides the chats it manages; nil while it manages none.
+    var managedChats: ManagedChatsDisclosure? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
     let action: () -> Void
@@ -524,10 +526,14 @@ struct ConversationRow: View {
                 selected: selected,
                 hovered: hovered,
                 activity: activityPresentation,
-                showsSettle: hovered && inboxAction != nil
+                showsSettle: hovered && inboxAction != nil,
+                leavesChevronRoom: managedChats != nil
             )
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
+        .overlay(alignment: .bottom) {
+            if let managedChats { ManagedChatsDisclosureOverlay(disclosure: managedChats, title: presentation.title) }
+        }
         .overlay(alignment: .topTrailing) {
             if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
         }
@@ -536,7 +542,10 @@ struct ConversationRow: View {
         .accessibilityValue(accessibility.value
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
-        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
+        .accessibilityActions {
+            if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
+            if let managedChats { Button(managedChats.expanded ? "Hide chats" : "Show chats", action: managedChats.toggle) }
+        }
         .scrollAwareHover($hovered, token: "conversation:\(conversation.id)")
         .onChange(of: hovered) { _, isHovered in
             hoverCardTask?.cancel()
@@ -637,6 +646,9 @@ struct ConversationRowLabel: View {
     let activity: ConversationActivityPresentation
     /// The time gives its place to the settle button laid over the row.
     var showsSettle = false
+    /// The second line stops short of the chevron laid over its end
+    /// (`ManagedChatsDisclosureOverlay`).
+    var leavesChevronRoom = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -669,6 +681,7 @@ struct ConversationRowLabel: View {
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
             }
+            .padding(.trailing, leavesChevronRoom ? 20 : 0)
         }
         .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
     }

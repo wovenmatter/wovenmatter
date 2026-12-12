@@ -635,10 +635,14 @@ person can open, answer, change and stop.
   its parent. Over the composer, a chat with subagents shows how many are
   working, waiting, failed and done, which opens their whole tree, each
   row what its card shows. While its parent is listed and not in
-  Trash, a subagent's chat is neither unread nor in the Inbox unless it
-  waits for the person's approval; a pin in the Inbox keeps it there. The
+  Trash, a subagent's chat is neither unread nor placed in the Inbox unless
+  it waits for the person's approval; a pin in the Inbox keeps it there. The
   parent's row in the sidebar and the Inbox says "Needs approval" or "Needs
   input" while one of its subagents, however deep, waits, else how many work.
+  In a project's list and the Inbox, a subagent whose parent is listed is
+  drawn from `parent_id` as a line under it, from any project or device,
+  rather than as a row of its own, unless it is pinned there; a line its
+  parent looks after never places the parent's row.
 
 ### Switching harness
 
@@ -908,8 +912,8 @@ settled, from every project. It is drawn from what the UI already reads
 and has no request of its own. Settling is
 a session's `settled_at`, synced like `read_at`: the newest item when it was
 settled. The session reads as settled until a newer item is shown, so new
-activity brings it back to the Inbox. A subagent's chat is left out while
-its parent looks after it (see Subagents). A pin in the Inbox is a session's
+activity brings it back to the Inbox. A subagent's chat is no row of its own
+while its parent looks after it, only a line under its parent (see Subagents). A pin in the Inbox is a session's
 `inbox_pinned`, apart from `pinned`, its pin in its project or among its bot's
 threads: neither changes the other. Settling a session clears `inbox_pinned`,
 bringing it back leaves it clear, and pinning a settled one un-settles it.

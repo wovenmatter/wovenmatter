@@ -7,22 +7,43 @@ enum InboxKind: String, CaseIterable, Sendable {
     case bots
 }
 
-/// One Inbox row: a chat, a bot's channel or thread, the Forum or a Forum thread.
+/// One Inbox row: a chat with the chats it started as lines under it, a bot's
+/// channel or thread, the Forum or a Forum thread. A chat and its lines go
+/// together.
 private enum InboxItem: Identifiable {
-    case chat(WorkspaceConversationRecord)
+    case chat(WorkspaceConversationRecord, lines: [ManagedChatLine])
     case bot(BotChatSummary)
 
     var id: String {
         switch self {
-        case .chat(let chat): "chat:\(chat.id)"
+        case .chat(let chat, _): "chat:\(chat.id)"
         case .bot(let chat): "bot:\(chat.sessionID)"
         }
     }
 
     var sessionID: String {
         switch self {
-        case .chat(let chat): chat.id
+        case .chat(let chat, _): chat.id
         case .bot(let chat): chat.sessionID
+        }
+    }
+
+    /// The chat and the chats under it.
+    var chats: [WorkspaceConversationRecord] {
+        switch self {
+        case .chat(let chat, let lines): [chat] + lines.map(\.conversation)
+        case .bot: []
+        }
+    }
+
+    /// The chat and the chats under it the person looks after: not those their
+    /// parent does (`WorkspaceStore.quieted`), whose work its row's subagent
+    /// badge shows. They place it: by the newest, Working while any is, and
+    /// settled once all are.
+    var ownChats: [WorkspaceConversationRecord] {
+        switch self {
+        case .chat(let chat, let lines): [chat] + lines.map(\.conversation).filter { !$0.isQuiet }
+        case .bot: []
         }
     }
 
@@ -35,12 +56,12 @@ private enum InboxItem: Identifiable {
 
     /// Dragged onto a project, it moves there: an agent's chat, not a bot's.
     var movesToProject: Bool {
-        if case .chat(let chat) = self { chat.runtimeKind != nil } else { false }
+        if case .chat(let chat, _) = self { chat.runtimeKind != nil } else { false }
     }
 
     var date: Date {
         switch self {
-        case .chat(let chat): chat.lastMessageAt ?? .distantPast
+        case .chat: ownChats.compactMap(\.lastMessageAt).max() ?? .distantPast
         case .bot(let chat): chat.lastActivityAt
         }
     }
@@ -48,7 +69,7 @@ private enum InboxItem: Identifiable {
     /// Its place among those pinned in the Inbox; 0 when it is not.
     var pinOrder: Int64 {
         switch self {
-        case .chat(let chat): chat.inboxPinOrder
+        case .chat(let chat, _): chat.inboxPinOrder
         case .bot(let chat): chat.inboxPinOrder
         }
     }
@@ -57,7 +78,7 @@ private enum InboxItem: Identifiable {
 
     var isSettled: Bool {
         switch self {
-        case .chat(let chat): chat.isSettled
+        case .chat: ownChats.allSatisfy(\.isSettled)
         case .bot(let chat): chat.isSettled
         }
     }
@@ -107,6 +128,7 @@ struct SidebarInboxPage: View {
     @State private var settledLimit = 10
     @State private var scrollHoverCoordinator = ScrollHoverCoordinator()
     @State private var conversationDetailCardState = ConversationDetailCardState()
+    @AppStorage(AgentDisclosureStore.storageKey) private var disclosureRaw = "[]"
 
     var body: some View {
         let items = self.items
@@ -176,16 +198,23 @@ struct SidebarInboxPage: View {
     }
 
     /// A thread's running turn, waiting on the person or not; nil while none runs.
+    /// A chat's is also that of the chats under it the person looks after.
     private func activity(_ item: InboxItem) -> SessionActivity? {
         switch item {
-        case .chat(let chat):
-            switch chat.activity {
-            case .blocked: return .blocked
-            case .working: return .working
-            case .idle, .failed: return runningConversationIDs.contains(chat.id) ? .working : nil
-            }
+        case .chat:
+            let activities = item.ownChats.map(activity)
+            if activities.contains(.blocked) { return .blocked }
+            return activities.contains(.working) ? .working : nil
         case .bot(let chat):
             return bots.isRunning(chat.target) ? .working : nil
+        }
+    }
+
+    private func activity(_ chat: WorkspaceConversationRecord) -> SessionActivity? {
+        switch chat.activity {
+        case .blocked: .blocked
+        case .working: .working
+        case .idle, .failed: runningConversationIDs.contains(chat.id) ? .working : nil
         }
     }
 
@@ -236,12 +265,25 @@ struct SidebarInboxPage: View {
         // Each folder's project name.
         let projectNames = Dictionary(folders.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first })
         if showsChats {
-            items += conversations.filter { chat in
-                !chat.isArchived && !model.workspace.isQuietSubagent(chat)
+            // A chat that another chat in the list started is a line under it, from
+            // any device or project; the search keeps a chat whose line matches. A
+            // subagent its parent looks after is never a row of its own.
+            let chosen = conversations.filter { chat in
+                !chat.isArchived
                     && (machineID == nil || chat.machineID == machineID)
                     && (projectID == nil || chat.folderID.map(chosenFolders.contains) == true)
-                    && matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
-            }.map(InboxItem.chat)
+            }
+            func matching(_ chat: WorkspaceConversationRecord) -> Bool {
+                matches(chat.title, chat.lastMessagePreview, chat.folderID.flatMap { projectNames[$0] })
+            }
+            let tree = ManagedChatTree(all: conversations)
+            let roots = tree.roots(of: chosen) { $0.inboxPinOrder != 0 }
+                .filter { !model.workspace.isQuietSubagent($0) }
+            let rootIDs = Set(roots.map(\.id))
+            for chat in roots {
+                let lines = tree.lines(under: chat.id, excluding: rootIDs, include: matching)
+                if matching(chat) || !lines.isEmpty { items.append(.chat(chat, lines: lines)) }
+            }
         }
         if showsBots {
             items += bots.chatSummaries.filter { chat in
@@ -265,7 +307,7 @@ struct SidebarInboxPage: View {
 
     private func isSelected(_ item: InboxItem) -> Bool {
         switch item {
-        case .chat(let chat): selection.isSelected(chat.id)
+        case .chat: item.chats.contains { selection.isSelected($0.id) }
         case .bot(let chat):
             selectedBotTarget?.botID == chat.target.botID && selectedBotTarget?.conversationID == chat.target.conversationID
         }
@@ -278,12 +320,33 @@ struct SidebarInboxPage: View {
             if let next = rest.first { open(next) }
         }
         model.workspace.setSettled(id: item.sessionID, settled: true)
+        // The chats under it go with it.
+        for chat in item.chats.dropFirst() where !chat.isSettled {
+            model.workspace.setSettled(id: chat.id, settled: true)
+        }
     }
 
     private func inboxAction(_ item: InboxItem, order: [InboxItem]) -> InboxRowAction {
         item.isSettled
             ? .unsettle { model.workspace.setSettled(id: item.sessionID, settled: false) }
             : .settle { settle(item, order: order) }
+    }
+
+    /// A line's own Settle or Un-settle, from its menu; none for one its parent
+    /// looks after, which never places its row.
+    private func inboxAction(_ line: ManagedChatLine) -> InboxRowAction? {
+        guard !line.conversation.isQuiet else { return nil }
+        return line.conversation.isSettled
+            ? .unsettle { model.workspace.setSettled(id: line.id, settled: false) }
+            : .settle { model.workspace.setSettled(id: line.id, settled: true) }
+    }
+
+    /// A line's pin in the Inbox: pinned, it is a row of its own there.
+    private func pin(_ line: ManagedChatLine) -> RowPin {
+        RowPin(
+            isPinned: line.conversation.inboxPinOrder != 0,
+            setPinned: { model.workspace.setInboxPinned(id: line.id, pinned: $0) },
+            move: { model.workspace.moveInboxPin(id: line.id, to: $0) })
     }
 
     private func pin(_ item: InboxItem, neighbors: PinnedNeighbors?) -> RowPin {
@@ -295,40 +358,57 @@ struct SidebarInboxPage: View {
 
     private func open(_ item: InboxItem) {
         switch item {
-        case .chat(let chat): actions.onSelectConversation(chat.id)
+        case .chat(let chat, _): actions.onSelectConversation(chat.id)
         case .bot(let chat): actions.onSelectBot(chat.target)
         }
     }
 
+    /// A thread's row; a chat's lines go under it, and only its own row moves.
+    @ViewBuilder
     private func row(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors? = nil,
                      target: DropTarget? = nil) -> some View {
-        rowContent(item, order: order, pinnedNeighbors: pinnedNeighbors)
-            .movable(.conversation(item.sessionID), target: target, draggable: target != nil || item.movesToProject)
-    }
-
-    @ViewBuilder
-    private func rowContent(_ item: InboxItem, order: [InboxItem], pinnedNeighbors: PinnedNeighbors?) -> some View {
         switch item {
-        case .chat(let chat):
+        case .chat(let chat, let lines):
             let agent = agents.first { $0.id == chat.agentID }
-            SidebarSelectedRow(selection: selection, conversationID: chat.id) { selected in
-                ConversationRow(
-                    presentation: ListPresentationCache.shared.presentation(
-                        for: chat,
-                        agent: agent,
-                        machine: machines.first { $0.id == chat.machineID },
-                        foldersByID: Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
-                        timeContext: ListTimeContext.current
-                    ),
-                    selected: selected,
-                    isRunning: runningConversationIDs.contains(chat.id),
-                    detailCardState: $conversationDetailCardState,
-                    onConversationAction: actions.onConversationAction,
-                    inboxAction: inboxAction(item, order: order),
-                    inboxPin: pin(item, neighbors: pinnedNeighbors),
-                    onPress: { actions.onPrepareConversation($0 ? chat.id : nil) }
-                ) {
-                    actions.onSelectConversation(chat.id)
+            let key = ManagedChatsDisclosure.key(chat.id)
+            // A search shows the lines it kept.
+            let expanded = AgentDisclosureStore.isExpanded(key, in: disclosureRaw) || !query.isEmpty
+            VStack(alignment: .leading, spacing: 0) {
+                SidebarSelectedRow(selection: selection, conversationID: chat.id) { selected in
+                    ConversationRow(
+                        presentation: ListPresentationCache.shared.presentation(
+                            for: chat,
+                            agent: agent,
+                            machine: machines.first { $0.id == chat.machineID },
+                            foldersByID: Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                            timeContext: ListTimeContext.current
+                        ),
+                        selected: selected,
+                        isRunning: runningConversationIDs.contains(chat.id),
+                        detailCardState: $conversationDetailCardState,
+                        onConversationAction: actions.onConversationAction,
+                        inboxAction: inboxAction(item, order: order),
+                        inboxPin: pin(item, neighbors: pinnedNeighbors),
+                        managedChats: lines.isEmpty ? nil : ManagedChatsDisclosure(expanded: expanded) { AgentDisclosureStore.toggle(key, in: &disclosureRaw) },
+                        onPress: { actions.onPrepareConversation($0 ? chat.id : nil) }
+                    ) {
+                        actions.onSelectConversation(chat.id)
+                    }
+                }
+                .movable(.conversation(chat.id), target: target, draggable: target != nil || item.movesToProject)
+                // The open chat shows while the lines are hidden.
+                ForEach(expanded ? lines : lines.filter { selection.isSelected($0.id) }.map(\.alone)) { line in
+                    ManagedChatLineRow(
+                        line: line,
+                        selection: selection,
+                        isRunning: activity(line.conversation) != nil,
+                        inboxAction: inboxAction(line),
+                        inboxPin: pin(line),
+                        onConversationAction: actions.onConversationAction,
+                        onPress: { actions.onPrepareConversation($0 ? line.id : nil) }
+                    ) {
+                        actions.onSelectConversation(line.id)
+                    }
                 }
             }
             .transition(.opacity)
@@ -342,6 +422,7 @@ struct SidebarInboxPage: View {
             ) {
                 actions.onSelectBot(chat.target)
             }
+            .movable(.conversation(chat.sessionID), target: target, draggable: target != nil)
             .transition(.opacity)
         }
     }
