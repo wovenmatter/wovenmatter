@@ -4,6 +4,7 @@ import WovenProtocol
 
 /// Requests about the runtimes on this machine and Pi Durable's sign-ins.
 func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets: Secrets) {
+  registerRuntimeDiscovery(&router, sessions: sessions)
   let flows = SignInFlows()
   let lastStatuses = Mutex<[RuntimeKind: RuntimeStatus]>([:])
 
@@ -24,6 +25,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
           var status = await firstOf(seconds: statusLimit, or: late) {
             let status = await runtime.status()
             lastStatuses.withLock { $0[runtime.kind] = status }
+            await sessions.observed(status)
             return status
           }
           if request.checkForUpdates { status.latestVersion = await latest }
@@ -42,8 +44,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     guard let runtime = await sessions.runtime(request.runtime) else {
       throw ProtocolError(.badRequest, "This machine has no \(request.runtime.rawValue) runtime.")
     }
-    try await runtime.install()
-    return await runtime.status()
+    return try await sessions.install(runtime)
   }
 
   router.on(ListSignIns.self) { _, _ in
@@ -53,21 +54,26 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
   }
   router.on(ListProviderModels.self) { request, _ in
     guard let pi = await sessions.runtime(.piDurable) as? PiDurableRuntime else { return [] }
-    return try await pi.models(refresh: request.refresh)
+    let models = try await pi.models(refresh: request.refresh)
+    if request.refresh { await sessions.readAgain(.piDurable) }
+    return models
   }
   router.on(SetAPIKey.self) { request, _ in
     let key = request.key?.trimmingCharacters(in: .whitespacesAndNewlines)
+    // SessionManager watches both local and synced key changes.
     try await secrets.setAPIKey(request.provider, key?.isEmpty == false ? key : nil)
     return Done()
   }
   router.on(SignOut.self) { request, _ in
     if let runtime = request.runtime {
       try await harnessSignOut(runtime, credential: request.credential)
+      await sessions.credentialsChanged(runtime)
       return Done()
     }
     // The Claude subscription is Claude Code's own sign-in: signing out signs Claude Code out.
     if request.provider == PiDurableRuntime.claude { try await harnessSignOut(.claudeCode, credential: nil) }
     try await secrets.setSubscription(request.provider, nil)
+    await sessions.credentialsChanged(request.provider == PiDurableRuntime.claude ? .claudeCode : .piDurable)
     return Done()
   }
   router.on(AnswerSignIn.self) { request, _ in
@@ -97,6 +103,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
             }
           case .finished:
             try await secrets.setSubscription(PiDurableRuntime.claude, .object(["type": .string("native")]))
+            await sessions.credentialsChanged(.claudeCode)
             let signIn = await pi.signIns()?.first { $0.provider == PiDurableRuntime.claude }
             continuation.yield(.finished(signIn ?? SignIn(provider: PiDurableRuntime.claude, name: "Claude", kind: .subscription, connected: true)))
           default:
@@ -112,13 +119,18 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
     return (flowID, relayed)
   }
   router.subscription(StartSignIn.self) { request, caller in
-    if request.runtime != nil {
+    if let runtime = request.runtime {
       let flowID = UUID().uuidString.lowercased()
       let events = try harnessSignIn(request, answers: flows.open(flowID))
       let (relayed, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
       let relay = Task {
         defer { flows.close(flowID) }
-        do { for try await event in events { continuation.yield(event) } } catch {}
+        do {
+          for try await event in events {
+            if case .finished = event { await sessions.credentialsChanged(runtime) }
+            continuation.yield(event)
+          }
+        } catch {}
         continuation.finish()
       }
       continuation.onTermination = { _ in relay.cancel() }
@@ -151,6 +163,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
         }, answers: answers)
         guard let credential = result["credential"] else { throw RuntimeError.failed("The sign-in returned nothing.") }
         try await secrets.setSubscription(provider, credential)
+        await sessions.credentialsChanged(.piDurable)
         let signIn = await pi.signIns()?.first { $0.provider == provider }
           ?? SignIn(provider: provider, name: provider, kind: .subscription, connected: true)
         continuation.yield(.finished(signIn))

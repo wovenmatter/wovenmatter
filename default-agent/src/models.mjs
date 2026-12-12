@@ -180,7 +180,7 @@ export function reportedReasoning(entry) {
 
 // Checks a model server: its catalog, with the context window, display name and reasoning of
 // each model that reports them, then a tiny unsaved Responses turn.
-export async function probeLocalServer(address, key) {
+export async function probeLocalServer(address, key, { catalogOnly = false } = {}) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -219,6 +219,8 @@ export async function probeLocalServer(address, key) {
     const reported = reportedReasoning(entry);
     if (reported && !Object.hasOwn(reasoning, entry.id)) reasoning[entry.id] = reported;
   }
+  // Background discovery must never load a model or send a prompt.
+  if (catalogOnly) return { url: base, models, contextWindows, names, reasoning };
   const reply = await request('/responses', { model: models[0], input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');

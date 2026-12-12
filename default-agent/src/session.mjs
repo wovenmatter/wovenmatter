@@ -14,7 +14,7 @@ import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlit
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, catalog, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
@@ -175,6 +175,11 @@ export class Session {
     this.projection.attach(await this.conversation.watch(context));
     // Work a crash or restart left unfinished continues now.
     this.harness.resume();
+    // A discovery process lives only until the server has read its options.
+    if (process.env.WOVEN_PI_DISCOVERY === '1') {
+      await catalog(this.models, { refresh: true });
+      return;
+    }
     void refreshCatalogs(this.models).then(async changed => {
       if (changed) await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});

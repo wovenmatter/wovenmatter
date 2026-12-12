@@ -40,15 +40,49 @@ public final class PiDurableRuntime: Runtime {
   }
 
   private var entry: URL { agent.appendingPathComponent("src/main.mjs") }
-  private var environment: [String: String] { ["WOVEN_PI_DATA": data.path] }
+  private var environment: [String: String] {
+    var environment = ["WOVEN_PI_DATA": data.path]
+    if let root = selectedSDK.root { environment["WOVEN_PI_SDK"] = root.path }
+    return environment
+  }
+
+  // A separately updated SDK can outlive the app that installed it. Recheck
+  // for each child and give Node the resolved folder, so status and new
+  // sessions agree even when the bundle caught up with the external SDK.
+  var selectedSDK: (root: URL?, version: String?) {
+    let external = data.appendingPathComponent("sdk/current").resolvingSymlinksInPath()
+    func version(_ root: URL) -> String? {
+      let file = root.appendingPathComponent("node_modules/@earendil-works/pi-durable/package.json")
+      guard let bytes = try? Data(contentsOf: file) else { return nil }
+      return (try? JSONDecoder().decode([String: JSONValue].self, from: bytes))?["version"]?.string
+    }
+    func newer(_ installed: String, than bundled: String) -> Bool {
+      // Ignore build metadata. A stable npm release wins over a matching prerelease.
+      func parts(_ version: String) -> [Substring] {
+        version.prefix { $0 != "+" }.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+      }
+      let a = parts(installed), b = parts(bundled)
+      let order = String(a[0]).compare(String(b[0]), options: .numeric)
+      if order != .orderedSame { return order == .orderedDescending }
+      if a.count != b.count { return a.count < b.count }
+      return a.count > 1 && String(a[1]).compare(String(b[1]), options: .numeric) == .orderedDescending
+    }
+    let bundled = version(agent)
+    if let installed = version(external), bundled.map({ newer(installed, than: $0) }) ?? true {
+      return (external, installed)
+    }
+    return (nil, bundled)
+  }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     guard let node = Resources.node else { throw RuntimeError.failed("Pi Durable needs Node, which is not on this machine.") }
     try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let credentials = credentials
+    var childEnvironment = environment
+    if start.sessionID == "options" { childEnvironment["WOVEN_PI_DISCOVERY"] = "1" }
     let profile = ACPProfile(
-      kind: .piDurable, executable: node, arguments: [entry.path], environment: environment,
+      kind: .piDurable, executable: node, arguments: [entry.path], environment: childEnvironment,
       handleRequest: { method, _ in
         let secrets = credentials.current
         switch method {
@@ -96,12 +130,7 @@ public final class PiDurableRuntime: Runtime {
   public func status() async -> RuntimeStatus {
     let name = "Pi Durable"
     guard Resources.node != nil else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Node is not installed.") }
-    // An SDK update installed with `update-sdk` is what new sessions load.
-    let package = "node_modules/@earendil-works/pi-durable/package.json"
-    let manifests = [data.appendingPathComponent("sdk/current").appendingPathComponent(package),
-                     agent.appendingPathComponent(package)]
-    guard let version = manifests.lazy.compactMap({ try? Data(contentsOf: $0) })
-            .compactMap({ (try? JSONDecoder().decode([String: JSONValue].self, from: $0))?["version"]?.string }).first else {
+    guard let version = selectedSDK.version else {
       return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Its SDK is not installed.")
     }
     // A model server's models need no sign-in.
@@ -149,6 +178,16 @@ public final class PiDurableRuntime: Runtime {
       list.append(SignIn(provider: id, name: provider["name"]?.string ?? id, kind: kind, connected: connected, account: account))
     }
     return list
+  }
+
+  /// A catalog with no models can be intentional. An enabled provider that
+  /// failed to answer should leave its last good catalog in place instead.
+  func noProvidersEnabled() async -> Bool {
+    guard let secrets = credentials.current else { return false }
+    let settings = await secrets.piSettings()
+    guard settings["localServers"]?.array?.isEmpty == true, let allowed = settings["providers"]?.array,
+          case .object(let connected) = await secrets.piCredentials(subscriptions: Self.subscriptions) else { return false }
+    return Set(allowed.compactMap(\.string)).isDisjoint(with: connected.keys)
   }
 
   /// The models of every provider and model server this machine's credentials reach.

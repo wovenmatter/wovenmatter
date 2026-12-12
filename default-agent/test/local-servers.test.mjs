@@ -24,6 +24,14 @@ async function runtimeWith(t, servers) {
   return runtime;
 }
 
+test('background discovery updates reasoning and names with just a catalog read', async t => {
+  const server = await startModelServer(t, { catalog: [{ id: 'local', name: 'Local model', reasoning: { supported_efforts: ['high'] } }] });
+  const result = await probeLocalServer(server.url, server.key, { catalogOnly: true });
+  assert.deepEqual(result.reasoning.local.efforts, ['high']);
+  assert.equal(result.names.local, 'Local model');
+  assert.deepEqual(server.requests, ['GET /v1/models']);
+});
+
 test("a connection check keeps each model's reported context window and display name, and none for a server that gives only ids", async t => {
   // Entries as vLLM, Magnitude, llama.cpp and OpenRouter give them, and one with only its id.
   const reporting = await startModelServer(t, { catalog: [

@@ -9,15 +9,16 @@ import { promisify } from 'node:util';
 
 // The SDK packages a session process loads. `update-sdk` installs their latest
 // releases into a fresh folder under the data folder and points `sdk/current` at
-// it. Each process resolves that link once, at start, so running sessions keep
-// the packages they started with and new ones use the update.
+// it. The server selects that folder only while it is newer than the bundle.
+// Running sessions keep the packages they started with.
 export const sdkPackages = ['@earendil-works/pi-durable', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent', '@earendil-works/chord',
   '@earendil-works/pi-codemode', '@earendil-works/pi-mcp', '@earendil-works/pi-schema', '@anthropic-ai/claude-agent-sdk'];
 const source = pathToFileURL(fileURLToPath(new URL('.', import.meta.url))).href;
 const run = promisify(execFile);
 
-export function useInstalledSDK(data) {
-  const current = join(data, 'sdk', 'current');
+export function useInstalledSDK() {
+  const current = process.env.WOVEN_PI_SDK;
+  if (!current) return;
   if (!existsSync(join(current, 'node_modules'))) return;
   const root = realpathSync(current);
   const parentURL = pathToFileURL(join(root, 'package.json')).href;
