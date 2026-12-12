@@ -7,8 +7,9 @@ import { createServer } from 'node:http';
 // (`turn`) and each summary's start and end (`summary-start`, `summary-end`). `turns` keeps each
 // turn's request body, as sent.
 export async function startModelServer(t, { catalog, key = 'server-key', summaryDelay = 0 }) {
-  const events = [], turns = [];
+  const events = [], turns = [], requests = [];
   const server = createServer(async (request, response) => {
+    requests.push(request.method + ' ' + request.url);
     const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
     if (request.headers.authorization !== `Bearer ${key}`) return send(401, { error: { message: 'bad key' } });
     if (request.method === 'GET' && request.url === '/v1/models') return send(200, { object: 'list', data: catalog });
@@ -39,5 +40,5 @@ export async function startModelServer(t, { catalog, key = 'server-key', summary
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
-  return { url: `http://127.0.0.1:${server.address().port}/v1`, key, events, turns };
+  return { url: `http://127.0.0.1:${server.address().port}/v1`, key, events, turns, requests };
 }

@@ -94,9 +94,8 @@ public struct ListRuntimes: Request {
 }
 
 /// The options a runtime last reported on the machine asked (its models,
-/// thinking levels, permission modes and slash commands); where it has not
-/// run, what it last reported on any machine (`RuntimeOptions`); nil when it
-/// has run nowhere.
+/// thinking levels, permission modes and slash commands), or nil if that
+/// machine has no usable local catalog.
 public struct GetRuntimeConfiguration: Request {
   public static let method = "runtimes.configuration"
   public typealias Reply = SessionConfiguration?

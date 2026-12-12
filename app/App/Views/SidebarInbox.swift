@@ -55,10 +55,12 @@ private enum InboxItem: Identifiable {
 
     var isPinned: Bool { pinOrder != 0 }
 
-    var isSettled: Bool {
+    var isSettled: Bool { settledOrder != nil }
+
+    var settledOrder: String? {
         switch self {
-        case .chat(let chat): chat.isSettled
-        case .bot(let chat): chat.isSettled
+        case .chat(let chat): chat.settledOrder
+        case .bot(let chat): chat.settledOrder
         }
     }
 }
@@ -116,6 +118,7 @@ struct SidebarInboxPage: View {
         let working = rest.filter { activity($0) == .blocked } + rest.filter { activity($0) == .working }
         let attention = rest.filter { activity($0) == nil && !$0.isSettled }
         let settled = rest.filter { activity($0) == nil && $0.isSettled }
+            .sorted { ($0.settledOrder ?? "") > ($1.settledOrder ?? "") }
         let order = pinned + attention + working
         VStack(spacing: 0) {
             SidebarPageHeader(side: side, onCollapse: onCollapse, onBack: onBack) {
@@ -196,7 +199,7 @@ struct SidebarInboxPage: View {
         return isFiltering ? "Nothing to settle here" : "All settled"
     }
 
-    /// Settled threads, newest first, collapsed until opened. The open thread shows
+    /// Settled threads, most recently settled first, collapsed until opened. The open thread shows
     /// while it is collapsed.
     @ViewBuilder
     private func settledShelf(_ settled: [InboxItem]) -> some View {

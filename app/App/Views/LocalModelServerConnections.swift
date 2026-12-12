@@ -92,8 +92,8 @@ private struct LocalModelServerDetails: View {
     @State private var replacingKey = false
     @State private var key = ""
     @State private var confirmsRemoval = false
-    /// The model whose context window override is open; one at a time.
-    @State private var editing: String?
+    /// The model whose token limit editor is open; one at a time.
+    @State private var editing: LocalLimitSelection?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -105,7 +105,7 @@ private struct LocalModelServerDetails: View {
             Button("Remove server", role: .destructive) { remove() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Pi Durable on this device stops offering its models. Its saved API key and context window overrides are deleted.")
+            Text("Pi Durable on this device stops offering its models. Its saved API key and token limit overrides are deleted.")
         }
     }
 
@@ -151,7 +151,7 @@ private struct LocalModelServerDetails: View {
             BotSettingsActionLabel(title: operation == .checking ? "Checking…" : "Check again", glyph: .rotate)
         }
         .buttonStyle(SettingsQuietButtonStyle())
-        .help("Reads the server's models, names and context windows again. Your overrides are kept.")
+        .help("Reads the server's models, names and token limits again. Your overrides are kept.")
         Button { replacingKey = true; key = "" } label: { BotSettingsActionLabel(title: "Replace key", glyph: .keyRound) }
             .buttonStyle(SettingsQuietButtonStyle())
             .disabled(replacingKey)
@@ -210,7 +210,7 @@ private struct LocalModelServerDetails: View {
     private var models: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Models").font(.settingsRow)
-            SettingsNote("Pi Durable compacts a chat before it outgrows its model's context window.")
+            SettingsNote("Check again to discover both limits. Your overrides stay in place.")
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(server.models, id: \.self) { model in
                     LocalModelRow(agent: agent, machineID: machineID, server: server, model: model, editing: $editing)
@@ -221,72 +221,95 @@ private struct LocalModelServerDetails: View {
     }
 }
 
-/// One model: its name and exact ID, the context window Pi Durable uses and where it comes
-/// from, and the override.
+private struct LocalLimitSelection: Equatable {
+    let model: String
+    let kind: LocalModelServer.Limit
+}
+
+private extension LocalModelServer.Limit {
+    var title: String {
+        switch self {
+        case .contextWindow: "Context window"
+        case .maxOutputTokens: "Maximum output tokens"
+        }
+    }
+    var explanation: String {
+        switch self {
+        case .contextWindow: "The total tokens the server accepts for the prompt and reply together. Pi Durable uses this window to decide when to compact a chat."
+        case .maxOutputTokens: "The most tokens the server can generate in one reply. The prompt may leave less room in the context window."
+        }
+    }
+}
+
 private struct LocalModelRow: View {
     @Bindable var agent: AgentSettingsStore
     let machineID: String?
     let server: LocalModelServer
     let model: String
-    @Binding var editing: String?
+    @Binding var editing: LocalLimitSelection?
     @State private var busy = false
     @State private var error: String?
 
     private var name: String { server.displayName(of: model) }
-    private var override: Int? { server.contextWindows?[model] }
-    private var reported: Int? { server.reportedContextWindows?[model] }
-    private var window: Int { server.effectiveContextWindow(of: model) }
-    private var source: (label: String, tone: SettingsStatusTone) {
-        switch server.contextWindowSource(of: model) {
-        case .override: (reported.map { "Your override · server reports \($0.formatted())" } ?? "Your override", .neutral)
-        case .reported: ("Reported by server", .good)
-        case .unknown: ("Default · server reports none", .warning)
-        }
-    }
-    /// Where removing the override leaves the model.
-    private var resetTitle: String {
-        reported.map { "Reset to reported (\($0.formatted()))" }
-            ?? "Reset to default (\(LocalModelServer.unknownContextWindow.formatted()))"
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.settingsRow).fixedSize(horizontal: false, vertical: true)
-                    LocalModelIDLine(id: model)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text("\(window.formatted()) tokens").font(.settingsRow.monospacedDigit())
-                    SettingsStatus(source.label, tone: source.tone)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Context window \(window.formatted()) tokens, \(source.label)")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.settingsRow).fixedSize(horizontal: false, vertical: true)
+                LocalModelIDLine(id: model)
             }
-            if editing == model {
-                LocalContextWindowEditor(name: name, initial: override ?? reported, busy: busy,
-                                         save: { save($0) }, cancel: { editing = nil; error = nil })
-            } else {
-                HStack(spacing: 8) {
-                    Button(override == nil ? "Override context window" : "Change override") { error = nil; editing = model }
-                    if override != nil {
-                        Button(busy ? "Resetting…" : resetTitle) { save(nil) }.disabled(busy)
-                    }
-                }
-                .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 10, minimumHeight: 28))
+            ForEach(LocalModelServer.Limit.allCases, id: \.self) { kind in
+                limitRow(kind)
             }
             if let error { SettingsError(error) }
         }
     }
 
-    private func save(_ tokens: Int?) {
+    @ViewBuilder private func limitRow(_ kind: LocalModelServer.Limit) -> some View {
+        let limit = server.limit(kind, of: model)
+        let selection = LocalLimitSelection(model: model, kind: kind)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(kind.title) · \(limit.tokens?.formatted() ?? "Missing")").font(.settingsBody.monospacedDigit())
+                if limit.override != nil {
+                    SettingsStatus(limit.reported.map { "Your override · server reports \($0.formatted())" } ?? "Your override", tone: .neutral)
+                } else if limit.reported != nil {
+                    SettingsStatus("Reported by server", tone: .good)
+                } else {
+                    HStack(spacing: 6) {
+                        SettingsStatusDot(tone: .warning)
+                        Text("Enter \(kind.title.lowercased()) or have the server report it before using this model.")
+                            .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if editing != selection {
+                if limit.override != nil {
+                    Button("Clear override") { save(kind, nil) }
+                        .accessibilityLabel("Clear \(kind.title.lowercased()) override for \(name)")
+                }
+                Button(limit.override != nil ? "Change" : limit.tokens == nil ? "Enter" : "Override") { error = nil; editing = selection }
+                    .accessibilityLabel("Edit \(kind.title.lowercased()) for \(name)")
+            }
+        }
+        .buttonStyle(SettingsQuietButtonStyle(horizontalPadding: 10, minimumHeight: 28))
+        .disabled(busy)
+        if editing == selection {
+            LocalLimitEditor(name: name, kind: kind, initial: limit.tokens, busy: busy,
+                             save: { save(kind, $0) }, cancel: { editing = nil; error = nil })
+        }
+    }
+
+    private func save(_ kind: LocalModelServer.Limit, _ tokens: Int?) {
+        guard !busy else { return }
         busy = true; error = nil
         Task {
             defer { busy = false }
             do {
-                try await agent.setLocalContextWindow(tokens, model: model, of: server, on: machineID)
-                if editing == model { editing = nil }
+                try await agent.setLocalLimit(kind, tokens: tokens, model: model, of: server, on: machineID)
+                if editing == LocalLimitSelection(model: model, kind: kind) { editing = nil }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -321,8 +344,9 @@ private struct LocalModelIDLine: View {
 }
 
 /// The override: a whole number of tokens that Pi Durable uses instead of what the server reports.
-private struct LocalContextWindowEditor: View {
+private struct LocalLimitEditor: View {
     let name: String
+    let kind: LocalModelServer.Limit
     let initial: Int?
     let busy: Bool
     let save: (Int) -> Void
@@ -335,7 +359,7 @@ private struct LocalContextWindowEditor: View {
         let grouping = Set([",", " ", "\u{00A0}", "\u{202F}", "'", Locale.current.groupingSeparator ?? ","])
         let digits = entry.trimmingCharacters(in: .whitespaces).filter { !grouping.contains(String($0)) }
         guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let tokens = Int(digits),
-              LocalModelServer.contextWindowRange.contains(tokens) else { return nil }
+              LocalModelServer.Limit.range.contains(tokens) else { return nil }
         return tokens
     }
     private var invalid: Bool { !entry.trimmingCharacters(in: .whitespaces).isEmpty && entered == nil }
@@ -343,8 +367,8 @@ private struct LocalContextWindowEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Override context window").font(.settingsRow)
-                Text("The most tokens the model can hold in one request, its reply included. Use what the server actually serves: a larger number can make requests fail, and a smaller one makes chats compact sooner.")
+                Text("Override \(kind.title.lowercased())").font(.settingsRow)
+                Text(kind.explanation)
                     .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -352,13 +376,13 @@ private struct LocalContextWindowEditor: View {
                 TextField("e.g. 65,536", text: $entry).wovenInput()
                     .frame(width: 140)
                     .focused($focused)
-                    .accessibilityLabel("Context window override for \(name), in tokens")
+                    .accessibilityLabel("\(kind.title) override for \(name), in tokens")
                     .onSubmit { if let entered { save(entered) } }
                     .onExitCommand(perform: cancel)
                 Text("tokens").font(.settingsBody).foregroundStyle(WovenPalette.mutedForeground)
             }
             if invalid {
-                Text("Enter a whole number of tokens, such as 65536.")
+                Text("Enter a whole number from 1 to \(LocalModelServer.Limit.range.upperBound.formatted()).")
                     .font(.settingsSecondary).foregroundStyle(WovenPalette.danger)
             }
             HStack(spacing: 8) {
@@ -366,7 +390,7 @@ private struct LocalContextWindowEditor: View {
                     .buttonStyle(WovenPrimaryButtonStyle()).disabled(busy || entered == nil)
                 Button("Cancel", action: cancel).buttonStyle(SettingsQuietButtonStyle()).disabled(busy)
             }
-            Text("Applies to chats opened after you save. Chats already open keep their current window.")
+            Text("Changes apply with the next message you send.")
                 .font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -2,13 +2,19 @@ import Foundation
 import Synchronization
 import WovenLibrary
 import WovenProtocol
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 // Subagents. A chat session that starts a session with `start_session`
 // makes it its subagent (`Session.parentID`, written once with the session).
 // When a turn the parent asked for ends, the parent is woken with what it
 // came to. What is due is worked out from the transcripts the library
 // holds, by the parent's owner; the report it saves in the parent is the
-// only record of the delivery. Bots get none of this.
+// only record of the delivery. A bot's `start_session` makes the session
+// the subagent of the bot chat it spoke from, which gets the reports alone.
 
 /// What each session host here says about its prompts, and asks before its
 /// turns, for `Subagents`; a host is made before `Subagents` starts.
@@ -93,6 +99,8 @@ actor Subagents {
   private let library: Library
   private let sessions: SessionManager
   private let peers: PeerSync?
+  /// Sends a request to the bots runtime this machine hosts (tests stand in for it).
+  private var toBots: @Sendable (JSONValue) async throws -> JSONValue
   /// Deliveries asked for and not yet begun, by parent, so many triggers make one.
   private var asked: Set<String> = []
   /// Each parent's deliveries, acknowledgements and notes, one at a time.
@@ -100,6 +108,10 @@ actor Subagents {
   /// What each parent's mark was when it was last looked at
   /// (`Library.parentsOfWakingSubagents`): one unchanged has nothing new.
   private var looked: [String: String] = [:]
+  /// Sessions a bot here started from a chat that is gone, by the chat that
+  /// takes their reports now (`Library.botsLeftBehind`), and its mark as last looked at.
+  private var leftBehind: [String: [(id: String, botID: String, goneAt: Int64)]] = [:]
+  private var lookedLeft: [String: String] = [:]
   /// Parents whose report could not be sent: what it was, how often it
   /// was tried, and until when the next try waits; none once given up.
   private var retries: [String: Retry] = [:]
@@ -121,8 +133,10 @@ actor Subagents {
   /// until their turn has ended as synced.
   private var asking: [String: [String: [String: Asked]]] = [:]
   /// This machine's subagents' open prompts, by subagent, then prompt, to
-  /// say again whenever the machines link (their parent's owner may have missed them).
-  private var told: [String: [String: (parentID: String, prompt: Prompt, after: Int?)]] = [:]
+  /// say again whenever the machines link (their parent's owner may have
+  /// missed them), with the machine they were said to, to say again when
+  /// that changes (their bot chat gone, the bots on another host).
+  private var told: [String: [String: (parentID: String, prompt: Prompt, after: Int?, to: String?)]] = [:]
   /// How often each session was stopped (`cascade` here, `stopWithParent`
   /// for a parent elsewhere): a start or message of its under way as that
   /// changed is undone as it ends (`went`).
@@ -146,11 +160,16 @@ actor Subagents {
     case resolved(String, String)
   }
 
-  init(library: Library, sessions: SessionManager, peers: PeerSync?) {
+  init(library: Library, sessions: SessionManager, peers: PeerSync?,
+       toBots: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in throw ProtocolError(.failed, "No bots here.") }) {
     self.library = library
     self.sessions = sessions
     self.peers = peers
+    self.toBots = toBots
   }
+
+  /// What reaches the bots runtime in place of it (tests).
+  func setBotDelivery(_ deliver: @escaping @Sendable (JSONValue) async throws -> JSONValue) { toBots = deliver }
 
   /// Starts following the library and the hosts, and delivers what came due
   /// while this server was not running.
@@ -226,6 +245,20 @@ actor Subagents {
       sessions.board.setSubagents(0, of: parent)
     }
     for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
+    await tellMoved()
+    // Sessions whose bot chat is gone report to the chat that holds their
+    // conversation now, else their bot's main chat.
+    var left: [String: [(id: String, botID: String, goneAt: Int64)]] = [:], marks: [String: String] = [:]
+    for child in (try? await library.botsLeftBehind()) ?? [] {
+      guard let chat = try? await library.botChatSession(botID: child.botID, conversationID: child.conversationID) else { continue }
+      left[chat, default: []].append((child.sessionID, child.botID, child.goneAt))
+      marks[chat, default: ""] += "\(child.sessionID)=\(child.mark),"
+    }
+    leftBehind = left
+    for (chat, mark) in marks where lookedLeft[chat] != mark {
+      lookedLeft[chat] = mark
+      deliver(to: chat)
+    }
   }
 
   /// Tells the lists how many of `parentID`'s subagents that wake it still
@@ -323,8 +356,8 @@ actor Subagents {
   /// where its runtime leaves tools running under a steer, else once that
   /// turn ends; never while a prompt of its own waits, nor in Trash.
   private func deliverDue(_ parentID: String) async {
-    guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived,
-          parent.runtime != .bots else { return }
+    guard let parent = try? await library.session(parentID), parent.machineID == library.machineID, !parent.archived else { return }
+    if parent.runtime == .bots { return await deliverToBot(parentID) }
     let (finished, questions) = await due(parentID)
     guard !finished.isEmpty || !questions.isEmpty else {
       retries[parentID] = nil
@@ -338,7 +371,8 @@ actor Subagents {
     if let retry = retries[parentID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
     var entries: [Entry] = []
     for progress in finished { entries.append(await Self.entry(progress, library)) }
-    for (session, prompt) in questions { entries.append(Self.entry(session, prompt)) }
+    let approves = await mayApprove(parentID)
+    for (session, prompt) in questions { entries.append(Self.entry(session, prompt, mayApprove: approves)) }
     guard let host = try? await sessions.host(for: parentID) else { return }
     let steers = await sessions.runtime(parent.runtime)?.steersKeepingTools ?? false
     let text = Self.report(entries)
@@ -349,6 +383,71 @@ actor Subagents {
     } catch {
       await failed(parentID, report, finished, error)
     }
+  }
+
+  /// Reports to a bot chat what the sessions its bot started there
+  /// finished or ask, and those it started from a chat that is gone whose
+  /// reports it takes now: each as a message to the bot in that chat, from
+  /// that session. The bots runtime takes each session's turn, and each
+  /// prompt, once by its delivery id, which the bots keep as they move to
+  /// another host, so the report notice saved after it in the bot chat, the
+  /// record as in a chat, never follows a second message. One that did not
+  /// go is tried again until it goes, for the bots runtime may be away a while.
+  private func deliverToBot(_ chatID: String) async {
+    let left = leftBehind[chatID] ?? []
+    var finished = ((try? await library.subagents(of: chatID, waking: true)) ?? []).filter(\.due)
+    for (botID, children) in Dictionary(grouping: left, by: \.botID) {
+      finished += ((try? await library.subagents(children.map { ($0.id, $0.goneAt) }, ofBot: botID, reportsIn: chatID)) ?? [])
+        .filter(\.due)
+    }
+    let questions = await unsaidQuestions(of: chatID, skipping: [], leftBehind: left.map(\.id))
+    guard !finished.isEmpty || !questions.isEmpty else {
+      retries[chatID] = nil
+      return
+    }
+    let report = finished.map { "\($0.session.id)@\($0.lastEnd ?? 0)" } + questions.map { "\($0.0.id)?\($0.1.id)" }
+    if let retry = retries[chatID], retry.report == report, retry.at.map({ $0 > .now }) ?? true { return }
+    guard let chat = try? await library.botChat(chatID) else { return }
+    var entries: [(entry: Entry, deliveryID: String)] = []
+    for progress in finished {
+      entries.append((await Self.entry(progress, library), Self.deliveryID("\(progress.session.id)@\(progress.lastEnd ?? 0)")))
+    }
+    for (session, prompt) in questions {
+      // By the conversation too: one said in a thread deleted since is said again in the chat that takes it now.
+      entries.append((Self.entry(session, prompt, mayApprove: true),
+                      Self.deliveryID("\(session.id)?\(prompt.id)@\(chat.conversationID)")))
+    }
+    do {
+      for (entry, deliveryID) in entries {
+        let author = Self.author(entry.session)
+        let name = String(author.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        _ = try await toBots(.object([
+          "type": .string("message.send"), "botId": .string(chat.botID), "conversationId": .integer(Int64(chat.conversationID)),
+          "routing": .string("reply"), "text": .string(Self.report([entry], toBot: true)),
+          "from": .object(["name": .string(name.isEmpty ? "A session" : name), "sessionId": .string(entry.session.id)]),
+          "deliveryId": .string(deliveryID),
+        ]))
+        _ = try await library.appendItem(sessionID: chatID, content: .notice(Self.reportNotice([entry])), author: author)
+      }
+      retries[chatID] = nil
+    } catch {
+      var retry = retries[chatID].flatMap { $0.report == report ? $0 : nil } ?? Retry(report: report, tries: 0)
+      retry.tries += 1
+      let delay = retryDelay * (1 << (min(retry.tries, Self.retryLimit) - 1))
+      retry.at = .now + delay
+      retries[chatID] = retry
+      Task { [weak self] in
+        try? await Task.sleep(for: delay)
+        await self?.deliver(to: chatID)
+      }
+    }
+  }
+
+  /// The id the bots runtime takes a report by, once: a session's turn
+  /// (`session@end`) or its prompt in a conversation (`session?prompt@conversation`).
+  static func deliveryID(_ key: String) -> String {
+    let digest = SHA256.hash(data: Data(key.utf8))
+    return "report:" + digest.map { String(format: "%02x", $0) }.joined()
   }
 
   /// A report did not go. Busy (a turn runs on a runtime it is not steered
@@ -406,10 +505,11 @@ actor Subagents {
     var entries: [Entry] = []
     for progress in now { entries.append(await Self.entry(progress, library)) }
     let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
+    let approves = await mayApprove(parentID)
     for (child, prompt) in prompts.sorted(by: { $0.key < $1.key })
-    where prompt.kind != .approval && said[child]?.contains(prompt.id) != true {
+    where Self.tells(prompt, approves) && said[child]?.contains(prompt.id) != true {
       guard let session = try? await library.session(child) else { continue }
-      entries.append(Self.entry(session, prompt))
+      entries.append(Self.entry(session, prompt, mayApprove: approves))
     }
     guard !entries.isEmpty, let host = await sessions.openHost(for: parentID) else { return }
     _ = try? await host.recordInTurn(Self.reportNotice(entries), author: Self.author(entries[0].session))
@@ -421,6 +521,8 @@ actor Subagents {
     var mark: SubagentMark
     var turn: FinishedTurn?
     var prompt: Prompt?
+    /// The parent may give the approval `prompt` is (`mayApprove`).
+    var mayApprove = false
   }
 
   private static func entry(_ progress: SubagentProgress, _ library: Library) async -> Entry {
@@ -429,8 +531,9 @@ actor Subagents {
       sessionID: progress.session.id, outcome: turn?.outcome ?? .finished, through: progress.lastEnd), turn: turn)
   }
 
-  private static func entry(_ session: Session, _ prompt: Prompt) -> Entry {
-    Entry(session: session, mark: SubagentMark(sessionID: session.id, outcome: .question, promptID: prompt.id), prompt: prompt)
+  private static func entry(_ session: Session, _ prompt: Prompt, mayApprove: Bool) -> Entry {
+    Entry(session: session, mark: SubagentMark(sessionID: session.id, outcome: .question, promptID: prompt.id), prompt: prompt,
+          mayApprove: mayApprove)
   }
 
   /// Who a notice saved for a subagent is from: the subagent, with a source,
@@ -446,12 +549,13 @@ actor Subagents {
 
   /// The parent's message: each subagent's outcome with its result, inlined
   /// whole while the results fit `inlineBudget` together, in order, else
-  /// named for `read_session` (T3's delegated completion wake).
-  static func report(_ entries: [Entry]) -> String {
+  /// named for `read_session` (T3's delegated completion wake). A bot is
+  /// told of the sessions it started.
+  static func report(_ entries: [Entry], toBot: Bool = false) -> String {
     var budget = inlineBudget
     let parts = entries.map { entry -> String in
-      let label = "Subagent “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
-      if let prompt = entry.prompt { return "\(label) \(question(prompt))" }
+      let label = "\(toBot ? "Session" : "Subagent") “\(entry.session.title)” (session \(entry.session.id), \(entry.session.runtime.rawValue))"
+      if let prompt = entry.prompt { return "\(label) \(question(prompt, mayApprove: entry.mayApprove))" }
       let outcome = entry.mark.outcome ?? .finished
       let text = result(entry.turn)
       let size = text.utf8.count
@@ -461,7 +565,8 @@ actor Subagents {
       budget -= size
       return "\(label) [\(outcome.rawValue)]:\n\(text)"
     }
-    return "This message is from Woven Matter, not the person: your subagents report.\n\n" + parts.joined(separator: "\n\n")
+    let lead = toBot ? "the sessions you started report" : "your subagents report"
+    return "This message is from Woven Matter, not the person: \(lead).\n\n" + parts.joined(separator: "\n\n")
   }
 
   /// What a finished turn came to, as a report or `read_session` gives it.
@@ -484,19 +589,30 @@ actor Subagents {
     }
   }
 
-  /// What a subagent waits on, for its parent.
-  static func question(_ prompt: Prompt) -> String {
+  /// What a session its manager started waits on, for that manager, which
+  /// answers it itself and asks the person, in its own chat, only when it
+  /// must. `mayApprove`: an approval the manager may give (`mayApprove`).
+  static func question(_ prompt: Prompt, mayApprove: Bool) -> String {
+    let ownChat = "Answer it yourself. Only if you truly need the person, ask them here, in your own chat, then answer it "
+      + "with what they say; never guess. If it no longer waits, it was answered or dismissed."
     switch prompt.kind {
     case .approval:
-      return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat."
+      guard mayApprove else {
+        return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat: your own "
+          + "permission mode would ask them too."
+      }
+      guard let once = prompt.options.first(where: \.allowsOnce) else {
+        return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat."
+      }
+      return "waits for approval (promptID \(prompt.id)): \(prompt.text)\nYour own permission mode lets this through without "
+        + "asking, so you may allow it once with `answer_session` (option \(once.id)) when it is part of the task. " + ownChat
     case .question, .form:
       var asked = "is blocked on a question (promptID \(prompt.id)) and cannot continue until it is answered: \(prompt.text)"
       let options = prompt.options.map { "\($0.id) (\($0.name))" }
       let fields = prompt.fields.map { "\($0.id) (\($0.title))" }
       if !options.isEmpty { asked += "\nOptions: " + options.joined(separator: "; ") }
       if !fields.isEmpty { asked += "\nFields: " + fields.joined(separator: "; ") }
-      return asked + "\nAnswer it with `answer_session` when the answer follows from the task or the person's "
-        + "instructions; otherwise ask the person, then answer it. If it no longer waits, it was answered or dismissed."
+      return asked + "\nAnswer it with `answer_session`. " + ownChat
     }
   }
 
@@ -581,7 +697,9 @@ actor Subagents {
     var prompts = (asking[parentID] ?? [:]).filter { children.contains($0.key) }
       .compactMapValues { Self.foremost($0.values.sorted { ($0.after ?? 0) < ($1.after ?? 0) }.map(\.prompt)) }
     for child in children {
-      if let host = await sessions.openHost(for: child), let prompt = Self.foremost(await host.openPrompts) { prompts[child] = prompt }
+      if let host = await sessions.openHost(for: child), let prompt = Self.foremost(await host.openPromptsForManager) {
+        prompts[child] = prompt
+      }
     }
     return prompts
   }
@@ -599,8 +717,9 @@ actor Subagents {
   private func opened(_ prompt: Prompt, in sessionID: String) async {
     guard let session = try? await library.session(sessionID), let parentID = session.parentID, session.wakesParent else { return }
     let after = (try? await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1))?.last?.sequence
-    told[sessionID, default: [:]][prompt.id] = (parentID, prompt, after)
-    await tell(SubagentPrompt(parentID: parentID, subagentID: sessionID, prompt: prompt, after: after))
+    told[sessionID, default: [:]][prompt.id] = (parentID, prompt, after, nil)
+    let to = await tell(SubagentPrompt(parentID: parentID, subagentID: sessionID, prompt: prompt, after: after))
+    told[sessionID]?[prompt.id]?.to = to
   }
 
   private func resolved(_ promptID: String, in sessionID: String) async {
@@ -613,21 +732,43 @@ actor Subagents {
     deliver(to: sessionID)
   }
 
-  /// Says it to the parent's owner, here or on its machine. Best effort: an
-  /// open prompt is said again whenever the machines link.
-  private func tell(_ news: SubagentPrompt) async {
-    guard let parent = try? await library.session(news.parentID) else { return }
-    if parent.machineID == library.machineID {
+  /// Says it to the parent's owner, here or on its machine; a bot chat's
+  /// that is gone, to the host of the bot that started the subagent, which
+  /// says it in the chat that takes its reports now. Best effort: an open
+  /// prompt is said again whenever the machines link. Returns the machine.
+  @discardableResult
+  private func tell(_ news: SubagentPrompt) async -> String? {
+    guard let machine = await destination(of: news.parentID, news.subagentID) else { return nil }
+    if machine == library.machineID {
       await heard(news)
-      return
+      return machine
     }
-    guard let client = await peers?.client(for: parent.machineID) else { return }
+    guard let client = await peers?.client(for: machine) else { return machine }
     _ = try? await client.call(news, timeout: .seconds(10))
+    return machine
+  }
+
+  private func destination(of parentID: String, _ subagentID: String) async -> String? {
+    if let parent = try? await library.session(parentID) { return parent.machineID }
+    return try? await library.botsHost(startedBy: subagentID)
   }
 
   private func tellAgain() async {
     for (sessionID, prompts) in told {
       for open in prompts.values {
+        await tell(SubagentPrompt(parentID: open.parentID, subagentID: sessionID, prompt: open.prompt, after: open.after))
+      }
+    }
+  }
+
+  /// Says again the open prompts whose parent's owner changed since they
+  /// were said: a bot chat deleted, or the bots moved to another host.
+  private func tellMoved() async {
+    for (sessionID, prompts) in told {
+      for (promptID, open) in prompts {
+        let to = await destination(of: open.parentID, sessionID)
+        guard let to, to != open.to else { continue }
+        told[sessionID]?[promptID]?.to = to
         await tell(SubagentPrompt(parentID: open.parentID, subagentID: sessionID, prompt: open.prompt, after: open.after))
       }
     }
@@ -647,23 +788,51 @@ actor Subagents {
     }
     wakeWaiters()
     deliver(to: news.parentID)
+    // One whose bot chat is gone is said in the chat that takes its reports now.
+    for (chat, children) in leftBehind where children.contains(where: { $0.id == news.subagentID }) { deliver(to: chat) }
   }
 
   /// The questions of `parentID`'s subagents not yet said in it, each once
-  /// (by its prompt, among the parent's reports). An approval is the
-  /// person's alone, so it wakes no parent: a harness may ask one for each
-  /// tool call. The parent sees it in `read_session` and `wait_session`.
-  private func unsaidQuestions(of parentID: String, skipping: Set<String>) async -> [(Session, Prompt)] {
-    guard let open = asking[parentID], !open.isEmpty else { return [] }
+  /// (by its prompt, among the parent's reports), and those of `leftBehind`,
+  /// sessions whose bot chat is gone that report to it now. An approval
+  /// wakes only a parent that may give it (`mayApprove`), as a harness may
+  /// ask one for each tool call; any parent sees it in `read_session` and
+  /// `wait_session`.
+  private func unsaidQuestions(of parentID: String, skipping: Set<String>, leftBehind: [String] = []) async -> [(Session, Prompt)] {
+    var open = (asking[parentID] ?? [:]).map { (parent: parentID, child: $0.key, prompts: $0.value) }
+    for child in leftBehind {
+      if let old = (try? await library.session(child))?.parentID, let prompts = asking[old]?[child] {
+        open.append((old, child, prompts))
+      }
+    }
+    guard !open.isEmpty else { return [] }
     let said = (try? await library.reportedPrompts(in: parentID)) ?? [:]
+    let approves = await mayApprove(parentID)
     var result: [(Session, Prompt)] = []
-    for (child, prompts) in open.sorted(by: { $0.key < $1.key }) where !skipping.contains(child) {
+    for (parent, child, prompts) in open.sorted(by: { $0.child < $1.child }) where !skipping.contains(child) {
       let unsaid = prompts.values.sorted { ($0.after ?? 0, $0.prompt.id) < ($1.after ?? 0, $1.prompt.id) }
-        .filter { $0.prompt.kind != .approval && said[child]?.contains($0.prompt.id) != true }
-      guard !unsaid.isEmpty, let session = try? await library.session(child), session.parentID == parentID else { continue }
+        .filter { Self.tells($0.prompt, approves) && said[child]?.contains($0.prompt.id) != true }
+      guard !unsaid.isEmpty, let session = try? await library.session(child), session.parentID == parent else { continue }
       result += unsaid.map { (session, $0.prompt) }
     }
     return result
+  }
+
+  /// Whether `parentID` may give its subagents' approvals: once each, and
+  /// only when what it could do itself takes no approval. That is a chat
+  /// whose own permission mode asks for nothing, the ceiling of its
+  /// subagents', or a bot chat, whose bot's starts have no ceiling. Any
+  /// other approval is the person's, in the subagent's chat.
+  func mayApprove(_ parentID: String) async -> Bool {
+    guard let parent = try? await library.session(parentID) else { return false }
+    if parent.runtime == .bots { return true }
+    return await ceiling(of: parentID).rank >= 3
+  }
+
+  /// Whether a prompt is told to a parent: a question or form always, an
+  /// approval only one it may allow once.
+  static func tells(_ prompt: Prompt, _ mayApprove: Bool) -> Bool {
+    prompt.kind != .approval || (mayApprove && prompt.options.contains(where: \.allowsOnce))
   }
 
   // MARK: Stop

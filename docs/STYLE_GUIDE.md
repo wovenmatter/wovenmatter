@@ -48,6 +48,9 @@ when an intentional design change is accepted.
   permission, Tools and project controls in its first frame, with the values
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
+  Below the models, the model popout offers the current model's speeds
+  that the account's subscription includes, always as a Speed list with
+  Standard first, never a switch. A model with one speed shows none.
   A chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings.
@@ -231,10 +234,11 @@ when an intentional design change is accepted.
   A local model server's row opens to its URL and last check with Check again,
   Replace key and Remove…, then its models spaced apart: each model's display
   name (the server's `name`, else one read from its id) over its exact ID in
-  small selectable monospace with a copy button, and on the right the context
-  window Pi Durable uses with its source (Reported by server, Your override, or
-  Default). One model's Override context window editor opens at a time, on the
-  theme-whisper surface, saying what the number does and when it applies.
+  small selectable monospace with a copy button, then the context
+  window and maximum output tokens with each source (Reported by server,
+  Your override, or Missing). Say which missing limits must be entered or
+  reported before use. Each override clears independently. One editor opens
+  at a time on the theme-whisper surface and explains when the limit applies.
 - **GitHub:** one SSH key, access token, and git identity for agents and bots
   across machines. The SSH key section shows the key's name and fingerprint
   with a Ready status, the public key in monospace, then Copy public key, Add
@@ -250,7 +254,9 @@ when an intentional design change is accepted.
   indented beneath it, each with a switch on the right. Turning off a machine
   also turns off its bots. One note explains that access stops for new
   credential requests after the change syncs. The landing row shows which
-  credentials are present.
+  credentials are present. New chats, last, has one Start in dropdown (Local
+  or New worktree, New worktree by default), then one dropdown per project in
+  a git repository (Default, Local or New worktree), with no notes.
 - **Agent setup:** Pi Durable links to Subscriptions & API Keys with a one-line
   description and how many are connected, then shows Models, Defaults for new
   chats, and More. Models holds the default model, In the composer, and Fallbacks. Add
@@ -414,7 +420,9 @@ when an intentional design change is accepted.
   Add device…, Make default, Change folder…, Reference locations… and Unlink. A new
   chat in a project starts on its default device while that is online, else on its
   first online device; the composer shows the device beside the project, and before
-  the first message it can be changed to another of the project's devices. Recents
+  the first message it can be changed to another of the project's devices. In a git
+  repository, Local or New worktree follows the device. It starts as Settings → GitHub
+  says for the project, and changing it changes only that chat. Recents
   remains global; its rows show the unread dot chat rows show. Never add an
   Unassigned section: chats in no project appear in All projects and still have an
   execution owner. The number on a project's row counts its chats, notes and apps.
@@ -478,9 +486,11 @@ when an intentional design change is accepted.
   or subagents still working for it, those waiting on the person first; it is gone while
   nothing runs. On hover a row's time
   gives way to **Settle** (a check and the word), which is also in its context menu; settling
-  marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
-  default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
-  new in a settled thread brings it back. Settling the open thread opens the next one, and
+  marks it read and moves it to the top of **Settled**, most recently settled first.
+  This shelf at the bottom is collapsed by default, shows ten rows and then Show more,
+  and offers **Un-settle** on hover. Anything new in a settled thread brings it back.
+  A new turn puts it in **Working**, then back in the main list when the turn ends.
+  Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
   bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group

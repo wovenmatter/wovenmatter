@@ -19,6 +19,9 @@ public protocol SecretStore: Sendable {
   func write(_ name: String, _ data: Data?) throws
 }
 
+/// The secret that holds the key the window shows for the browser's sign-ins.
+public let browserWindowSecret = "browser-window"
+
 /// The Keychain on a Mac and a private file on Linux. On a Mac,
 /// `WOVEN_SECRET_STORE=file` uses the private file instead.
 public func standardSecretStore(dataFolder: URL, machineID: String) -> any SecretStore {
@@ -105,7 +108,8 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins) is sealed separately
+/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins,
+/// the browser's cookies) is sealed separately
 /// for every machine with that machine's public key (HPKE, X25519 with
 /// ChaCha20-Poly1305), so only that machine can open its copy.
 enum Sealing {
@@ -155,6 +159,16 @@ actor Secrets {
       try await library.put("machines", id: library.machineID, ["public_key": .text(published)])
     }
     return Secrets(library: library, store: store, privateKey: key)
+  }
+
+  /// The key this Mac's own window shows to get the browser's sign-ins,
+  /// made the first time. It stays in this Mac's secret store: the Keychain,
+  /// which gives it only to this same signed program.
+  func browserWindowKey() throws -> Data {
+    if let key = try store.read(browserWindowSecret) { return key }
+    let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    try store.write(browserWindowSecret, key)
+    return key
   }
 
   // MARK: Synced secrets (sealed per machine)
@@ -226,6 +240,28 @@ actor Secrets {
     }
   }
 
+  // MARK: Browser cookies (sealed per machine, in their own table)
+
+  /// `value` sealed under `name` for each machine with a public key, or
+  /// only for `machines` when given, by machine.
+  func seal(_ value: Data, name: String, for machines: Set<String>? = nil) async throws -> [String: Data] {
+    var sealed: [String: Data] = [:]
+    for (machineID, publicKey) in try await publicKeys() where machines?.contains(machineID) ?? true {
+      sealed[machineID] = try Sealing.seal(value, name: name, for: publicKey)
+    }
+    return sealed
+  }
+
+  /// This machine's copy of a value sealed under `name`, opened.
+  func open(_ sealed: Data, name: String) throws -> Data {
+    try Sealing.open(sealed, name: name, with: privateKey)
+  }
+
+  /// The machines anything can be sealed for.
+  func sealableMachines() async throws -> Set<String> {
+    Set(try await publicKeys().map(\.0))
+  }
+
   private func publicKeys() async throws -> [(String, Curve25519.KeyAgreement.PublicKey)] {
     var keys: [(String, Curve25519.KeyAgreement.PublicKey)] = []
     for machine in try await library.machines() {
@@ -249,7 +285,7 @@ actor Secrets {
 
   // MARK: Local model servers (this machine only)
 
-  struct SavedModelServer: Codable {
+  struct SavedModelServer: Codable, Equatable {
     var server: LocalModelServer
     var key: String
   }
@@ -259,18 +295,27 @@ actor Secrets {
     return try JSONDecoder().decode([SavedModelServer].self, from: data)
   }
 
-  func setLocalModelServers(_ servers: [SavedModelServer]) throws {
+  /// Merge changes on the secrets actor so a slow catalog check cannot undo an override.
+  func updateLocalModelServers<T: Sendable>(_ change: @Sendable (inout [SavedModelServer]) throws -> T) throws -> T {
+    let original = try localModelServers()
+    var servers = original
+    let result = try change(&servers)
+    guard servers != original else { return result }
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
+    return result
   }
 
-  /// The model servers as Pi Durable registers them, without their keys, with
-  /// each model's name and context window as Settings shows them (the window
-  /// `unknownContextWindow` when none is known), and the reported reasoning of
-  /// each model that has it.
+  /// Pi Durable gets the same limits as Settings. Keep incomplete models discoverable.
   func piLocalServers() -> JSONValue {
     .array(((try? localModelServers()) ?? []).map { saved in
       let server = saved.server
-      let windows = server.models.map { model in (model, JSONValue.integer(Int64(server.effectiveContextWindow(of: model)))) }
+      func limits(_ kind: LocalModelServer.Limit) -> JSONValue {
+        var values: [String: JSONValue] = [:]
+        for model in server.models {
+          values[model] = server.limit(kind, of: model).tokens.map { .integer(Int64($0)) }
+        }
+        return .object(values)
+      }
       let names = server.models.map { model in (model, JSONValue.string(server.displayName(of: model))) }
       let reasoning = server.models.compactMap { model in server.reportedReasoning?[model].map { reported in
         var fields: [String: JSONValue] = ["efforts": .array(reported.efforts.map(JSONValue.string))]
@@ -280,7 +325,7 @@ actor Secrets {
         return (model, JSONValue.object(fields))
       } }
       return .object(["id": .string(server.id), "url": .string(server.url), "models": .array(server.models.map(JSONValue.string)),
-                      "contextWindows": .object(Dictionary(windows, uniquingKeysWith: { first, _ in first })),
+                      "contextWindows": limits(.contextWindow), "maxOutputTokens": limits(.maxOutputTokens),
                       "names": .object(Dictionary(names, uniquingKeysWith: { first, _ in first })),
                       "reasoning": .object(Dictionary(reasoning, uniquingKeysWith: { first, _ in first }))])
     })

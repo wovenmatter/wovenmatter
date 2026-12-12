@@ -36,6 +36,14 @@ public struct Machine: Codable, Sendable, Hashable, Identifiable {
 /// by the machine's own name, which stays as it is.
 public func deviceNameSetting(_ machineID: String) -> String { "device.name.\(machineID)" }
 
+/// The setting for whether a new chat in a git repository starts in a new worktree
+/// rather than in its folder: for every project, or with `projectID` for that one,
+/// where it wins over the one for every project. Unset, a project follows the one
+/// for every project, and that one starts new chats in a new worktree.
+public func newChatWorktreeSetting(_ projectID: String? = nil) -> String {
+  projectID.map { "newChat.worktree.\($0)" } ?? "newChat.worktree"
+}
+
 /// A machine as one server sees it right now.
 public struct MachineStatus: Codable, Sendable, Hashable {
   public var machine: Machine
@@ -107,6 +115,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  /// The speed last chosen (`SessionConfiguration.speed`), by the
+  /// runtime's own identifier; nil when none was.
+  public var speed: String?
   public var archived: Bool
   /// When it was last moved to Trash.
   public var archivedAt: Date?
@@ -127,14 +138,17 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// last read it.
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
-  public var settled: Bool
+  public var settled: Bool { settledOrder != nil }
+  /// The settle action's clock stamp, newest first in the Inbox.
+  public var settledOrder: String?
   /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
   /// pinned there. Apart from `pinOrder`, its pin in its project.
   public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
   /// The chat session that started it with `start_session`, which makes it
-  /// that session's subagent; nil for a session the person or a bot started.
+  /// that session's subagent, or the bot chat a bot started it from, which
+  /// it reports to; nil for a session the person started.
   /// Written once, when it is created.
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.
@@ -145,8 +159,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
 
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
-              archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              speed: String? = nil, archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
+              preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
+              inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
@@ -158,6 +173,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
     self.archived = archived
     self.archivedAt = archivedAt
     self.pinOrder = pinOrder
@@ -166,7 +182,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
     self.unread = unread
-    self.settled = settled
+    self.settledOrder = settledOrder
     self.inboxPinOrder = inboxPinOrder
     self.tools = tools
     self.parentID = parentID
@@ -1130,16 +1146,27 @@ public struct SessionCommand: Codable, Sendable, Hashable {
   }
 }
 
-/// A session's model, thinking level and permission mode, what each can be,
-/// and its slash commands: one shape for every runtime. The lists are what
-/// the runtime reports while its process runs; they are empty otherwise.
+/// A session's model, thinking level, permission mode and speed, what each
+/// can be, and its slash commands: one shape for every runtime. The lists are
+/// what the runtime reports while its process runs; they are empty otherwise.
 public struct SessionConfiguration: Codable, Sendable, Hashable {
+  /// Present for machine discovery. An explicit empty list means this model has no thinking levels.
+  public var modelThinkingLevels: [String: [SessionOption]]?
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  /// The speed the model runs at: one of `speeds`, or nil when it has none.
+  public var speed: String?
   public var models: [SessionOption]
   public var thinkingLevels: [SessionOption]
   public var permissionModes: [SessionOption]
+  /// The speeds the current model offers this account, slowest first, the
+  /// first being its standard speed; empty when it offers only one.
+  public var speeds: [SessionOption]
+  /// Each model's speeds on the machine's sign-in, for those with more than
+  /// one, as its server last read them: what a new chat offers before its
+  /// runtime starts (`GetRuntimeConfiguration`); empty elsewhere.
+  public var modelSpeeds: [String: [SessionOption]]
   public var commands: [SessionCommand]
   /// The session's goal, so a goal set or cleared from any UI reaches every
   /// open view at once.
@@ -1151,15 +1178,19 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
   /// it: the chat's own, so a switch to another reaches every open view.
   public var runtime: RuntimeKind?
 
-  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, models: [SessionOption] = [],
-              thinkingLevels: [SessionOption] = [], permissionModes: [SessionOption] = [], commands: [SessionCommand] = [],
+  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, speed: String? = nil,
+              models: [SessionOption] = [], thinkingLevels: [SessionOption] = [], permissionModes: [SessionOption] = [],
+              speeds: [SessionOption] = [], modelSpeeds: [String: [SessionOption]] = [:], commands: [SessionCommand] = [],
               goal: String? = nil, awaitingOptions: Bool? = nil, runtime: RuntimeKind? = nil) {
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
     self.models = models
     self.thinkingLevels = thinkingLevels
     self.permissionModes = permissionModes
+    self.speeds = speeds
+    self.modelSpeeds = modelSpeeds
     self.commands = commands
     self.goal = goal
     self.awaitingOptions = awaitingOptions

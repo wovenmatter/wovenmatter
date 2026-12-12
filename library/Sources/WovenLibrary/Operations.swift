@@ -79,15 +79,16 @@ extension Library {
   /// Creates a session with the model, thinking level, permission mode and
   /// Woven tools (nil: the defaults for new chats) it starts with, in one
   /// write, so no reader sees it without them.
-  /// `parentID`: the chat session whose subagent it is, woken when a turn it
-  /// asked for ends if `wakesParent`.
+  /// `parentID`: the chat session or bot chat whose subagent it is, woken
+  /// (or, for a bot chat, its bot told) when a turn it asked for ends if
+  /// `wakesParent`.
   public func createSession(id: String = UUID().uuidString.lowercased(), runtime: RuntimeKind, title: String,
                             folderID: String? = nil, directory: String = "", model: String? = nil,
-                            thinking: String? = nil, permission: String? = nil,
+                            thinking: String? = nil, permission: String? = nil, speed: String? = nil,
                             tools: Set<ToolGroup>? = nil, parentID: String? = nil,
                             wakesParent: Bool = false) async throws -> Session {
     let session = Session(id: id, machineID: machineID, runtime: runtime, title: title, folderID: folderID,
-                          directory: directory, model: model, thinking: thinking, permission: permission,
+                          directory: directory, model: model, thinking: thinking, permission: permission, speed: speed,
                           archived: false, goal: nil, createdAt: Self.now(), tools: tools,
                           parentID: parentID, wakesParent: parentID != nil && wakesParent)
     let toolsValue: SQLValue = try tools.map {
@@ -99,7 +100,7 @@ extension Library {
         "folder_id": folderID.map(SQLValue.text) ?? .null, "directory": .text(directory),
         "created_at": .integer(Self.millis(session.createdAt)),
         "model": model.map(SQLValue.text) ?? .null, "thinking": thinking.map(SQLValue.text) ?? .null,
-        "permission": permission.map(SQLValue.text) ?? .null, "tools": toolsValue,
+        "permission": permission.map(SQLValue.text) ?? .null, "speed": speed.map(SQLValue.text) ?? .null, "tools": toolsValue,
       ]
       if let parentID {
         values["parent_id"] = .text(parentID)
@@ -110,15 +111,16 @@ extension Library {
     return session
   }
 
-  /// Records the model, thinking level and permission mode a session runs
-  /// with now. Nil leaves one as it is; `clearingThinking` removes a level
-  /// that no longer goes with the model.
+  /// Records the model, thinking level, permission mode and speed a session
+  /// runs with now. Nil leaves one as it is; `clearingThinking` removes a
+  /// level that no longer goes with the model.
   public func setSessionChoices(_ id: String, model: String?, thinking: String?, permission: String?,
-                                clearingThinking: Bool = false) async throws {
+                                speed: String? = nil, clearingThinking: Bool = false) async throws {
     var values: [String: SQLValue] = [:]
     if let model { values["model"] = .text(model) }
     if let thinking { values["thinking"] = .text(thinking) } else if clearingThinking { values["thinking"] = .null }
     if let permission { values["permission"] = .text(permission) }
+    if let speed { values["speed"] = .text(speed) }
     let changes = values
     try await write { writer in
       guard let row = try writer.row("sessions", id), !row.bool("deleted") else { throw LibraryError(.notFound, "No session \(id).") }
@@ -215,6 +217,7 @@ extension Library {
         changes["inbox_pinned"] = .integer(0)
       } else if inboxPinned == true {
         changes["settled_at"] = .integer(0)
+        changes["settled_order"] = .text("")
         if !row.bool("inbox_pinned") { changes["inbox_pinned"] = .integer(Self.newPinOrder()) }
       } else if let inboxPinOrder, inboxPinOrder > 0, row.bool("inbox_pinned") {
         changes["inbox_pinned"] = .integer(inboxPinOrder)
@@ -228,6 +231,7 @@ extension Library {
         // A session with nothing in it yet is settled as of its creation.
         if let settled {
           changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
+          changes["settled_order"] = .text(settled ? writer.nextStamp() : "")
         }
       }
       changes = changes.filter { row[$0.key] != $0.value }
@@ -674,9 +678,18 @@ extension Library {
     }
   }
 
+  private static func unsettleForTurn(_ sessionID: String, _ writer: Writer) throws {
+    // Even a turn without a new message, or one in the same millisecond as
+    // the last item, brings the session back after it leaves Working.
+    if try writer.row("sessions", sessionID)?.bool("settled_at") == true {
+      try writer.put("sessions", id: sessionID, ["settled_at": .integer(0), "settled_order": .text("")])
+    }
+  }
+
   /// Marks that a turn of this session is running, or no longer is.
   public func setTurnRunning(_ sessionID: String, _ running: Bool) async throws {
     try await write { writer in
+      if running { try Self.unsettleForTurn(sessionID, writer) }
       try writer.db.run("UPDATE native_sessions SET turn_running = ?, updated_at = ? WHERE session_id = ?",
                         [.integer(running ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
     }
@@ -697,6 +710,7 @@ extension Library {
   }
 
   private static func beginTurn(_ sessionID: String, giving given: TurnStart, _ writer: Writer) throws {
+    try unsettleForTurn(sessionID, writer)
     if case .message(let after) = given {
       try writer.db.run("""
         UPDATE native_sessions SET turn_running = 1, handoff_pending = 0, seen = ?, fresh = 0, continued = 0, moved = '',
@@ -947,6 +961,8 @@ extension Library {
       let changes: [String: SQLValue] = [
         "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
         "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+        // A speed is the harness's own; the other starts at its standard one.
+        "speed": .null,
       ].filter { session[$0.key] != $0.value }
       if !changes.isEmpty { try writer.put("sessions", id: sessionID, changes) }
       let sequence = try Self.putItem(id: itemID, sessionID: sessionID, content: .notice(notice), body: body, author: nil,
@@ -985,6 +1001,8 @@ extension Library {
       let changes: [String: SQLValue] = [
         "runtime": .text(runtime.rawValue), "model": choices.model.map(SQLValue.text) ?? .null,
         "thinking": choices.thinking.map(SQLValue.text) ?? .null, "permission": choices.permission.map(SQLValue.text) ?? .null,
+        // A speed is the harness's own; the other starts at its standard one.
+        "speed": .null,
       ].filter { session[$0.key] != $0.value }
       try writer.put("sessions", id: sessionID, changes)
     }
@@ -1014,13 +1032,15 @@ extension Library {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
     let settledAt = row.integer("settled_at") ?? 0
+    let settled = settledAt > 0 && shownAt <= settledAt
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
-                   thinking: row.text("thinking"), permission: row.text("permission"), archived: row.bool("archived"),
+                   thinking: row.text("thinking"), permission: row.text("permission"), speed: row.text("speed"),
+                   archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
-                   unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   unread: unread, settledOrder: settled ? row.text("settled_order") : nil,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,

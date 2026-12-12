@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Why Chromium could not open this tab, once it has closed for that reason.
 @property(nonatomic, readonly, nullable) NSString *failureReason;
 @property(nonatomic, readonly) BOOL popup;
+// The machine whose loopback this page's localhost, 127.x and ::1
+// reach; nil for this Mac's own. Set before the page first loads.
+@property(nonatomic, copy, nullable) NSString *machine;
 // Chromium has created this page's browser, so it can take automation.
 @property(nonatomic, readonly) BOOL ready;
 - (void)loadURL:(NSString *)url;
@@ -63,6 +66,24 @@ NS_ASSUME_NONNULL_BEGIN
 // stays fixed for this app process; restarting restores access to saved sessions.
 - (BOOL)startWithProfilePath:(nullable NSString *)profilePath error:(NSError **)error;
 - (nullable WMBrowserPage *)createPage;
+// The local SOCKS5 proxy that carries loopback traffic to `machine`'s own
+// loopback. That machine's pages share a profile of their own, and wait for
+// its proxy before they open.
+- (void)setLoopbackProxyPort:(NSInteger)port forMachine:(NSString *)machine;
+// Shared sign-ins. A cookie is a dictionary: name, value, domain and path
+// (strings), secure and httpOnly (booleans), sameSite and priority (numbers),
+// and expires (seconds since 1970; absent for a session cookie).
+// The cookies each profile starts with. A profile's pages wait until it has
+// them, so set this before the first page opens, and again as they change.
+@property(nonatomic, copy, nullable) NSArray<NSDictionary *> *startingCookies;
+// Sets `cookies` and removes `removed` (by domain, path and name) in every
+// profile that has started.
+- (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed;
+// The cookies of each profile that has started, by machine; this Mac's own
+// profile is "". A profile Chromium could not read in time is left out.
+- (void)readCookies:(void (^)(NSDictionary<NSString *, NSArray<NSDictionary *> *> *profiles))completion;
+// Removes every cookie from every profile.
+- (void)clearCookies;
 // Whether pages in every tab are shown their dark or their light colors.
 @property(nonatomic) BOOL darkMode;
 // Resolve unload prompts before committing an update/restart. Keep CEF alive

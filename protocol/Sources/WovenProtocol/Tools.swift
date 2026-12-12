@@ -99,10 +99,14 @@ public struct ToolCaller: Codable, Sendable, Hashable {
   /// For a chat session, the Woven tool groups it may use now: the most the
   /// sessions it starts may use. Set by its own server with `permission`.
   public var toolGroups: Set<ToolGroup>?
+  /// For a bot: the session of its chat it speaks in, its main chat from
+  /// the Forum, which the sessions it starts report to. Set by the bots
+  /// host's server before a call goes to another machine's.
+  public var botChatID: String?
 
   public init(machineID: String, sessionID: String? = nil, botID: String? = nil, inForum: Bool? = nil,
               botConversation: BotConversation? = nil, fromMachine: String? = nil, permission: String? = nil,
-              permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil) {
+              permissionRank: Int? = nil, toolGroups: Set<ToolGroup>? = nil, botChatID: String? = nil) {
     self.machineID = machineID
     self.sessionID = sessionID
     self.botID = botID
@@ -112,6 +116,7 @@ public struct ToolCaller: Codable, Sendable, Hashable {
     self.permission = permission
     self.permissionRank = permissionRank
     self.toolGroups = toolGroups
+    self.botChatID = botChatID
   }
 
   /// A chat session, rather than a bot or an agent outside Woven Matter:
@@ -202,12 +207,16 @@ public struct UIToolCall: Codable, Sendable, Hashable, Identifiable {
   public var arguments: JSONValue
   /// The session that made the call, when a session did.
   public var sessionID: String?
+  /// The machine a browser tab the call opens belongs to: its localhost is
+  /// that machine's own. Nil for this machine's, and for a bot's.
+  public var machineID: String?
 
-  public init(id: String, tool: String, arguments: JSONValue, sessionID: String?) {
+  public init(id: String, tool: String, arguments: JSONValue, sessionID: String?, machineID: String? = nil) {
     self.id = id
     self.tool = tool
     self.arguments = arguments
     self.sessionID = sessionID
+    self.machineID = machineID
   }
 }
 

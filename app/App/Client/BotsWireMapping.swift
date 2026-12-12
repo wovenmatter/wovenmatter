@@ -118,6 +118,8 @@ extension PiBotDisplayEntry {
                 } else {
                     entries.append(entry(item, isUser: false, text: "", stopped: true))
                 }
+            // A report of a session the bot started is a message the bot was sent, not a failure.
+            case .notice(let notice) where notice.kind == .subagentReport: break
             case .notice(let notice): entries.append(entry(item, isUser: false, text: "", error: notice.text))
             }
         }

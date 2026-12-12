@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { basename, dirname, join } from 'node:path';
@@ -16,10 +16,31 @@ export const sdkPackages = ['@earendil-works/pi-durable', '@earendil-works/pi-ai
 const source = pathToFileURL(fileURLToPath(new URL('.', import.meta.url))).href;
 const run = promisify(execFile);
 
-export function useInstalledSDK(data) {
+// Select one complete graph for both children. An older update must not
+// downgrade any bundled package, even when pi-durable itself is unchanged.
+const bundle = fileURLToPath(new URL('..', import.meta.url));
+function version(root, name) {
+  try { return JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version; }
+  catch { return undefined; }
+}
+
+export function sdkRoot(data, bundled = bundle) {
   const current = join(data, 'sdk', 'current');
-  if (!existsSync(join(current, 'node_modules'))) return;
+  if (!existsSync(current)) return bundled;
   const root = realpathSync(current);
+  for (const name of sdkPackages) {
+    const installed = version(root, name);
+    const shipped = version(bundled, name);
+    if (!installed || !/^\d+\.\d+\.\d+$/.test(installed)) return bundled;
+    if (shipped && installed.localeCompare(shipped, 'en', { numeric: true }) < 0) return bundled;
+  }
+  return root;
+}
+
+export function useInstalledSDK(data) {
+  const root = sdkRoot(data);
+  const selected = version(root, sdkPackages[0]);
+  if (root === bundle) return selected;
   const parentURL = pathToFileURL(join(root, 'package.json')).href;
   const ours = new RegExp(`^(${sdkPackages.map(name => name.replace('/', '\\/')).join('|')})(\\/|-|$)`);
   registerHooks({
@@ -28,6 +49,7 @@ export function useInstalledSDK(data) {
       return next(specifier, context);
     },
   });
+  return selected;
 }
 
 // The npm that ships beside Pi Durable: the Mac app's `default-agent/lib/npm`, then Linux Node's own.
@@ -57,9 +79,16 @@ export async function updateSDK(data) {
   await symlink(id, link);
   const previous = existsSync(join(base, 'current')) ? basename(realpathSync(join(base, 'current'))) : undefined;
   await rename(link, join(base, 'current'));
-  // Keep the update and the one before it, which sessions may still be running.
+  // Older copies may still serve long turns. Reclaim them only after
+  // the owning server exits, on a subsequent update.
+  if (previous) await writeFile(join(base, previous, '.retired'), String(process.ppid)).catch(() => {});
   for (const entry of await readdir(base)) {
-    if (entry !== 'current' && entry !== id && entry !== previous) await rm(join(base, entry), { recursive: true, force: true });
+    if (entry === 'current' || entry === id || entry === previous) continue;
+    const owner = Number(await readFile(join(base, entry, '.retired'), 'utf8').catch(() => ''));
+    if (owner > 1) {
+      try { process.kill(owner, 0); }
+      catch (error) { if (error.code === 'ESRCH') await rm(join(base, entry), { recursive: true, force: true }); }
+    }
   }
   const versions = {};
   for (const name of sdkPackages) versions[name] = JSON.parse(await readFile(join(target, 'node_modules', name, 'package.json'), 'utf8')).version;
