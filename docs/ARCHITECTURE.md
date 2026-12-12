@@ -1271,8 +1271,10 @@ System Settings, stops the server and whatever it is running. Opening the app
 starts it again.
 
 The app updates through Sparkle. An ordinary quit leaves the server running.
-Before replacement the updater checks for active work and waits for the
-server to close its sessions, listeners and library. The launchd process
+When Sparkle would install on quit, the app explains a delay and offers
+to interrupt active work only with confirmation. Before replacement the
+updater checks for active work, lets browser tabs cancel, and waits for
+the server to close its sessions, listeners and library. The launchd process
 waits for the installed app to change, then runs it, or resumes the installed
 app if the update fails. Local connections require the running app’s own
 release and build identity before exposing the server to stores. An outdated
@@ -1282,8 +1284,11 @@ Another Mac can ask for this update through `UpdateApp`. The requesting UI
 waits for a new server to report the expected release. A Mac installs Linux
 servers over SSH from its own bundle. The installer checks the executable,
 service process and readiness record, and requires a matching peer hello.
-If startup fails it restores the previous unit and release without replacing
-the library. When updating everything, harness installations finish first.
+A failed start restores the previous unit and release only before the new
+program begins opening the library. Once conversion may have started, the
+new release stays installed and an unverified start is reported. An explicit
+update can repair an offline server if systemd confirms it is stopped.
+When updating everything, harness installations finish first.
 Linux upgrades that need the new Mac's payload resume after its relaunch.
 
 ## Development

@@ -46,8 +46,8 @@ public final class PiDurableRuntime: Runtime {
     return environment
   }
 
-  // A separately updated SDK can outlive the app that installed it. Select
-  // once per launch and give Node the resolved folder, so status and new
+  // A separately updated SDK can outlive the app that installed it. Recheck
+  // for each child and give Node the resolved folder, so status and new
   // sessions agree even when the bundle caught up with the external SDK.
   var selectedSDK: (root: URL?, version: String?) {
     let external = data.appendingPathComponent("sdk/current").resolvingSymlinksInPath()
@@ -56,8 +56,19 @@ public final class PiDurableRuntime: Runtime {
       guard let bytes = try? Data(contentsOf: file) else { return nil }
       return (try? JSONDecoder().decode([String: JSONValue].self, from: bytes))?["version"]?.string
     }
+    func newer(_ installed: String, than bundled: String) -> Bool {
+      // Ignore build metadata. A stable npm release wins over a matching prerelease.
+      func parts(_ version: String) -> [Substring] {
+        version.prefix { $0 != "+" }.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+      }
+      let a = parts(installed), b = parts(bundled)
+      let order = String(a[0]).compare(String(b[0]), options: .numeric)
+      if order != .orderedSame { return order == .orderedDescending }
+      if a.count != b.count { return a.count < b.count }
+      return a.count > 1 && String(a[1]).compare(String(b[1]), options: .numeric) == .orderedDescending
+    }
     let bundled = version(agent)
-    if let installed = version(external), bundled.map({ installed.compare($0, options: .numeric) == .orderedDescending }) ?? true {
+    if let installed = version(external), bundled.map({ newer(installed, than: $0) }) ?? true {
       return (external, installed)
     }
     return (nil, bundled)

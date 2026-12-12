@@ -71,12 +71,13 @@ final class UpdatesStore {
         machineStore = machines
         botsStore = bots
         DesktopUpdater.shared.onInstall = { [weak self] release in
-            guard let self, !linuxAfterRelaunch.isEmpty else { return }
-            let continuation = LinuxUpdates(release: release, devices: linuxAfterRelaunch, requested: Date())
+            guard let self, let continuation = linuxAfterRelaunch else { return }
+            linuxAfterRelaunch = nil
+            guard continuation.release == release else { return }
             UserDefaults.standard.set(try? JSONEncoder().encode(continuation), forKey: Self.pendingKey)
         }
         DesktopUpdater.shared.onAbort = { [weak self] in
-            self?.linuxAfterRelaunch = []
+            self?.linuxAfterRelaunch = nil
             UserDefaults.standard.removeObject(forKey: Self.pendingKey)
         }
         resumeLinuxUpdates(machines)
@@ -131,7 +132,7 @@ final class UpdatesStore {
     }
     private(set) var failures: [String] = []
     private var batch: Request?
-    private var linuxAfterRelaunch: [String] = []
+    private var linuxAfterRelaunch: LinuxUpdates?
     private static let pendingKey = "updates.linuxAfterRelaunch"
     private struct LinuxUpdates: Codable {
         let release: String
@@ -156,7 +157,7 @@ final class UpdatesStore {
             defer { batch = nil }
             let deadline = ContinuousClock.now + .seconds(90)
             for id in pending.devices {
-                while store.connection(for: id) == nil, ContinuousClock.now < deadline {
+                while (store.connection(for: id) == nil || store.machine(id: id) == nil), ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .seconds(1))
                 }
                 guard let device = store.machine(id: id), device.platform == .linux,
@@ -233,9 +234,12 @@ final class UpdatesStore {
         case .machine(let id), .app(let id): store.otherMachines.filter { $0.id == id }
         case .harnesses, .harness, .bots: []
         }
+        // Allow an explicit repair of a stopped Linux server over SSH.
+        // Bulk updates still include only machines known to be online.
+        let repair: Bool = if case .app = request { true } else { false }
         return (updatesThisMac ? thisMac : nil,
                 servers.filter { $0.platform == .mac && $0.isOnline && state(of: $0.id).appUpdateAvailable },
-                servers.filter { $0.platform == .linux && $0.isOnline &&
+                servers.filter { $0.platform == .linux && ($0.isOnline || repair) &&
                     Self.isBehind($0.appVersion, latest: updatesThisMac ? latestVersion : thisMac.appVersion) })
     }
 
@@ -356,8 +360,13 @@ final class UpdatesStore {
                 if let error = store.harnessError(kind, on: id) { failures.append(error) }
             }
             if updateBots { await botsStore?.updateBots() }
-            for machine in otherMacs {
-                if let failure = await store.sendUpdateApp(machine.id, expectedVersion: latestVersion) { failures.append(failure) }
+            let remoteUpdates = otherMacs.map { machine in
+                Task { @MainActor [latestVersion] in
+                    await store.sendUpdateApp(machine.id, expectedVersion: latestVersion)
+                }
+            }
+            for update in remoteUpdates {
+                if let failure = await update.value { failures.append(failure) }
             }
             guard updatesThisApp != nil else {
                 for machine in linuxServers {
@@ -376,9 +385,11 @@ final class UpdatesStore {
                 failures.append((error as? ProtocolError)?.message ?? error.localizedDescription)
                 return
             }
-            linuxAfterRelaunch = linuxServers.map(\.id)
+            if let release = latestVersion, !linuxServers.isEmpty {
+                linuxAfterRelaunch = LinuxUpdates(release: release, devices: linuxServers.map(\.id), requested: Date())
+            }
             if let failure = DesktopUpdater.shared.installUpdate() {
-                linuxAfterRelaunch = []
+                linuxAfterRelaunch = nil
                 failures.append(failure)
             }
         }

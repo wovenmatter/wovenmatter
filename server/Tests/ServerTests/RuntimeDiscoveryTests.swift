@@ -133,7 +133,8 @@ func cachedOptionsSurviveFailedDiscoveryAndRetryWithoutAUserRestart() async thro
   #expect(runtime.state.withLock { $0.reads } == 2)
 
   runtime.state.withLock { $0.empty = false; $0.failed = true }
-  await #expect(throws: ProtocolError.self) { try await client.call(InstallRuntime(runtime: runtime.kind)) }
+  #expect(try await client.call(InstallRuntime(runtime: runtime.kind)).isReady)
+  #expect(await server.sessions.discovery(runtime.kind).failure != nil)
   #expect(try await client.call(request) == cached)
   #expect(!server.sessions.isInstalling)
   runtime.state.withLock { $0.failed = false; $0.partial = true; $0.added = true }
@@ -144,9 +145,12 @@ func cachedOptionsSurviveFailedDiscoveryAndRetryWithoutAUserRestart() async thro
   #expect(partial.modelThinkingLevels?["local"] == cached.modelThinkingLevels?["local"])
   #expect(await server.sessions.discovery(runtime.kind).failure != nil)
 
+  #expect(await server.sessions.discovery(runtime.kind).lastSuccess != nil)
+  await server.sessions.recheckCatalogs(at: .now + .seconds(301))
+  #expect(await !server.sessions.discovery(runtime.kind).refreshing)
   runtime.state.withLock { $0.partial = false }
   _ = try await client.call(GetRuntimeDiscovery(refresh: true))
-  try await waitUntil { await server.sessions.discovery(runtime.kind).lastSuccess != nil }
+  try await waitUntil { await !server.sessions.discovery(runtime.kind).refreshing }
   #expect(try await client.call(request)?.modelThinkingLevels?["local"]?.first?.id == "high")
   runtime.state.withLock { $0.added = false }
   await server.sessions.recheckCatalogs(at: .now + .seconds(1801))
@@ -200,6 +204,10 @@ func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
   #expect(await pi.noProvidersEnabled())
   let cursor = library.changed
   _ = try await library.setSetting("unrelated", to: .string("changed"))
+  for name in [Secrets.gitHubKey, Secrets.gitHubToken, GatewayStore.secretPrefix + "example"] {
+    try await secrets.setSecret(name, Data("example".utf8))
+    try await secrets.setSecret(name, nil)
+  }
   #expect(try await !library.piCatalogChanged(after: cursor))
   _ = try await library.setSetting("piDurable." + library.machineID, to: .object(["providers": .array([.string("fixture")])]))
   #expect(try await library.piCatalogChanged(after: cursor))
@@ -208,6 +216,28 @@ func anObsoleteReadIsDiscardedAndProviderChangesReachNewChats() async throws {
   try await secrets.setAPIKey("fixture", nil)
   #expect(try await library.piCatalogChanged(after: withKey))
   #expect(await pi.noProvidersEnabled())
+  await library.close()
+}
+
+@Test func aChatBeforeDiscoveryCannotReplaceSyncedOptionsOrSupplyAnotherMachinesDraft() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder, machineName: "Host")
+  let configurations = RuntimeConfigurations(library: library)
+  let key = RuntimeOptions.setting(.piDurable)
+  let synced = RuntimeOptions(models: [SessionOption(id: "remote", name: "Remote")],
+                              commands: [SessionCommand(name: "review", detail: "Review")])
+  _ = try await library.setSetting(key, to: JSONValue(encoding: synced))
+  await configurations.refresh(.piDurable)
+  #expect(configurations.localOptions(.piDurable) == nil)
+  #expect(configurations.configuration(.piDurable)?.models == synced.models)
+  let chat = SessionConfiguration(model: "local", models: [SessionOption(id: "local", name: "Local")])
+  configurations.observe(.piDurable, chat)
+  _ = await configurations.lastChoices(.piDurable)
+  #expect(try await library.setting(key)?.value.decode(RuntimeOptions.self) == synced)
+  configurations.unavailable(.piDurable)
+  configurations.observe(.piDurable, chat)
+  #expect(configurations.localOptions(.piDurable) == nil)
   await library.close()
 }
 

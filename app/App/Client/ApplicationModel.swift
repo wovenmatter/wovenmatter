@@ -84,6 +84,9 @@ final class ApplicationModel {
         guard server == nil, !connecting else { return }
         connecting = true
         defer { connecting = false }
+        // This fresh launch ends a prior handoff, including an installer
+        // that reopened the old app after the previous UI had quit.
+        if AppRelease.installed == AppRelease.running { ThisMachineServer.cancelUpdate() }
         do {
             try await ThisMachineServer.start()
         } catch {

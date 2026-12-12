@@ -59,10 +59,12 @@ struct LinuxInstall: Sendable {
     var appVersion: String
   }
 
+  enum Admission: Sendable { case checked, requireStopped }
+
   /// Stage everything before checking for busy work one last time. The
   /// previous server stays up while we transfer and verify the payload.
   func install(on target: Target, progress: @escaping @Sendable (InstallStage) -> Void = { _ in },
-               beforeStarting: @Sendable () async throws -> Void = {}) async throws -> Activation {
+               beforeStarting: @Sendable () async throws -> Admission = { .requireStopped }) async throws -> Activation {
     guard !appVersion.isEmpty, Self.isPlain(appVersion, extra: ".-+") else {
       throw Failure(description: "The app release is missing or invalid.")
     }
@@ -170,10 +172,11 @@ struct LinuxInstall: Sendable {
       ln -s "$node" "$root/release.next/resources/node"
       echo "\(receipt)" > "$root/release.next/staged"
       """)
-    try await beforeStarting()
+    let admission = try await beforeStarting()
     progress(.starting)
     let installed = try await ssh(target, script: activationScript(unitText: unitText, receipt: receipt,
-                                                                   nodeFolder: nodeFolder, machineID: target.machineID))
+                                                                   nodeFolder: nodeFolder, machineID: target.machineID,
+                                                                   admission: admission))
     if linger == "no" {
       // Without lingering the unit stops when the person logs out there.
       _ = try? await ssh(target, script: "loginctl enable-linger \"$(id -un)\"")
@@ -192,7 +195,8 @@ struct LinuxInstall: Sendable {
   /// The server writes server-ready after opening the library and starting
   /// its listeners. Only accept the new executable and systemd's current PID.
   /// The old release and unit stay available until the new one is ready.
-  func activationScript(unitText: String, receipt: String, nodeFolder: String, machineID: String?) -> String {
+  func activationScript(unitText: String, receipt: String, nodeFolder: String, machineID: String?,
+                        admission: Admission = .checked) -> String {
     """
     set -eu
     root="$HOME/.local/share/\(unit)"
@@ -202,38 +206,63 @@ struct LinuxInstall: Sendable {
     cd "$root"
     service="\(unit).service"
     file="$HOME/.config/systemd/user/$service"
+    # Without a peer's final check, only repair a verifiably stopped service.
+    if [ "\(admission == .requireStopped ? "yes" : "no")" = yes ] && { [ -f "$file" ] || [ -d release ]; }; then
+      state="$(systemctl --user show "$service" -p SubState --value)"
+      case "$state" in
+        dead|failed|auto-restart) [ "$(systemctl --user show "$service" -p MainPID --value)" = 0 ] || exit 1 ;;
+        *) echo "Reconnect this device before updating its running server." >&2; exit 1 ;;
+      esac
+      old="$(sed -n 's/^ExecStart=.* --app-version \\([^ ]*\\).*/\\1/p' "$file")"
+      [ -z "$old" ] || [ "$(printf '%s\\n' "$old" "\(appVersion)" | sort -V | tail -1)" = "\(appVersion)" ] \\
+        || { echo "Update this Mac before replacing a newer server." >&2; exit 1; }
+    fi
     cat > "$file.next" <<'WOVEN_UNIT'
     \(unitText)
     WOVEN_UNIT
     rm -rf release.previous
     rm -f "$file.previous"
     if [ -f "$file" ]; then cp "$file" "$file.previous"; fi
-    if [ -f "$file" ] || [ -d release ]; then systemctl --user stop "$service"; fi
+    # Once the candidate begins opening the library it may convert it.
+    # An old executable must never run on that data, even on a timeout.
+    starting=no
     recover() {
-      trap - EXIT HUP INT TERM
-      echo "The new server did not start correctly." >&2
+      trap - EXIT
+      trap '' HUP INT TERM PIPE
+      set +e
+      if [ "$starting" = yes ]; then
+        if [ ! -f data/server-opening ]; then
+          systemctl --user stop "$service" >/dev/null 2>&1 || exit 1
+          if [ -f data/server-opening ]; then systemctl --user restart "$service" >/dev/null 2>&1; fi
+        fi
+        # Recheck after stop: the process may have entered Library.open meanwhile.
+        if [ -f data/server-opening ]; then
+          echo "The new server began opening the library but readiness was not verified. Check its log." >&2 || true
+          exit 1
+        fi
+      fi
       if [ -d release.previous ]; then
-        systemctl --user stop "$service" || exit 1
-        rm -rf release
-        mv release.previous release
-        if [ -f "$file.previous" ]; then mv "$file.previous" "$file"; fi
-        systemctl --user daemon-reload
-        systemctl --user restart "$service"
-        echo "Restart requested for the previous release." >&2
+        systemctl --user stop "$service" >/dev/null 2>&1 || exit 1
+        rm -rf release && mv release.previous release || exit 1
+        if [ -f "$file.previous" ]; then mv "$file.previous" "$file" || exit 1; fi
+        systemctl --user daemon-reload >/dev/null 2>&1 && systemctl --user restart "$service" >/dev/null 2>&1 || exit 1
+        echo "The new server did not start. Restart requested for the previous release." >&2 || true
       elif [ -d release.next ]; then
-        if [ -d release ]; then systemctl --user restart "$service"; fi
+        if [ -d release ]; then systemctl --user restart "$service" >/dev/null 2>&1; fi
       else
-        systemctl --user disable --now "$service" || true
+        systemctl --user disable --now "$service" >/dev/null 2>&1 || true
       fi
       exit 1
     }
     trap recover EXIT HUP INT TERM
+    if [ -f "$file" ] || [ -d release ]; then systemctl --user stop "$service"; fi
     if [ -d release ]; then mv release release.previous; fi
     mv release.next release
     mv "$file.next" "$file"
-    rm -f data/server-ready
+    rm -f data/server-ready data/server-opening
     systemctl --user daemon-reload
     systemctl --user enable "$service" >/dev/null
+    starting=yes
     systemctl --user restart "$service"
     i=0
     while [ "$i" -lt 60 ]; do

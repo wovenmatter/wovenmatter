@@ -121,12 +121,14 @@ func installSendsTheServerWithThisMacsResources() async throws {
 
 /// Exercise the SSH activation transaction in a temporary HOME. systemctl,
 /// flock, /proc and sleeping are all stand-ins, including on a Mac.
-@Test(arguments: ["success", "stale", "busy", "startup", "timeout", "wrongPID", "wrongRelease", "wrongExecutable"])
+@Test(arguments: ["success", "stale", "busy", "startup", "timeout", "wrongPID", "wrongRelease", "wrongExecutable",
+                  "slowConversion", "interrupted", "stopped", "unlinked", "downlevel"])
 func linuxInstallVerifiesTheServingProcessAndRestoresFailedReplacements(_ scenario: String) async throws {
   let home = FileManager.default.temporaryDirectory.appendingPathComponent("woven-activation-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: home) }
   let install = LinuxInstall(bundle: home, instance: "check", port: 0, appVersion: "target", standIn: false)
-  let script = install.activationScript(unitText: "updated", receipt: "new", nodeFolder: "node/new", machineID: "machine")
+  let script = install.activationScript(unitText: "updated", receipt: "new", nodeFolder: "node/new", machineID: "machine",
+                                        admission: ["stopped", "unlinked", "downlevel"].contains(scenario) ? .requireStopped : .checked)
     .replacingOccurrences(of: "/proc/$pid/exe", with: "$HOME/proc/$pid/exe")
   let setup = """
     set -eu
@@ -139,6 +141,7 @@ func linuxInstallVerifiesTheServingProcessAndRestoresFailedReplacements(_ scenar
     echo new > "$root/release.next/staged"
     if [ "$scenario" = stale ]; then echo other > "$root/release.next/staged"; fi
     echo original > "$HOME/.config/systemd/user/woven-server-check.service"
+    if [ "$scenario" = downlevel ]; then echo 'ExecStart=server --app-version zzz' > "$HOME/.config/systemd/user/woven-server-check.service"; fi
     echo machine > "$root/data/machine-id"
     echo retained > "$root/data/library.sqlite"
     echo '7 target stale' > "$root/data/server-ready"
@@ -147,13 +150,19 @@ func linuxInstallVerifiesTheServingProcessAndRestoresFailedReplacements(_ scenar
     systemctl() {
       echo "$2" >> "$HOME/actions"
       case "$2" in
-        show) echo 7 ;;
+        show)
+          if [ "$5" = SubState ]; then
+            if [ "$scenario" = unlinked ]; then echo running; else echo dead; fi
+          elif [ "$(cat release/woven-server)" = original ]; then echo 0
+          else echo 7; fi ;;
         restart)
           if [ "$(cat release/woven-server)" = original ]; then echo recovered >> "$HOME/actions"; return 0; fi
           pid=7
           release=target
           case "$scenario" in
             startup) return 1 ;;
+            slowConversion) touch data/server-opening; echo converted > data/library.sqlite; return 0 ;;
+            interrupted) exec 2>&-; return 1 ;;
             timeout) return 0 ;;
             wrongPID) pid=8 ;;
             wrongRelease) release=other ;;
@@ -166,7 +175,19 @@ func linuxInstallVerifiesTheServingProcessAndRestoresFailedReplacements(_ scenar
   let result = await ChildProcess.run("/bin/sh", ["-c", setup + "\n" + script], mergeErrors: false)
   func read(_ path: String) throws -> String { try String(contentsOf: home.appendingPathComponent(path), encoding: .utf8) }
   let root = ".local/share/woven-server-check/"
-  let success = scenario == "success"
+  let success = scenario == "success" || scenario == "stopped"
+  if scenario == "slowConversion" {
+    #expect(result.status != 0)
+    #expect(try read(root + "data/library.sqlite") == "converted\n")
+    #expect(try read(root + "release/woven-server") == "candidate\n")
+    #expect(try !read("actions").contains("recovered"))
+    return
+  }
+  if scenario == "unlinked" || scenario == "downlevel" {
+    #expect(result.status != 0)
+    #expect(try !read("actions").contains("stop"))
+    return
+  }
   #expect((result.status == 0) == success, "\(result.errors)")
   #expect(try read(root + "data/library.sqlite") == "retained\n")
   #expect(try read(root + "release/woven-server") == (success ? "candidate\n" : "original\n"))

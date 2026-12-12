@@ -27,6 +27,7 @@ final class DesktopUpdater: NSObject {
     private(set) var canInterrupt = false
     @ObservationIgnored private var confirmed = false
     @ObservationIgnored private var stoppedForInstall = false
+    @ObservationIgnored private var browserDeclined = false
     @ObservationIgnored private var targetBuild: String?
     @ObservationIgnored private var targetRelease: String?
     private static let expectedBuild = "updater.expectedBuild"
@@ -91,6 +92,9 @@ final class DesktopUpdater: NSObject {
         guard canInterrupt else { return }
         canInterrupt = false
         confirmed = true
+        #if canImport(Sparkle)
+        if pendingInstallHandler == nil { WovenMatterLifecycleDelegate.requestTerminationAfterUpdate() }
+        #endif
     }
 
     /// Sparkle also installs a staged update on an ordinary Quit, without
@@ -99,8 +103,17 @@ final class DesktopUpdater: NSObject {
         #if canImport(Sparkle)
         guard hasStagedUpdate || isInstalling else { return true }
         if stoppedForInstall { return true }
-        guard pendingInstallHandler == nil else { return false }
-        guard await stopForInstall() else { return false }
+        // A postponed Sparkle install owns the next termination request.
+        // Let it resume that request instead of racing it with a second stop.
+        if pendingInstallHandler != nil {
+            if browserDeclined { browserDeclined = false }
+            else if explainDelay() { interruptAndInstall() }
+            return false
+        }
+        while !(await stopForInstall()) {
+            guard explainDelay() else { return false }
+            confirmed = true
+        }
         if let targetRelease { onInstall?(targetRelease) }
         return true
         #else
@@ -110,16 +123,40 @@ final class DesktopUpdater: NSObject {
 
     func cancelTermination(retrying: Bool = false) {
         if stoppedForInstall { ThisMachineServer.cancelUpdate() }
+        WorkspaceAssetSession.cancelPreparedRestart()
         stoppedForInstall = false
+        browserDeclined = false
         confirmed = false
         UserDefaults.standard.removeObject(forKey: Self.expectedBuild)
         if !retrying { onAbort?() }
     }
 
     #if canImport(Sparkle)
+    private func explainDelay() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Woven Matter is preparing an update"
+        alert.informativeText = waitingMessage ?? "The app will quit when the update is ready."
+        let interruptible = canInterrupt
+        alert.addButton(withTitle: interruptible ? "Cancel" : "OK")
+        if interruptible {
+            alert.informativeText += " Stopping work interrupts active agents and bots on this Mac."
+            alert.addButton(withTitle: "Stop work and update").hasDestructiveAction = true
+        }
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     private func stopForInstall() async -> Bool {
         do {
             guard let prepareForUpdate else { throw ClientError.notConnected }
+            try await prepareForUpdate(false, confirmed)
+            guard await WorkspaceAssetSession.prepareForRestart() else {
+                confirmed = false
+                canInterrupt = false
+                browserDeclined = true
+                waitingMessage = "A browser tab cancelled the update. Quit again when ready."
+                return false
+            }
+            browserDeclined = false
             try await prepareForUpdate(true, confirmed)
             stoppedForInstall = true
             canInterrupt = false
@@ -127,6 +164,7 @@ final class DesktopUpdater: NSObject {
             UserDefaults.standard.set(targetBuild, forKey: Self.expectedBuild)
             return true
         } catch {
+            WorkspaceAssetSession.cancelPreparedRestart()
             showDelay(error)
             return false
         }
@@ -135,7 +173,7 @@ final class DesktopUpdater: NSObject {
     private func showDelay(_ error: any Error) {
         let refusal = error as? ProtocolError
         waitingMessage = "Update waiting. " + (refusal?.message ?? error.localizedDescription)
-        canInterrupt = !installRequested && refusal?.code == .busy && pendingInstallHandler != nil
+        canInterrupt = refusal?.code == .busy
         confirmed = false
     }
     #endif
@@ -408,6 +446,10 @@ extension DesktopUpdater: SPUUpdaterDelegate {
             // An agent, transfer or installation can start during the download.
             // Wait without holding any server resource or interrupting work.
             while pendingInstallHandler != nil {
+                if browserDeclined {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
                 do {
                     guard let prepareForUpdate else { throw ClientError.notConnected }
                     try await prepareForUpdate(false, confirmed)
@@ -450,6 +492,7 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         // Also a cycle Sparkle ended without asking to install, such as one
         // that needs the person's authorization.
         restoreAutomaticDownloads()
+        if !stoppedForInstall && pendingInstallHandler == nil { onAbort?() }
         guard unattended != nil else { return }
         endUnattended(error?.localizedDescription ?? "Woven Matter found no update to download on this Mac.")
     }

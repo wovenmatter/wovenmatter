@@ -31,7 +31,7 @@ func registerRuntimeDiscovery(_ router: inout Router, sessions: SessionManager) 
     let task = Task {
       defer { continuation.finish() }
       for await _ in changes {
-        continuation.yield(sessions.configurations.configuration(request.runtime) ?? empty)
+        continuation.yield(sessions.configurations.localOptions(request.runtime) ?? empty)
       }
     }
     continuation.onTermination = { _ in task.cancel() }
