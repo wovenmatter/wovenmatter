@@ -101,6 +101,7 @@ actor BotsHost {
   var endings = 0
 
   // The connection to this machine's runtime.
+  private var updatingContainers = false
   private var connection: (transport: any MessageTransport, generation: Int)?
   private var generation = 0
   private var nextID = 0
@@ -379,6 +380,7 @@ actor BotsHost {
     }
     generation += 1
     let current = generation
+    updatingContainers = false
     connection = (transport, current)
     capacity = await engine.capacity()
     setStatus(localStatus(.ready))
@@ -478,6 +480,7 @@ actor BotsHost {
 
   /// A push goes to those who opened its conversation or room; the rest to everyone.
   private func route(_ message: JSONValue) {
+    if message["type"]?.string == "runtime.update" { updatingContainers = message["phase"]?.string != "done" }
     let key: String? = switch message["type"]?.string {
     case "event": message["botId"]?.string.flatMap { bot in message["conversationId"]?.int.map { "c:\(bot):\($0)" } }
     case "forum.post": message["post"]?["roomId"]?.int.map { "f:\($0)" }
@@ -572,6 +575,20 @@ actor BotsHost {
     case .string(let text)?: text
     case .integer(let number)?: String(number)
     default: nil
+    }
+  }
+
+  /// A server replacement also stops the bots it hosts. Ask the live
+  /// runtime so a closed desktop window cannot hide a running turn.
+  func checkAppUpdate(caller: Caller, confirmed: Bool) async throws {
+    guard outgoing == nil, incoming == nil, engineWork == nil, status.state != .transferring,
+          !updatingContainers || connection == nil else {
+      throw ProtocolError(.refused, "Wait for the bots to finish moving or updating.")
+    }
+    guard !confirmed, hostID == thisMachine, connection != nil else { return }
+    let live = try await call(.object(["type": .string("runs.list")]), caller: caller)
+    guard live["runs"]?.array?.isEmpty == true, live["forumRoomIds"]?.array?.isEmpty == true else {
+      throw ProtocolError(.busy, "A bot is working. Wait for it to finish before updating.")
     }
   }
 

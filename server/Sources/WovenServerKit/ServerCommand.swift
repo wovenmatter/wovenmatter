@@ -40,7 +40,8 @@ public enum ServerCommand {
 
   /// Runs the server; returns the exit status.
   @discardableResult
-  public static func run(_ arguments: [String]) async throws -> Int32 {
+  public static func run(_ arguments: [String], bundledVersion: String? = nil, appBuild: String? = nil,
+                         onStopped: (@Sendable (String) async throws -> Void)? = nil) async throws -> Int32 {
     var arguments = arguments
     if arguments.count == 2, arguments[0] == "--socket-folder" {
       print(SocketFolder.directory(for: URL(fileURLWithPath: arguments[1], isDirectory: true)).path)
@@ -96,6 +97,9 @@ public enum ServerCommand {
       }
     }
 
+    // A launchd job can outlive the app that installed it. The running
+    // Mac app knows its own release, independently of the job's arguments.
+    if let bundledVersion { appVersion = bundledVersion }
     var tailnet: any Tailnet = alone ? NoTailnet() : TailscaleTailnet(port: port)
     let this = alone ? nil : try? await tailnet.thisMachine()
     if !alone, !peerPorts.isEmpty { tailnet = AlsoOnThisMachine(base: tailnet, ports: peerPorts) }
@@ -123,6 +127,7 @@ public enum ServerCommand {
       appVersion: appVersion, machineName: name ?? this?.name ?? localHostName(), tailnet: tailnet,
       runtimes: standardRuntimes(dataFolder: URL(fileURLWithPath: folder, isDirectory: true)) + (standIn ? [StandInRuntime()] : []),
       foldersRoot: foldersRoot)
+    options.appBuild = appBuild
     options.tailnetPort = tailnetPort
     // A development instance on Linux also runs its bots in its own engine, `woven-bots-engine-NAME`.
     options.instance = instance
@@ -135,10 +140,22 @@ public enum ServerCommand {
     let release = appVersion.split(separator: ".", omittingEmptySubsequences: false)
     options.sendsAnalytics = instance == nil && release.count == 3 && release.allSatisfy { UInt16($0) != nil }
     #endif
+    #if os(Linux)
+    // Older programs cannot safely reopen a library once conversion starts.
+    try FileManager.default.createDirectory(at: options.dataFolder, withIntermediateDirectories: true)
+    try Data(appVersion.utf8).write(to: options.dataFolder.appendingPathComponent("server-opening"), options: .atomic)
+    #endif
     let server = try await WovenServer.start(options)
     // Which machine this data folder is, for a Mac reaching it over SSH to
     // check it has the machine it means before changing anything.
     try Data((server.machineID + "\n").utf8).write(to: options.dataFolder.appendingPathComponent("machine-id"), options: .atomic)
+    #if os(Linux)
+    // An installer waits for this exact systemd process and then its hello.
+    if let id = server.hello.serverID {
+      try Data("\(getpid()) \(appVersion) \(id)\n".utf8).write(
+        to: options.dataFolder.appendingPathComponent("server-ready"), options: .atomic)
+    }
+    #endif
     let address = await server.address
     FileHandle.standardOutput.write(Data(("woven-server: machine \(server.machineID) on \(socketPath ?? "no socket")"
           + (address.map { ", \($0.host):\($0.port)" } ?? "") + "\n").utf8))
@@ -155,6 +172,9 @@ public enum ServerCommand {
       FileHandle.standardError.write(Data("woven-server: another machine removed this one; the next start begins afresh.\n".utf8))
       return removedStatus
     }
+    // Only a normal stop may hand off to a replacement app. Every listener,
+    // session and writer has been closed by this point.
+    if let id = server.hello.serverID { try await onStopped?(id) }
     return 0
   }
 

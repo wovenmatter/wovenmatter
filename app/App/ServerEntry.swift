@@ -16,14 +16,17 @@ enum ServerEntry {
             setenv("WOVEN_RESOURCES", resources, 0)
             setenv("WOVEN_NODE", resources + "/default-agent/bin/node", 0)
         }
-        let replaced = ReplacedApp(started: installedVersion())
+        let release = AppRelease.running
+        let replaced = ReplacedApp(started: release)
         Task.detached {
             do {
                 // The status `run` returns: a machine another one removed exits
                 // with `removedStatus`, and launchd, which restarts the server only
                 // after a crash, leaves it stopped.
-                let status = try await ServerCommand.run(arguments)
-                if status == 0, let version = replaced.version { restart(arguments, onto: version) }
+                let status = try await ServerCommand.run(arguments, bundledVersion: release.version, appBuild: release.build) { id in
+                    if await ThisMachineServer.awaitReplacement(id: id) { try restart(arguments) }
+                }
+                if status == 0, replaced.found.withLock({ $0 }) { try restart(arguments) }
                 exit(status)
             } catch {
                 FileHandle.standardError.write(Data("woven-server: \(error)\n".utf8))
@@ -33,27 +36,17 @@ enum ServerEntry {
         dispatchMain()
     }
 
-    /// The release of the app on disk now, which an update replaces under the running server.
-    private static func installedVersion() -> String? {
-        let plist = Bundle.main.bundleURL.appending(path: "Contents/Info.plist")
-        guard let data = try? Data(contentsOf: plist),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
-        return info["CFBundleShortVersionString"] as? String
-    }
-
-    /// Notices an update replacing the app, then stops the server as SIGTERM does,
-    /// so `run` can start the new program in this process.
+    /// If Sparkle replaced the app without reopening its UI, the independent
+    /// server still switches over. A normal launch checks the hello at once.
     private final class ReplacedApp: Sendable {
-        private let found = Mutex<String?>(nil)
-        var version: String? { found.withLock { $0 } }
+        let found = Mutex(false)
 
-        init(started: String?) {
-            guard let started else { return }
+        init(started: AppRelease) {
             Task.detached { [self] in
                 while true {
                     try? await Task.sleep(for: .seconds(30))
-                    guard let now = ServerEntry.installedVersion(), now != started else { continue }
-                    found.withLock { $0 = now }
+                    guard let now = AppRelease.installed, now != started else { continue }
+                    found.withLock { $0 = true }
                     kill(getpid(), SIGTERM)
                     return
                 }
@@ -61,13 +54,10 @@ enum ServerEntry {
         }
     }
 
-    /// Replaces this process with the updated app's program, same arguments and
-    /// its new release, under the same launchd job.
-    private static func restart(_ arguments: [String], onto version: String) {
-        guard let program = Bundle.main.executableURL?.path else { return }
-        var argv = [program, argument] + arguments
-        if let index = argv.firstIndex(of: "--app-version"), index + 1 < argv.count { argv[index + 1] = version }
-        let pointers = argv.map { strdup($0) } + [nil]
+    private static func restart(_ arguments: [String]) throws {
+        guard let program = Bundle.main.executableURL?.path else { throw CocoaError(.fileNoSuchFile) }
+        let pointers = ([program, argument] + arguments).map { strdup($0) } + [nil]
         execv(program, pointers)
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 }

@@ -32,10 +32,14 @@ func sshUsesTheInstalledRouteAndRefusesAnotherMachine() async throws {
   try FileManager.default.removeItem(at: data.appendingPathComponent("machine-id"))
   #expect(try await run(nil).status == 97)
 
-  // The install script's stage lines come before the machine id it ends with.
+  // Staging alone cannot establish which process took over.
   let output = "\(LinuxInstall.marker)node\n\(LinuxInstall.marker)starting\nmachine-a\n"
   #expect(output.split(separator: "\n").compactMap { LinuxInstall.stage(marked: String($0)) } == [.node, .starting])
-  #expect(LinuxInstall.machineID(output) == "machine-a")
+  #expect(throws: LinuxInstall.Failure.self) { try install.activation(output, on: target) }
+  let process = UUID().uuidString
+  #expect(throws: LinuxInstall.Failure.self) { try install.activation("machine-b \(process)", on: target) }
+  #expect(try install.activation("machine-a \(process)\n", on: target)
+          == LinuxInstall.Activation(machineID: "machine-a", serverID: process, appVersion: "0"))
 }
 
 /// A server a Mac installed keeps how that Mac reached it on its own row from
@@ -114,3 +118,127 @@ func installSendsTheServerWithThisMacsResources() async throws {
                    "bots/src/cli.ts", "harnesses/catalog.json"])
 }
 #endif
+
+/// Exercise the SSH activation transaction in a temporary HOME. systemctl,
+/// flock, /proc and sleeping are all stand-ins, including on a Mac.
+@Test(arguments: ["success", "stale", "busy", "startup", "timeout", "wrongPID", "wrongRelease", "wrongExecutable",
+                  "slowConversion", "interrupted", "stopped", "unlinked", "downlevel"])
+func linuxInstallVerifiesTheServingProcessAndRestoresFailedReplacements(_ scenario: String) async throws {
+  let home = FileManager.default.temporaryDirectory.appendingPathComponent("woven-activation-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: home) }
+  let install = LinuxInstall(bundle: home, instance: "check", port: 0, appVersion: "target", standIn: false)
+  let script = install.activationScript(unitText: "updated", receipt: "new", nodeFolder: "node/new", machineID: "machine",
+                                        admission: ["stopped", "unlinked", "downlevel"].contains(scenario) ? .requireStopped : .checked)
+    .replacingOccurrences(of: "/proc/$pid/exe", with: "$HOME/proc/$pid/exe")
+  let setup = """
+    set -eu
+    export HOME=\(LinuxInstall.quoted(home.path))
+    scenario=\(scenario)
+    root="$HOME/.local/share/woven-server-check"
+    mkdir -p "$root/data" "$root/release" "$root/release.next" "$root/node/old" "$root/node/new" "$HOME/.config/systemd/user" "$HOME/proc/7"
+    echo original > "$root/release/woven-server"
+    echo candidate > "$root/release.next/woven-server"
+    echo new > "$root/release.next/staged"
+    if [ "$scenario" = stale ]; then echo other > "$root/release.next/staged"; fi
+    echo original > "$HOME/.config/systemd/user/woven-server-check.service"
+    if [ "$scenario" = downlevel ]; then echo 'ExecStart=server --app-version zzz' > "$HOME/.config/systemd/user/woven-server-check.service"; fi
+    echo machine > "$root/data/machine-id"
+    echo retained > "$root/data/library.sqlite"
+    echo '7 target stale' > "$root/data/server-ready"
+    flock() { [ "$scenario" != busy ]; }
+    sleep() { :; }
+    systemctl() {
+      echo "$2" >> "$HOME/actions"
+      case "$2" in
+        show)
+          if [ "$5" = SubState ]; then
+            if [ "$scenario" = unlinked ]; then echo running; else echo dead; fi
+          elif [ "$(cat release/woven-server)" = original ]; then echo 0
+          else echo 7; fi ;;
+        restart)
+          if [ "$(cat release/woven-server)" = original ]; then echo recovered >> "$HOME/actions"; return 0; fi
+          pid=7
+          release=target
+          case "$scenario" in
+            startup) return 1 ;;
+            slowConversion) touch data/server-opening; echo converted > data/library.sqlite; return 0 ;;
+            interrupted) exec 2>&-; return 1 ;;
+            timeout) return 0 ;;
+            wrongPID) pid=8 ;;
+            wrongRelease) release=other ;;
+          esac
+          if [ "$scenario" != wrongExecutable ]; then ln release/woven-server "$HOME/proc/7/exe"; fi
+          echo "$pid $release instance" > data/server-ready ;;
+      esac
+    }
+    """
+  let result = await ChildProcess.run("/bin/sh", ["-c", setup + "\n" + script], mergeErrors: false)
+  func read(_ path: String) throws -> String { try String(contentsOf: home.appendingPathComponent(path), encoding: .utf8) }
+  let root = ".local/share/woven-server-check/"
+  let success = scenario == "success" || scenario == "stopped"
+  if scenario == "slowConversion" {
+    #expect(result.status != 0)
+    #expect(try read(root + "data/library.sqlite") == "converted\n")
+    #expect(try read(root + "release/woven-server") == "candidate\n")
+    #expect(try !read("actions").contains("recovered"))
+    return
+  }
+  if scenario == "unlinked" || scenario == "downlevel" {
+    #expect(result.status != 0)
+    #expect(try !read("actions").contains("stop"))
+    return
+  }
+  #expect((result.status == 0) == success, "\(result.errors)")
+  #expect(try read(root + "data/library.sqlite") == "retained\n")
+  #expect(try read(root + "release/woven-server") == (success ? "candidate\n" : "original\n"))
+  #expect(try read(".config/systemd/user/woven-server-check.service") == (success ? "updated\n" : "original\n"))
+  if success {
+    #expect(result.output == "machine instance\n")
+  } else if scenario == "busy" || scenario == "stale" {
+    #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent("actions").path))
+  } else {
+    #expect(try read("actions").hasSuffix("recovered\n"))
+    #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent(root + "node/old").path))
+  }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func activationRequiresTheExpectedProcessAndReleaseOnTheTailnet() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-activation-\(UUID().uuidString)")
+  let local = try await Library.open(folder: folder.appendingPathComponent("local"), machineName: "Mac")
+  let tailnet = StandInTailnet()
+  var options = WovenServer.Options(dataFolder: folder.appendingPathComponent("remote"), socketPath: nil,
+                                   listen: ("127.0.0.1", 0), appVersion: "release", machineName: "Box",
+                                   tailnet: StandInTailnet(), runtimes: [StandInRuntime()])
+  options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
+  let remote = try await WovenServer.start(options)
+  let peers = PeerSync(library: local, tailnet: tailnet,
+                       hello: Hello(role: .server, machine: Machine(id: local.machineID, name: "Mac"),
+                                    appVersion: "release", libraryShape: remote.hello.libraryShape),
+                       interval: .seconds(3600))
+  let id = remote.machineID
+  let launched = LinuxInstall.Activation(machineID: id, serverID: try #require(remote.hello.serverID), appVersion: "release")
+  #expect(await !peers.hasActivated(launched))
+  tailnet.setMachines([TailnetMachine(name: "Box", host: "127.0.0.1", port: try #require(remote.port))])
+  #expect(await peers.waitForServer(of: id, timeout: .seconds(10), activation: launched))
+  #expect(await !peers.hasActivated(.init(machineID: id, serverID: "previous", appVersion: "release")))
+  #expect(await !peers.hasActivated(.init(machineID: id, serverID: launched.serverID, appVersion: "wrong")))
+  await peers.stop()
+  await remote.stop()
+  await local.close()
+  try? FileManager.default.removeItem(at: folder)
+}
+
+@Test
+func remoteMacUpdateRequiresANewerReleaseFromANewProcessOnTheSameMachine() {
+  func hello(_ release: String, process: String, id: String = "mac") -> Hello {
+    Hello(role: .server, machine: Machine(id: id, name: "Mac"), appVersion: release, serverID: process)
+  }
+  let before = hello("1.8", process: "old")
+  #expect(!hello("1.10", process: "old").confirmsUpdate(of: before, expecting: "1.10"))
+  #expect(!hello("1.8", process: "new").confirmsUpdate(of: before, expecting: nil))
+  #expect(!hello("1.9", process: "new").confirmsUpdate(of: before, expecting: "1.10"))
+  #expect(!hello("1.10", process: "new", id: "different").confirmsUpdate(of: before, expecting: "1.10"))
+  #expect(hello("1.10", process: "new").confirmsUpdate(of: before, expecting: "1.10"))
+  #expect(hello("1.11", process: "new").confirmsUpdate(of: before, expecting: "1.10"))
+}

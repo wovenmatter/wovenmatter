@@ -23,10 +23,35 @@ struct SessionNotStarted: Error {
 final class RunBoard: Sendable {
   private struct State {
     var states: [String: SessionRunState] = [:]
+    var starting = 0
+    var updatingUntil: ContinuousClock.Instant?
     var subscribers: [UUID: AsyncStream<SessionRunState>.Continuation] = [:]
   }
 
   private let state = Mutex(State())
+
+  /// Do not accept work in the gap between the last check and shutdown.
+  /// An interrupted Linux deployment must not block the old server forever.
+  func checkUpdate(confirmed: Bool, reserving: Bool) throws {
+    try state.withLock { state in
+      guard state.starting == 0 else { throw ProtocolError(.refused, "Wait for a request or installation to finish starting.") }
+      guard confirmed || !state.states.values.contains(where: { $0.run == .running || $0.awaiting != nil }) else {
+        throw ProtocolError(.busy, "An agent is still working or waiting for an answer. Finish that work before updating.")
+      }
+      if reserving { state.updatingUntil = .now + .seconds(60) }
+    }
+  }
+
+  func admit() throws {
+    try state.withLock { state in
+      if let until = state.updatingUntil, until > .now {
+        throw ProtocolError(.busy, "This machine is updating. Try again when it reconnects.")
+      }
+      state.starting += 1
+    }
+  }
+
+  func admitted() { state.withLock { $0.starting -= 1 } }
 
   func set(_ value: SessionRunState) {
     let subscribers = state.withLock { state -> [AsyncStream<SessionRunState>.Continuation] in
@@ -427,6 +452,8 @@ actor SessionManager {
       throw ProtocolError(.busy, "This harness is already being installed or the server is stopping.")
     }
     defer { _ = installing.withLock { $0.remove(kind) } }
+    try board.admit()
+    defer { board.admitted() }
     try await runtime.install()
     readAgain(kind, checkLocalServers: false)
     if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
@@ -1423,6 +1450,8 @@ actor SessionHost {
     defer { leaveSending() }
     await enter()
     defer { leave() }
+    try board.admit()
+    defer { board.admitted() }
     let continuesGoal = author?.source == .goal
     // One the chat has made already, for an earlier message, is none.
     let change = switching.flatMap { $0.runtime.kind == runtime.kind ? nil : $0 }

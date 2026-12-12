@@ -20,6 +20,18 @@ final class DesktopUpdater: NSObject {
     /// Tells this Mac's server an updater step, with the release it is for,
     /// for its anonymous usage statistics. Returns once the server has sent it.
     @ObservationIgnored var report: ((AppEvent, String?) async -> Void)?
+    @ObservationIgnored var prepareForUpdate: ((_ stop: Bool, _ confirmed: Bool) async throws -> Void)?
+    @ObservationIgnored var onInstall: ((String) -> Void)?
+    @ObservationIgnored var onAbort: (() -> Void)?
+    private(set) var waitingMessage: String?
+    private(set) var canInterrupt = false
+    @ObservationIgnored private var confirmed = false
+    @ObservationIgnored private var stoppedForInstall = false
+    @ObservationIgnored private var browserDeclined = false
+    @ObservationIgnored private var targetBuild: String?
+    @ObservationIgnored private var targetRelease: String?
+    private static let expectedBuild = "updater.expectedBuild"
+
     /// The release being installed, for a failure, which names none.
     @ObservationIgnored private var installingVersion: String?
 
@@ -65,6 +77,106 @@ final class DesktopUpdater: NSObject {
         controller.startUpdater()
         #endif
     }
+
+    /// A matching local hello confirms the server as well as the UI.
+    func serverReady() {
+        let defaults = UserDefaults.standard
+        guard let expected = defaults.string(forKey: Self.expectedBuild) else { return }
+        defaults.removeObject(forKey: Self.expectedBuild)
+        if expected != Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            errorMessage = "The last Woven Matter update did not apply. Check for updates and try again."
+        }
+    }
+
+    func interruptAndInstall() {
+        guard canInterrupt else { return }
+        canInterrupt = false
+        confirmed = true
+        #if canImport(Sparkle)
+        if pendingInstallHandler == nil { WovenMatterLifecycleDelegate.requestTerminationAfterUpdate() }
+        #endif
+    }
+
+    /// Sparkle also installs a staged update on an ordinary Quit, without
+    /// necessarily asking to relaunch. That path needs the same final guard.
+    func prepareToQuit() async -> Bool {
+        #if canImport(Sparkle)
+        guard hasStagedUpdate || isInstalling else { return true }
+        if stoppedForInstall { return true }
+        // A postponed Sparkle install owns the next termination request.
+        // Let it resume that request instead of racing it with a second stop.
+        if pendingInstallHandler != nil {
+            if browserDeclined { browserDeclined = false }
+            else if explainDelay() { interruptAndInstall() }
+            return false
+        }
+        while !(await stopForInstall()) {
+            guard explainDelay() else { return false }
+            confirmed = true
+        }
+        if let targetRelease { onInstall?(targetRelease) }
+        return true
+        #else
+        return true
+        #endif
+    }
+
+    func cancelTermination(retrying: Bool = false) {
+        if stoppedForInstall { ThisMachineServer.cancelUpdate() }
+        WorkspaceAssetSession.cancelPreparedRestart()
+        stoppedForInstall = false
+        browserDeclined = false
+        confirmed = false
+        UserDefaults.standard.removeObject(forKey: Self.expectedBuild)
+        if !retrying { onAbort?() }
+    }
+
+    #if canImport(Sparkle)
+    private func explainDelay() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Woven Matter is preparing an update"
+        alert.informativeText = waitingMessage ?? "The app will quit when the update is ready."
+        let interruptible = canInterrupt
+        alert.addButton(withTitle: interruptible ? "Cancel" : "OK")
+        if interruptible {
+            alert.informativeText += " Stopping work interrupts active agents and bots on this Mac."
+            alert.addButton(withTitle: "Stop work and update").hasDestructiveAction = true
+        }
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func stopForInstall() async -> Bool {
+        do {
+            guard let prepareForUpdate else { throw ClientError.notConnected }
+            try await prepareForUpdate(false, confirmed)
+            guard await WorkspaceAssetSession.prepareForRestart() else {
+                confirmed = false
+                canInterrupt = false
+                browserDeclined = true
+                waitingMessage = "A browser tab cancelled the update. Quit again when ready."
+                return false
+            }
+            browserDeclined = false
+            try await prepareForUpdate(true, confirmed)
+            stoppedForInstall = true
+            canInterrupt = false
+            waitingMessage = nil
+            UserDefaults.standard.set(targetBuild, forKey: Self.expectedBuild)
+            return true
+        } catch {
+            WorkspaceAssetSession.cancelPreparedRestart()
+            showDelay(error)
+            return false
+        }
+    }
+
+    private func showDelay(_ error: any Error) {
+        let refusal = error as? ProtocolError
+        waitingMessage = "Update waiting. " + (refusal?.message ?? error.localizedDescription)
+        canInterrupt = refusal?.code == .busy
+        confirmed = false
+    }
+    #endif
 
     func checkForUpdates() {
         errorMessage = nil
@@ -153,6 +265,7 @@ final class DesktopUpdater: NSObject {
     private func check() {
         guard let controller, !isAssembling else { return }
         guard !controller.updater.sessionInProgress else { return controller.checkForUpdates(nil) }
+        installRequested = false
         isAssembling = true
         Task {
             await assemble(within: .seconds(300))
@@ -328,18 +441,35 @@ extension DesktopUpdater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
         pendingInstallHandler = installHandler
         installingVersion = item.displayVersionString
-        // Sparkle asks this just before the app quits to install, whether the
-        // person chose to or another machine asked; the report goes first, as
-        // nothing can send it after.
+        targetBuild = item.versionString
         Task {
-            await sendBeforeQuitting(.updateInstallStarted, item.displayVersionString, limit: .seconds(3))
+            // An agent, transfer or installation can start during the download.
+            // Wait without holding any server resource or interrupting work.
+            while pendingInstallHandler != nil {
+                if browserDeclined {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                do {
+                    guard let prepareForUpdate else { throw ClientError.notConnected }
+                    try await prepareForUpdate(false, confirmed)
+                    guard pendingInstallHandler != nil else { return }
+                    await sendBeforeQuitting(.updateInstallStarted, item.displayVersionString, limit: .seconds(3))
+                    guard pendingInstallHandler != nil else { return }
+                    if await stopForInstall() { break }
+                } catch { showDelay(error) }
+                try? await Task.sleep(for: .seconds(3))
+            }
             // Enter installation outside the Swift task/main dispatch queue, so
             // AppKit's deferred termination can perform main-actor cleanup.
             RunLoop.main.perform(inModes: [.common]) {
                 MainActor.assumeIsolated {
-                    let handler = self.pendingInstallHandler
+                    guard let handler = self.pendingInstallHandler, let version = self.installingVersion else {
+                        return self.cancelTermination()
+                    }
                     self.pendingInstallHandler = nil
-                    handler?()
+                    self.onInstall?(version)
+                    handler()
                 }
             }
         }
@@ -362,15 +492,20 @@ extension DesktopUpdater: SPUUpdaterDelegate {
         // Also a cycle Sparkle ended without asking to install, such as one
         // that needs the person's authorization.
         restoreAutomaticDownloads()
+        if !stoppedForInstall && pendingInstallHandler == nil { onAbort?() }
         guard unattended != nil else { return }
         endUnattended(error?.localizedDescription ?? "Woven Matter found no update to download on this Mac.")
     }
 
     func updater(_ updater: SPUUpdater, didExtractUpdate item: SUAppcastItem) {
+        targetBuild = item.versionString
+        targetRelease = item.displayVersionString
         hasStagedUpdate = true
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        targetBuild = item.versionString
+        targetRelease = item.displayVersionString
         isInstalling = true
     }
 
@@ -386,10 +521,15 @@ extension DesktopUpdater: SPUUpdaterDelegate {
             ? "Woven Matter is already up to date on this Mac." : error.localizedDescription)
         unattendedInstall = nil
         pendingInstallHandler = nil
+        retryWithFeed = assembledCheck && !expected
+        cancelTermination(retrying: retryWithFeed || retryUnattendedWithFeed)
+        targetBuild = nil
+        targetRelease = nil
+        waitingMessage = nil
+        canInterrupt = false
         isInstalling = false
         hasStagedUpdate = false
         errorMessage = expected ? nil : error.localizedDescription
-        retryWithFeed = assembledCheck && !expected
         // From the moment the person chose to install, the server waits to
         // hear how it ended; only a relaunch on the new release says nothing.
         if let version = installingVersion {

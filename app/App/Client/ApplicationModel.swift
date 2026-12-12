@@ -63,7 +63,18 @@ final class ApplicationModel {
 
     func retry() {
         state = .ready
-        Task { await connect() }
+        Task {
+            guard let server else {
+                await connect()
+                return
+            }
+            do {
+                try await ThisMachineServer.start()
+                server.start()
+            } catch {
+                state = .failed(error.localizedDescription)
+            }
+        }
     }
 
     /// Starts this Mac's server if it is not running, connects to it, and
@@ -73,6 +84,9 @@ final class ApplicationModel {
         guard server == nil, !connecting else { return }
         connecting = true
         defer { connecting = false }
+        // This fresh launch ends a prior handoff, including an installer
+        // that reopened the old app after the previous UI had quit.
+        if AppRelease.installed == AppRelease.running { ThisMachineServer.cancelUpdate() }
         do {
             try await ThisMachineServer.start()
         } catch {
@@ -80,6 +94,7 @@ final class ApplicationModel {
             return
         }
         let server = ServerConnection(endpoint: .unix(path: ThisMachineServer.socketPath))
+        server.activationFailed = { [weak self] message in self?.state = .failed(message) }
         self.server = server
         let machineConnections = MachineConnections(local: server)
         self.machineConnections = machineConnections
@@ -106,12 +121,23 @@ final class ApplicationModel {
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
+        DesktopUpdater.shared.prepareForUpdate = { [weak server] stop, confirmed in
+            guard let server else { throw ClientError.notConnected }
+            // The person may have stopped the server during the download.
+            if !server.isConnected {
+                try await ThisMachineServer.start()
+                server.start()
+                for _ in 0..<60 where !server.isConnected { try await Task.sleep(for: .milliseconds(500)) }
+                guard server.isConnected else { throw ClientError.notConnected }
+            }
+            if stop { try await ThisMachineServer.stopForUpdate(server, confirmed: confirmed) }
+            else { _ = try await server.call(PrepareAppUpdate(confirmed: confirmed)) }
+        }
         DesktopUpdater.shared.report = { [weak server] event, version in
             _ = try? await server?.call(RecordAppEvent(event, targetVersion: version))
         }
         following = Task { [weak self] in
             await server.follow(SubscribeLibrary(), reply: { [weak self] event in
-                self?.restartIfAnotherRelease(server.remote)
                 self?.reportOpened(server)
                 self?.requestReload(event.tables, sessions: event.sessions)
             }, event: { [weak self] event in
@@ -176,23 +202,12 @@ final class ApplicationModel {
         if any("sessions", "session_items", "projects", "project_joins", "folders", "bot_chats") { library.libraryChanged() }
     }
 
-    /// A server left running by another release of the app is restarted once,
-    /// so this Mac's server is always the app's own program.
-    private func restartIfAnotherRelease(_ remote: Hello?) {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        guard let remote, remote.appVersion != version, !restarted else { return }
-        restarted = true
-        Task { try? await ThisMachineServer.restart() }
-    }
-
-    @ObservationIgnored private var restarted = false
-
     /// Tells this Mac's server once per launch that the app opened, for its
     /// anonymous usage statistics: the app's own release, not one about to be restarted.
     private func reportOpened(_ server: ServerConnection) {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        guard !reportedOpening, server.remote?.appVersion == version else { return }
+        guard !reportedOpening, server.isConnected else { return }
         reportedOpening = true
+        DesktopUpdater.shared.serverReady()
         Task { _ = try? await server.call(RecordAppEvent(.opened)) }
     }
 
