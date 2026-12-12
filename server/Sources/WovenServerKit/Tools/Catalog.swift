@@ -1492,8 +1492,8 @@ private let uiTools: [WovenTool] = [
       so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
       browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
       used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
-      To show them a page a session serves, such as a dev server, `open` its localhost URL; a window on another Mac \
-      opens it at the session's machine's tailnet address, where the server must listen too. \
+      To show them a page a chat session serves, such as a dev server, `open` its localhost URL: the tab reaches the \
+      session's own machine's localhost from a window on any Mac. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -1594,34 +1594,24 @@ private let uiTools: [WovenTool] = [
     }),
 ]
 
-/// A browser call carried out by the UI on this Mac. A page another machine's
-/// agent serves on its own localhost is opened at that machine's tailnet
-/// address, where this window reaches it.
+/// A browser call carried out by the UI on this Mac. A tab a session opens
+/// belongs to the session's machine, so its localhost is that machine's own;
+/// a bot's localhost is its container's, so its tabs belong to this Mac.
 private func browserHere(_ call: ToolRequest) async -> ToolResult {
-  var arguments = call.arguments.value.objectValue ?? [:]
-  var note: String?
-  if call.forwarded, call.caller.botID == nil, let url = call.arguments.optionalString("url"),
-     let host = await call.tools.peers.address(of: call.caller.machineID)?.host,
-     let reached = loopbackURL(url, reachedAt: host) {
-    arguments["url"] = .string(reached)
-    let name = (try? await call.tools.library.machine(call.caller.machineID))?.name ?? "your machine"
-    note = "This window is on another Mac, so \(url) was opened as \(reached), \(name)'s tailnet address. "
-      + "The server answers there only if it listens on \(host) too, not just localhost."
-  }
-  let result = automationResult(
-    await call.tools.ui.carryOut("browser", arguments: .object(arguments), sessionID: call.caller.sessionID,
+  automationResult(
+    await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                 machineID: call.caller.botID == nil ? call.caller.machineID : nil,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")
-  return note.map { adding(note: $0, to: result) } ?? result
 }
 
-/// A browser result with `note` saying which window it used, or how it
-/// reached a page, after any note it has; on a success and a failure alike.
+/// A browser result with `note` saying which window it used, on a success
+/// and a failure alike.
 private func adding(note: String, to result: ToolResult) -> ToolResult {
   guard !result.isError else { return .error(result.textContent + "\n\n" + note) }
   let images = result.content.filter { if case .image = $0 { true } else { false } }
   var fields = result.structuredContent?.objectValue ?? [:]
-  fields["note"] = .string([fields["note"]?.string, note].compactMap { $0 }.joined(separator: " "))
+  fields["note"] = .string(note)
   return .structured(.object(fields), images: images, meta: result.meta)
 }
 

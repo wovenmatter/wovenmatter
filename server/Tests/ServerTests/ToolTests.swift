@@ -1,4 +1,6 @@
 import Foundation
+import NIOCore
+import NIOPosix
 import Synchronization
 import Testing
 import WovenLibrary
@@ -198,25 +200,141 @@ func aBrowserCallUsesTheWindowOfTheMacThePersonSentFrom() async throws {
   #expect(closed.output?.contains("Woven Matter is not open on Laptop") == true, "\(closed.output ?? "")")
 }
 
-/// A page the agent serves on its own localhost opens in a window on another
-/// Mac at the agent's machine's tailnet address; any other page as given.
+/// A tab another machine's session opens belongs to that machine, so its
+/// localhost is that machine's own; the address stays as given.
 @Test(.timeLimit(.minutes(1)))
-func aLocalhostPageOpensInAnotherMacsWindowAtTheTailnetAddress() async throws {
+func aTabAnotherMachinesSessionOpensBelongsToThatMachine() async throws {
   let (a, b) = try await twoLinkedMachines()
   defer { a.server.stopLater(); b.server.stopLater() }
   let windowA = try await StandInWindow(try await a.connect(), as: "Laptop")
   let onB = try await b.connect()
   let session = try await onB.call(CreateSession(runtime: StandInRuntime.kind, title: "Dev server"))
 
-  let local = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"http://localhost:5173/app?x=1"}"#)
-  #expect(local.output?.contains("listens on 127.0.0.1 too") == true, "\(local.output ?? "")")
-  let bare = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"localhost:3000"}"#)
-  #expect(bare.output?.contains("tailnet address") == true, "\(bare.output ?? "")")
-  let site = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"https://localhost.example.com/"}"#)
-  #expect(site.output?.contains("tailnet address") == false, "\(site.output ?? "")")
-  // The linked machines reach each other at 127.0.0.1.
-  #expect(windowA.calls.map { $0.arguments["url"]?.string } ==
-            ["http://127.0.0.1:5173/app?x=1", "http://127.0.0.1:3000", "https://localhost.example.com/"])
+  let call = try await callTool(onB, from: session.id, "browser", #"{"action":"open","url":"http://localhost:5173/app"}"#)
+  #expect(!call.failed, "\(call.output ?? "")")
+  #expect(windowA.calls.map(\.machineID) == [b.server.machineID])
+  #expect(windowA.calls.map { $0.arguments["url"]?.string } == ["http://localhost:5173/app"])
+}
+
+/// A tab bound to another machine reaches a server that listens only on that
+/// machine's loopback, through this machine's proxy and its link there, and
+/// a WebSocket on it carries messages both ways for as long as it is open.
+@Test(.timeLimit(.minutes(1)))
+func aTabsLoopbackReachesItsMachinesOwnLoopback() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  // A server on the loopback alone, as a dev server listens by default.
+  let devServer = try await Listener.start(.tcp(host: "127.0.0.1", port: 0)) { transport, _ in
+    do { for try await text in transport.incoming { try transport.send("echo " + text) } } catch {}
+  }
+  defer { Task { await devServer.stop() } }
+  let onA = try await a.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let proxy = try await onA.call(LoopbackProxy(machineID: b.server.machineID)).port
+
+  for host in ["localhost", "127.0.0.1"] {
+    try await throughProxy(proxy, to: host, port: devServer.port!) { wire, answer in
+      #expect(answer == 0)
+      try await wire.send(Array("""
+        GET / HTTP/1.1\r\nHost: \(host)\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n
+        """.utf8))
+      #expect(try await wire.head().hasPrefix("HTTP/1.1 101"))
+      for message in ["hello", "again"] {
+        try await wire.sendText(message)
+        #expect(try await wire.receiveText() == "echo " + message)
+      }
+    }
+  }
+}
+
+/// The proxy reaches nothing but the other machine's loopback, and that
+/// machine opens its loopback only for another machine's server.
+@Test(.timeLimit(.minutes(1)))
+func aTabsLoopbackReachesNothingElse() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let proxy = try await onA.call(LoopbackProxy(machineID: b.server.machineID)).port
+  for host in ["example.com", "10.1.2.3", "localhost.example.com"] {
+    try await throughProxy(proxy, to: host, port: 80) { _, answer in #expect(answer == 2, "\(host)") }
+  }
+
+  let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
+  _ = try await asServer.open(Hello(role: .server, machine: Machine(id: "elsewhere", name: "Elsewhere"), appVersion: appVersion))
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.subscribe(OpenLoopback(host: "10.1.2.3", port: 80)) }
+  let onB = try await b.connect()
+  await #expect(throws: ProtocolError.self) { _ = try await onB.subscribe(OpenLoopback(host: "localhost", port: 80)) }
+}
+
+/// Waits until this machine's server is linked to `machineID`'s.
+private func untilLinked(_ client: Client, to machineID: String) async throws {
+  for _ in 0..<400 {
+    if try await client.call(ListMachines()).contains(where: { $0.machine.id == machineID && $0.online }) { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  throw ToolFailure("The machines never linked.")
+}
+
+/// A connection through the browser's SOCKS5 proxy on `proxy` to `host`, as
+/// Chromium makes one, with the proxy's answer (0 when it connected).
+private func throughProxy(_ proxy: Int, to host: String, port: Int,
+                          _ body: (inout Wire, UInt8) async throws -> Void) async throws {
+  let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+    .connect(host: "127.0.0.1", port: proxy) { channel in
+      channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
+    }
+  try await channel.executeThenClose { inbound, outbound in
+    var wire = Wire(inbound: inbound.makeAsyncIterator(), outbound: outbound)
+    try await wire.send([5, 1, 0])
+    #expect(try await wire.receive(2) == [5, 0])
+    let name = Array(host.utf8)
+    try await wire.send([5, 1, 0, 3, UInt8(name.count)] + name + [UInt8(port >> 8), UInt8(port & 0xFF)])
+    try await body(&wire, try await wire.receive(10)[1])
+  }
+}
+
+/// Bytes both ways on one test connection, with just enough WebSocket framing
+/// for short text messages.
+private struct Wire {
+  var inbound: NIOAsyncChannelInboundStream<ByteBuffer>.AsyncIterator
+  let outbound: NIOAsyncChannelOutboundWriter<ByteBuffer>
+  var buffer = ByteBuffer()
+
+  func send(_ bytes: [UInt8]) async throws {
+    try await outbound.write(ByteBuffer(bytes: bytes))
+  }
+
+  mutating func receive(_ count: Int) async throws -> [UInt8] {
+    while buffer.readableBytes < count {
+      guard var more = try await inbound.next() else { throw ToolFailure("The connection closed.") }
+      buffer.writeBuffer(&more)
+    }
+    return buffer.readBytes(length: count)!
+  }
+
+  /// An HTTP response's head.
+  mutating func head() async throws -> String {
+    var head: [UInt8] = []
+    while !head.suffix(4).elementsEqual(Array("\r\n\r\n".utf8)) { head += try await receive(1) }
+    return String(decoding: head, as: UTF8.self)
+  }
+
+  func sendText(_ text: String) async throws {
+    let mask: [UInt8] = [1, 2, 3, 4]
+    let payload = Array(text.utf8).enumerated().map { $0.element ^ mask[$0.offset % 4] }
+    try await send([0x81, 0x80 | UInt8(payload.count)] + mask + payload)
+  }
+
+  /// The next text message; control frames, such as pings, are skipped.
+  mutating func receiveText() async throws -> String {
+    while true {
+      let header = try await receive(2)
+      let payload = try await receive(Int(header[1] & 0x7F))
+      if header[0] & 0x0F == 1 { return String(decoding: payload, as: UTF8.self) }
+    }
+  }
 }
 
 @Test(.timeLimit(.minutes(1)))

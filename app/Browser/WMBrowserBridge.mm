@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <memory>
 #include <map>
+#include <string>
 #include <vector>
 
 // SwiftUI owns the application UI; Chromium needs these two AppKit hooks.
@@ -164,7 +165,12 @@ class AutomationObserver;
 @interface WMBrowserRuntime () {
   std::unique_ptr<CefScopedLibraryLoader> loader_;
   CefRefPtr<CefApp> app_;
+  // Each other machine's profile, by machine; set in `loopbackReady` once
+  // Chromium has initialized it and its proxy is in place.
+  std::map<std::string, CefRefPtr<CefRequestContext>> loopbackContexts_;
+  std::map<std::string, bool> loopbackReady_;
 }
+@property(nonatomic) NSMutableDictionary<NSString *, NSNumber *> *loopbackPorts;
 @property(nonatomic) NSMutableSet<WMBrowserPage *> *pages;
 @property(nonatomic) NSTimer *pumpTimer;
 @property(nonatomic) BOOL running;
@@ -188,6 +194,8 @@ class AutomationObserver;
 - (void)loadFramework;
 - (void)initializeChromium;
 - (void)failStart:(NSString *)message;
+- (CefRefPtr<CefRequestContext>)loopbackContextForMachine:(NSString *)machine;
+- (void)loopbackContextInitialized:(NSString *)machine;
 @end
 
 @implementation WMBrowserApplication
@@ -229,6 +237,37 @@ static void ApplyColorScheme(CefRefPtr<CefBrowser> browser, BOOL dark) {
   params->SetList("features", features);
   browser->GetHost()->ExecuteDevToolsMethod(0, "Emulation.setEmulatedMedia", params);
 }
+
+// Sends a profile's loopback, and nothing else, through the proxy on `port`.
+// Chromium never proxies loopback unless `<-loopback>` takes away its
+// implicit bypass; the later rule wins, so `*` keeps every other host direct.
+static bool ApplyLoopbackProxy(CefRefPtr<CefRequestContext> context, NSInteger port) {
+  auto proxy = CefDictionaryValue::Create();
+  proxy->SetString("mode", "fixed_servers");
+  proxy->SetString("server", Cef([NSString stringWithFormat:@"socks5://127.0.0.1:%ld", (long)port]));
+  proxy->SetString("bypass_list", "*;<-loopback>");
+  auto value = CefValue::Create();
+  value->SetDictionary(proxy);
+  CefString error;
+  return context->SetPreference("proxy", value, error);
+}
+
+// Tells the runtime when another machine's profile is ready for its proxy.
+class LoopbackContextHandler final : public CefRequestContextHandler {
+ public:
+  explicit LoopbackContextHandler(NSString *machine) : machine_([machine copy]) {}
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext>) override {
+    NSString *machine = machine_;
+    // Outside this callback, as pages are created from there.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+      [[WMBrowserRuntime sharedRuntime] loopbackContextInitialized:machine];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  }
+ private:
+  NSString *machine_;
+  IMPLEMENT_REFCOUNTING(LoopbackContextHandler);
+};
 
 // Loads a page's pending address in a later CEF task: CEF defers a load asked
 // for inside OnAfterCreated to a task that could otherwise run after, and
@@ -669,12 +708,15 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
 }
 - (void)createBrowser {
   if (_started || _closed || _closing) return;
+  CefRefPtr<CefRequestContext> context;
+  // Another machine's page waits for that machine's profile and proxy.
+  if (_machine && !(context = [_runtime loopbackContextForMachine:_machine])) return;
   _started = YES;
   CefWindowInfo window;
   window.SetAsChild((__bridge void *)_view, CefRect(0, 0, _view.bounds.size.width, _view.bounds.size.height));
   window.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
   CefBrowserSettings settings;
-  if (!CefBrowserHost::CreateBrowser(window, client_, CefString(), settings, nullptr, nullptr))
+  if (!CefBrowserHost::CreateBrowser(window, client_, CefString(), settings, nullptr, context))
     [self failToStart:@"Chromium could not create a browser tab."];
 }
 - (void)failToStart:(NSString *)message {
@@ -810,7 +852,11 @@ static bool InitializeCef(NSString *path, CefRefPtr<CefApp> app, NSString **temp
 + (instancetype)sharedRuntime {
   static WMBrowserRuntime *runtime;
   static dispatch_once_t once;
-  dispatch_once(&once, ^{ runtime = [WMBrowserRuntime new]; runtime.pages = [NSMutableSet new]; });
+  dispatch_once(&once, ^{
+    runtime = [WMBrowserRuntime new];
+    runtime.pages = [NSMutableSet new];
+    runtime.loopbackPorts = [NSMutableDictionary new];
+  });
   return runtime;
 }
 static BOOL CredentialPromptsBlocked() {
@@ -924,6 +970,47 @@ static NSString *const CredentialPromptFailure =
   [self schedulePump:0];
   return page;
 }
+- (void)setLoopbackProxyPort:(NSInteger)port forMachine:(NSString *)machine {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  if ([_loopbackPorts[machine] isEqual:@(port)]) return;
+  _loopbackPorts[machine] = @(port);
+  auto key = std::string(machine.UTF8String);
+  auto context = loopbackContexts_.find(key);
+  if (context != loopbackContexts_.end() && loopbackReady_[key]) ApplyLoopbackProxy(context->second, port);
+  [self createLoopbackPages:machine];
+}
+// The profile of `machine`'s pages once it is ready, created the first time
+// a page asks; null until then, and while its proxy is unknown.
+- (CefRefPtr<CefRequestContext>)loopbackContextForMachine:(NSString *)machine {
+  if (!_running || !_loopbackPorts[machine]) return nullptr;
+  auto key = std::string(machine.UTF8String);
+  auto context = loopbackContexts_.find(key);
+  if (context == loopbackContexts_.end()) {
+    // An empty cache path keeps it in memory, like the browser's own profile.
+    CefRequestContextSettings settings;
+    loopbackContexts_[key] = CefRequestContext::CreateContext(settings, new LoopbackContextHandler(machine));
+    return nullptr;
+  }
+  return loopbackReady_[key] ? context->second : nullptr;
+}
+- (void)loopbackContextInitialized:(NSString *)machine {
+  auto key = std::string(machine.UTF8String);
+  auto context = loopbackContexts_.find(key);
+  if (!_running || context == loopbackContexts_.end()) return;
+  // Without its proxy, the profile would reach this Mac's loopback instead.
+  if (!ApplyLoopbackProxy(context->second, _loopbackPorts[machine].integerValue)) {
+    for (WMBrowserPage *page in _pages.allObjects)
+      if ([page.machine isEqualToString:machine] && !page.started) [page failToStart:@"Chromium could not reach that machine."];
+    return;
+  }
+  loopbackReady_[key] = true;
+  [self createLoopbackPages:machine];
+}
+- (void)createLoopbackPages:(NSString *)machine {
+  if (!_running) return;
+  for (WMBrowserPage *page in _pages.allObjects)
+    if ([page.machine isEqualToString:machine] && !page.started) [page createBrowser];
+}
 - (void)schedulePump:(int64_t)delay {
   [self armPump:MIN(33, MAX(0, delay)) / 1000.0];
 }
@@ -1018,6 +1105,8 @@ static NSString *const CredentialPromptFailure =
   if (!_running || !_shutdownRequested || _pages.count || _pumping) return;
   [_pumpTimer invalidate]; _pumpTimer = nil;
   _running = NO;
+  loopbackContexts_.clear();
+  loopbackReady_.clear();
   CefShutdown();
   app_ = nullptr;
   loader_.reset();

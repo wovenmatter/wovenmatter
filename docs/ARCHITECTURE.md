@@ -175,6 +175,36 @@ of its synced tables, their rules and their columns. With different shapes
 they stay linked but pull nothing, and the UI says the machine can't sync right
 now until the one behind is updated.
 
+### The in-app browser's loopback
+
+Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
+names under `.localhost`, `127.0.0.0/8`, `::1`) is that machine's own, on
+every port, for pages and WebSockets alike. A tab opened by hand belongs to
+this Mac. A tab a session's `browser` call opens, or a link the person follows
+in a chat, belongs to the chat's machine. A tab a page opens, and every
+navigation, keeps its tab's machine. The address stays as written, so a page
+on another machine's `localhost` keeps its origin, its secure context, its
+cookies and its sign-in redirects.
+
+- **The tab's side.** Tabs of this Mac use the browser's own profile and
+  reach this Mac's loopback directly. The tabs of each other machine share an
+  in-memory profile of their own, whose proxy sends loopback, and nothing
+  else, to this Mac's server. So nothing listens on the viewing Mac for
+  another machine's ports, and two machines' servers on one port open side by
+  side.
+- **The proxy.** For each other machine whose tabs are open, this Mac's
+  server runs a SOCKS5 proxy on `127.0.0.1`, on a port the system picks. Only
+  this Mac's own UI, over the local socket, asks for it, and the UI asks again
+  after the server restarts. The proxy refuses any address but a loopback one.
+- **The link.** Each connection the proxy accepts is carried over this
+  server's link to that machine's server (`OpenLoopback`). That server
+  connects to its own `127.0.0.1` or `::1` on the port asked for, and never
+  looks a name up; it answers only another machine's server, on the tailnet.
+  What it reads comes back as events, at most 4 MiB ahead of what the viewing
+  server has passed to the browser and granted back, so a slow tab never fills
+  the link. A WebSocket or an event stream stays open as long as its page
+  keeps it.
+
 ## The library
 
 One file, `library.sqlite`, in the server's data folder. The schema is declared
@@ -960,13 +990,10 @@ window holds, and returns a screenshot; it saves nothing.
   identifiers belong to that window, so after the window changes an agent
   lists the tabs again.
 
-  A page an agent serves on its own machine's loopback (`localhost`,
-  `127.0.0.1`, `0.0.0.0`, `::1`) and opens in a window on another Mac is
-  opened at the agent's machine's tailnet address, where that window reaches
-  it, and `note` says so; the page's server answers there only when it listens
-  on that address too. A bot's loopback is its container's, so its addresses are
-  left as given. A loopback link the person follows in a chat that runs on
-  another device opens the same way.
+  A tab a session opens with `browser` belongs to the session's machine, so
+  its localhost is that machine's own: see the in-app browser's loopback,
+  above. A bot's localhost is its container's, so its tabs belong to the Mac
+  whose window opens them.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,

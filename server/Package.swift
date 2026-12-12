@@ -66,6 +66,8 @@ let package = Package(
         "fake-acp-agent",
         .product(name: "WovenProtocol", package: "protocol"),
         .product(name: "WovenLibrary", package: "library"),
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
       ]
     )

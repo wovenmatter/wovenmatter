@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Why Chromium could not open this tab, once it has closed for that reason.
 @property(nonatomic, readonly, nullable) NSString *failureReason;
 @property(nonatomic, readonly) BOOL popup;
+// The machine whose loopback this page's localhost, 127.0.0.0/8 and ::1
+// reach; nil for this Mac's own. Set before the page first loads.
+@property(nonatomic, copy, nullable) NSString *machine;
 // Chromium has created this page's browser, so it can take automation.
 @property(nonatomic, readonly) BOOL ready;
 - (void)loadURL:(NSString *)url;
@@ -63,6 +66,10 @@ NS_ASSUME_NONNULL_BEGIN
 // stays fixed for this app process; restarting restores access to saved sessions.
 - (BOOL)startWithProfilePath:(nullable NSString *)profilePath error:(NSError **)error;
 - (nullable WMBrowserPage *)createPage;
+// The local SOCKS5 proxy that carries loopback traffic to `machine`'s own
+// loopback. That machine's pages share a profile of their own, and wait for
+// its proxy before they open.
+- (void)setLoopbackProxyPort:(NSInteger)port forMachine:(NSString *)machine;
 // Whether pages in every tab are shown their dark or their light colors.
 @property(nonatomic) BOOL darkMode;
 // Resolve unload prompts before committing an update/restart. Keep CEF alive

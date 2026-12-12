@@ -73,9 +73,11 @@ tab. Its menu offers **Find in Page…** and **Clear Browser Data…**. Agents u
 this same browser through the browser tool, so you can watch what they do.
 Agents on your other machines and your bots use it too: they get the window on
 the Mac you sent your message from, or else the Mac you used most recently
-with Woven Matter open. When an agent starts a dev server, it opens it here. A
-`localhost` page from a chat on another machine, or a `localhost` link you
-click in that chat, opens at that machine's tailnet address.
+with Woven Matter open. When an agent starts a dev server, it opens it here.
+A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
+machine that chat runs on, so a dev server on another machine opens as if it
+ran here. The address field names that machine, and **Localhost on** in the
+browser menu moves a tab to another of your machines.
 
 ## Databases
 

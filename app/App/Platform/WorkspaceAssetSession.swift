@@ -46,21 +46,18 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
 
     /// `fallback` opens the address in the default browser when Chromium
     /// cannot start this tab; not when the person closes it, nor on quit.
+    /// The tab's localhost is `machine`'s own; nil is this Mac's.
     @discardableResult
-    func openBrowser(url: String = "about:blank", load: Bool = true, fallback: URL? = nil) -> WMBrowserPage? {
+    func openBrowser(url: String = "about:blank", load: Bool = true, fallback: URL? = nil,
+                     machine: String? = nil) -> WMBrowserPage? {
         guard tabs.browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
             notice = WorkspaceAssetTabs.Capacity.browsers.localizedDescription
             return nil
         }
         do {
-            try prepareBrowser()
-            guard let page = WMBrowserRuntime.shared().createPage() else {
-                notice = "The browser is shutting down. Reopen Woven Matter to browse again."
-                return nil
-            }
+            guard let page = try createPage(machine: machine) else { return nil }
             let id = UUID()
             pages[id] = page
-            page.delegate = self
             try tabs.open(.browser(id))
             externalFallbacks[id] = fallback
             if load { page.loadURL(url) }
@@ -68,6 +65,75 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         } catch {
             notice = error.localizedDescription
             return nil
+        }
+    }
+
+    /// Opens the tab's page again with its localhost on `machine`, nil for this Mac.
+    func move(_ id: UUID, to machine: String?) {
+        guard let old = pages[id], elsewhere(machine) != old.machine else { return }
+        do {
+            guard let page = try createPage(machine: machine) else { return }
+            pages[id] = page
+            externalFallbacks[id] = nil
+            page.loadURL(old.url)
+            old.close()
+            pageRevision &+= 1
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+
+    private func createPage(machine: String?) throws -> WMBrowserPage? {
+        try prepareBrowser()
+        guard let page = WMBrowserRuntime.shared().createPage() else {
+            notice = "The browser is shutting down. Reopen Woven Matter to browse again."
+            return nil
+        }
+        page.delegate = self
+        page.machine = elsewhere(machine)
+        if let machine = page.machine, loopbackPorts[machine] == nil { reachLoopback(of: machine) }
+        return page
+    }
+
+    // MARK: Other machines' localhost
+
+    /// This Mac's server, which carries each other machine's loopback.
+    @ObservationIgnored private weak var server: ServerConnection?
+    @ObservationIgnored private var serverGeneration = 0
+    /// The port of this Mac's proxy for each machine whose tabs are open.
+    @ObservationIgnored private var loopbackPorts: [String: Int] = [:]
+
+    func attach(_ server: ServerConnection, connections: MachineConnections) {
+        self.server = server
+        connections.whenChanged { [weak self] in self?.serverChanged() }
+    }
+
+    /// A server that started again has new proxies.
+    private func serverChanged() {
+        guard let server, server.isConnected, server.generation != serverGeneration else { return }
+        serverGeneration = server.generation
+        for machine in loopbackPorts.keys { reachLoopback(of: machine) }
+    }
+
+    /// The machine a tab's localhost reaches, when it is not this Mac.
+    private func elsewhere(_ machine: String?) -> String? {
+        machine == server?.remote?.machine.id ? nil : machine
+    }
+
+    /// Asks this Mac's server for its proxy to `machine`'s loopback. That
+    /// machine's tabs open once the browser has it; without it they close.
+    private func reachLoopback(of machine: String) {
+        Task { [weak self] in
+            do {
+                guard let server = self?.server else { throw ClientError.notConnected }
+                let port = try await server.call(LoopbackProxy(machineID: machine)).port
+                self?.loopbackPorts[machine] = port
+                WMBrowserRuntime.shared().setLoopbackProxyPort(port, forMachine: machine)
+            } catch {
+                guard let self else { return }
+                for page in pages.values where page.machine == machine && !page.ready { page.close() }
+                notice = error.localizedDescription
+            }
         }
     }
 
@@ -130,8 +196,9 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             NSWorkspace.shared.open(url)
         }
     }
+    /// A tab a page opens keeps its machine.
     func browserPage(_ page: WMBrowserPage, createPopup url: String) -> WMBrowserPage? {
-        openBrowser(url: url, load: false)
+        openBrowser(url: url, load: false, machine: page.machine)
     }
     func browserPage(_ page: WMBrowserPage, showMessage message: String) { notice = message }
 

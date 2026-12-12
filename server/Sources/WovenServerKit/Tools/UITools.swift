@@ -85,9 +85,10 @@ final class UIToolBroker: Sendable {
 
   /// Asks the newest UI to carry out `tool`; fails at once with none
   /// connected, saying `absent` when given.
-  func carryOut(_ tool: String, arguments: JSONValue, sessionID: String?, absent: String? = nil) async -> ToolResult {
+  func carryOut(_ tool: String, arguments: JSONValue, sessionID: String?, machineID: String? = nil,
+                absent: String? = nil) async -> ToolResult {
     let id = UUID().uuidString.lowercased()
-    let call = UIToolCall(id: id, tool: tool, arguments: arguments, sessionID: sessionID)
+    let call = UIToolCall(id: id, tool: tool, arguments: arguments, sessionID: sessionID, machineID: machineID)
     let timer = Task { [weak self] in
       try? await Task.sleep(for: Self.answerLimit)
       self?.answer(id, .error("Woven Matter did not finish the \(tool) action in time. Look at the current state before trying again."))
