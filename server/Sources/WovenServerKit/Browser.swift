@@ -9,8 +9,9 @@ import Crypto
 
 /// The in-app browser's tabs, one set for every Mac, and the sign-ins its
 /// pages share (ARCHITECTURE: the in-app browser). Each cookie is sealed for
-/// every machine as a sealed secret is, and only this machine's own window,
-/// the same signed program, reads them, opened, while sign-in sync is on.
+/// every Mac as a sealed secret is, and only this Mac's own window, which
+/// shows the key the Keychain gives only to this program, reads them, opened,
+/// while sign-in sync is on.
 actor BrowserStore {
   private let library: Library
   private let secrets: Secrets
@@ -91,18 +92,13 @@ actor BrowserStore {
     BrowserSignIns.enabled((try? await library.setting(BrowserSignIns.settingKey))?.value)
   }
 
-  /// The cookies sealed for this machine, opened, never a loopback or
-  /// expired one; those rows are cleared. Refused while sync is off.
+  /// The cookies sealed for this Mac, opened, but no expired one: each Mac
+  /// lets a cookie expire, so another's newer copy is never cleared for it.
+  /// Refused while sync is off.
   func cookies() async throws -> [BrowserCookie] {
     try await requireEnabled()
     let now = Date().timeIntervalSince1970
-    var kept: [BrowserCookie] = []
-    var clear: Set<String> = []
-    for (_, held) in try await held() {
-      if held.cookie.isLoopback || (held.cookie.expires.map { $0 < now } ?? false) { clear.insert(held.name) } else { kept.append(held.cookie) }
-    }
-    try await write(cookies: [], clearing: clear)
-    return kept
+    return try await held().values.map(\.cookie).filter { !$0.isLoopback && !($0.expires.map { $0 < now } ?? false) }
   }
 
   /// Seals what the browser set and clears what it removed, for every
@@ -133,11 +129,22 @@ actor BrowserStore {
     try await write(cookies: [], clearing: names)
   }
 
-  /// Gives each machine that has never had a copy of a cookie this one holds
-  /// its copy: a machine that joined since, say. A row emptied by a removal
-  /// stays empty. Runs only when the machines that can be sealed for change.
-  func sealForEveryMachine() async {
-    guard let machines = try? await secrets.sealableMachines(), machines != sealedFor else { return }
+  /// While sign-in sync is off the shared sign-ins are cleared, so turning it
+  /// on starts from what each Mac's browser holds; while it is on, a Mac
+  /// that joined gets its copy.
+  func libraryChanged() async {
+    if await enabled() {
+      await sealForEveryMac()
+    } else {
+      try? await clear()
+    }
+  }
+
+  /// Gives each Mac that has never had a copy of a cookie this one holds its
+  /// copy. A row emptied by a removal stays empty. Runs only when the Macs
+  /// that can be sealed for change.
+  private func sealForEveryMac() async {
+    guard let machines = try? await macs(), machines != sealedFor else { return }
     defer { sealedFor = machines }
     guard let rows = try? await library.rows("browser_cookies", where: "machine_id", is: .text(machineID)) else { return }
     var writes: [(id: String, values: [String: SQLValue])] = []
@@ -152,6 +159,12 @@ actor BrowserStore {
       writes += copies.map { ("\(name):\($0.key)", ["name": .text(name), "machine_id": .text($0.key), "sealed": .blob($0.value)]) }
     }
     if !writes.isEmpty { try? await library.put("browser_cookies", rows: writes) }
+  }
+
+  /// Whether `shown` is the window's key, compared in constant time.
+  func isWindowKey(_ shown: Data) async -> Bool {
+    guard let key = try? await secrets.browserWindowKey(), key.count == shown.count else { return false }
+    return zip(key, shown).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
   }
 
   private func requireEnabled() async throws {
@@ -200,20 +213,28 @@ actor BrowserStore {
     return SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// Seals each cookie under its name for every machine, and clears each
-  /// name in `clearing` for every machine that has a row of it.
+  /// The Macs that can be sealed for. A Linux server has no browser and
+  /// gets no copy.
+  private func macs() async throws -> Set<String> {
+    let macs = Set(try await library.machines().filter { $0.platform == .mac }.map(\.id))
+    return try await secrets.sealableMachines().intersection(macs)
+  }
+
+  /// Seals each cookie under its name for every Mac, and clears each name in
+  /// `clearing` for every machine that has a row of it.
   private func write(cookies: [(name: String, cookie: BrowserCookie)], clearing: Set<String>) async throws {
     guard !cookies.isEmpty || !clearing.isEmpty else { return }
-    let machines = try await secrets.sealableMachines()
+    let macs = try await macs()
     var rows: [(id: String, values: [String: SQLValue])] = []
     for (name, cookie) in cookies {
       let value = try JSONEncoder().encode(cookie)
-      for (machine, sealed) in try await secrets.seal(value, name: Self.sealName(name), for: machines) {
+      for (machine, sealed) in try await secrets.seal(value, name: Self.sealName(name), for: macs) {
         rows.append(("\(name):\(machine)", ["name": .text(name), "machine_id": .text(machine), "sealed": .blob(sealed)]))
       }
     }
     let writing = Set(cookies.map(\.name))
     var deleting: [String] = []
+    let machines = try await secrets.sealableMachines()
     for name in clearing.subtracting(writing) {
       for machine in machines {
         let id = "\(name):\(machine)"
@@ -232,10 +253,11 @@ func registerBrowser(_ router: inout Router, browser: BrowserStore) {
       throw ProtocolError(.refused, "Only this machine's own window uses its browser.")
     }
   }
-  /// Sign-ins go only to the window that is this same signed program, never
-  /// to another program of the same user.
-  @Sendable func signedWindow(_ caller: Caller) throws {
-    guard case .local(thisProgram: true) = caller.origin, caller.hello.role == .ui else {
+  /// Sign-ins go only to the window that shows the key the Keychain keeps
+  /// for this program, never to another program of the same user.
+  @Sendable func signedWindow(_ caller: Caller, _ key: String) async throws {
+    try ownWindow(caller)
+    guard let shown = Data(base64Encoded: key), await browser.isWindowKey(shown) else {
       throw ProtocolError(.refused, "Only Woven Matter's own window uses its sign-ins.")
     }
   }
@@ -252,16 +274,16 @@ func registerBrowser(_ router: inout Router, browser: BrowserStore) {
     try await browser.close(request.id)
     return Done()
   }
-  router.on(ListBrowserCookies.self) { _, caller in
-    try signedWindow(caller)
+  router.on(ListBrowserCookies.self) { request, caller in
+    try await signedWindow(caller, request.key)
     return try await browser.cookies()
   }
   router.on(SaveBrowserCookies.self) { request, caller in
-    try signedWindow(caller)
+    try await signedWindow(caller, request.key)
     return try await browser.save(request.changes)
   }
-  router.on(ClearBrowserCookies.self) { _, caller in
-    try signedWindow(caller)
+  router.on(ClearBrowserCookies.self) { request, caller in
+    try await signedWindow(caller, request.key)
     try await browser.clear()
     return Done()
   }

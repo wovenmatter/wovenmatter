@@ -293,9 +293,8 @@ public enum Schema {
       .text("shown_on", ""),
       .integer("opened_at", 0),
     ], parents: [Parent(column: "machine_id", table: "machines")]),
-    // One browser cookie sealed for one machine, as a sealed secret is. `name`
-    // is a keyed digest of its domain, path and name, so the library never
-    // says which sites hold sign-ins; the row named `key` holds that key.
+    // One browser cookie sealed for one Mac, as a sealed secret is. `name` is
+    // a digest of its domain, path and name.
     Table("browser_cookies", .newestWins, [
       .text("name", ""),
       .text("machine_id", ""),

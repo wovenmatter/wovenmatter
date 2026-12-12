@@ -60,23 +60,26 @@ again; meanwhile the field shows the page's own address.
 Chromium's profiles stay in memory and write nothing to disk: Chromium cannot
 seal site data at rest, and a saved profile would need the Keychain, which the
 app never opens for it. Site storage lasts until the app quits. Cookies, which
-hold most sign-ins, are kept by this Mac's server instead and shared with every
-Mac, session cookies included, which therefore outlast a quit, while **Sync sign-ins across your Macs** (Settings → Browser, the synced
-setting `browser.signInSync`) is on, which it is unless turned off, as the
-GitHub credentials are for each new place.
+hold most sign-ins, are kept by this Mac's server instead and shared with
+every Mac, session cookies included, which therefore outlast a quit, while
+**Sync sign-ins across your Macs** (Settings → Browser, the synced setting
+`browser.signInSync`) is on, which it is unless turned off, as the GitHub
+credentials are for each new place. Turning it off clears what the Macs
+share, so turning it on again starts from what each Mac's browser holds.
 
 - **At rest.** Each cookie is one row of `browser_cookies`, sealed separately
-  for every machine with its public key, exactly as a sealed secret is
-  (ARCHITECTURE: Sign-ins and secrets); every machine stores its copy, the
-  switch decides only whether the browser uses them. A row's name is a
+  for every Mac with its public key, exactly as a sealed secret is
+  (ARCHITECTURE: Sign-ins and secrets); every Mac stores its copy. A Linux
+  server has no browser and gets none. A row's name is a
   SHA-256 digest of the cookie's domain, path and name, and a sealed value
   opens only under its own row's name.
 - **Into Chromium.** Only this Mac's own window asks its server for the
-  cookies (`ListBrowserCookies`), opened: a caller over the local socket
-  whose process the server checks, by its code signature, runs the same
-  signed program as the server. Another program of the same user is refused,
-  as is every caller while the switch is off. On Linux, which has no window,
-  no other process gets them. Every profile, this Mac's and each other
+  cookies (`ListBrowserCookies`), opened. Each sign-in request carries the
+  window's key: a random secret the server makes once and keeps in the
+  Keychain, which gives it, without a prompt, only to this same signed
+  program, as it does the machine's private key. Another program of the same
+  user, or another machine, is refused, as is every caller while the switch
+  is off. Every profile, this Mac's and each other
   machine's, imports them before its first page opens; the browser asks for
   them only once it has started.
 - **Out of Chromium.** CEF reports no cookie changes, so the UI reads every
@@ -87,12 +90,14 @@ GitHub credentials are for each new place.
   change only while it still holds that, so a Mac that has not yet heard of a
   newer sign-in does not undo it. Nothing is agreed until the server accepts
   it; what it did not take is read and sent again. A cookie that expired is
-  not a removal: each Mac lets it expire. An expiry a site pushes back on
+  not a removal: each Mac lets it expire, and the server leaves an expired
+  copy out of what it answers without clearing it, so another Mac's newer
+  copy stays. An expiry a site pushes back on
   each request is sent again only once it has moved by an hour, or a tenth of
   its time left. A cookie kept apart per site (partitioned), which appears
-  more than once in a profile, is not shared. A profile that loses cookies of
-  three sites or more at once, or all of five or more, was lost rather than
-  signed out: it gets every sign-in back instead of signing every Mac out.
+  more than once in a profile, is not shared. A profile that loses every one
+  of five or more cookies at once was lost rather than signed out: it gets
+  every sign-in back instead of signing every Mac out.
   Quitting sends what was set since the last read first, for at most two
   seconds.
 - **Loopback stays apart.** Cookies of `localhost`, names under `.localhost`,

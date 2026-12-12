@@ -1288,11 +1288,12 @@ transfer.
   them and stops the relay.
 - The in-app browser's sign-ins sync while the synced setting
   `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
-  for every machine as an API key is, in its own table, `browser_cookies`,
-  under a digest of its domain, path and name. Only a Mac's own window gets
-  them opened: a caller over the local socket whose code signature shows it
-  runs the same program as the server, never another program of the same
-  user. Chromium keeps them in memory. Loopback cookies never leave
+  for every Mac as an API key is, in its own table, `browser_cookies`,
+  under a digest of its domain, path and name; Linux servers hold none. Only
+  a Mac's own window gets them opened: each request carries a key the server
+  keeps in the Keychain, which gives it only to this same signed program,
+  never to another program of the same user. Chromium keeps them in memory.
+  Turning sync off clears what is shared. Loopback cookies never leave
   the browser profile they were set in. See
   [the embedded browser](design/embedded-browser.md).
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the

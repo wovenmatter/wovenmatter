@@ -19,6 +19,9 @@ public protocol SecretStore: Sendable {
   func write(_ name: String, _ data: Data?) throws
 }
 
+/// The secret that holds the key the window shows for the browser's sign-ins.
+public let browserWindowSecret = "browser-window"
+
 /// The Keychain on a Mac and a private file on Linux. On a Mac,
 /// `WOVEN_SECRET_STORE=file` uses the private file instead.
 public func standardSecretStore(dataFolder: URL, machineID: String) -> any SecretStore {
@@ -156,6 +159,16 @@ actor Secrets {
       try await library.put("machines", id: library.machineID, ["public_key": .text(published)])
     }
     return Secrets(library: library, store: store, privateKey: key)
+  }
+
+  /// The key this Mac's own window shows to get the browser's sign-ins,
+  /// made the first time. It stays in this Mac's secret store: the Keychain,
+  /// which gives it only to this same signed program.
+  func browserWindowKey() throws -> Data {
+    if let key = try store.read(browserWindowSecret) { return key }
+    let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    try store.write(browserWindowSecret, key)
+    return key
   }
 
   // MARK: Synced secrets (sealed per machine)

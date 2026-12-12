@@ -131,6 +131,8 @@ public final class WovenServer: Sendable {
     let secrets = try await Secrets.open(library: library, store: options.secretStore ?? standardSecretStore(
       dataFolder: options.dataFolder, machineID: library.machineID))
     for runtime in options.runtimes { (runtime as? PiDurableRuntime)?.credentials.attach(secrets) }
+    // Made before the window asks, so it can read it from the Keychain.
+    _ = try await secrets.browserWindowKey()
     // Before any runtime starts, so every one inherits the git environment.
     let github = try await GitHub.start(library: library, secrets: secrets, dataFolder: options.dataFolder)
     let hello = Hello(role: .server, machine: machine, appVersion: options.appVersion, libraryShape: options.libraryShape)
@@ -242,8 +244,7 @@ public final class WovenServer: Sendable {
     do {
       if let path = options.socketPath {
         listeners.append(try await Listener.start(.unix(path: path)) { transport, _ in
-          let thisProgram = transport.peerProcess.map(runsThisProgram) ?? false
-          await pending.accept(transport, origin: .local(thisProgram: thisProgram), router: router, hello: hello)
+          await pending.accept(transport, origin: .local, router: router, hello: hello)
         })
       }
       // Identified before the upgrade, so a caller from outside the tailnet
@@ -399,7 +400,7 @@ public final class WovenServer: Sendable {
   /// What every server does after the library changes, wherever the change was made.
   private func libraryChanged() async {
     await secrets.sealForEveryMachine()
-    await browser.sealForEveryMachine()
+    await browser.libraryChanged()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin, router: Router, hello: Hello) async {

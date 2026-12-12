@@ -123,12 +123,14 @@ public struct BrowserCookie: Codable, Sendable, Hashable, CustomStringConvertibl
 }
 
 /// The sign-ins the browser shares on every Mac: the cookies sealed for this
-/// machine, except loopback ones. Refused while sign-in sync is off. Only
-/// this Mac's own window asks.
+/// Mac, except loopback ones. Refused while sign-in sync is off. Only this
+/// Mac's own window asks.
 public struct ListBrowserCookies: Request {
   public static let method = "browser.cookies"
   public typealias Reply = [BrowserCookie]
-  public init() {}
+  /// The window's key (`BrowserSignIns`).
+  public var key: String
+  public init(key: String) { self.key = key }
 }
 
 /// A cookie the browser set, changed or removed (`cookie` nil). `was` is the
@@ -153,8 +155,12 @@ public struct BrowserCookieChange: Codable, Sendable, Hashable {
 public struct SaveBrowserCookies: Request {
   public static let method = "browser.saveCookies"
   public typealias Reply = [BrowserCookie]
+  public var key: String
   public var changes: [BrowserCookieChange]
-  public init(changes: [BrowserCookieChange]) { self.changes = changes }
+  public init(key: String, changes: [BrowserCookieChange]) {
+    self.key = key
+    self.changes = changes
+  }
 
   /// The most changes one request carries.
   public static let limit = 4096
@@ -164,9 +170,13 @@ public struct SaveBrowserCookies: Request {
 public struct ClearBrowserCookies: Request {
   public static let method = "browser.clearCookies"
   public typealias Reply = Done
-  public init() {}
+  public var key: String
+  public init(key: String) { self.key = key }
 }
 
+/// Requests for sign-ins carry the window's key: a secret the server keeps in
+/// the Keychain, which gives it only to Woven Matter's own signed program,
+/// so another program of the same user cannot ask for them.
 public enum BrowserSignIns {
   /// The synced setting that turns sign-in sync on or off; on when unset.
   public static let settingKey = "browser.signInSync"

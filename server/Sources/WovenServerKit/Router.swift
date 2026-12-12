@@ -1,42 +1,18 @@
 import Foundation
 import WovenLibrary
 import WovenProtocol
-#if canImport(Security)
-import Security
-#endif
 
 /// Who is on the other end of a connection.
 public struct Caller: Sendable {
   public enum Origin: Sendable {
-    /// The Unix socket: the UI on this machine. `thisProgram` when the
-    /// process on the other end runs this same program, as its code
-    /// signature shows: the app's own window, not merely a program of the
-    /// same user (`runsThisProgram`).
-    case local(thisProgram: Bool)
+    /// The Unix socket: the UI on this machine.
+    case local
     /// A machine of the tailnet, by its tailnet name.
     case tailnet(name: String)
   }
 
   public var origin: Origin
   public var hello: Hello
-}
-
-/// Whether process `pid` runs this program: this process, or on a Mac one
-/// whose code signature meets this program's designated requirement. The
-/// window and the server are one signed program.
-func runsThisProgram(_ pid: Int32) -> Bool {
-  if pid == getpid() { return true }
-  #if canImport(Security)
-  var me: SecCode?, mine: SecStaticCode?, requirement: SecRequirement?, peer: SecCode?
-  guard pid > 0, SecCodeCopySelf([], &me) == errSecSuccess, let me,
-        SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess, let mine,
-        SecCodeCopyDesignatedRequirement(mine, [], &requirement) == errSecSuccess, let requirement,
-        SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &peer) == errSecSuccess,
-        let peer else { return false }
-  return SecCodeCheckValidity(peer, [], requirement) == errSecSuccess
-  #else
-  return false
-  #endif
 }
 
 /// Handlers by method. Adding a request is one `on` call.
