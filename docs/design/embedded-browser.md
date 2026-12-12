@@ -52,10 +52,14 @@ created the first time one of its tabs opens. Its proxy preference is
 bypass list `*;<-loopback>`: `<-loopback>` removes Chromium's implicit bypass
 of loopback, and as the later rule it wins over `*`, which keeps every other
 host direct. A PAC script cannot do this, since Chromium bypasses loopback for
-PAC regardless. The context's pages wait until its proxy is set; a context's
+PAC regardless. `<-loopback>` also sends link-local addresses to the proxy,
+which refuses them. The context's pages wait until its proxy is set; a page's
 request context cannot change, so moving a tab to another machine opens its
 address again in a new page. The address field names the machine when it is
-not this Mac, and the browser menu's **Localhost on** moves the tab. Website passwords are not saved or filled. Before
+not this Mac, and the browser menu's **Localhost on** moves the tab. Such a
+tab has none of the sign-ins made in this Mac's own tabs.
+
+Website passwords are not saved or filled. Before
 starting Chromium the app turns off Keychain prompts for the whole process, and
 the bridge refuses to start without that policy.
 

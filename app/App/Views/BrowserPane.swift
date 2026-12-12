@@ -62,6 +62,7 @@ struct BrowserPane: View {
                                 let target = machine.isThisMachine ? nil : machine.id
                                 Toggle(machine.isThisMachine ? "This Mac" : machine.name, isOn: Binding(
                                     get: { page.machine == target }, set: { if $0 { move(target) } }))
+                                .toggleStyle(.automatic)
                             }
                         }
                     }

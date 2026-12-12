@@ -1,6 +1,7 @@
 import Foundation
 import NIOCore
 import NIOPosix
+import Synchronization
 import WovenLibrary
 import WovenProtocol
 
@@ -111,7 +112,7 @@ actor Loopback {
   /// Connects to `host`, a loopback name, on this machine. A name is never
   /// looked up: `localhost` and names under it are `127.0.0.1`, then `::1`.
   private static func connect(_ host: String, port: Int) async throws -> NIOAsyncChannel<ByteBuffer, Never> {
-    let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
     var v4 = in_addr(), v6 = in6_addr()
     let addresses = inet_pton(AF_INET, bare, &v4) == 1 ? [bare]
       : inet_pton(AF_INET6, bare, &v6) == 1 ? ["::1"] : ["127.0.0.1", "::1"]
@@ -137,16 +138,34 @@ actor Loopback {
       .bind(host: "127.0.0.1", port: 0, childChannelInitializer: { channel in
         channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, Never>(wrappingChannelSynchronously: channel) }
       })
+    // Another ask may have started one meanwhile.
+    if let proxy = proxies[machineID], proxy.channel.isActive {
+      server.channel.close(promise: nil)
+      return proxy.port
+    }
     guard let port = server.channel.localAddress?.port else {
       server.channel.close(promise: nil)
       throw ProtocolError(.failed, "The browser's proxy could not start.")
     }
     let peers = peers
+    let open = OpenConnections()
     let task = Task {
       _ = try? await server.executeThenClose { inbound in
         try await withThrowingDiscardingTaskGroup { group in
           for try await connection in inbound {
-            group.addTask { await Self.relay(connection, to: machineID, peers: peers) }
+            // Chromium keeps far fewer open; more is something else on this machine.
+            guard open.count.withLock({ count in
+              guard count < Self.maximumConnections else { return false }
+              count += 1
+              return true
+            }) else {
+              connection.channel.close(promise: nil)
+              continue
+            }
+            group.addTask {
+              await Self.relay(connection, to: machineID, peers: peers)
+              open.count.withLock { $0 -= 1 }
+            }
           }
         }
       }
@@ -155,10 +174,16 @@ actor Loopback {
     return port
   }
 
+  /// The most connections one proxy carries at once.
+  static let maximumConnections = 512
+
   /// One SOCKS5 connection from the browser: a loopback address on
-  /// `machineID`, carried there over this server's link to it.
+  /// `machineID`, carried there over this server's link to it. One that has
+  /// not connected within ten seconds is closed.
   private static func relay(_ connection: NIOAsyncChannel<ByteBuffer, Never>, to machineID: String, peers: PeerSync) async {
     let channel = connection.channel
+    let deadline = channel.eventLoop.scheduleTask(in: .seconds(10)) { channel.close(promise: nil) }
+    defer { deadline.cancel() }
     try? await connection.executeThenClose { inbound, _ in
       var incoming = SOCKSIncoming(iterator: inbound.makeAsyncIterator())
       guard let (host, port) = try await incoming.request(channel) else { return }
@@ -173,33 +198,46 @@ actor Loopback {
         try await SOCKSIncoming.reply(.refused, on: channel)
         return
       }
-      try await SOCKSIncoming.reply(.succeeded, on: channel)
-      let id = opened.reply.connection
-      // What the machine sends comes back as events, granted on as the browser takes it.
-      let down = Task {
-        var passed = 0
-        do {
-          for try await bytes in opened.events {
-            try await channel.writeAndFlush(ByteBuffer(bytes: bytes.data)).get()
-            passed += bytes.data.count
-            if passed >= LoopbackGrant.step {
-              let count = passed
-              passed = 0
-              Task { _ = try? await client.call(GrantLoopback(connection: id, count: count)) }
-            }
-          }
-        } catch {}
-        channel.close(promise: nil)
+      if (try? await SOCKSIncoming.reply(.succeeded, on: channel)) != nil {
+        deadline.cancel()
+        await carry(opened, over: client, to: channel, from: &incoming)
       }
-      do {
-        while let chunk = try await incoming.next() {
-          _ = try await client.call(WriteLoopback(connection: id, data: Data(chunk.readableBytesView)))
-        }
-      } catch {}
-      down.cancel()
       try? await client.unsubscribe(opened.id)
     }
   }
+
+  /// Passes bytes both ways until either side closes.
+  private static func carry(_ opened: ClientSubscription<OpenLoopback>, over client: Client, to channel: any Channel,
+                            from incoming: inout SOCKSIncoming) async {
+    let id = opened.reply.connection
+    // What the machine sends comes back as events, granted on as the browser takes it.
+    let down = Task {
+      var passed = 0
+      do {
+        for try await bytes in opened.events {
+          try await channel.writeAndFlush(ByteBuffer(bytes: bytes.data)).get()
+          passed += bytes.data.count
+          if passed >= LoopbackGrant.step {
+            let count = passed
+            passed = 0
+            Task { _ = try? await client.call(GrantLoopback(connection: id, count: count)) }
+          }
+        }
+      } catch {}
+      channel.close(promise: nil)
+    }
+    do {
+      while let chunk = try await incoming.next() {
+        _ = try await client.call(WriteLoopback(connection: id, data: Data(chunk.readableBytesView)))
+      }
+    } catch {}
+    down.cancel()
+  }
+}
+
+/// How many connections a proxy carries now.
+private final class OpenConnections: Sendable {
+  let count = Mutex(0)
 }
 
 /// The browser's side of a SOCKS5 connection (RFC 1928), without

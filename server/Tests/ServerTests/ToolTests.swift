@@ -240,7 +240,8 @@ func aTabsLoopbackReachesItsMachinesOwnLoopback() async throws {
         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n
         """.utf8))
       #expect(try await wire.head().hasPrefix("HTTP/1.1 101"))
-      for message in ["hello", "again"] {
+      // The last is past what the machine sends before the browser's side grants more.
+      for message in ["hello", "again", String(repeating: "x", count: LoopbackGrant.window + (1 << 20))] {
         try await wire.sendText(message)
         #expect(try await wire.receiveText() == "echo " + message)
       }
@@ -324,14 +325,18 @@ private struct Wire {
   func sendText(_ text: String) async throws {
     let mask: [UInt8] = [1, 2, 3, 4]
     let payload = Array(text.utf8).enumerated().map { $0.element ^ mask[$0.offset % 4] }
-    try await send([0x81, 0x80 | UInt8(payload.count)] + mask + payload)
+    let length: [UInt8] = payload.count < 126 ? [0x80 | UInt8(payload.count)]
+      : [0x80 | 127] + (0..<8).reversed().map { UInt8(truncatingIfNeeded: payload.count >> ($0 * 8)) }
+    try await send([0x81] + length + mask + payload)
   }
 
   /// The next text message; control frames, such as pings, are skipped.
   mutating func receiveText() async throws -> String {
     while true {
       let header = try await receive(2)
-      let payload = try await receive(Int(header[1] & 0x7F))
+      var length = Int(header[1] & 0x7F)
+      if length >= 126 { length = try await receive(length == 126 ? 2 : 8).reduce(0) { $0 << 8 | Int($1) } }
+      let payload = try await receive(length)
       if header[0] & 0x0F == 1 { return String(decoding: payload, as: UTF8.self) }
     }
   }

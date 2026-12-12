@@ -60,7 +60,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             pages[id] = page
             try tabs.open(.browser(id))
             externalFallbacks[id] = fallback
-            if load { page.loadURL(url) }
+            if load { page.loadURL(Self.reachable(url)) }
             return page
         } catch {
             notice = error.localizedDescription
@@ -81,6 +81,14 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         } catch {
             notice = error.localizedDescription
         }
+    }
+
+    /// A server that listens on every address prints itself as `0.0.0.0`,
+    /// which Chromium refuses; it answers on `localhost` too.
+    private static func reachable(_ url: String) -> String {
+        guard var parts = URLComponents(string: url), ["0.0.0.0", "::", "[::]"].contains(parts.host ?? "") else { return url }
+        parts.host = "localhost"
+        return parts.string ?? url
     }
 
     private func createPage(machine: String?) throws -> WMBrowserPage? {
@@ -121,7 +129,8 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
 
     /// Asks this Mac's server for its proxy to `machine`'s loopback. That
-    /// machine's tabs open once the browser has it; without it they close.
+    /// machine's tabs open once the browser has it; without it new ones
+    /// close, and open ones wait while it is asked for again.
     private func reachLoopback(of machine: String) {
         Task { [weak self] in
             do {
@@ -132,7 +141,12 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             } catch {
                 guard let self else { return }
                 for page in pages.values where page.machine == machine && !page.ready { page.close() }
-                notice = error.localizedDescription
+                guard loopbackPorts[machine] != nil, pages.values.contains(where: { $0.machine == machine }) else {
+                    notice = error.localizedDescription
+                    return
+                }
+                try? await Task.sleep(for: .seconds(5))
+                reachLoopback(of: machine)
             }
         }
     }

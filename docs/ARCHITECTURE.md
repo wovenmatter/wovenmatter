@@ -188,14 +188,19 @@ cookies and its sign-in redirects.
 
 - **The tab's side.** Tabs of this Mac use the browser's own profile and
   reach this Mac's loopback directly. The tabs of each other machine share an
-  in-memory profile of their own, whose proxy sends loopback, and nothing
+  in-memory profile of their own, without this Mac's sign-ins, whose proxy
+  sends loopback (and link-local addresses, which it refuses), and nothing
   else, to this Mac's server. So nothing listens on the viewing Mac for
   another machine's ports, and two machines' servers on one port open side by
   side.
 - **The proxy.** For each other machine whose tabs are open, this Mac's
   server runs a SOCKS5 proxy on `127.0.0.1`, on a port the system picks. Only
   this Mac's own UI, over the local socket, asks for it, and the UI asks again
-  after the server restarts. The proxy refuses any address but a loopback one.
+  after the server restarts. The proxy refuses any address but a loopback one,
+  closes a connection that has not connected within ten seconds, and carries
+  at most 512 at once. Like any port on `127.0.0.1`, other processes on this
+  Mac can open it too; that reaches no more than they reach already through
+  this Mac's tailnet address, which Tailscale admits as this machine.
 - **The link.** Each connection the proxy accepts is carried over this
   server's link to that machine's server (`OpenLoopback`). That server
   connects to its own `127.0.0.1` or `::1` on the port asked for, and never

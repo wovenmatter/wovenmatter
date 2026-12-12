@@ -877,7 +877,8 @@ struct WorkspaceView: View {
             && url.host.map(isLoopbackHost) == true
         guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
               assets.openBrowser(url: url.absoluteString, fallback: elsewhere ? nil : url, machine: machine) != nil else {
-            return .systemAction
+            // This Mac's default browser would reach this Mac's localhost instead.
+            return elsewhere ? .handled : .systemAction
         }
         // The browser sits beside the primary panel. Keep the chat the link came from beside it.
         if let panel, panel.id != .primary {
