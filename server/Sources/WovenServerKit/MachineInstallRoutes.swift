@@ -93,7 +93,7 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
       activation = try await install.install(on: target, beforeStarting: {
         // Transfers can take minutes. Work may have started since the UI checked.
         guard let peer = await peers.client(for: request.machineID), let remote = await peer.remote else {
-          throw ProtocolError(.ownerUnreachable, "Reconnect \(target.host) before updating its server.")
+          return .requireStopped
         }
         guard remote.appVersion.compare(install.appVersion, options: .numeric) != .orderedDescending else {
           throw ProtocolError(.refused, "\(target.host) is running a newer release. Update this Mac first.")
@@ -107,6 +107,7 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
             throw ProtocolError(.busy, "Wait for active work on \(target.host) to finish and try again.")
           }
         }
+        return .checked
       })
     } catch let failure as LinuxInstall.Failure {
       throw ProtocolError(.failed, failure.description)

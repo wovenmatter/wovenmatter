@@ -81,7 +81,6 @@ enum ThisMachineServer {
     @MainActor
     static func stopForUpdate(_ server: ServerConnection, confirmed: Bool) async throws {
         guard server.isConnected, let id = server.remote?.serverID else { throw ClientError.notConnected }
-        try Data(id.utf8).write(to: handoff, options: .atomic)
         do {
             _ = try await server.call(PrepareAppUpdate(stop: true, confirmed: confirmed))
             let deadline = ContinuousClock.now + .seconds(exitTimeOut + 5)

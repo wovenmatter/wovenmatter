@@ -413,7 +413,9 @@ final class MachinesStore {
             startingMachineIDs.remove(machineID)
         }
         do {
-            _ = try await prepareUpdate(on: machineID)
+            // With no direct link the local server checks its peer, or
+            // requires proof over SSH that the target is stopped.
+            if connection(for: machineID) != nil { _ = try await prepareUpdate(on: machineID) }
             _ = try await server.call(UpdateServer(machineID: machineID))
             await reload()
             return nil

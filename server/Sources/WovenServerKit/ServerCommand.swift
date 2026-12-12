@@ -140,6 +140,11 @@ public enum ServerCommand {
     let release = appVersion.split(separator: ".", omittingEmptySubsequences: false)
     options.sendsAnalytics = instance == nil && release.count == 3 && release.allSatisfy { UInt16($0) != nil }
     #endif
+    #if os(Linux)
+    // Older programs cannot safely reopen a library once conversion starts.
+    try FileManager.default.createDirectory(at: options.dataFolder, withIntermediateDirectories: true)
+    try Data(appVersion.utf8).write(to: options.dataFolder.appendingPathComponent("server-opening"), options: .atomic)
+    #endif
     let server = try await WovenServer.start(options)
     // Which machine this data folder is, for a Mac reaching it over SSH to
     // check it has the machine it means before changing anything.

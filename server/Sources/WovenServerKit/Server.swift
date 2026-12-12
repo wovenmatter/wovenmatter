@@ -212,6 +212,7 @@ public final class WovenServer: Sendable {
     #endif
     registerMachineInstall(&routes, library: library, peers: peers, tailnet: options.tailnet, install: install)
     registerServerControl(&routes, library: library, sessions: sessions, bots: bots, peers: peers, tailnet: options.tailnet,
+                          serverID: hello.serverID,
                           dataFolder: options.dataFolder, instance: options.instance, install: install)
     let keepAwake = KeepAwake(library: library)
     let stores: [(kind: PiStoreKind, url: URL)] = [

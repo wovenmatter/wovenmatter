@@ -86,7 +86,7 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
     /// Ordinary quits leave the server running. A staged Sparkle update
     /// must finish the server handoff before the app can be replaced.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let prepareBrowserTermination else { return .terminateNow }
+        if prepareBrowserTermination == nil && !DesktopUpdater.shared.hasStagedUpdate && !DesktopUpdater.shared.isInstalling { return .terminateNow }
         guard !terminating else { return .terminateLater }
         terminating = true
         Task {
@@ -95,7 +95,7 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
                 terminating = false
                 return sender.reply(toApplicationShouldTerminate: false)
             }
-            let allowed = await prepareBrowserTermination()
+            let allowed = await self.prepareBrowserTermination?() ?? true
             if !allowed {
                 terminating = false
                 updater.cancelTermination()

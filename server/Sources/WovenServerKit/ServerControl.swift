@@ -9,12 +9,12 @@ import WovenProtocol
 /// stopped one is started. Both platforms write the server's log to
 /// `server.log` in its data folder.
 func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, bots: BotsHost, peers: PeerSync,
-                           tailnet: any Tailnet, dataFolder: URL, instance: String?, install: LinuxInstall?) {
+                           tailnet: any Tailnet, serverID: String?, dataFolder: URL, instance: String?, install: LinuxInstall?) {
   let log = dataFolder.appendingPathComponent("server.log")
 
   router.on(PrepareAppUpdate.self) { request, caller in
     if request.stop || request.confirmed {
-      guard case .local = caller.origin, caller.hello.role == .ui else {
+      guard MachinePlatform.current == .mac, case .local = caller.origin, caller.hello.role == .ui else {
         throw ProtocolError(.refused, "Only this Mac’s updater can stop its server for installation.")
       }
     }
@@ -28,7 +28,14 @@ func registerServerControl(_ router: inout Router, library: Library, sessions: S
       }
     }
     try sessions.board.checkUpdate(confirmed: request.confirmed, reserving: request.stop || request.staged)
-    if request.stop { try controlSelf(.stop, instance: instance) }
+    if request.stop {
+      guard MachinePlatform.current == .mac, let serverID else {
+        throw ProtocolError(.refused, "Only this Mac’s updater can stop its server for installation.")
+      }
+      // Arm the handoff only once the server has accepted the final stop.
+      try Data(serverID.utf8).write(to: dataFolder.appendingPathComponent("server-update"), options: .atomic)
+      try controlSelf(.stop, instance: instance)
+    }
     return Done()
   }
 
