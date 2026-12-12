@@ -14,6 +14,7 @@ private let appVersion = "test"
 private struct TestServer {
   let server: WovenServer
   let socket: String
+  let folder: URL
 
   static func start(name: String, tailnet: StandInTailnet = StandInTailnet(), listen: Bool = false) async throws -> TestServer {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-server-\(UUID().uuidString)")
@@ -22,7 +23,7 @@ private struct TestServer {
       dataFolder: folder, socketPath: socket, listen: listen ? ("127.0.0.1", 0) : nil, appVersion: appVersion,
       machineName: name, tailnet: tailnet, runtimes: [StandInRuntime()], discoveryInterval: .seconds(3600))
     options.secretStore = FileSecretStore(file: folder.appendingPathComponent("secrets.json"))
-    return TestServer(server: try await WovenServer.start(options), socket: socket)
+    return TestServer(server: try await WovenServer.start(options), socket: socket, folder: folder)
   }
 
   func connect() async throws -> Client {
@@ -267,6 +268,96 @@ func aTabsLoopbackReachesNothingElse() async throws {
   await #expect(throws: ProtocolError.self) { _ = try await asServer.subscribe(OpenLoopback(host: "fd00::1", port: 80)) }
   let onB = try await b.connect()
   await #expect(throws: ProtocolError.self) { _ = try await onB.subscribe(OpenLoopback(host: "localhost", port: 80)) }
+}
+
+/// A sign-in made in the browser on one Mac reaches every other, sealed for
+/// each; signing out reaches them too. A Mac behind on a sign-in does not
+/// undo it. Loopback cookies stay where they were set, turning sync off
+/// clears what is shared, and only a Mac's own window reads them. Linux
+/// servers have no browser and hold no copy.
+@Test(.enabled(if: MachinePlatform.current == .mac), .timeLimit(.minutes(1)))
+func browserSignInsReachEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  func windowKey(_ server: TestServer) throws -> String {
+    try #require(try FileSecretStore(file: server.folder.appendingPathComponent("secrets.json")).read(browserWindowSecret))
+      .base64EncodedString()
+  }
+  let keyA = try windowKey(a), keyB = try windowKey(b)
+  let session = BrowserCookie(name: "user_session", value: "secret-a", domain: "github.com", path: "/", secure: true,
+                              httpOnly: true, expires: Date().timeIntervalSince1970 + 3600)
+  let shared = BrowserCookie(name: "sid", value: "secret-b", domain: ".example.com", path: "/", secure: true, httpOnly: false)
+  let devServer = BrowserCookie(name: "sid", value: "dev", domain: "localhost", path: "/", secure: false, httpOnly: true)
+  func set(_ cookie: BrowserCookie, was: BrowserCookie? = nil) -> BrowserCookieChange {
+    BrowserCookieChange(key: cookie.key, cookie: cookie, was: was)
+  }
+  _ = try await onA.call(SaveBrowserCookies(key: keyA, changes: [set(session), set(shared), set(devServer)]))
+
+  try await until { Set(try await onB.call(ListBrowserCookies(key: keyB))) == [session, shared] }
+  #expect(Set(try await onA.call(ListBrowserCookies(key: keyA))) == [session, shared])
+
+  _ = try await onB.call(SaveBrowserCookies(key: keyB, changes: [BrowserCookieChange(key: session.key, cookie: nil, was: session)]))
+  try await until { try await onA.call(ListBrowserCookies(key: keyA)) == [shared] }
+
+  // A Mac that has not heard of a newer sign-in does not undo it.
+  var newer = shared, stale = shared
+  newer.value = "secret-c"
+  stale.value = "secret-d"
+  _ = try await onB.call(SaveBrowserCookies(key: keyB, changes: [set(newer, was: shared)]))
+  try await until { try await onA.call(ListBrowserCookies(key: keyA)) == [newer] }
+  #expect(try await onA.call(SaveBrowserCookies(key: keyA, changes: [set(stale, was: shared)])) == [newer])
+
+  // Another program of the same user, without the window's key, gets nothing; nor does another machine.
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(ListBrowserCookies(key: keyA)) }
+  let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
+  _ = try await asServer.open(Hello(role: .server, machine: Machine(id: a.server.machineID, name: "Laptop"), appVersion: appVersion))
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.call(ListBrowserCookies(key: keyB)) }
+
+  // Turning sync off clears what every Mac shares.
+  _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(false)))
+  try await until { (try? await onB.call(ListBrowserCookies(key: keyB))) == nil }
+  _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(true)))
+  try await until { (try? await onB.call(ListBrowserCookies(key: keyB))) == [] }
+}
+
+/// The browser's tabs are one set on every Mac: each shows where a tab is,
+/// whose localhost it reaches and which Mac last showed it, and closing one
+/// closes it everywhere.
+@Test(.timeLimit(.minutes(1)))
+func browserTabsAreOneSetOnEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let id = UUID().uuidString.lowercased()
+  let opened = BrowserTab(id: id, url: "http://me:pw@localhost:5173/app#token", title: "App",
+                          machineID: b.server.machineID, sessionID: "s1", openedAt: 1)
+  // Once A's library has B's row.
+  try await until { (try? await onA.call(SaveBrowserTab(tab: opened))) != nil }
+  try await until { try await onB.call(ListBrowserTabs()).first?.shownOn == a.server.machineID }
+  let tab = try #require(try await onB.call(ListBrowserTabs()).first)
+  #expect(tab.url == "http://localhost:5173/app" && tab.machineID == b.server.machineID && tab.sessionID == "s1")
+
+  var moved = tab
+  moved.url = "http://localhost:5173/settings"
+  _ = try await onB.call(SaveBrowserTab(tab: moved))
+  try await until { try await onA.call(ListBrowserTabs()).first?.shownOn == b.server.machineID }
+  #expect(try await onA.call(ListBrowserTabs()).map(\.url) == ["http://localhost:5173/settings"])
+
+  _ = try await onA.call(CloseBrowserTab(id: id))
+  try await until { try await onB.call(ListBrowserTabs()).isEmpty }
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(SaveBrowserTab(tab: moved)) }
+}
+
+/// Waits until `condition` holds.
+private func until(_ condition: () async throws -> Bool) async throws {
+  for _ in 0..<400 {
+    if try await condition() { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  throw ToolFailure("It never happened.")
 }
 
 /// Waits until this machine's server is linked to `machineID`'s.

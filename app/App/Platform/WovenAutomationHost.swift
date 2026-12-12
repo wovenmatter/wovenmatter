@@ -26,7 +26,7 @@ final class WovenAutomationHost {
             do {
                 let result: JSONValue
                 switch call.tool {
-                case "browser": result = try await browser(call.arguments, machine: call.machineID)
+                case "browser": result = try await browser(call.arguments, machine: call.machineID, session: call.sessionID)
                 case "computer": result = try await computer.execute(call.arguments, callerID: caller)
                 default: return .error("Unknown tool \(call.tool).")
                 }
@@ -75,7 +75,8 @@ final class WovenAutomationHost {
     }
 
     /// A tab `open` makes belongs to `machine`, the calling session's: its localhost is that machine's own.
-    private func browser(_ input: JSONValue, machine: String?) async throws -> JSONValue {
+    /// Tabs are the same on every Mac, so a tab another Mac opened is used here, opened at its address.
+    private func browser(_ input: JSONValue, machine: String?, session: String?) async throws -> JSONValue {
         guard let args = input.objectValue, let action = args["action"]?.string else { throw WorkspaceToolError.invalid("Provide a browser action.") }
         let keys: Set<String> = ["action", "tabId", "frame", "url", "selector", "text", "key", "x", "y", "button", "clickCount", "destination", "code", "value", "checked", "accept", "name", "mimeType", "data", "id", "offset"]
         guard Set(args.keys).isSubset(of: keys) else { throw WorkspaceToolError.invalid("Unknown browser parameter.") }
@@ -86,15 +87,18 @@ final class WovenAutomationHost {
         if action == "open" {
             let url = args["url"]?.string ?? "about:blank"
             guard let destination = BrowserAddress.destination(for: url) else { throw WorkspaceToolError.invalid("Use an HTTP(S) browser URL.") }
-            guard let page = assets.openBrowser(url: destination.absoluteString, machine: machine), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
+            guard let page = assets.openBrowser(url: destination.absoluteString, machine: machine, session: session), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
             return .object(["tabId": .string(id.uuidString.lowercased())])
         }
-        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), let page = assets.pages[id], !page.closed else {
+        guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), assets.tabs.browserIDs.contains(id) else {
             let failure = args["tabId"]?.string.flatMap(UUID.init(uuidString:)).flatMap(assets.failureReason(forTab:))
             throw WorkspaceToolError.invalid(failure ?? "Choose a current tabId from tabs or open.")
         }
-        if action == "focus" { assets.focusAutomationBrowser(id); return .object(["focused": .bool(true)]) }
         if action == "close" { assets.close(.browser(id)); return .object(["closed": .bool(true)]) }
+        if action == "focus" { assets.focusAutomationBrowser(id); return .object(["focused": .bool(true)]) }
+        guard let page = assets.activate(id), !page.closed else {
+            throw WorkspaceToolError.invalid(assets.failureReason(forTab: id) ?? assets.notice ?? "Choose a current tabId from tabs or open.")
+        }
         if action == "downloads" { return try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: page.automationDownloads)) }
         if action == "read-download" {
             guard let downloadID = args["id"]?.string, let offset = (args["offset"] ?? .number(0)).int,

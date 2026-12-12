@@ -8,6 +8,9 @@ struct BrowserPane: View {
     let machines: [Machine]
     /// Opens the page again with its localhost on that machine, nil for this Mac.
     let move: (String?) -> Void
+    /// Signs out of every site, on every Mac while sign-ins are shared.
+    let clearSignIns: () -> Void
+    let signInSync: Bool
     @Environment(\.wovenTheme) private var theme
     @State private var address = ""
     /// What the person typed and has not submitted, over the page address
@@ -167,12 +170,11 @@ struct BrowserPane: View {
             }.hidden().accessibilityHidden(true)
         }
         .alert("Clear browser data?", isPresented: $showsClearData) {
-            Button("Clear on Next Launch", role: .destructive) {
-                UserDefaults.standard.set(true, forKey: WorkspaceAssetSession.clearDataKey)
-            }
+            Button("Clear", role: .destructive) { clearSignIns() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Saved web sessions, cookies, and site storage will be cleared the next time you open the browser after restarting Woven Matter. This signs you out of websites. Saved passwords are kept in Keychain.")
+            Text(signInSync ? "This signs you out of websites in the browser on all your Macs."
+                            : "This signs you out of websites in the browser on this Mac.")
         }
     }
 

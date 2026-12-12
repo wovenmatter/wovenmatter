@@ -752,8 +752,8 @@ struct WorkspaceView: View {
                 if destination == .workspace && !assets.tabs.isPresented {
                     Button {
                         let opened: Bool
-                        if let existing = assets.tabs.selected {
-                            assets.tabs.select(existing)
+                        if let existing = assets.tabs.selected ?? assets.tabs.tabs.first {
+                            assets.select(existing)
                             opened = true
                         } else {
                             opened = assets.openBrowser() != nil
@@ -767,8 +767,8 @@ struct WorkspaceView: View {
                             .frame(width: 32, height: WovenMetrics.floatingControlSize)
                     }
                     .buttonStyle(WovenIconButtonStyle())
-                    .help(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
-                    .accessibilityLabel(assets.tabs.selected == nil ? "Open browser" : "Show tabs")
+                    .help(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
+                    .accessibilityLabel(assets.tabs.tabs.isEmpty ? "Open browser" : "Show tabs")
                 }
                 if showRightRailButton {
                     RevealRailButton(side: .right,

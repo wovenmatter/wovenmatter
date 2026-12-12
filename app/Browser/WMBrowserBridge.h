@@ -70,6 +70,20 @@ NS_ASSUME_NONNULL_BEGIN
 // loopback. That machine's pages share a profile of their own, and wait for
 // its proxy before they open.
 - (void)setLoopbackProxyPort:(NSInteger)port forMachine:(NSString *)machine;
+// Shared sign-ins. A cookie is a dictionary: name, value, domain and path
+// (strings), secure and httpOnly (booleans), sameSite and priority (numbers),
+// and expires (seconds since 1970; absent for a session cookie).
+// The cookies each profile starts with. A profile's pages wait until it has
+// them, so set this before the first page opens, and again as they change.
+@property(nonatomic, copy, nullable) NSArray<NSDictionary *> *startingCookies;
+// Sets `cookies` and removes `removed` (by domain, path and name) in every
+// profile that has started.
+- (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed;
+// The cookies of each profile that has started, by machine; this Mac's own
+// profile is "". A profile Chromium could not read in time is left out.
+- (void)readCookies:(void (^)(NSDictionary<NSString *, NSArray<NSDictionary *> *> *profiles))completion;
+// Removes every cookie from every profile.
+- (void)clearCookies;
 // Whether pages in every tab are shown their dark or their light colors.
 @property(nonatomic) BOOL darkMode;
 // Resolve unload prompts before committing an update/restart. Keep CEF alive
