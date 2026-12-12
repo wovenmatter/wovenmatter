@@ -1193,6 +1193,13 @@ func aNewChatInANewWorktreeStartsFromOriginsDefaultBranchWhereverTheFolderIs() a
   #expect(try await client.call(CheckFolderRepository(folderID: folder.id)).isRepository)
   #expect(try await !client.call(CheckFolderRepository(folderID: other.id)).isRepository)
   #expect(try await !client.call(CheckFolderRepository(folderID: untracked.id)).isRepository)
+  // Nor is one only its own branch holds, which origin's main does not.
+  try FileManager.default.createDirectory(at: repo.appendingPathComponent("fresh"), withIntermediateDirectories: true)
+  try "new\n".write(to: repo.appendingPathComponent("fresh/README"), atomically: true, encoding: .utf8)
+  try git(repo, "add", "fresh")
+  try git(repo, "commit", "-q", "-m", "Fresh")
+  let fresh = try await client.call(CreateFolder(name: "Fresh", path: repo.appendingPathComponent("fresh").path))
+  #expect(try await !client.call(CheckFolderRepository(folderID: fresh.id)).isRepository)
 
   let session = try await client.call(StartSession(runtime: StandInRuntime.kind, title: "Chat", folderID: folder.id,
                                                    text: "Hi.", worktree: true))

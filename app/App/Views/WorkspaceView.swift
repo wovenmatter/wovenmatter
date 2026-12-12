@@ -1294,7 +1294,6 @@ struct WorkspaceView: View {
             },
             onSelectProject: { projectID in
                 updateNewChat(in: panelID) {
-                    if model.workspace.folder(id: $0.folderID)?.projectID != projectID { $0.worktree = nil }
                     $0.move(to: model.workspace.project(id: projectID)?.preferredFolder, thisMachineID: thisMachineID,
                             harness: harness)
                 }

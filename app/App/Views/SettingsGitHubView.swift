@@ -271,7 +271,10 @@ struct SettingsGitHubView: View {
 
     private var newChatsSection: some View {
         let repositories = model.workspace.folderRepositories
-        let projects = model.workspace.projectList.filter { $0.folders.contains { repositories[$0.id] == true } }
+        // Also one with its own choice whose devices are offline now, so the choice can be changed.
+        let projects = model.workspace.projectList.filter { project in
+            project.folders.contains { repositories[$0.id] == true } || store.newChatWorktree(override: project.id) != nil
+        }
         return SettingsSection(title: "New chats") {
             SettingsRow(title: "Start in") {
                 SettingsPicker("Start in", selection: Binding(get: { store.newChatWorktree }, set: { worktree in
@@ -290,7 +293,7 @@ struct SettingsGitHubView: View {
         .disabled(savingWorktree || !store.isCurrent)
         .task(id: currentFolders.map(\.id)) {
             await withTaskGroup(of: Void.self) { group in
-                for folder in currentFolders where repositories[folder.id] == nil {
+                for folder in currentFolders {
                     group.addTask { await model.workspace.loadFolderRepository(folder.id, machineID: folder.machineID) }
                 }
             }

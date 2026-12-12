@@ -293,11 +293,12 @@ enum CodeMove {
     let remove: @Sendable () async -> Void
   }
 
-  /// Whether `folder` is in a git repository with a commit, and in what its
-  /// commit holds: where a new chat may work in a new worktree.
+  /// Whether `folder` is in a git repository with a commit, and in what a new
+  /// worktree would start from (`worktree(of:)`) as `origin` was last fetched:
+  /// where a new chat may work in a new worktree.
   static func offersWorktree(_ folder: String) async -> Bool {
     guard let git = Git(folder), await git.line("rev-parse", "--verify", "-q", "HEAD^{commit}") != nil else { return false }
-    return await holds(git, "HEAD")
+    return await holds(git, await originDefault(git, fetching: false)?.commit ?? "HEAD")
   }
 
   /// Whether `commit` has the directory of `git` in its repository.
@@ -351,12 +352,13 @@ enum CodeMove {
   /// `origin`'s default branch and its commit, fetched first; nil without
   /// one. Its name comes from `origin/HEAD`, else from asking `origin`, else
   /// from `main` or `master` as last fetched. A remote that does not answer
-  /// soon leaves what was last fetched.
-  private static func originDefault(_ git: Git) async -> (branch: String, commit: String)? {
+  /// soon leaves what was last fetched. Not `fetching`, it is only what was
+  /// last fetched, and `origin` is not asked.
+  private static func originDefault(_ git: Git, fetching: Bool = true) async -> (branch: String, commit: String)? {
     guard (await git.line("remote") ?? "").split(separator: "\n").contains("origin") else { return nil }
     var name = await git.line("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
       .map { String($0.dropFirst("origin/".count)) }
-    if name == nil {
+    if name == nil, fetching {
       // `ref: refs/heads/main	HEAD`
       let said = await git.run(["ls-remote", "--symref", "origin", "HEAD"], timeout: .seconds(20))
       name = said.status == 0 ? said.output.split(separator: "\n").first { $0.hasPrefix("ref: refs/heads/") }
@@ -371,8 +373,10 @@ enum CodeMove {
       }
     }
     guard let name, !name.isEmpty else { return nil }
-    await git.run(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/\(name):refs/remotes/origin/\(name)"],
-                  timeout: .seconds(30))
+    if fetching {
+      await git.run(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/\(name):refs/remotes/origin/\(name)"],
+                    timeout: .seconds(30))
+    }
     return await git.line("rev-parse", "--verify", "-q", "refs/remotes/origin/\(name)^{commit}").map { (name, $0) }
   }
 

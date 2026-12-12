@@ -8,13 +8,16 @@ struct NewChatDraft: Equatable {
     /// The machine it runs on: its folder's, else this Mac.
     var machineID: String
     var folderID: String?
+    /// Its folder's project.
+    private(set) var projectID: String?
     var runtime: RuntimeKind
     /// The model, thinking level and permission mode chosen in it. The rest
     /// are what a new chat with its runtime takes on its machine.
     var chosen = SessionSettingsChange()
     /// The Woven tools chosen in it; nil for its runtime's defaults for new chats.
     var tools: Set<WorkspaceToolGroup>?
-    /// Whether it starts in a new worktree, as chosen in it; nil for its project's setting.
+    /// Whether it starts in a new worktree, as chosen in it; nil for its project's
+    /// setting. Moving it to another project drops it.
     var worktree: Bool?
 
     /// Where its text and attachments are kept among the chats' drafts.
@@ -25,6 +28,7 @@ struct NewChatDraft: Equatable {
     init(folder: WorkspaceFolderRecord?, thisMachineID: String, harness: (String) -> RuntimeKind) {
         machineID = folder?.machineID ?? thisMachineID
         folderID = folder?.id
+        projectID = folder?.projectID
         runtime = harness(machineID)
     }
 
@@ -40,7 +44,9 @@ struct NewChatDraft: Equatable {
     /// Moves it to `machine`, into `folder` there or into none, as above.
     mutating func move(to folder: WorkspaceFolderRecord?, on machine: String,
                        harness: (_ machineID: String, _ preferred: RuntimeKind) -> RuntimeKind) {
+        if folder?.projectID != projectID { worktree = nil }
         folderID = folder?.id
+        projectID = folder?.projectID
         guard machine != machineID else { return }
         machineID = machine
         runtime = harness(machine, runtime)
