@@ -188,7 +188,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line);
   if (process.argv.includes('--control')) {
     const catalog = JSON.parse(readFileSync(new URL('./catalog', import.meta.url), 'utf8'));
-    send({ result: message.action === 'probe-local-server' ? { url: message.url, ...catalog } : { providers: [] } });
+    const manifest = new URL('../node_modules/@earendil-works/pi-durable/package.json', import.meta.url);
+    const sdkVersion = JSON.parse(readFileSync(manifest, 'utf8')).version;
+    send({ result: message.action === 'probe-local-server' ? { url: message.url, ...catalog } : { providers: [], sdkVersion } });
     return process.exit(0);
   }
   if (message.id === 'settings') {
@@ -234,7 +236,9 @@ func aNewChatOffersAModelServersModelsOnceItIsConnected() async throws {
   _ = try await client.open(Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
 
   // With nothing to sign in to and no model server, Pi Durable is signed out and offers nothing.
-  #expect(try await client.call(ListRuntimes()).first { $0.runtime == .piDurable }?.signedIn == false)
+  let initial = try await client.call(ListRuntimes()).first { $0.runtime == .piDurable }
+  #expect(initial?.version == "1.0.0")
+  #expect(initial?.signedIn == false)
   #expect(try await client.call(GetRuntimeConfiguration(runtime: .piDurable)) == nil)
 
   let connected = try await client.call(ConnectLocalModelServer(url: "http://127.0.0.1:8/v1", key: "key"))
