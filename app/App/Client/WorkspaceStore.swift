@@ -390,10 +390,23 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
+    /// Whether each folder is in a git repository with a commit, as its
+    /// machine's server last said: where a new chat may start in a new worktree.
+    private(set) var folderRepositories: [String: Bool] = [:]
+
+    /// Asks a folder's machine whether it is in a git repository.
+    func loadFolderRepository(_ folderID: String, machineID: String) async {
+        guard let owner = try? server(for: machineID),
+              let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
+              folderRepositories[folderID] != reply.isRepository else { return }
+        folderRepositories[folderID] = reply.isRepository
+    }
+
     /// Starts a new chat with its first message on its machine, with what
     /// was chosen in it, and returns its id. It shows at once, from the
     /// owner's reply. Nothing is left on the owner when it could not start.
-    func startChat(_ draft: NewChatDraft, input: AgentMessageInput) async throws -> String {
+    /// `worktree`: it works in a new worktree of its folder's repository.
+    func startChat(_ draft: NewChatDraft, worktree: Bool, input: AgentMessageInput) async throws -> String {
         let owner = try server(for: draft.machineID)
         let session = try await owner.call(StartSession(
             runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
@@ -401,7 +414,7 @@ final class WorkspaceStore {
             tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
             context: input.visibleWorkspace?.promptContext,
             // This Mac, so the turn's browser calls use its window.
-            fromMachine: server?.remote?.machine.id))
+            fromMachine: server?.remote?.machine.id, worktree: worktree))
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)

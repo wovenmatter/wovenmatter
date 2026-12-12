@@ -8,12 +8,17 @@ struct NewChatDraft: Equatable {
     /// The machine it runs on: its folder's, else this Mac.
     var machineID: String
     var folderID: String?
+    /// Its folder's project.
+    private(set) var projectID: String?
     var runtime: RuntimeKind
     /// The model, thinking level and permission mode chosen in it. The rest
     /// are what a new chat with its runtime takes on its machine.
     var chosen = SessionSettingsChange()
     /// The Woven tools chosen in it; nil for its runtime's defaults for new chats.
     var tools: Set<WorkspaceToolGroup>?
+    /// Whether it starts in a new worktree, as chosen in it; nil for its project's
+    /// setting. Moving it to another project drops it.
+    var worktree: Bool?
 
     /// Where its text and attachments are kept among the chats' drafts.
     static func draftKey(_ panelID: ChatPanelID) -> String { "new-chat:" + panelID.rawValue }
@@ -23,6 +28,7 @@ struct NewChatDraft: Equatable {
     init(folder: WorkspaceFolderRecord?, thisMachineID: String, harness: (String) -> RuntimeKind) {
         machineID = folder?.machineID ?? thisMachineID
         folderID = folder?.id
+        projectID = folder?.projectID
         runtime = harness(machineID)
     }
 
@@ -38,7 +44,9 @@ struct NewChatDraft: Equatable {
     /// Moves it to `machine`, into `folder` there or into none, as above.
     mutating func move(to folder: WorkspaceFolderRecord?, on machine: String,
                        harness: (_ machineID: String, _ preferred: RuntimeKind) -> RuntimeKind) {
+        if folder?.projectID != projectID { worktree = nil }
         folderID = folder?.id
+        projectID = folder?.projectID
         guard machine != machineID else { return }
         machineID = machine
         runtime = harness(machine, runtime)
@@ -139,9 +147,12 @@ struct NewChatPresentation {
     /// The device it runs on, and those it can move to.
     let deviceName: String?
     let devices: [ComposerDevice]
+    /// Whether it works in a new worktree; nil when its folder is not in a git repository.
+    let worktree: Bool?
     let tools: NewChatTools
     let onSelectProject: (String?) -> Void
     let onSelectDevice: (String) -> Void
+    let onSelectWorktree: (Bool) -> Void
     let onSelectHarness: (ComposerHarness) -> Void
     let onChange: (SessionSettingsChange) -> Void
 }
@@ -153,6 +164,7 @@ extension NewChatPresentation: Equatable {
         lhs.draft == rhs.draft && lhs.runtimeKind == rhs.runtimeKind && lhs.harnessName == rhs.harnessName
             && lhs.settings == rhs.settings && lhs.harnesses == rhs.harnesses && lhs.projectID == rhs.projectID
             && lhs.projectName == rhs.projectName && lhs.projectChoices == rhs.projectChoices && lhs.deviceName == rhs.deviceName && lhs.devices == rhs.devices
+            && lhs.worktree == rhs.worktree
             && lhs.tools.enabled == rhs.tools.enabled
     }
 }

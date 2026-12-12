@@ -680,6 +680,9 @@ struct CloudConversation: View {
             deviceFixedHelp: newChat.devices.count < 2 ? "No other device to choose" : "The device is fixed after the first message.",
             onSelectDevice: newChat.onSelectDevice,
             onSelectProject: newChat.onSelectProject,
+            worktree: newChat.worktree,
+            worktreeSelectionDisabled: sendInProgress,
+            onSelectWorktree: newChat.onSelectWorktree,
             harnesses: newChat.harnesses,
             onSelectHarness: newChat.onSelectHarness,
             newChatTools: newChat.tools
@@ -687,6 +690,11 @@ struct CloudConversation: View {
         // Again when any machine reports other options, such as a model server connected meanwhile.
         .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
             await loadOptions(of: newChat)
+        }
+        // Again when its device comes online.
+        .task(id: [newChat.draft.folderID, model.machines.machine(id: newChat.draft.machineID)?.isOnline.description]) {
+            guard let folderID = newChat.draft.folderID else { return }
+            await model.workspace.loadFolderRepository(folderID, machineID: newChat.draft.machineID)
         }
     }
 
