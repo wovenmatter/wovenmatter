@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { AgentError, connect } from './rpc.mjs';
 import { ServerCredentials } from './credentials.mjs';
 import { createModels, registerLocalServers } from './models.mjs';
@@ -12,13 +13,24 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
   const data = dataDirectory();
   await mkdir(data, { recursive: true, mode: 0o700 });
   const sessions = new Map();
-  let models;
+  let models, localServers = [];
   const rpc = connect({ input, output, handle });
   const credentials = new ServerCredentials({
     fetch: () => rpc.request('woven/credentials', {}),
     report: (provider, credential) => rpc.notify('woven/credentials/update', { provider, credential }),
   });
   const ready = createModels({ dataDirectory: data, credentials, extraProviders }).then(value => { models = value; });
+
+  // Refresh local limits before the next prompt, including in an open chat.
+  async function readSettings() {
+    const { settings = {} } = await rpc.request('woven/settings', {});
+    const servers = settings.localServers ?? [];
+    if (!isDeepStrictEqual(localServers, servers)) {
+      registerLocalServers(models.runtime, servers);
+      localServers = servers;
+    }
+    return settings;
+  }
 
   async function handle(method, params) {
     await ready;
@@ -33,11 +45,7 @@ export async function runAgent({ input = process.stdin, output = process.stdout,
       const create = method === 'session/new';
       const sessionId = create ? randomUUID() : params.sessionId;
       if (sessions.has(sessionId)) throw new AgentError('This session is already open.');
-      // Pi Durable's settings for this machine, read when the session opens; each prompt reads them again for its
-      // code mode.
-      const readSettings = () => rpc.request('woven/settings', {}).then(reply => reply?.settings ?? {});
       const settings = await readSettings().catch(() => ({}));
-      registerLocalServers(models.runtime, settings.localServers);
       const session = await Session.open({ models, settings, readSettings, dataDirectory: data, sessionId, cwd: params.cwd, mcpServers: params.mcpServers, systemPrompt: appended(params.systemPrompt), notify: rpc.notify, create });
       sessions.set(sessionId, session);
       const configOptions = await session.configOptions();

@@ -14,7 +14,7 @@ import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlit
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, defaultThinkingLevel, localLimitError, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
@@ -108,8 +108,8 @@ const usageTotals = state => {
 };
 
 export class Session {
-  // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so a code mode
-  // change applies from the next turn.
+  // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so changes to code
+  // mode and local model limits apply from the next turn.
   static async open({ models, settings = {}, readSettings = async () => settings, dataDirectory, sessionId, cwd, mcpServers, systemPrompt, notify, create }) {
     const path = databasePath(dataDirectory);
     if (!create && (!uuid.test(sessionId ?? '') || !sessionExists(path, sessionId))) throw new AgentError('There is no Pi Durable session with that ID.', SESSION_NOT_FOUND);
@@ -223,7 +223,7 @@ export class Session {
     const available = await this.offered();
     const current = await this.currentModel();
     const { thinkingLevel } = await this.agentState();
-    const options = available.map(model => ({ value: modelReference(model), name: model.name, description: this.models.runtime.getProvider(model.provider)?.name }));
+    const options = available.map(model => ({ value: modelReference(model), name: model.name, description: localLimitError(model) ?? this.models.runtime.getProvider(model.provider)?.name }));
     if (current && !options.some(option => option.value === modelReference(current))) options.unshift({ value: modelReference(current), name: current.name });
     const levels = thinkingLevels(current);
     // A model server's own default level says so.
@@ -261,10 +261,20 @@ export class Session {
     try {
       const content = promptContent(blocks);
       const settings = await this.readSettings().catch(() => undefined);
+      const selected = (await this.agentState()).model;
+      if (selected?.provider.startsWith('local-server-')) {
+        if (!settings) throw new AgentError('Could not read the local model limits. Try again.');
+        if (!this.models.runtime.getModel(selected.provider, selected.modelId)) {
+          throw new AgentError('That local model is no longer available. Check the server in Settings or choose another model.');
+        }
+      }
       if (settings) await this.applyCodeMode(codeModeOf(settings));
       await this.ensureModel();
       if (settings) await this.applyContextWindows(settings);
-      if (!await this.currentModel()) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
+      const model = await this.currentModel();
+      if (!model) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
+      const error = localLimitError(model);
+      if (error) throw new AgentError(error);
       const before = usageTotals(await this.harness.snapshot(UsageDoc, this.conversation.id, context));
       const submission = await this.conversation.submit({ type: 'input', content, requestId: randomUUID(), whenBusy: 'reject' }, context);
       const settled = await submission.wait(context);

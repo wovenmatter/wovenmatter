@@ -16,6 +16,9 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   /// The context windows the person set, by model. They come before what the
   /// server reports and stay when it is checked again.
   public var contextWindows: [String: Int]?
+  /// Output ceilings are independent of context size. Keep discovery and overrides separate.
+  public var reportedMaxOutputTokens: [String: Int]?
+  public var maxOutputTokens: [String: Int]?
   /// The display name of each model whose catalog entry gave one when the
   /// server was last checked, such as Magnitude's `name`. OpenAI's catalog has
   /// none. Only for showing: requests always use the model's id.
@@ -25,14 +28,14 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
   /// without one is used without naming an effort.
   public var reportedReasoning: [String: LocalModelReasoning]?
 
-  /// The context windows a person can set: any positive count of tokens that fits 32 bits.
-  public static let contextWindowRange = 1...2_147_483_647
-  /// The context window Pi Durable plans for when neither the server nor the
-  /// person gives one: as small as the windows local servers commonly start with.
-  public static let unknownContextWindow = 16384
+  public enum Limit: String, Codable, Sendable, CaseIterable {
+    case contextWindow, maxOutputTokens
+    public static let range = 1...2_147_483_647
+  }
 
   public init(id: String, url: String, models: [String], verifiedAt: Date,
               reportedContextWindows: [String: Int]? = nil, contextWindows: [String: Int]? = nil,
+              reportedMaxOutputTokens: [String: Int]? = nil, maxOutputTokens: [String: Int]? = nil,
               reportedNames: [String: String]? = nil, reportedReasoning: [String: LocalModelReasoning]? = nil) {
     self.id = id
     self.url = url
@@ -40,34 +43,27 @@ public struct LocalModelServer: Codable, Sendable, Hashable {
     self.verifiedAt = verifiedAt
     self.reportedContextWindows = reportedContextWindows
     self.contextWindows = contextWindows
+    self.reportedMaxOutputTokens = reportedMaxOutputTokens
+    self.maxOutputTokens = maxOutputTokens
     self.reportedNames = reportedNames
     self.reportedReasoning = reportedReasoning
   }
 
-  /// The context window Pi Durable uses for `model`: the one set, else the one
-  /// reported, else none known.
-  public func contextWindow(of model: String) -> Int? {
-    contextWindows?[model] ?? reportedContextWindows?[model]
+  public struct TokenLimit: Sendable {
+    public let reported: Int?
+    public let override: Int?
+    public var tokens: Int? { override ?? reported }
   }
 
-  /// The context window Pi Durable is given for `model`: the known one, else `unknownContextWindow`.
-  public func effectiveContextWindow(of model: String) -> Int {
-    contextWindow(of: model) ?? Self.unknownContextWindow
-  }
-
-  /// Where `model`'s context window comes from.
-  public enum ContextWindowSource: Sendable, Hashable {
-    /// The person set it.
-    case override
-    /// The server's catalog reported it.
-    case reported
-    /// Neither: Pi Durable uses `unknownContextWindow`.
-    case unknown
-  }
-
-  public func contextWindowSource(of model: String) -> ContextWindowSource {
-    if contextWindows?[model] != nil { return .override }
-    return reportedContextWindows?[model] != nil ? .reported : .unknown
+  public func limit(_ kind: Limit, of model: String) -> TokenLimit {
+    func valid(_ counts: [String: Int]?) -> Int? {
+      guard let tokens = counts?[model], Limit.range.contains(tokens) else { return nil }
+      return tokens
+    }
+    switch kind {
+    case .contextWindow: return TokenLimit(reported: valid(reportedContextWindows), override: valid(contextWindows))
+    case .maxOutputTokens: return TokenLimit(reported: valid(reportedMaxOutputTokens), override: valid(maxOutputTokens))
+    }
   }
 
   /// The name to show for `model`: the one its catalog entry gave, else one read from its id.
@@ -137,8 +133,8 @@ public struct ListLocalModelServers: Request {
 
 /// Checks a model server from the machine asked and saves it there. With
 /// `replacing`, that server is checked again with its URL; an empty key keeps
-/// its saved one. Checking again takes the catalog's models, reported context
-/// windows, names and reasoning afresh and keeps the windows the person set.
+/// its saved one. Checking again takes the catalog's models, reported limits,
+/// names and reasoning afresh and keeps the person's overrides.
 public struct ConnectLocalModelServer: Request {
   public static let method = "localModelServers.connect"
   public typealias Reply = LocalModelServer
@@ -153,18 +149,20 @@ public struct ConnectLocalModelServer: Request {
   }
 }
 
-/// Sets the context window, in tokens, of one model of a model server on the
+/// Sets one token limit of one model of a model server on the
 /// machine asked. Without `tokens`, the model goes back to what its server reports.
-public struct SetLocalModelContextWindow: Request {
-  public static let method = "localModelServers.setContextWindow"
+public struct SetLocalModelLimit: Request {
+  public static let method = "localModelServers.setLimit"
   public typealias Reply = LocalModelServer
   public var id: String
   public var model: String
+  public var limit: LocalModelServer.Limit
   public var tokens: Int?
 
-  public init(id: String, model: String, tokens: Int?) {
+  public init(id: String, model: String, limit: LocalModelServer.Limit, tokens: Int?) {
     self.id = id
     self.model = model
+    self.limit = limit
     self.tokens = tokens
   }
 }
