@@ -60,7 +60,7 @@ extension SettingsStore {
         if let permission = chosen.permission { choices.permission = permission }
         var settings = sessionSettings(choices: choices, options: options)
         // The model's speeds on that machine's sign-in, as its server last read them.
-        if let model = choices.model ?? here?.model, let speeds = here?.modelSpeeds[model], speeds.count > 1 {
+        if let model = choices.model, let speeds = here?.modelSpeeds[model], speeds.count > 1 {
             settings?.speeds = speeds.map(\.id)
             settings?.speedOptionMetadata = Dictionary(
                 speeds.map { ($0.id, SessionOptionMetadata(name: $0.name, description: $0.detail)) },

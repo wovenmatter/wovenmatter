@@ -60,6 +60,16 @@ func file(_ session: String) -> URL { store.appendingPathComponent(session) }
 
 /// The model a session opens on, as Codex has it: its `model` setting
 /// (`CODEX_CONFIG`) when given, else the configured default.
+/// The sign-in, as Codex's adapter says it once it has read it, which may be
+/// after a session opened: a ChatGPT account unless `FAKE_ACP_SIGN_IN` says.
+var signInSaid = false
+@MainActor func saySignIn() {
+  guard !signInSaid else { return }
+  signInSaid = true
+  let kind = ProcessInfo.processInfo.environment["FAKE_ACP_SIGN_IN"] ?? "account"
+  send(["method": "_auth/status_update", "params": ["authStatus": ["kind": kind]]])
+}
+
 @MainActor func openingModel() {
   guard let config = ProcessInfo.processInfo.environment["CODEX_CONFIG"],
         let model = ((try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any])?["model"] as? String,
@@ -68,6 +78,10 @@ func file(_ session: String) -> URL { store.appendingPathComponent(session) }
 }
 
 @MainActor func prompt(_ id: Any, _ session: String, _ text: String) {
+  // A faster speed a turn runs at, as Codex keeps a turn's service tier.
+  if let on = offered().first(where: { $0["category"] as? String == "speed" && $0["currentValue"] as? String == "on" }) {
+    try? (on["id"] as? String ?? "").write(to: file(session).appendingPathExtension("speed"), atomically: true, encoding: .utf8)
+  }
   let number = (turns[session] ?? (Int((try? String(contentsOf: file(session), encoding: .utf8)) ?? "") ?? 0)) + 1
   turns[session] = number
   try? String(number).write(to: file(session), atomically: true, encoding: .utf8)
@@ -153,15 +167,12 @@ while let line = readLine() {
     let capabilities = params["clientCapabilities"] as? [String: Any]
     compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
     send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
-    // The sign-in, as Codex's adapter says it.
-    if let kind = ProcessInfo.processInfo.environment["FAKE_ACP_SIGN_IN"] {
-      send(["method": "_auth/status_update", "params": ["authStatus": ["kind": kind]]])
-    }
   case "session/new":
     openingModel()
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)
     send(["id": id!, "result": ["sessionId": session, "configOptions": offered()]])
+    saySignIn()
   case "session/load":
     let session = params["sessionId"] as? String ?? ""
     guard FileManager.default.fileExists(atPath: file(session).path) else {
@@ -177,6 +188,7 @@ while let line = readLine() {
     // A resumed session replays its history first.
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "replayed history"]])
     send(["id": id!, "result": ["configOptions": offered()]])
+    saySignIn()
   case "session/prompt":
     let session = params["sessionId"] as? String ?? ""
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")

@@ -111,12 +111,14 @@ public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
 /// What Codex's adapter starts with. Codex's model catalog, which lists the
 /// speeds each model offers the account, is the one for Woven's originator
 /// from the moment it starts, as its requests are (`clientInfo`), not the
-/// plain CLI's. The chat's model is Codex's own `model` setting for the
-/// process (`CODEX_CONFIG`), so a thread resumes on the model the chat runs,
-/// not the one in the person's Codex config.
+/// plain CLI's. The chat's model, where Codex here offers it, is Codex's own
+/// `model` setting for the process (`CODEX_CONFIG`), so a thread resumes on
+/// the model the chat runs, not the one in the person's Codex config; one it
+/// does not offer is left to Codex, which then runs its own.
 func codexEnvironment(_ start: RuntimeStart) -> [String: String] {
   var environment = ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE": ACPProfile.clientName]
-  if let model = start.choices.model, let data = try? JSONEncoder().encode(["model": model]) {
+  if let model = start.choices.model, start.offeredModels.contains(model),
+     let data = try? JSONEncoder().encode(["model": model]) {
     environment["CODEX_CONFIG"] = String(decoding: data, as: UTF8.self)
   }
   return environment

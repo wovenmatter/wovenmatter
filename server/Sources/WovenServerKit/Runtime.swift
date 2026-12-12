@@ -52,6 +52,9 @@ public struct RuntimeStart: Sendable {
   /// How long opening may take before it is given up and its process
   /// stopped; nil for as long as it takes.
   public var openLimit: Duration?
+  /// The models the runtime last offered on this machine; empty while it
+  /// has not reported here.
+  public var offeredModels: [String] = []
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
               tools: ToolAccess? = nil, openLimit: Duration? = nil) {

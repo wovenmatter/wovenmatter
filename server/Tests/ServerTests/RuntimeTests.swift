@@ -157,6 +157,8 @@ func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: Strin
   let machine = try await TestMachine.start(runtime: runtime)
   defer { machine.server.stopLater() }
   let client = try await machine.connect()
+  // Nor before a chat starts.
+  #expect(try await client.call(GetRuntimeConfiguration(runtime: kind))?.modelSpeeds.isEmpty == true)
   let session = try await client.call(CreateSession(runtime: kind, title: "Chat"))
   let shown = try await client.call(ConfigureSession(sessionID: session.id, speed: "fast-mode"))
   #expect(shown.speeds.isEmpty && shown.speed == nil)
@@ -178,7 +180,10 @@ func speedsAreKnownBeforeAnySessionStarts() async throws {
 
   let fast = try await client.call(StartSession(runtime: .codex, title: "Chat", model: "fake-large", speed: "ultrafast-mode",
                                                 text: "hello"))
-  #expect(try await client.call(ConfigureSession(sessionID: fast.id)).speed == "ultrafast-mode")
+  // Its first turn ran at it.
+  let handle = try #require(try await first.server.library.nativeSession(for: fast.id)?.handle)
+  #expect(try String(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("speed"), encoding: .utf8)
+    == "ultrafast-mode")
   // The runtime last reports another model, whose speeds are not the chat's.
   _ = try await client.call(StartSession(runtime: .codex, title: "Other", model: "fake-small", text: "hello"))
   await first.server.stop()
@@ -190,9 +195,10 @@ func speedsAreKnownBeforeAnySessionStarts() async throws {
   #expect(reopened.reply.configuration.speed == "ultrafast-mode")
 }
 
-/// Codex resumes a thread on its `model` setting, so the chat's model is that
-/// setting for the process, and the thread resumes on it rather than on the
-/// person's configured default.
+/// Codex resumes a thread on its `model` setting, so the chat's model, where
+/// Codex here offers it, is that setting for the process, and the thread
+/// resumes on it rather than on the person's configured default. One it does
+/// not offer is left to Codex.
 @Test(.timeLimit(.minutes(1)))
 func codexResumesOnTheChatsModel() async throws {
   let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
@@ -203,11 +209,16 @@ func codexResumesOnTheChatsModel() async throws {
   let handle = opened.nativeHandle
   await opened.stop()
 
-  let resumed = try await runtime.open(RuntimeStart(sessionID: "chat", directory: directory, nativeHandle: handle,
-                                                    choices: SessionChoices(model: "fake-large")))
-  defer { Task { await resumed.stop() } }
-  let resumedOn = try String(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("resumed"), encoding: .utf8)
-  #expect(resumedOn == "fake-large")
+  let record = store.appendingPathComponent(handle).appendingPathExtension("resumed")
+  func resume(_ model: String) async throws -> String? {
+    try? FileManager.default.removeItem(at: record)
+    var start = RuntimeStart(sessionID: "chat", directory: directory, nativeHandle: handle, choices: SessionChoices(model: model))
+    start.offeredModels = ["fake-small", "fake-large"]
+    await (try await runtime.open(start)).stop()
+    return try? String(contentsOf: record, encoding: .utf8)
+  }
+  #expect(try await resume("fake-large") == "fake-large")
+  #expect(try await resume("retired") == nil)
 }
 
 /// A Pi Durable turn's reply reports what it used, which is not saved: its

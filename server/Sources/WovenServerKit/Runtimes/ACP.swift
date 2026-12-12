@@ -342,9 +342,12 @@ actor ACPState {
   /// The speed options last reported, and whether the sign-in's speeds are a
   /// subscription's: Codex offers them on a ChatGPT account, and none on an
   /// API key, a gateway or another provider's account, which pay for a
-  /// faster speed outside any plan. Until Codex says, they are offered.
+  /// faster speed outside any plan. Until Codex says which (nil), they are
+  /// offered; Pi Durable offers only a subscription's.
   private var speedOptions: [JSONValue] = []
-  private var subscriptionSignIn = true
+  private var subscriptionSignIn: Bool?
+  /// Speeds asked for while Codex has not said its sign-in, waiting for it.
+  private var signInWaiters: [CheckedContinuation<Void, Never>] = []
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -636,6 +639,7 @@ actor ACPState {
   /// switch's speed turns it on, which turns any other off; the standard
   /// speed turns off those that are on.
   private func setSpeed(_ speed: String, in sessionID: String) async throws {
+    await signInSaid()
     guard configuration.speeds.contains(where: { $0.id == speed }) else { return }
     func set(_ id: String, _ value: JSONValue) async throws {
       capture(try await connection.request("session/set_config_option", .object([
@@ -644,6 +648,25 @@ actor ACPState {
     if let id = speedOption { return try await set(id, .string(speed)) }
     if speedSwitches.contains(speed) { return try await set(speed, .string("on")) }
     if let id = configuration.speed, speedSwitches.contains(id) { try await set(id, .string("off")) }
+  }
+
+  /// Returns once Codex has said its sign-in, which it does just after it
+  /// starts, or after 10 seconds without a word, so a speed given as it
+  /// opens is checked against the sign-in's own speeds where it says in time.
+  private func signInSaid() async {
+    guard subscriptionSignIn == nil, profile.kind == .codex else { return }
+    let timeout = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(10))
+      await self?.signInHeard()
+    }
+    await withCheckedContinuation { signInWaiters.append($0) }
+    timeout.cancel()
+  }
+
+  private func signInHeard() {
+    let waiters = signInWaiters
+    signInWaiters = []
+    for waiter in waiters { waiter.resume() }
   }
 
   /// The runtimes whose speeds come with a subscription: Codex's and Pi
@@ -713,7 +736,7 @@ actor ACPState {
         configuration.thinkingLevels = []
       }
     }
-    (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(subscriptionSignIn ? speedOptions : [])
+    (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(subscriptionSignIn != false ? speedOptions : [])
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true
       configuration.model = models["currentModelId"]?.string
@@ -758,6 +781,7 @@ actor ACPState {
       guard let kind = params["authStatus"]?["kind"]?.string else { return }
       subscriptionSignIn = kind == "account" || kind == "none"
       capture(.object([:]))
+      signInHeard()
     case .notification(let method, let params):
       await profile.handleNotification?(method, params)
     case .request(let id, "session/request_permission", let params):
