@@ -19,6 +19,9 @@ public protocol SecretStore: Sendable {
   func write(_ name: String, _ data: Data?) throws
 }
 
+/// The secret that holds the key the window shows for the browser's sign-ins.
+public let browserWindowSecret = "browser-window"
+
 /// The Keychain on a Mac and a private file on Linux. On a Mac,
 /// `WOVEN_SECRET_STORE=file` uses the private file instead.
 public func standardSecretStore(dataFolder: URL, machineID: String) -> any SecretStore {
@@ -105,7 +108,8 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins) is sealed separately
+/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins,
+/// the browser's cookies) is sealed separately
 /// for every machine with that machine's public key (HPKE, X25519 with
 /// ChaCha20-Poly1305), so only that machine can open its copy.
 enum Sealing {
@@ -155,6 +159,16 @@ actor Secrets {
       try await library.put("machines", id: library.machineID, ["public_key": .text(published)])
     }
     return Secrets(library: library, store: store, privateKey: key)
+  }
+
+  /// The key this Mac's own window shows to get the browser's sign-ins,
+  /// made the first time. It stays in this Mac's secret store: the Keychain,
+  /// which gives it only to this same signed program.
+  func browserWindowKey() throws -> Data {
+    if let key = try store.read(browserWindowSecret) { return key }
+    let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    try store.write(browserWindowSecret, key)
+    return key
   }
 
   // MARK: Synced secrets (sealed per machine)
@@ -224,6 +238,28 @@ actor Secrets {
                                    ["name": .text(name), "machine_id": .text(machineID), "sealed": .blob(sealed)])
       }
     }
+  }
+
+  // MARK: Browser cookies (sealed per machine, in their own table)
+
+  /// `value` sealed under `name` for each machine with a public key, or
+  /// only for `machines` when given, by machine.
+  func seal(_ value: Data, name: String, for machines: Set<String>? = nil) async throws -> [String: Data] {
+    var sealed: [String: Data] = [:]
+    for (machineID, publicKey) in try await publicKeys() where machines?.contains(machineID) ?? true {
+      sealed[machineID] = try Sealing.seal(value, name: name, for: publicKey)
+    }
+    return sealed
+  }
+
+  /// This machine's copy of a value sealed under `name`, opened.
+  func open(_ sealed: Data, name: String) throws -> Data {
+    try Sealing.open(sealed, name: name, with: privateKey)
+  }
+
+  /// The machines anything can be sealed for.
+  func sealableMachines() async throws -> Set<String> {
+    Set(try await publicKeys().map(\.0))
   }
 
   private func publicKeys() async throws -> [(String, Curve25519.KeyAgreement.PublicKey)] {

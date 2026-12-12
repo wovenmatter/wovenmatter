@@ -20,6 +20,7 @@ final class DesktopUpdater: NSObject {
     /// Tells this Mac's server an updater step, with the release it is for,
     /// for its anonymous usage statistics. Returns once the server has sent it.
     @ObservationIgnored var report: ((AppEvent, String?) async -> Void)?
+    @ObservationIgnored weak var workspaceAssets: WorkspaceAssetSession?
     @ObservationIgnored var prepareForUpdate: ((_ stop: Bool, _ confirmed: Bool) async throws -> Void)?
     @ObservationIgnored var onInstall: ((String) -> Void)?
     @ObservationIgnored var onAbort: (() -> Void)?
@@ -123,7 +124,7 @@ final class DesktopUpdater: NSObject {
 
     func cancelTermination(retrying: Bool = false) {
         if stoppedForInstall { ThisMachineServer.cancelUpdate() }
-        WorkspaceAssetSession.cancelPreparedRestart()
+        workspaceAssets?.cancelPreparedRestart()
         stoppedForInstall = false
         browserDeclined = false
         confirmed = false
@@ -147,9 +148,9 @@ final class DesktopUpdater: NSObject {
 
     private func stopForInstall() async -> Bool {
         do {
-            guard let prepareForUpdate else { throw ClientError.notConnected }
+            guard let prepareForUpdate, let workspaceAssets else { throw ClientError.notConnected }
             try await prepareForUpdate(false, confirmed)
-            guard await WorkspaceAssetSession.prepareForRestart() else {
+            guard await workspaceAssets.shutdown(preparingForRestart: true) else {
                 confirmed = false
                 canInterrupt = false
                 browserDeclined = true
@@ -164,7 +165,7 @@ final class DesktopUpdater: NSObject {
             UserDefaults.standard.set(targetBuild, forKey: Self.expectedBuild)
             return true
         } catch {
-            WorkspaceAssetSession.cancelPreparedRestart()
+            workspaceAssets?.cancelPreparedRestart()
             showDelay(error)
             return false
         }
