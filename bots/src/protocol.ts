@@ -543,6 +543,7 @@ export type StreamEvent =
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
 export type ServerMessage =
+  | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
   | { type: "error"; id?: string | number; message: string }
   | { type: "event"; botId: string; conversationId: number; event: StreamEvent }

@@ -116,6 +116,7 @@ final class RuntimeConfigurations: Sendable {
         var levels = options.modelThinkingLevels ?? [:]
         levels[model] = report.thinkingLevels
         options.modelThinkingLevels = levels
+        if report.speeds.count > 1 { options.modelSpeeds[model] = report.speeds }
       }
       guard known[kind] != options else { return }
       known[kind] = options
@@ -150,6 +151,24 @@ final class RuntimeConfigurations: Sendable {
       known[kind] = empty
       Self.write(known, to: file)
     }
+  }
+
+  /// Account speeds live only in this machine's snapshot, never in
+  /// RuntimeOptions. Clear them even if the next discovery fails.
+  func forgetSpeeds(_ kind: RuntimeKind) -> Bool {
+    known.withLock { known in
+      guard var options = known[kind], !options.modelSpeeds.isEmpty || !options.speeds.isEmpty else { return false }
+      options.modelSpeeds = [:]
+      options.speeds = []
+      options.speed = nil
+      known[kind] = options
+      Self.write(known, to: file)
+      return true
+    }
+  }
+
+  func speeds(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
+    own(kind)?.modelSpeeds[model]
   }
 
   /// What `kind` offers here: its own last report, else the one any machine last made.
@@ -323,8 +342,9 @@ actor SessionManager {
   private let runtimes: [RuntimeKind: any Runtime]
   private let scratch: URL
   /// Where the git work of chats that moved here is checked out, when it
-  /// cannot be in their folder itself (`CodeMove`).
-  private let worktrees: URL
+  /// cannot be in their folder itself (`CodeMove`), and of new chats started
+  /// in a new worktree.
+  nonisolated let worktrees: URL
   /// Where this machine makes folders: a chat moved out of every folder
   /// clones its repository here.
   private let foldersRoot: URL
@@ -376,6 +396,10 @@ actor SessionManager {
     "This machine has no \(name) runtime. It has \(runtimes.keys.map(\.rawValue).sorted().joined(separator: ", "))."
   }
   var allRuntimes: [any Runtime] { Array(runtimes.values) }
+  func installed(_ kind: RuntimeKind) {
+    for host in hosts.values { Task { await host.checkUpdate(kind) } }
+  }
+
   func runtime(_ kind: RuntimeKind) -> (any Runtime)? { runtimes[kind] }
 
   nonisolated let optionChanges = RuntimeOptionChanges()
@@ -455,6 +479,7 @@ actor SessionManager {
     try board.admit()
     defer { board.admitted() }
     try await runtime.install()
+    installed(kind)
     readAgain(kind, checkLocalServers: false)
     if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
     await discoveries[kind]?.reading?.value
@@ -479,6 +504,7 @@ actor SessionManager {
 
   /// Claude Code and Pi Durable can use the same Claude subscription.
   func credentialsChanged(_ kind: RuntimeKind) {
+    if configurations.forgetSpeeds(kind) { optionChanges.send(kind) }
     readAgain(kind, checkLocalServers: false)
     if kind == .claudeCode { readAgain(.piDurable, checkLocalServers: false) }
   }
@@ -548,7 +574,8 @@ actor SessionManager {
       try await Task.sleep(for: .seconds(60))
       await session.stop()
     }
-    var opened = await session.configuration
+    let opened = await session.configuration
+    var speeds: [String: [SessionOption]] = [:]
     var levels: [String: [SessionOption]] = [:]
     var partial = false
     if let model = opened.model { levels[model] = opened.thinkingLevels }
@@ -556,18 +583,31 @@ actor SessionManager {
       if Task.isCancelled { break }
       if let configured = try? await session.configure(SessionChoices(model: model.id)), configured.model == model.id {
         levels[model.id] = configured.thinkingLevels
+        if configured.speeds.count > 1 { speeds[model.id] = configured.speeds }
       } else {
         partial = true
         levels[model.id] = previous?.modelThinkingLevels?[model.id]
       }
+    }
+    // Back on the model it opened with, as it reports it now: what it said
+    // meanwhile (Codex its sign-in) is in it.
+    var back = opened
+    if let model = opened.model {
+      if let configured = try? await session.configure(SessionChoices(model: model)), configured.model == model {
+        back = configured
+        levels[model] = back.thinkingLevels
+      }
+      if back.speeds.count > 1 { speeds[model] = back.speeds }
     }
     watchdog.cancel()
     await runtime.discard(session)
     if opened.models.isEmpty && opened.permissionModes.isEmpty {
       guard let pi = runtime as? PiDurableRuntime, await pi.noProvidersEnabled() else { return nil }
     }
-    opened.modelThinkingLevels = levels
-    return (opened, partial)
+    back.goal = nil
+    back.modelThinkingLevels = levels
+    back.modelSpeeds = speeds
+    return (back, partial)
   }
 
   /// Says in each chat whose turn was cut short by the last stop that it was,
@@ -669,14 +709,24 @@ actor SessionManager {
   /// or a failed `first` throws `SessionNotStarted`, after removing the
   /// session while nothing was said in it. Returns it with what it runs
   /// with, as its runtime said; nil while the runtime cannot start.
+  /// `worktree`: it works in a new worktree of its folder's git repository
+  /// (`CodeMove.worktree`), removed with it when it is removed here.
   nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
                          tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
+                         worktree: Bool = false,
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
     -> (session: Session, shown: SessionConfiguration?) {
     let asked = named(given, kind: kind, current: await newSessionChoices(kind).model)
-    let session = try await create(runtime: kind, title: title, folderID: folderID, byPerson: byPerson, asked: asked,
-                                   tools: tools, parent: parent)
+    let made = worktree ? try await newWorktree(in: folderID) : nil
+    let session: Session
+    do {
+      session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory,
+                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent)
+    } catch {
+      await made?.remove()
+      throw error
+    }
     created(session)
     var shown: SessionConfiguration?
     var refused = false
@@ -698,10 +748,28 @@ actor SessionManager {
     } catch {
       // Removed only while nothing was said in it, in one write: another caller may have found it meanwhile.
       let removed = try await library.deleteSessionIfEmpty(session.id)
-      if removed { await close(session.id) }
+      if removed {
+        await close(session.id)
+        await made?.remove()
+      }
       throw SessionNotStarted(reason: describe(error), refused: refused, kept: removed ? nil : session.id)
     }
     return (try await library.session(session.id) ?? session, shown)
+  }
+
+  /// A new worktree of the git repository of `folderID`, a folder of this machine.
+  private nonisolated func newWorktree(in folderID: String?) async throws -> CodeMove.NewWorktree {
+    guard let folderID, let folder = try await library.folder(folderID) else {
+      throw ProtocolError(.badRequest, "A new worktree needs a project folder.")
+    }
+    guard folder.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "That folder is on another machine.", machineID: folder.machineID)
+    }
+    do {
+      return try await CodeMove.worktree(of: folder.path, worktrees: worktrees)
+    } catch let failure as CodeMove.Failure {
+      throw ProtocolError(.failed, failure.description)
+    }
   }
 
   /// What a new session with `kind` starts with when nothing is asked for.
@@ -1258,6 +1326,9 @@ actor SessionHost {
   /// nil without Woven tools.
   private var tools: (@Sendable () async -> ToolAccess?)?
   private var live: (any RuntimeSession)?
+  private var retiredHandle: String?
+
+  private var changesInFlight = 0
   /// The runtime while it opens, which everyone who needs it meanwhile
   /// waits for, so it opens once (`openLive`).
   private var opening: Opening?
@@ -1384,7 +1455,7 @@ actor SessionHost {
     subscribers[id] = continuation
     continuation.onTermination = { [weak self] _ in Task { await self?.unsubscribe(id) } }
     configuration.goal = session.goal
-    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
     return (SessionSnapshot(session: session, page: page, inProgress: inProgress, run: run, prompts: prompts,
                             configuration: shown), events)
   }
@@ -1401,6 +1472,7 @@ actor SessionHost {
       shown.model = shown.model ?? saved.model
       shown.thinking = shown.thinking ?? saved.thinking
       shown.permission = shown.permission ?? saved.permission
+      shown.speed = shown.speed ?? saved.speed
       if let known = configurations.configuration(runtime.kind) {
         if shown.models.isEmpty { shown.models = known.models }
         if shown.thinkingLevels.isEmpty {
@@ -1415,6 +1487,12 @@ actor SessionHost {
     shown.model = pending.model ?? shown.model
     shown.thinking = pending.thinking ?? shown.thinking
     shown.permission = pending.permission ?? shown.permission
+    shown.speed = pending.speed ?? shown.speed
+    // Speeds are the model's, also one chosen while the runtime is not
+    // running: those it last offered here, on this machine's sign-in.
+    if live == nil, let model = shown.model {
+      shown.speeds = configurations.speeds(runtime.kind, model: model) ?? (configuration.model == model ? configuration.speeds : [])
+    }
     shown.runtime = runtime.kind
     return shown
   }
@@ -1483,7 +1561,10 @@ actor SessionHost {
     let emptyBefore = change == nil ? nil : (try? await library.hasItems(sessionID)) == false
     if let change {
       try await switchHarness(change)
-    } else if live == nil, run == .idle {
+    } else if run == .idle {
+      await retireIfIdle()
+    }
+    if change == nil, live == nil, run == .idle {
       // A runtime that is not running can take seconds to open. The lane is
       // free meanwhile (`openLive`), so what was decided is decided again: a
       // turn the runtime started by itself as it opened is steered, say.
@@ -1719,8 +1800,12 @@ actor SessionHost {
     let parked = try await library.parkedNativeSession(sessionID, runtime: target.kind)
     let choices = SessionManager.switchChoices(earlier: parked?.choices, firstUse: change.firstUse, picked: change.picked)
     var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: parked?.handle,
-                             choices: SessionChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission),
+                             // A speed is the harness's own: the chat starts the other at its standard one,
+                             // also where its earlier session there ran at another.
+                             choices: SessionChoices(model: choices.model, thinking: choices.thinking, permission: choices.permission,
+                                                     speed: ACPState.standardSpeed.id),
                              tools: await change.tools?())
+    start.offeredModels = configurations.own(target.kind)?.models.map(\.id) ?? []
     let left = runtime.kind, movesBefore = moves
     let name = Self.harnessName(target.kind)
     leave()
@@ -2133,18 +2218,23 @@ actor SessionHost {
     guard run != .nativeSessionGone else { throw Self.goneError }
     // Choices are for one harness: while the lane is free, the chat may switch to another.
     let kind = runtime.kind
+    await retireIfIdle()
     let live = try await openLive(lettingGo: true)
     guard !choices.isEmpty else {
       await saveChoices()
       return (shown, run == .running)
     }
     guard runtime.kind == kind else { throw Self.switchedError }
+    // A speed chosen now replaces the saved one, also one the model does not list.
+    if choices.speed != nil { saved.speed = nil }
     guard run == .running else {
       try await apply(choices, to: live)
       await saveChoices()
       return (shown, false)
     }
     let current = generation
+    changesInFlight += 1
+    defer { changesInFlight -= 1 }
     leave()
     var reported: SessionConfiguration?
     var failure: (any Error)?
@@ -2165,7 +2255,8 @@ actor SessionHost {
       // A pending choice of the same setting is replaced, also by the value in effect.
       pending = SessionChoices(model: choices.model == nil ? pending.model : nil,
                                thinking: choices.thinking == nil ? pending.thinking : nil,
-                               permission: choices.permission == nil ? pending.permission : nil)
+                               permission: choices.permission == nil ? pending.permission : nil,
+                               speed: choices.speed == nil ? pending.speed : nil)
       adopt(reported)
       broadcast(.configuration(shown))
     } else {
@@ -2187,6 +2278,7 @@ actor SessionHost {
     effective.model = configuration.model
     effective.thinking = configuration.thinking
     effective.permission = configuration.permission
+    effective.speed = configuration.speed
     return (effective, true, pending)
   }
 
@@ -2422,6 +2514,7 @@ actor SessionHost {
       await endTurn(taken: failure == nil || stopAsked)
       // Before anything starts the next turn.
       await applyPending()
+      await retireIfIdle()
       if runtimeTurn {
         runtimeTurn = false
         return
@@ -2517,21 +2610,33 @@ actor SessionHost {
     guard let session = try await library.session(sessionID) else { throw ProtocolError(.notFound, "No session \(sessionID).") }
     // What was saved, also for a runtime that opens before anyone subscribes
     // (after a create, for a schedule or another agent).
-    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
+    saved = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
     let native = try await library.nativeSession(for: sessionID)
     // A continued chat has no handle until its new native session opens.
     let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
+    let updating = handle != nil && handle == retiredHandle
     let newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
-    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
-    let start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
+    let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission, speed: session.speed)
+    var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
                              choices: choices, tools: await tools?())
+    start.offeredModels = configurations.own(runtime.kind)?.models.map(\.id) ?? []
     let runtime = runtime, library = library, sessionID = sessionID
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {
       do {
-        return try await runtime.open(start)
+        let opened = try await runtime.open(start)
+        if updating {
+          let actual = await opened.configuration
+          let accepted = SessionChoices(model: actual.model, thinking: actual.thinking, permission: actual.permission, speed: actual.speed)
+          guard opened.nativeHandle == handle, choices.removing(accepted).isEmpty else {
+            await opened.stop()
+            throw RuntimeError.failed("The updated runtime could not restore the native session and its saved choices.")
+          }
+        }
+        return opened
       } catch RuntimeError.nativeSessionGone {
+        if updating { throw RuntimeError.nativeSessionGone }
         // Nothing was ever said in this chat, or the native session has
         // taken no part in it yet (as a continued chat's before its first
         // turn), so a new one, given the conversation so far, loses nothing.
@@ -2571,7 +2676,8 @@ actor SessionHost {
         try await nativeSessionGone()
         throw Self.goneError
       }
-      throw ProtocolError(.failed, "\(runtime.kind.rawValue) could not start: \(error)")
+      let action = opening.handle == nil ? "start" : "resume this session"
+      throw ProtocolError(.failed, "\(runtime.kind.rawValue) could not \(action): \(error)")
     }
     // A session deleted while its runtime opened is not written to; the
     // deletion ends this host once it reaches it.
@@ -2595,6 +2701,7 @@ actor SessionHost {
     generation += 1
     let current = generation
     live = opened
+    retiredHandle = nil
     // It started with the saved choices, pending ones included. Whatever it
     // did not take is what is saved and shown now.
     pending = SessionChoices()
@@ -2621,6 +2728,24 @@ actor SessionHost {
     self.opening = nil
     if case .success(let opened) = await opening.task.result { await opened.stop() }
     broadcast(.configuration(shown))
+  }
+
+  func checkUpdate(_ kind: RuntimeKind) async {
+    await enter()
+    defer { leave() }
+    if runtime.kind == kind { await retireIfIdle() }
+  }
+
+  /// Under the session lane. Defer to the next interaction if the process
+  /// still owns work, including work that continues beyond a turn boundary.
+  private func retireIfIdle() async {
+    guard run == .idle, !closed, !moving, pendingMove == nil, prompts.isEmpty,
+          inProgress.isEmpty, pending.isEmpty, changesInFlight == 0, let process = live as? any UpdatableSession,
+          process.outdated, let agents = try? await library.subagents(of: sessionID),
+          !agents.contains(where: { $0.working || $0.waitingOnSubagents }),
+          await process.idleForUpdate() else { return }
+    retiredHandle = process.nativeHandle
+    await shutDown()
   }
 
   private func shutDown() async {
@@ -2703,7 +2828,7 @@ actor SessionHost {
     configuration.goal = self.configuration.goal
     // A pending choice the runtime has now taken is no longer pending.
     pending = pending.removing(SessionChoices(model: configuration.model, thinking: configuration.thinking,
-                                              permission: configuration.permission))
+                                              permission: configuration.permission, speed: configuration.speed))
     guard configuration != self.configuration else { return }
     self.configuration = configuration
     configurations.observe(runtime.kind, configuration)
@@ -2712,16 +2837,21 @@ actor SessionHost {
 
   /// Saves the choices shown, pending ones included, so a restart keeps them.
   /// A thinking level belongs to its model: another model with none shown
-  /// keeps none, and so does a running model with none selected.
+  /// keeps none, and so does a running model with none selected. A speed
+  /// belongs to the chat: one the running model does not list now (its
+  /// account's catalog not read yet, or a model without it) stays saved,
+  /// and is given again as the runtime next opens.
   private func saveChoices() async {
     let shown = shown
     let otherModel = shown.model != nil && shown.model != saved.model
     let noneSelected = live != nil && shown.model != nil && shown.thinking == nil
     let clearing = otherModel || noneSelected
+    let unlisted = live != nil && saved.speed.map { speed in !configuration.speeds.contains { $0.id == speed } } == true
+    let speed = pending.speed ?? (unlisted ? saved.speed : shown.speed ?? saved.speed)
     saved = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking ?? (clearing ? nil : saved.thinking),
-                           permission: shown.permission ?? saved.permission)
+                           permission: shown.permission ?? saved.permission, speed: speed)
     try? await library.setSessionChoices(sessionID, model: shown.model, thinking: shown.thinking, permission: shown.permission,
-                                         clearingThinking: clearing)
+                                         speed: speed, clearingThinking: clearing)
   }
 
   /// The person's choices took: those, as saved now, are what the runtime
@@ -2736,6 +2866,8 @@ actor SessionHost {
   func chosenByPerson(_ choices: SessionChoices, as shown: SessionConfiguration) async {
     let now = SessionChoices(model: shown.model ?? saved.model, thinking: shown.thinking, permission: shown.permission ?? saved.permission)
     var choices = choices
+    // A speed is the chat's own: a new chat starts at the standard one.
+    choices.speed = nil
     if let model = choices.model, model != now.model { choices.model = nil }
     if let thinking = choices.thinking, thinking != now.thinking { choices.thinking = nil }
     if let permission = choices.permission, permission != now.permission { choices.permission = nil }

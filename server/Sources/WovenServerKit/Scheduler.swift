@@ -246,10 +246,11 @@ actor Scheduler {
         directory = nil
       }
       let session = try await sessions.create(runtime: runtime, title: draft.title, folderID: folderID, directory: directory)
-      if !draft.newSessionEachRun { try? await library.recordRun(entry.id, sessionID: session.id, error: nil) }
       let host = try await sessions.host(for: session.id)
       let choices = SessionChoices(model: draft.model, thinking: draft.thinking, permission: draft.permission)
-      if !choices.isEmpty { _ = try? await host.configure(choices) }
+      // Never send the task under defaults after a requested setting was refused.
+      if !choices.isEmpty { _ = try await sessions.choose(choices, kind: runtime, host: host) }
+      if !draft.newSessionEachRun { try? await library.recordRun(entry.id, sessionID: session.id, error: nil) }
       try await host.send(draft.prompt, attachments: [], author: author, delivered: draft.prompt)
       return session.id
     }

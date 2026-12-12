@@ -48,9 +48,11 @@ private final class CatalogSession: RuntimeSession {
     if snapshot.empty { return SessionConfiguration() }
     let models = ["main", "local"] + (snapshot.added ? ["new"] : [])
     let levels = snapshot.added && model == "local" ? ["high"] : ["low"]
+    let speeds = model == "new" ? ["standard", "fast-mode"] : []
     return SessionConfiguration(model: model, models: models.map { SessionOption(id: $0, name: $0) },
                                 thinkingLevels: levels.map { SessionOption(id: $0, name: $0) },
                                 permissionModes: snapshot.added ? [] : [SessionOption(id: "ask", name: "Ask")],
+                                speeds: speeds.map { SessionOption(id: $0, name: $0) },
                                 commands: snapshot.added ? [] : [SessionCommand(name: "review", detail: "Review")])
   }
   func configure(_ choices: SessionChoices) async throws -> SessionConfiguration {
@@ -107,10 +109,18 @@ func installationReplacesTheWholeCatalogWithoutChangingAnOpenChat() async throws
   let latest = try #require(try await iterator.next())
   #expect(latest.models.map(\.id) == ["main", "local", "new"])
   #expect(latest.modelThinkingLevels?["local"]?.map(\.id) == ["high"])
+  #expect(latest.modelSpeeds["new"]?.map(\.id) == ["standard", "fast-mode"])
   #expect(latest.commands.isEmpty && latest.permissionModes.isEmpty)
   let old = try await client.call(ConfigureSession(sessionID: chat.id, model: "local"))
   #expect(old.models.count == 2 && old.thinkingLevels.first?.id == "low")
   #expect(try await client.call(request) == latest)
+  // A new sign-in cannot reuse the old account's speeds, even when its
+  // catalog probe fails and the last usable model list stays available.
+  runtime.state.withLock { $0.failed = true }
+  await server.sessions.credentialsChanged(runtime.kind)
+  try await waitUntil { await !server.sessions.discovery(runtime.kind).refreshing }
+  let afterSignIn = try #require(try await client.call(request))
+  #expect(afterSignIn.models == latest.models && afterSignIn.modelSpeeds.isEmpty)
   await server.stop()
 }
 

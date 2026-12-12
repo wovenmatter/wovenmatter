@@ -22,6 +22,7 @@ struct ACPProfile: Sendable {
   var executable: String
   var arguments: [String]
   var environment: [String: String]
+  var launchFiles: (@Sendable () -> RuntimeFiles)?
   var protocolVersion: Int = 1
   /// The client capabilities sent with `initialize`. Forms (`elicitation/create`)
   /// reach the chat as prompts. Context compactions come as ACP's own
@@ -56,6 +57,9 @@ struct ACPProfile: Sendable {
   var logFile: URL?
   /// The Woven MCP and instructions for the native session.
   var tools: ToolAccess?
+
+  /// The name Woven gives itself to an agent.
+  static let clientName = "Woven Matter"
 }
 
 /// The ACP extension a runtime takes mid-turn input through.
@@ -120,13 +124,19 @@ actor ACPConnection {
     }
   }
 
-  func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  func request(_ method: String, _ params: JSONValue, timeout: Duration? = nil) async throws -> JSONValue {
     if closed { throw RuntimeError.failed("The runtime's process has ended.") }
     nextID += 1
     let id = nextID
     let message = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": params])
     return try await withCheckedThrowingContinuation { continuation in
       pending[id] = continuation
+      if let timeout {
+        Task {
+          try? await Task.sleep(for: timeout)
+          self.pending.removeValue(forKey: id)?.resume(throwing: RuntimeError.failed("The runtime did not answer in time."))
+        }
+      }
       child.send(Self.text(message))
     }
   }
@@ -144,6 +154,7 @@ actor ACPConnection {
                                   "error": .object(["code": .integer(Int64(code)), "message": .string(message)])])))
   }
 
+  var hasRequests: Bool { !pending.isEmpty }
   var isClosed: Bool { closed }
 
   func stop() async {
@@ -186,7 +197,7 @@ actor ACPConnection {
 }
 
 /// One ACP native session and its process, kept alive between turns.
-final class ACPSession: RuntimeSession, @unchecked Sendable {
+final class ACPSession: UpdatableSession, @unchecked Sendable {
   let nativeHandle: String
   /// Where it works.
   let directory: String
@@ -195,13 +206,29 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
   private let connection: ACPConnection
   private let profile: ACPProfile
   private let state: ACPState
+  private let files: RuntimeFiles?
+  private let children: RuntimeChildren?
+
+  var outdated: Bool { files != profile.launchFiles?() }
+
+  func idleForUpdate() async -> Bool {
+    guard let children, await children.idle() else { return false }
+    if profile.kind == .piDurable {
+      let result = try? await connection.request("woven/idle", .object(["sessionId": .string(nativeHandle)]), timeout: .seconds(2))
+      guard result?.bool == true else { return false }
+    }
+    guard await !connection.hasRequests else { return false }
+    return await state.idleForUpdate
+  }
 
   var configuration: SessionConfiguration {
     get async { await state.configuration }
   }
 
-  private init(nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
+  private init(files: RuntimeFiles?, children: RuntimeChildren?, nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
                events: AsyncStream<RuntimeEvent>, emit: AsyncStream<RuntimeEvent>.Continuation) {
+    self.files = files
+    self.children = children
     self.nativeHandle = nativeHandle
     self.directory = directory
     self.connection = connection
@@ -212,6 +239,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
   }
 
   static func open(profile: ACPProfile, start: RuntimeStart) async throws -> ACPSession {
+    let files = profile.launchFiles?()
     let child = try ChildProcess(executable: profile.executable, arguments: profile.arguments, directory: start.directory,
                                  environment: profile.environment, logFile: profile.logFile)
     let connection = ACPConnection(child: child)
@@ -231,7 +259,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
       let initialized = try await connection.request("initialize", .object([
         "protocolVersion": .integer(Int64(profile.protocolVersion)),
         "clientCapabilities": profile.clientCapabilities,
-        "clientInfo": .object(["name": .string("Woven Matter"), "version": .string("1")]),
+        "clientInfo": .object(["name": .string(ACPProfile.clientName), "version": .string("1")]),
       ]))
       // The Woven MCP as a stdio server, and Woven's instructions as ACP's
       // system prompt addition, or Grok's rules where that is not offered.
@@ -264,6 +292,9 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           params["sessionId"] = .string(existing)
           let loaded = try await connection.request("session/load", .object(params))
           await state.setReplaying(false)
+          if let returned = loaded["sessionId"]?.string, returned != existing {
+            throw RuntimeError.failed("The adapter resumed a different session.")
+          }
           await state.capture(loaded)
         } catch let error as ACPError where profile.isMissingSession(error) {
           throw RuntimeError.nativeSessionGone
@@ -278,7 +309,8 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         await state.capture(created)
       }
       await state.setSession(handle)
-      let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
+      let children = files == nil ? nil : await RuntimeChildren(child.pid)
+      let session = ACPSession(files: files, children: children, nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
                                events: events, emit: emit)
       if !start.choices.isEmpty { _ = try? await session.configure(start.choices) }
       return session
@@ -332,6 +364,28 @@ actor ACPState {
   private var permissionOption: String?
   private var usesSetModel = false
   private var usesSetMode = false
+  /// How the speed is changed: one option whose values are the speeds, or a
+  /// switch per faster speed (Fast mode, Ultrafast mode), by option id.
+  private var speedOption: String?
+  private var speedSwitches: Set<String> = []
+  /// The speed options last reported, and whether the sign-in's speeds are a
+  /// subscription's: Codex offers them on a ChatGPT account, and none on an
+  /// API key, a gateway or another provider's account, which pay for a
+  /// faster speed outside any plan. Until Codex says which (nil), they are
+  /// offered; Pi Durable offers only a subscription's.
+  private var speedOptions: [JSONValue] = []
+  private var subscriptionSignIn: Bool?
+  /// Speeds asked for while Codex has not said its sign-in, waiting for it.
+  private var signInWaiters: [CheckedContinuation<Void, Never>] = []
+
+  // Presentation closes unfinished tools at a turn boundary. Only the
+  // runtime's own terminal report makes them safe to retire.
+  private var outstanding = Set<String>()
+  private var threadActive = false
+  private var receiving = false
+  var idleForUpdate: Bool {
+    !receiving && !threadActive && !turnRunning && !ownTurn && tools.isEmpty && waiting.isEmpty && outstanding.isEmpty
+  }
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -579,6 +633,9 @@ actor ACPState {
     if let permission = choices.permission, permission != configuration.permission {
       do { try await setPermission(permission, in: sessionID) } catch { refusals.append(error) }
     }
+    if let speed = choices.speed, speed != configuration.speed {
+      do { try await setSpeed(speed, in: sessionID) } catch { refusals.append(error) }
+    }
     let takenAtStart = { (error: any Error) in if case RuntimeError.takenAtStart = error { true } else { false } }
     if let refusal = refusals.first(where: { !takenAtStart($0) }) ?? refusals.first { throw refusal }
     return configuration
@@ -616,6 +673,72 @@ actor ACPState {
     }
   }
 
+  /// Sets the speed when the model offers it; another is left alone. A
+  /// switch's speed turns it on, which turns any other off; the standard
+  /// speed turns off those that are on.
+  private func setSpeed(_ speed: String, in sessionID: String) async throws {
+    await signInSaid()
+    guard configuration.speeds.contains(where: { $0.id == speed }) else { return }
+    func set(_ id: String, _ value: JSONValue) async throws {
+      capture(try await connection.request("session/set_config_option", .object([
+        "sessionId": .string(sessionID), "configId": .string(id), "value": value])))
+    }
+    if let id = speedOption { return try await set(id, .string(speed)) }
+    if speedSwitches.contains(speed) { return try await set(speed, .string("on")) }
+    if let id = configuration.speed, speedSwitches.contains(id) { try await set(id, .string("off")) }
+  }
+
+  /// Returns once Codex has said its sign-in, which it does just after it
+  /// starts, or after 10 seconds without a word, so a speed given as it
+  /// opens is checked against the sign-in's own speeds where it says in time.
+  private func signInSaid() async {
+    guard subscriptionSignIn == nil, profile.kind == .codex else { return }
+    let timeout = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(10))
+      await self?.signInHeard()
+    }
+    await withCheckedContinuation { signInWaiters.append($0) }
+    timeout.cancel()
+  }
+
+  private func signInHeard() {
+    let waiters = signInWaiters
+    signInWaiters = []
+    for waiter in waiters { waiter.resume() }
+  }
+
+  /// The runtimes whose speeds come with a subscription: Codex's and Pi
+  /// Durable's ChatGPT tiers, which the account's model catalog lists for
+  /// each model its plan includes them on. Another runtime's speed options
+  /// (Claude Code's Fast mode, billed as extra usage) are not offered.
+  static let speedRuntimes: Set<RuntimeKind> = [.codex, .piDurable]
+
+  /// The speed and speeds the `speed` options say. An option whose values
+  /// are speeds gives them as they are. Otherwise each switch adds its own
+  /// speed after the standard one, and the speed is the switch that is on.
+  static func speeds(_ options: [JSONValue]) -> (speed: String?, speeds: [SessionOption], select: String?, switches: Set<String>) {
+    let isSwitch = { (option: JSONValue) in Set(choices(option["options"]).map(\.id)) == ["off", "on"] }
+    if let select = options.first(where: { !isSwitch($0) }), let id = select["id"]?.string {
+      let speeds = choices(select["options"])
+      return speeds.count > 1 ? (select["currentValue"]?.string, speeds, id, []) : (nil, [], nil, [])
+    }
+    var speed = standardSpeed.id
+    var speeds = [standardSpeed]
+    var switches: Set<String> = []
+    for option in options {
+      guard let id = option["id"]?.string else { continue }
+      let on = option["currentValue"]?.string == "on"
+      if on { speed = id }
+      var name = option["name"]?.string ?? id
+      if name.hasSuffix(" mode") { name.removeLast(" mode".count) }
+      speeds.append(SessionOption(id: id, name: name, detail: option["description"]?.string))
+      switches.insert(id)
+    }
+    return speeds.count > 1 ? (speed, speeds, nil, switches) : (nil, [], nil, [])
+  }
+
+  static let standardSpeed = SessionOption(id: "standard", name: "Standard")
+
   /// Takes in whatever configuration a response or update carries.
   func capture(_ value: JSONValue) {
     let before = configuration
@@ -623,6 +746,7 @@ actor ACPState {
       modelOption = nil
       thinkingOption = nil
       permissionOption = nil
+      speedOptions = []
       for option in options {
         guard let id = option["id"]?.string else { continue }
         let current = option["currentValue"]?.string
@@ -640,6 +764,8 @@ actor ACPState {
           permissionOption = id
           configuration.permission = current
           configuration.permissionModes = values
+        case "speed" where Self.speedRuntimes.contains(profile.kind):
+          speedOptions.append(option)
         default: continue
         }
       }
@@ -648,6 +774,7 @@ actor ACPState {
         configuration.thinkingLevels = []
       }
     }
+    (configuration.speed, configuration.speeds, speedOption, speedSwitches) = Self.speeds(subscriptionSignIn != false ? speedOptions : [])
     if modelOption == nil, let models = value["models"], case .array(let available)? = models["availableModels"] {
       usesSetModel = true
       configuration.model = models["currentModelId"]?.string
@@ -673,6 +800,8 @@ actor ACPState {
   // MARK: Messages from the agent
 
   func receive(_ message: ACPConnection.Incoming) async {
+    receiving = true
+    defer { receiving = false }
     switch message {
     case .notification("session/update", let params):
       update(params["update"] ?? .null)
@@ -687,6 +816,12 @@ actor ACPState {
       emit.yield(.promptResolved(id: promptID))
     case .notification("_claude/sdkMessage", let params):
       if params["message"]?["subtype"]?.string == "thinking_tokens" { quietThinking() }
+    case .notification("_auth/status_update", let params):
+      // Codex's sign-in, as it changes; signed out runs nothing.
+      guard let kind = params["authStatus"]?["kind"]?.string else { return }
+      subscriptionSignIn = kind == "account" || kind == "none"
+      capture(.object([:]))
+      signInHeard()
     case .notification(let method, let params):
       await profile.handleNotification?(method, params)
     case .request(let id, "session/request_permission", let params):
@@ -719,7 +854,10 @@ actor ACPState {
       return
     case "session_info_update":
       // Codex says when its thread goes idle.
-      if update["_meta"]?["codex"]?["threadStatus"]?["type"]?.string == "idle" { endOwnTurn() }
+      if !replaying, let status = update["_meta"]?["codex"]?["threadStatus"]?["type"]?.string {
+        threadActive = status == "active"
+        if status == "idle" { endOwnTurn() }
+      }
       return
     default:
       break
@@ -746,6 +884,7 @@ actor ACPState {
       let streamed = Self.merge(update, into: &call)
       let status = update["status"]?.string
       let finished = status == "completed" || status == "failed"
+      if finished { outstanding.remove(callID) } else { outstanding.insert(callID) }
       if status == "failed" { call.failed = true }
       // Streamed output travels as deltas, so a report that only adds output
       // does not resend the call.
@@ -821,6 +960,7 @@ actor ACPState {
     }
     let status = chunk ? nil : update["status"]?.string
     let ended = ["completed", "failed", "cancelled"].contains(status ?? "")
+    if ended { outstanding.remove(callID) } else { outstanding.insert(callID) }
     if status == "failed" || status == "cancelled" { call.failed = true }
     if status == "cancelled", call.output?.isEmpty ?? true { call.output = "The compaction stopped before it finished." }
     if call != before && (!ended || before == nil) {
