@@ -494,7 +494,8 @@ private func makeRouter(library: Library, sessions: SessionManager, peers: PeerS
     // `/goal OBJECTIVE` sets the session's goal, as the app does in a chat already started.
     let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let goal = request.attachments.isEmpty && text.lowercased().hasPrefix("/goal ") ? String(text.dropFirst(6)) : nil
-    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission)
+    let given = SessionChoices(model: request.model, thinking: request.thinking, permission: request.permission,
+                               speed: request.speed)
     do {
       return try await sessions.start(runtime: request.runtime, title: request.title, folderID: request.folderID, given: given,
                                       tools: request.tools, byPerson: true, worktree: request.worktree) { host in

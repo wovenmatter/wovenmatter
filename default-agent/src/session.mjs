@@ -272,7 +272,9 @@ export class Session {
       const { thinkingLevel } = await this.agentState();
       const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
       await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
-      // A speed carries over to a model that offers it, as the harnesses carry theirs.
+      // The account's tiers, read when a ChatGPT model is first chosen, so the options it answers with offer its
+      // speeds. A speed carries over to a model that offers it, as the harnesses carry theirs.
+      await this.models.speeds.ready(model);
       if (!this.models.speeds.offered(model).includes(this.speed)) this.speed = standard;
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);

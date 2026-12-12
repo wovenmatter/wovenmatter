@@ -63,9 +63,13 @@ final class RuntimeConfigurations: Sendable {
   private let known: Mutex<[RuntimeKind: SessionConfiguration]>
   /// The thinking levels each model offered, since a model's levels are its own.
   private let levels: Mutex<[RuntimeKind: [String: [SessionOption]]]>
+  /// The speeds each model offered on this machine's sign-in, read from its
+  /// account's catalog: this machine's own, never synced.
+  private let speeds: Mutex<[RuntimeKind: [String: [SessionOption]]]>
   /// Kept on disk, so Settings can offer a runtime's options after a restart.
   private let file: URL?
   private let levelsFile: URL?
+  private let speedsFile: URL?
   /// What each runtime last reported on any machine, as this library last held it.
   private let shared = Mutex<[RuntimeKind: RuntimeOptions]>([:])
   /// Runtimes whose synced lists this server has made sure exist since it started.
@@ -78,8 +82,10 @@ final class RuntimeConfigurations: Sendable {
     self.file = file
     self.library = library
     levelsFile = file?.deletingLastPathComponent().appendingPathComponent("runtime-thinking-levels.json")
+    speedsFile = file?.deletingLastPathComponent().appendingPathComponent("runtime-speeds.json")
     known = Mutex(Self.read(file, as: SessionConfiguration.self))
     levels = Mutex(Self.read(levelsFile, as: [String: [SessionOption]].self))
+    speeds = Mutex(Self.read(speedsFile, as: [String: [SessionOption]].self))
   }
 
   /// `learned`: read with no chat (`SessionManager.learn`), in a folder with
@@ -110,12 +116,31 @@ final class RuntimeConfigurations: Sendable {
         Self.write(allLevels, to: levelsFile)
         levelsChanged = true
       }
+      let allSpeeds = speeds.withLock { speeds -> [RuntimeKind: [String: [SessionOption]]]? in
+        guard speeds[kind]?[model] != configuration.speeds else { return nil }
+        speeds[kind, default: [:]][model] = configuration.speeds
+        return speeds
+      }
+      if let allSpeeds { Self.write(allSpeeds, to: speedsFile) }
     }
     // Only this machine's own news is written, so machines whose runtimes
     // offer different lists don't keep writing over each other; once per
     // start, lists no machine has written yet are.
     let first = offered.withLock { $0.insert(kind).inserted }
     if listsChanged || levelsChanged || first { publish(kind, configuration, onlyIfMissing: !listsChanged && !levelsChanged) }
+  }
+
+  /// The speeds `model` last offered here; nil while it has not reported here.
+  func speeds(_ kind: RuntimeKind, model: String) -> [SessionOption]? {
+    speeds.withLock { $0[kind]?[model] }
+  }
+
+  /// What `kind` offers a new chat here (`configuration`), with each model's
+  /// speeds as this machine last read them.
+  func offered(_ kind: RuntimeKind) -> SessionConfiguration? {
+    guard var configuration = configuration(kind) else { return nil }
+    configuration.modelSpeeds = speeds.withLock { $0[kind] ?? [:] }.filter { $0.value.count > 1 }
+    return configuration
   }
 
   /// What `kind` offers here: its own last report, else the one any machine last made.
@@ -332,19 +357,24 @@ actor SessionManager {
   var allRuntimes: [any Runtime] { Array(runtimes.values) }
   func runtime(_ kind: RuntimeKind) -> (any Runtime)? { runtimes[kind] }
 
-  /// What `kind` offers a new chat on this machine, read again once each
-  /// time this server starts (`learn`), so an updated runtime's lists and
-  /// slash commands reach new chats. One that has not reported here yet is
-  /// read before the answer, so a machine where no chat has run still offers
-  /// its models and their thinking levels; otherwise the last report answers
-  /// while it is read.
+  /// What `kind` offers a new chat on this machine, with each model's speeds
+  /// on its sign-in, read again as this server starts (`learn`), as a sign-in
+  /// changes here and when asked an hour after the last read, so an updated
+  /// runtime's lists and slash commands and the account's speeds reach new
+  /// chats. One that has not reported here yet is read before the answer, so
+  /// a machine where no chat has run still offers its models and their
+  /// thinking levels and speeds; otherwise the last report answers while it
+  /// is read.
   func offers(_ kind: RuntimeKind) async -> SessionConfiguration? {
-    if !learned.contains(kind) {
+    if let at = learned[kind], ContinuousClock.now - at > Self.relearnAfter { learned[kind] = nil }
+    if learned[kind] == nil {
       if configurations.own(kind) == nil { await learn(kind) } else { Task { await learn(kind) } }
     }
     await configurations.refresh(kind)
-    return configurations.configuration(kind)
+    return configurations.offered(kind)
   }
+
+  static let relearnAfter = Duration.seconds(3600)
 
   /// Reads what every ready runtime offers, as this server starts.
   func learnAll() async {
@@ -353,8 +383,8 @@ actor SessionManager {
     }
   }
 
-  /// Runtimes read since this server started.
-  private var learned: Set<RuntimeKind> = []
+  /// Runtimes read since this server started, and when.
+  private var learned: [RuntimeKind: ContinuousClock.Instant] = [:]
 
   /// Reads under way: whether each reported anything, nil for a runtime
   /// not installed or signed in, which is read once it is.
@@ -375,7 +405,7 @@ actor SessionManager {
   /// too. A read under way may have begun before the change, so another
   /// follows it.
   func readAgain(_ kind: RuntimeKind) {
-    learned.remove(kind)
+    learned[kind] = nil
     failed[kind] = nil
     if learning[kind] != nil { changedWhileRead.insert(kind) } else { Task { await learn(kind) } }
   }
@@ -384,8 +414,8 @@ actor SessionManager {
   private var changedWhileRead: Set<RuntimeKind> = []
 
   /// Opens `kind` with no chat, in a scratch directory of its own, to read
-  /// its models, each model's thinking levels, its permission modes and
-  /// slash commands, then closes it. One at a time per runtime; a runtime
+  /// its models, each model's thinking levels and speeds, its permission
+  /// modes and slash commands, then closes it. One at a time per runtime; a runtime
   /// that is not installed or signed in is left alone until it is, and one
   /// that failed is tried again only after a while.
   private func learn(_ kind: RuntimeKind) async {
@@ -393,7 +423,7 @@ actor SessionManager {
       _ = await running.value
       return
     }
-    guard let runtime = runtimes[kind], !learned.contains(kind) else { return }
+    guard let runtime = runtimes[kind], learned[kind] == nil else { return }
     if let last = failed[kind], ContinuousClock.now - last < .seconds(600) { return }
     let directory = scratch.appendingPathComponent("options", isDirectory: true)
     let configurations = configurations
@@ -413,7 +443,7 @@ actor SessionManager {
       return
     }
     guard let read else { return }
-    if read { learned.insert(kind) }
+    if read { learned[kind] = .now }
     failed[kind] = read ? nil : ContinuousClock.now
   }
 
@@ -430,7 +460,7 @@ actor SessionManager {
     }
     let opened = await session.configuration
     configurations.set(runtime.kind, opened, learned: true)
-    // A model's thinking levels are its own, so each model is chosen once.
+    // A model's thinking levels and speeds are its own, so each model is chosen once.
     for model in opened.models where model.id != opened.model {
       guard let configured = try? await session.configure(SessionChoices(model: model.id)) else { continue }
       configurations.set(runtime.kind, configured, learned: true)
@@ -1297,8 +1327,6 @@ actor SessionHost {
         }
         if shown.permissionModes.isEmpty { shown.permissionModes = known.permissionModes }
         if shown.commands.isEmpty { shown.commands = known.commands }
-        // Speeds are the model's: those it last reported here, for the same model.
-        if shown.speeds.isEmpty, known.model == shown.model { shown.speeds = known.speeds }
       } else if opening != nil {
         shown.awaitingOptions = true
       }
@@ -1307,6 +1335,11 @@ actor SessionHost {
     shown.thinking = pending.thinking ?? shown.thinking
     shown.permission = pending.permission ?? shown.permission
     shown.speed = pending.speed ?? shown.speed
+    // Speeds are the model's, also one chosen while the runtime is not
+    // running: those it last offered here, on this machine's sign-in.
+    if live == nil, let model = shown.model {
+      shown.speeds = configurations.speeds(runtime.kind, model: model) ?? (configuration.model == model ? configuration.speeds : [])
+    }
     shown.runtime = runtime.kind
     return shown
   }

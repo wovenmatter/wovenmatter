@@ -394,6 +394,10 @@ behind one adapter interface in the server and are treated alike:
   another harness, and offered only for a model whose tiers the account's
   Codex model catalog lists for its plan. Speeds a subscription does not
   include (Claude's Fast mode, any speed on an API key) are not offered.
+  Each machine's server reads every model's speeds on its own sign-in as it
+  reads a runtime's lists with no chat, again as a sign-in changes there and
+  hourly when asked, and keeps them to itself, never synced: a new chat and
+  a chat whose runtime is not running offer them before it starts.
   While a runtime starts for a new session or resumes for a message, a
   client that subscribes gets its snapshot at once, with the saved choices
   and the options the runtime last reported on its machine, or, where it

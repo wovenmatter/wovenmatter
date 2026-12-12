@@ -63,11 +63,14 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
   router.on(SignOut.self) { request, _ in
     if let runtime = request.runtime {
       try await harnessSignOut(runtime, credential: request.credential)
+      // What it offers, its speeds above all, is the next sign-in's.
+      await sessions.readAgain(runtime)
       return Done()
     }
     // The Claude subscription is Claude Code's own sign-in: signing out signs Claude Code out.
     if request.provider == PiDurableRuntime.claude { try await harnessSignOut(.claudeCode, credential: nil) }
     try await secrets.setSubscription(request.provider, nil)
+    await sessions.readAgain(.piDurable)
     return Done()
   }
   router.on(AnswerSignIn.self) { request, _ in
@@ -116,9 +119,16 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
       let flowID = UUID().uuidString.lowercased()
       let events = try harnessSignIn(request, answers: flows.open(flowID))
       let (relayed, continuation) = AsyncThrowingStream<SignInEvent, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
+      let runtime = request.runtime
       let relay = Task {
         defer { flows.close(flowID) }
-        do { for try await event in events { continuation.yield(event) } } catch {}
+        do {
+          for try await event in events {
+            // What it offers, its speeds above all, is the new sign-in's.
+            if case .finished = event, let runtime { await sessions.readAgain(runtime) }
+            continuation.yield(event)
+          }
+        } catch {}
         continuation.finish()
       }
       continuation.onTermination = { _ in relay.cancel() }
@@ -151,6 +161,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
         }, answers: answers)
         guard let credential = result["credential"] else { throw RuntimeError.failed("The sign-in returned nothing.") }
         try await secrets.setSubscription(provider, credential)
+        await sessions.readAgain(.piDurable)
         let signIn = await pi.signIns()?.first { $0.provider == provider }
           ?? SignIn(provider: provider, name: provider, kind: .subscription, connected: true)
         continuation.yield(.finished(signIn))

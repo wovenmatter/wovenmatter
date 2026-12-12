@@ -140,7 +140,8 @@ extension SessionManager {
 
   /// Gives `given` to the session `host` runs, each named against what its
   /// runtime offers once it is open: the model and permission mode, then the
-  /// thinking level among that model's own levels. Returns what it runs with,
+  /// thinking level among that model's own levels, then the speed, which is
+  /// left alone where the model does not offer it. Returns what it runs with,
   /// and whether a turn was running. A choice it refused, or left without a
   /// word (OpenCode a variant its model lacks), fails, saying what it runs
   /// with now: the others may have taken.
@@ -166,6 +167,7 @@ extension SessionManager {
         // Not asked for, so a refusal of it leaves the runtime's own level.
         try? await change(SessionChoices(thinking: level))
       }
+      if let speed = given.speed, speed != shown.speed { try await change(SessionChoices(speed: speed)) }
       if let refused = refusal(asked, shown) { throw ToolFailure(refused) }
     } catch {
       let (now, running, pending) = await host.inEffect()

@@ -30,7 +30,7 @@ func update(_ session: String, _ update: [String: Any]) {
 }
 
 /// A model, a permission mode and two speed switches, as Codex has them, and
-/// no thinking levels.
+/// no thinking levels. Only the large model offers Ultrafast (`offered`).
 var configOptions: [[String: Any]] = [
   ["id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-small",
    "options": [["value": "fake-small", "name": "Fake small"], ["value": "fake-large", "name": "Fake large"]]],
@@ -45,7 +45,27 @@ func speedSwitch(_ id: String, _ name: String) -> [String: Any] {
    "options": [["value": "off", "name": "Off"], ["value": "on", "name": "On"]]]
 }
 
+/// The options the current model offers: Ultrafast only on the large model,
+/// which another model turns off, as Codex's catalog has it for a model
+/// without that tier.
+@MainActor func offered() -> [[String: Any]] {
+  let large = configOptions.first { $0["id"] as? String == "model" }?["currentValue"] as? String == "fake-large"
+  if !large, let index = configOptions.firstIndex(where: { $0["id"] as? String == "ultrafast-mode" }) {
+    configOptions[index]["currentValue"] = "off"
+  }
+  return configOptions.filter { large || $0["id"] as? String != "ultrafast-mode" }
+}
+
 func file(_ session: String) -> URL { store.appendingPathComponent(session) }
+
+/// The model a session opens on, as Codex has it: its `model` setting
+/// (`CODEX_CONFIG`) when given, else the configured default.
+@MainActor func openingModel() {
+  guard let config = ProcessInfo.processInfo.environment["CODEX_CONFIG"],
+        let model = ((try? JSONSerialization.jsonObject(with: Data(config.utf8))) as? [String: Any])?["model"] as? String,
+        let index = configOptions.firstIndex(where: { $0["id"] as? String == "model" }) else { return }
+  configOptions[index]["currentValue"] = model
+}
 
 @MainActor func prompt(_ id: Any, _ session: String, _ text: String) {
   let number = (turns[session] ?? (Int((try? String(contentsOf: file(session), encoding: .utf8)) ?? "") ?? 0)) + 1
@@ -138,18 +158,25 @@ while let line = readLine() {
       send(["method": "_auth/status_update", "params": ["authStatus": ["kind": kind]]])
     }
   case "session/new":
+    openingModel()
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)
-    send(["id": id!, "result": ["sessionId": session, "configOptions": configOptions]])
+    send(["id": id!, "result": ["sessionId": session, "configOptions": offered()]])
   case "session/load":
     let session = params["sessionId"] as? String ?? ""
     guard FileManager.default.fileExists(atPath: file(session).path) else {
       send(["id": id!, "error": ["code": -32002, "message": "Resource not found"]])
       continue
     }
+    // With a model setting, the model it resumed on, before anything chooses another.
+    openingModel()
+    if ProcessInfo.processInfo.environment["CODEX_CONFIG"] != nil {
+      let resumedOn = configOptions.first { $0["id"] as? String == "model" }?["currentValue"] as? String ?? ""
+      try? resumedOn.write(to: file(session).appendingPathExtension("resumed"), atomically: true, encoding: .utf8)
+    }
     // A resumed session replays its history first.
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "replayed history"]])
-    send(["id": id!, "result": ["configOptions": configOptions]])
+    send(["id": id!, "result": ["configOptions": offered()]])
   case "session/prompt":
     let session = params["sessionId"] as? String ?? ""
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")
@@ -164,7 +191,7 @@ while let line = readLine() {
       }
       configOptions[index]["currentValue"] = params["value"]
     }
-    send(["id": id!, "result": ["configOptions": configOptions]])
+    send(["id": id!, "result": ["configOptions": offered()]])
   case "session/cancel":
     break
   default:

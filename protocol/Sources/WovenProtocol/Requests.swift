@@ -104,6 +104,9 @@ public struct StartSession: Request {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  /// One of the model's speeds (`SessionConfiguration.modelSpeeds`), for
+  /// its first turn on; one the model does not offer is left alone.
+  public var speed: String?
   /// The groups of Woven tools it may use.
   public var tools: Set<ToolGroup>?
   public var text: String
@@ -116,14 +119,15 @@ public struct StartSession: Request {
   /// branch from the default branch of `origin`, rather than in the folder.
   public var worktree: Bool
   public init(runtime: RuntimeKind, title: String, folderID: String? = nil, model: String? = nil, thinking: String? = nil,
-              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
-              context: String? = nil, fromMachine: String? = nil, worktree: Bool = false) {
+              permission: String? = nil, speed: String? = nil, tools: Set<ToolGroup>? = nil, text: String,
+              attachments: [Attachment] = [], context: String? = nil, fromMachine: String? = nil, worktree: Bool = false) {
     self.runtime = runtime
     self.title = title
     self.folderID = folderID
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
     self.tools = tools
     self.text = text
     self.attachments = attachments

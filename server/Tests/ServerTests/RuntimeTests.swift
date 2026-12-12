@@ -31,13 +31,14 @@ private func fakeAgent() throws -> String {
 }
 
 /// An ACP runtime that runs the fake agent, keeping its native sessions in `store`.
-/// `capabilities` replaces the client capabilities Woven sends, when given.
+/// `capabilities` replaces the client capabilities Woven sends, when given;
+/// `environment` adds to the process's environment for each start.
 private func fakeRuntime(store: URL, kind: RuntimeKind = .codex, capabilities: JSONValue? = nil,
-                         environment: [String: String] = [:]) throws -> ACPRuntime {
+                         environment: @escaping @Sendable (RuntimeStart) -> [String: String] = { _ in [:] }) throws -> ACPRuntime {
   let executable = try fakeAgent()
-  return ACPRuntime(kind: kind, profile: { _ in
+  return ACPRuntime(kind: kind, profile: { start in
     var profile = ACPProfile(kind: kind, executable: executable, arguments: [],
-                             environment: environment.merging(["FAKE_ACP_STORE": store.path]) { $1 })
+                             environment: environment(start).merging(["FAKE_ACP_STORE": store.path]) { $1 })
     if let capabilities { profile.clientCapabilities = capabilities }
     return profile
   }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: {})
@@ -134,7 +135,7 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
   let client = try await machine.connect()
   let session = try await client.call(CreateSession(runtime: .codex, title: "Chat"))
 
-  let shown = try await client.call(ConfigureSession(sessionID: session.id))
+  let shown = try await client.call(ConfigureSession(sessionID: session.id, model: "fake-large"))
   #expect(shown.speeds.map(\.id) == ["standard", "fast-mode", "ultrafast-mode"])
   #expect(shown.speeds.map(\.name) == ["Standard", "Fast", "Ultrafast"])
   #expect(shown.speed == "standard")
@@ -152,13 +153,61 @@ func acpSpeedSwitchesAreOneChoiceSavedWithTheChat() async throws {
 func acpSpeedsOutsideASubscriptionAreNotOffered(kind: RuntimeKind, signIn: String) async throws {
   let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
   try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-  let runtime = try fakeRuntime(store: store, kind: kind, environment: ["FAKE_ACP_SIGN_IN": signIn])
+  let runtime = try fakeRuntime(store: store, kind: kind, environment: { _ in ["FAKE_ACP_SIGN_IN": signIn] })
   let machine = try await TestMachine.start(runtime: runtime)
   defer { machine.server.stopLater() }
   let client = try await machine.connect()
   let session = try await client.call(CreateSession(runtime: kind, title: "Chat"))
   let shown = try await client.call(ConfigureSession(sessionID: session.id, speed: "fast-mode"))
   #expect(shown.speeds.isEmpty && shown.speed == nil)
+}
+
+/// Each model's speeds are read once per machine, before any chat starts, so a
+/// new chat offers them at once, its first turn runs at the speed picked
+/// before it, and a chat reopened after a restart offers its model's speeds
+/// before its runtime runs.
+@Test(.timeLimit(.minutes(1)))
+func speedsAreKnownBeforeAnySessionStarts() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let first = try await TestMachine.start(runtime: try fakeRuntime(store: store))
+  let client = try await first.connect()
+  let offered = try #require(try await client.call(GetRuntimeConfiguration(runtime: .codex)))
+  #expect(offered.modelSpeeds.mapValues { $0.map(\.id) }
+    == ["fake-small": ["standard", "fast-mode"], "fake-large": ["standard", "fast-mode", "ultrafast-mode"]])
+
+  let fast = try await client.call(StartSession(runtime: .codex, title: "Chat", model: "fake-large", speed: "ultrafast-mode",
+                                                text: "hello"))
+  #expect(try await client.call(ConfigureSession(sessionID: fast.id)).speed == "ultrafast-mode")
+  // The runtime last reports another model, whose speeds are not the chat's.
+  _ = try await client.call(StartSession(runtime: .codex, title: "Other", model: "fake-small", text: "hello"))
+  await first.server.stop()
+
+  let second = try await TestMachine.start(folder: first.folder, runtime: try fakeRuntime(store: store))
+  defer { second.server.stopLater() }
+  let reopened = try await (try await second.connect()).subscribe(SubscribeSession(sessionID: fast.id))
+  #expect(reopened.reply.configuration.speeds.map(\.id) == ["standard", "fast-mode", "ultrafast-mode"])
+  #expect(reopened.reply.configuration.speed == "ultrafast-mode")
+}
+
+/// Codex resumes a thread on its `model` setting, so the chat's model is that
+/// setting for the process, and the thread resumes on it rather than on the
+/// person's configured default.
+@Test(.timeLimit(.minutes(1)))
+func codexResumesOnTheChatsModel() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("fake-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let runtime = try fakeRuntime(store: store, environment: codexEnvironment)
+  let directory = store.path
+  let opened = try await runtime.open(RuntimeStart(sessionID: "chat", directory: directory, nativeHandle: nil))
+  let handle = opened.nativeHandle
+  await opened.stop()
+
+  let resumed = try await runtime.open(RuntimeStart(sessionID: "chat", directory: directory, nativeHandle: handle,
+                                                    choices: SessionChoices(model: "fake-large")))
+  defer { Task { await resumed.stop() } }
+  let resumedOn = try String(contentsOf: store.appendingPathComponent(handle).appendingPathExtension("resumed"), encoding: .utf8)
+  #expect(resumedOn == "fake-large")
 }
 
 /// A Pi Durable turn's reply reports what it used, which is not saved: its

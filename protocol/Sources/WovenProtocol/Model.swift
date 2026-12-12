@@ -1122,6 +1122,10 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
   /// The speeds the current model offers this account, slowest first, the
   /// first being its standard speed; empty when it offers only one.
   public var speeds: [SessionOption]
+  /// Each model's speeds on the machine's sign-in, for those with more than
+  /// one, as its server last read them: what a new chat offers before its
+  /// runtime starts (`GetRuntimeConfiguration`); empty elsewhere.
+  public var modelSpeeds: [String: [SessionOption]]
   public var commands: [SessionCommand]
   /// The session's goal, so a goal set or cleared from any UI reaches every
   /// open view at once.
@@ -1135,7 +1139,7 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
 
   public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, speed: String? = nil,
               models: [SessionOption] = [], thinkingLevels: [SessionOption] = [], permissionModes: [SessionOption] = [],
-              speeds: [SessionOption] = [], commands: [SessionCommand] = [],
+              speeds: [SessionOption] = [], modelSpeeds: [String: [SessionOption]] = [:], commands: [SessionCommand] = [],
               goal: String? = nil, awaitingOptions: Bool? = nil, runtime: RuntimeKind? = nil) {
     self.model = model
     self.thinking = thinking
@@ -1145,6 +1149,7 @@ public struct SessionConfiguration: Codable, Sendable, Hashable {
     self.thinkingLevels = thinkingLevels
     self.permissionModes = permissionModes
     self.speeds = speeds
+    self.modelSpeeds = modelSpeeds
     self.commands = commands
     self.goal = goal
     self.awaitingOptions = awaitingOptions
