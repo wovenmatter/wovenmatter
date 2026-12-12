@@ -166,7 +166,7 @@ when an intentional design change is accepted.
   opening a project replaces the bot list again. The row is selected while the list is
   open. The list's header reads "Bots" with the bot count and the bots' host; right-click
   it or the Bots row for New group… and Bot settings…. Without a host the list is one
-  Set up bots row. A bot's row is the size of a chat row: its icon and name with the last
+  Set up bots row. A bot's row in this list shows its icon and name with the last
   message's time at the far right, then one line of that message under them. The last message
   is the newest sent or received in its main channel or, while its threads are hidden, in any
   of them. It
@@ -454,9 +454,16 @@ when an intentional design change is accepted.
   The logo sits on the rows' icon line. On a content-rail page, what follows the header
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
-  has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. A row's time, like every time
-  something happened, is the time of day today and the weekday for the six days before; older
+  has 8 points above and below. Rows have 12 points of horizontal padding. Bot list,
+  note and app rows are 54 points tall. Empty and status rows are at least that tall.
+  Chats use three lines in both the Inbox and projects, even within a single project.
+  The first shows the folder icon and project name (No project if unfiled), indicators
+  and the time at the right. Bot chats in the Inbox show their channel or bot in place
+  of the project. The 14-point title has the whole middle line. On the last line
+  the device icon and name sit at the left and the harness logo at the right, with
+  the most recently linked GitHub PR number just before it when present. Both
+  metadata lines use 11.5-point type. A row's time, like every time something
+  happened, is the time of day today and the weekday for the six days before. Older
   ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
   the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
   a project does; opening an item from them opens it in the main area. The pages that fill the window sit along the bottom of the

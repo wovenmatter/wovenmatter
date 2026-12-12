@@ -134,6 +134,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var lastActivityAt: Date
   /// The start of its last user or assistant message.
   public var preview: String?
+  /// The latest GitHub pull request linked in the chat, from the Library index.
+  public var pullRequestNumber: Int?
   /// Its newest item is not the person's own message and came after they
   /// last read it.
   public var unread: Bool
@@ -160,7 +162,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               speed: String? = nil, archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
+              preview: String? = nil, pullRequestNumber: Int? = nil, unread: Bool = false, settledOrder: String? = nil,
               inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
@@ -181,6 +183,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.createdAt = createdAt
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
+    self.pullRequestNumber = pullRequestNumber
     self.unread = unread
     self.settledOrder = settledOrder
     self.inboxPinOrder = inboxPinOrder

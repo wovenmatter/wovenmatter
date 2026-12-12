@@ -19,6 +19,17 @@ public struct LibraryLink: Equatable, Sendable {
 public enum LibraryLinks {
   public static let maximumPerMessage = 200
 
+  /// Indexed candidates in reverse message order. Only a GitHub pull request
+  /// path counts, including links to its files, commits or comments.
+  static func pullRequestNumber(_ links: String) -> Int? {
+    for link in links.split(separator: "\n") {
+      guard let match = link.prefixMatch(of: #/(?i)https?://github\.com/[a-z0-9-]+/[a-z0-9_.-]+/pull/([1-9][0-9]*)(?:[/?#]|$)/#),
+            let number = Int(match.1) else { continue }
+      return number
+    }
+    return nil
+  }
+
   /// The links in `content`, in the order they appear, each address once,
   /// with the first text any of its Markdown links gives it.
   public static func links(in content: String) -> [LibraryLink] {

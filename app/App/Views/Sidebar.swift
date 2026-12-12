@@ -1668,7 +1668,7 @@ struct ConversationListMeta: Equatable, Sendable {
             let name = folder.projectName.trimmingCharacters(in: .whitespacesAndNewlines)
             projectLabel = name.isEmpty ? "Untitled project" : name
         } else {
-            projectLabel = "All projects"
+            projectLabel = "No project"
         }
 
         return ConversationListMeta(
@@ -1720,6 +1720,9 @@ struct ConversationRowAccessibility: Equatable, Sendable {
             details.append("Runtime \(runtime)")
         }
         details.append("Location \(meta.locationLabel)")
+        if let number = conversation.pullRequestNumber {
+            details.append("Pull request #\(number)")
+        }
         if !preview.isEmpty {
             details.append("Last message \(preview)")
         }

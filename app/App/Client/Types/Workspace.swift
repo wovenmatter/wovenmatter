@@ -91,6 +91,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Something came that the person has not seen, as its owner lists it.
     var listedUnread: Bool
     var lastMessagePreview: String?
+    var pullRequestNumber: Int? = nil
     var lastMessageAt: Date?
     var isScheduledTask: Bool
     var folderID: String?

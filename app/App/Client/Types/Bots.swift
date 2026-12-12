@@ -116,6 +116,7 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let title: String
     let botName: String?
     let preview: String?
+    let pullRequestNumber: Int?
     let lastActivityAt: Date
     let unread: Bool
     /// Sort key for the latest settle action, or nil when the chat is unsettled.

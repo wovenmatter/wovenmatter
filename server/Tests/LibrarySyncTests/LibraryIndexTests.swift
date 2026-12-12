@@ -141,3 +141,26 @@ private let report = Attachment(name: "report.pdf", mimeType: "application/pdf",
     "Third source <https://source.dev/three>",
   ])
 }
+
+@Test func sessionShowsTheLatestLinkedGitHubPullRequestAcrossMessagesAndMachines() async throws {
+  let owner = try await makeLibrary("owner"), other = try await makeLibrary("other")
+  let chat = try await owner.createSession(runtime: .codex, title: "Sidebar")
+  let separate = try await owner.createSession(runtime: .codex, title: "Other")
+  _ = try await owner.appendItem(sessionID: chat.id, content: .userMessage(
+    text: "Issue #5 https://github.com/org/repo/issues/5 and `https://github.com/org/repo/pull/8`"))
+  #expect(try await owner.session(chat.id)?.pullRequestNumber == nil)
+  _ = try await owner.appendItem(sessionID: chat.id, content: .userMessage(
+    text: "Review https://github.com/org/repo/pull/12#discussion_r123"))
+  #expect(try await owner.session(chat.id)?.pullRequestNumber == 12)
+  _ = try await owner.appendItem(sessionID: chat.id, content: .assistantMessage(
+    text: "Updated [the PR](https://github.com/org/repo/pull/24/files?diff=split)"))
+  _ = try await owner.appendItem(sessionID: chat.id, content: .userMessage(
+    text: "Also https://github.com/org/repo/pull/30bad and https://github.com.evil.org/org/repo/pull/99"))
+  _ = try await owner.appendItem(sessionID: chat.id, content: .assistantMessage(text: "Done"))
+  try await sync(other, from: owner)
+  for library in [owner, other] {
+    let sessions = try await library.sessions()
+    #expect(sessions.first { $0.id == chat.id }?.pullRequestNumber == 24)
+    #expect(sessions.first { $0.id == separate.id }?.pullRequestNumber == nil)
+  }
+}

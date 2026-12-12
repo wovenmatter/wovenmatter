@@ -677,7 +677,7 @@ final class BotsStore {
             }
             return BotChatSummary(
                 sessionID: record.id, target: target, kind: chat.kind, title: title,
-                botName: botName, preview: record.lastMessagePreview,
+                botName: botName, preview: record.lastMessagePreview, pullRequestNumber: record.pullRequestNumber,
                 lastActivityAt: record.lastMessageAt ?? chat.session.lastActivityAt, unread: record.unread,
                 settledOrder: record.settledOrder, inboxPinOrder: record.inboxPinOrder)
         }

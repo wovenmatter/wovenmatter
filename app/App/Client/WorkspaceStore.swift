@@ -369,6 +369,7 @@ final class WorkspaceStore {
             agentID: kind.map { WorkspaceAgent.id(machineID: session.machineID, runtime: $0) }, runtimeKind: kind,
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
+            pullRequestNumber: session.pullRequestNumber,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
             pinOrder: session.pinOrder, isArchived: session.archived, settledOrder: session.settledOrder,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),

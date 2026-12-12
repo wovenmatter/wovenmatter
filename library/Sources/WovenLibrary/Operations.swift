@@ -175,7 +175,11 @@ extension Library {
           OR (kind = 'notice' AND json_extract(body, '$.notice.kind') IN ('turnEnded', 'interrupted')))
           ORDER BY sequence DESC LIMIT 1), s.created_at) END AS active_at,
       COALESCE(last.created_at, s.created_at) AS shown_at, last.kind AS last_kind,
-      substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text
+      substr(json_extract(message.body, '$.text'), 1, 400) AS preview_text,
+      (SELECT group_concat(url, char(10)) FROM (
+        SELECT url FROM library_items WHERE session_id = s.id AND url LIKE 'http%://github.com/%/%/pull/%'
+        ORDER BY sequence DESC, length(id) DESC, id DESC
+      )) AS pull_request_links
     FROM sessions s
     LEFT JOIN session_items last ON last.id = (
       SELECT id FROM session_items WHERE session_id = s.id AND deleted = 0 AND \(shownItem)
@@ -1040,6 +1044,7 @@ extension Library {
                    archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
+                   pullRequestNumber: row.text("pull_request_links").flatMap(LibraryLinks.pullRequestNumber),
                    unread: unread, settledOrder: settled ? row.text("settled_order") : nil,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),

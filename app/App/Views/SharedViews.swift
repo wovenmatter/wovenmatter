@@ -516,7 +516,10 @@ struct ConversationRow: View {
         } label: {
             ConversationRowLabel(
                 title: presentation.title,
-                subtitle: meta.agentLabel,
+                project: meta.projectLabel,
+                device: meta.locationLabel,
+                harness: meta.agentLabel,
+                pullRequestNumber: conversation.pullRequestNumber,
                 time: presentation.time,
                 glyph: agentGlyph,
                 harnessLogo: harnessLogo,
@@ -622,14 +625,17 @@ struct UnreadDot: View {
     }
 }
 
-/// Chats and bot chats show the title and indicators above the agent or bot and time.
+/// The same three lines in a project and the Inbox. Only the top line
+/// changes on hover, so the title always has the full width.
 struct ConversationRowLabel: View {
     let title: String
-    let subtitle: String
+    let project: String
+    let device: String
+    let harness: String
+    let pullRequestNumber: Int?
     let time: String
     let glyph: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
-    /// The session whose timers show beside the title.
     var sessionID: String? = nil
     let unread: Bool
     let selected: Bool
@@ -639,47 +645,54 @@ struct ConversationRowLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
+            HStack(spacing: 5) {
+                LucideIcon(glyph: sessionID == nil ? glyph : .folder, size: 12)
+                Text(project)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
                 if unread { UnreadDot() }
                 if let hoverAction {
                     // Reserve the overlaid button's width without changing the row height.
                     hoverAction.label.hidden().frame(height: 0)
+                } else {
+                    Text(time).monospacedDigit().fixedSize()
                 }
             }
+            Text(title)
+                .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 5) {
+                LucideIcon(glyph: .monitor, size: 12)
+                Text(device)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let pullRequestNumber {
+                    HStack(spacing: 3) {
+                        LucideIcon(glyph: .gitBranch, size: 12)
+                        Text("#\(pullRequestNumber)").monospacedDigit()
+                    }
+                    .foregroundStyle(WovenPalette.foreground)
+                    .fixedSize()
+                }
                 Group {
                     if let harnessLogo {
-                        HarnessLogoIcon(logo: harnessLogo, size: 13)
+                        HarnessLogoIcon(logo: harnessLogo, size: 14)
                     } else {
-                        LucideIcon(glyph: glyph, size: 12)
-                            .foregroundStyle(WovenPalette.foreground)
+                        LucideIcon(glyph: glyph, size: 14)
                     }
                 }
-                .frame(width: 13, height: 13)
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text(time)
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .monospacedDigit()
-                    .fixedSize()
+                .help(harness)
             }
         }
+        .lineLimit(1)
+        .font(.system(size: 11.5))
+        .foregroundStyle(WovenPalette.foreground.opacity(0.74))
         .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
     }
 }
 
 extension View {
-    /// The size and background of a chat row, which a bot's row in the bot list shares.
+    /// Shared padding and background for chat rows and the two-line bot list.
     func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
         padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -702,6 +715,7 @@ struct BotChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     let chat: BotChatSummary
+    let device: String
     let selected: Bool
     let isRunning: Bool
     /// Settle or Un-settle on hover in the Inbox.
@@ -718,12 +732,16 @@ struct BotChatRow: View {
         case .forumThread: ("Forum", .messageSquare, "Untitled thread")
         }
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
+        let time = shortTime(chat.lastActivityAt)
         let hoverAction = hovered ? inboxAction : nil
         Button(action: action) {
             ConversationRowLabel(
                 title: title,
-                subtitle: subtitle,
-                time: shortTime(chat.lastActivityAt),
+                project: subtitle,
+                device: device,
+                harness: "Bots",
+                pullRequestNumber: chat.pullRequestNumber,
+                time: time,
                 glyph: glyph,
                 unread: chat.unread,
                 selected: selected,
@@ -745,7 +763,9 @@ struct BotChatRow: View {
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
+        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, device, time,
+                              chat.pullRequestNumber.map { "Pull request #\($0)" },
+                              chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
@@ -775,7 +795,7 @@ struct InboxRowAction {
     static func unsettle(_ action: @escaping () -> Void) -> Self { Self(title: "Un-settle", glyph: .rotate, action: action) }
 }
 
-/// An Inbox row's hover button above the time.
+/// An Inbox row's hover button takes the time's place.
 struct InboxRowActionButton: View {
     @Environment(\.wovenTheme) private var theme
     @State private var hovered = false
@@ -792,7 +812,7 @@ struct InboxRowActionButton: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help(rowAction.title)
-        .padding(.top, 6)
+        .padding(.top, 5)
         .padding(.trailing, 6)
     }
 }

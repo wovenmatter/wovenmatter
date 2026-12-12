@@ -922,6 +922,9 @@ apps and visual replies are not in it.
   address written in the message: a Markdown link or image, a reference
   definition, an autolink or a bare URL, outside code, on neither the machine
   itself nor a name reserved for examples. A path in text is never an item.
+- A session reports the number of the most recent GitHub pull request linked
+  in its indexed messages. The library derives it from the same local index on
+  each machine. This needs no GitHub request or separate synced field.
 - `library.items` reads the index with any of the filters combined (sender,
   place, runtime, kind, time, words) and a page at a time.
 
