@@ -37,6 +37,10 @@ export class HostChannel {
     this.#timeoutMs = options.timeoutMs ?? HOST_TIMEOUT_MS;
   }
 
+  get pending(): boolean {
+    return this.#pending.size > 0;
+  }
+
   get connected(): boolean {
     return this.#send !== undefined;
   }

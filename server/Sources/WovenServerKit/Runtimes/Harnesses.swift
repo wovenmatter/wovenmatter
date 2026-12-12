@@ -144,7 +144,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
   let name = harness?.displayName ?? kind.rawValue
   let adapter = prefix.appendingPathComponent("bin").appendingPathComponent(harness?.command ?? "")
   let key = adapter.path
-  @Sendable func cli() -> String? { harness?.cliCommand.flatMap(findCLI) }
+  @Sendable func cliPath() -> String? { harness?.cliCommand.flatMap(findCLI) }
   @Sendable func hasAdapter() -> Bool { FileManager.default.isExecutableFile(atPath: adapter.path) }
   @Sendable func installTask(_ cli: String) async -> Task<Void, any Error> {
     await AdapterInstalls.shared.start(key, cli: cli) {
@@ -153,15 +153,16 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     }
   }
   return ACPRuntime(kind: kind, profile: { start in
-    guard let harness, let cli = cli() else {
+    guard let harness, let cli = cliPath() else {
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
     return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment(start).merging([cliVariable: cli]) { $1 },
+                      launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
                       isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
-    let cli = cli()
+    let cli = cliPath()
     var installing = false, failure: String?
     if let cli, !hasAdapter() {
       failure = await AdapterInstalls.shared.failure(key, cli: cli)
@@ -181,8 +182,8 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
     // The CLI is installed when it is missing and updated only when everything
     // is here already (the person asked for an update); a missing adapter is
     // installed alone.
-    if cli() == nil || hasAdapter() { try await installCLI(harness) }
-    guard let cli = cli() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
+    if cliPath() == nil || hasAdapter() { try await installCLI(harness) }
+    guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     await AdapterInstalls.shared.forget(key)
     try await installTask(cli).value
   })
@@ -262,7 +263,8 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
     let permission = start.choices.permission.flatMap { choice in modes.contains { $0.id == choice } ? choice : nil }
       ?? harness.defaultPermission ?? "auto"
     return ACPProfile(kind: kind, executable: grok, arguments: ["--permission-mode", permission] + harness.arguments,
-                      environment: [:], launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
+                      environment: [:], launchFiles: { RuntimeFiles([ChildProcess.find(harness.command) ?? ""]) },
+                      launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
                       logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }

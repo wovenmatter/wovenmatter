@@ -227,3 +227,10 @@ public protocol RuntimeSession: Sendable {
   /// Ends the process. The native session stays for a later resume.
   func stop() async
 }
+
+/// A live process knows which installation it loaded and whether it has
+/// work outside the host's current turn.
+protocol UpdatableSession: RuntimeSession {
+  var outdated: Bool { get }
+  func idleForUpdate() async -> Bool
+}

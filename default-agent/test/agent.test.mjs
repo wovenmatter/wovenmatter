@@ -22,6 +22,7 @@ test('a conversation survives a process restart', async t => {
   const first = startAgent(t, { data, cwd });
   const { result: { sessionId } } = await first.request('session/new', { cwd, mcpServers: [] });
   assert.equal((await first.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'one' }] })).result.stopReason, 'end_turn');
+  assert.equal((await first.request('woven/idle', { sessionId })).result, true);
   await first.stop();
 
   const second = startAgent(t, { data, cwd });

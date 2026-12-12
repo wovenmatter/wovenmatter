@@ -55,6 +55,7 @@ export type BotsRuntime = {
   readonly settings: SettingsStore;
   /** Startup environment reconcile (in the background; never rejects). */
   readonly reconciled: Promise<void>;
+  idleForUpdate(): Promise<boolean>;
   close(): Promise<void>;
 };
 
@@ -440,6 +441,12 @@ export async function startRuntime(
       forum: room,
       settings,
       reconciled,
+      async idleForUpdate() {
+        const stillIdle = server!.idleCheckpoint();
+        await room.idle();
+        const active = await opened.activeWork();
+        return !active && stillIdle() && !host.pending && !room.busy && !memory?.busy && !opened.titles?.busy;
+      },
       async close() {
         await server?.close();
         runs.close();

@@ -17,18 +17,26 @@ public final class OpenCodeRuntime: Runtime {
 
   private let folder: URL
   private let explicitExecutable: URL?
-  private let host: OpenCodeHost
+  // New opens share the updated server. Existing users retain the old
+  // host until each releases it, so another chat's turn is never stopped.
+  private let current = Mutex<(RuntimeFiles, OpenCodeHost)?>(nil)
 
   /// `dataFolder` is the server's; OpenCode's process keeps its state and log
   /// in a folder of its own inside it.
   public init(dataFolder: URL, executable: URL? = nil) {
     folder = dataFolder.appending(path: "opencode", directoryHint: .isDirectory)
     explicitExecutable = executable
-    host = OpenCodeHost(folder: folder)
   }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
     guard let executable else { throw RuntimeError.failed("OpenCode is not installed.") }
+    let files = RuntimeFiles([executable.path])
+    let host = current.withLock { current in
+      if let current, current.0 == files { return current.1 }
+      let host = OpenCodeHost(folder: folder)
+      current = (files, host)
+      return host
+    }
     let (client, generation) = try await host.acquire(executable: executable, tools: start.tools)
     do {
       let handle: String
@@ -54,7 +62,10 @@ public final class OpenCodeRuntime: Runtime {
                                body: .object(["value": .string(instructions)]))
       }
       let session = OpenCodeSession(handle: handle, directory: start.directory, client: client, host: host,
-                                    generation: generation)
+                                    generation: generation, outdated: { [weak self] in
+                                      guard let path = self?.executable?.path else { return false }
+                                      return RuntimeFiles([path]) != files
+                                    })
       await host.register(session, generation: generation)
       if start.nativeHandle != nil && !start.choices.isEmpty {
         // A saved choice it refuses leaves it as it is; the session still opens.
@@ -86,7 +97,7 @@ public final class OpenCodeRuntime: Runtime {
     // A private server answers, so the person's background service is not started.
     var signedIn: Bool?
     var accounts: [RuntimeAccount] = []
-    if let listed = try? await Self.run(executable, ["auth", "list", "--standalone", "--format", "json"], environment: host.environment()),
+    if let listed = try? await Self.run(executable, ["auth", "list", "--standalone", "--format", "json"], environment: OpenCodeHost(folder: folder).environment()),
        listed.status == 0, case .array(let integrations)? = try? OpenCodeSSEParser.decode(listed.output) {
       signedIn = integrations.contains { !($0["connections"]?.array ?? []).isEmpty }
       // Each saved account, removable one at a time by its integration and credential ids.
@@ -144,6 +155,7 @@ public final class OpenCodeRuntime: Runtime {
 actor OpenCodeHost {
   private struct Server {
     let process: Process
+    let children: RuntimeChildren
     let input: Pipe
     let client: OpenCodeClient
     let generation: Int
@@ -190,6 +202,8 @@ actor OpenCodeHost {
     users += 1
     return (started.client, started.generation)
   }
+
+  func idleChildren() async -> Bool { await server?.children.idle() == true }
 
   func register(_ session: OpenCodeSession, generation: Int) {
     guard generation == server?.generation else {
@@ -281,8 +295,8 @@ actor OpenCodeHost {
       throw error
     }
 
-    let server = Server(process: process, input: input, client: OpenCodeClient(base: address, password: password),
-                        generation: current)
+    let server = Server(process: process, children: await RuntimeChildren(process.processIdentifier), input: input,
+                        client: OpenCodeClient(base: address, password: password), generation: current)
     self.server = server
     connected = false
     eventTask = Task { await self.follow(server.client, generation: current) }
@@ -374,7 +388,15 @@ actor OpenCodeHost {
 
 // MARK: One session
 
-final class OpenCodeSession: RuntimeSession {
+final class OpenCodeSession: UpdatableSession {
+  private let changed: @Sendable () -> Bool
+  var outdated: Bool { changed() }
+
+  func idleForUpdate() async -> Bool {
+    guard await host.idleChildren() else { return false }
+    return state.withLock { !$0.running && !$0.reloading && $0.prompts.isEmpty && $0.children.isEmpty && $0.outstanding.isEmpty }
+  }
+
   private struct Pending {
     /// The OpenCode session that asked: this one or one of its subagents.
     var sessionID: String
@@ -387,6 +409,8 @@ final class OpenCodeSession: RuntimeSession {
     var prompts: [String: Pending] = [:]
     var configuration = SessionConfiguration()
     var variants: [String: [String]] = [:]
+    var children = Set<String>()
+    var outstanding = Set<String>()
     var running = false
     var ended = false
     var reloading = false
@@ -401,7 +425,9 @@ final class OpenCodeSession: RuntimeSession {
   private let generation: Int
   private let state = Mutex(State())
 
-  init(handle: String, directory: String, client: OpenCodeClient, host: OpenCodeHost, generation: Int) {
+  init(handle: String, directory: String, client: OpenCodeClient, host: OpenCodeHost, generation: Int,
+       outdated: @escaping @Sendable () -> Bool = { false }) {
+    changed = outdated
     nativeHandle = handle
     self.directory = directory
     self.client = client
@@ -530,6 +556,24 @@ final class OpenCodeSession: RuntimeSession {
 
   /// One event of this session, or of one of its subagents (`sessionID`).
   func receive(_ event: JSONValue, from sessionID: String) {
+    state.withLock { state in
+      if let id = event["data"]?["id"]?.string {
+        let key = sessionID + "/" + id
+        switch event["type"]?.string {
+        case "session.tool.input.started", "session.tool.called": state.outstanding.insert(key)
+        case "session.tool.success", "session.tool.failed": state.outstanding.remove(key)
+        default: break
+        }
+      }
+      if sessionID != nativeHandle {
+        switch event["type"]?.string {
+        case "session.execution.started": state.children.insert(sessionID)
+        case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.deleted":
+          state.children.remove(sessionID)
+        default: break
+        }
+      }
+    }
     let data = event["data"] ?? .null
     switch event["type"]?.string {
     case "permission.asked":

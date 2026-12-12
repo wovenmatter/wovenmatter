@@ -746,3 +746,61 @@ func aHistoryRuntimesTurnAsksForItsUsageToBeRead() async throws {
     #expect(told.withLock { $0 } == 2)
   }
 }
+
+@Test(.timeLimit(.minutes(1)))
+func updatedHarnessWaitsForApprovalThenResumesWithoutReplayingOrReplacingHistory() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("updated-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  let marker = store.appendingPathComponent("cli")
+  try Data("original".utf8).write(to: marker)
+  let executable = try fakeAgent()
+  let runtime = ACPRuntime(kind: .codex, profile: { _ in
+    ACPProfile(kind: .codex, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path],
+               launchFiles: { RuntimeFiles([marker.path]) })
+  }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: {})
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: .codex, title: "Updating"))
+  _ = try await client.call(ConfigureSession(sessionID: chat.id, model: "fake-large", permission: "auto"))
+  try await turn(client, chat.id, "one")
+  let handle = try #require(try await machine.server.library.nativeSession(for: chat.id)?.handle)
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: chat.id))
+  _ = try await client.call(SendTurn(sessionID: chat.id, text: "needs permission"))
+  for try await event in subscription.events {
+    if case .awaiting(let prompt) = event {
+      try Data("updated".utf8).write(to: marker, options: .atomic)
+      await machine.server.sessions.openHost(for: chat.id)?.checkUpdate(.codex)
+      _ = try await client.call(AnswerPrompt(sessionID: chat.id, promptID: prompt.id, answer: .option("allow")))
+    }
+    if event == .runState(.idle) { break }
+  }
+  try await client.unsubscribe(subscription.id)
+  try await turn(client, chat.id, "three")
+  try await turn(client, chat.id, "four")
+  let replies = assistantTexts(try await client.call(SessionItems(sessionID: chat.id)))
+  let pids = replies.compactMap { $0.split(separator: " ").dropFirst().first }
+  try #require(pids.count == 4)
+  #expect(pids[0] == pids[1] && pids[1] != pids[2] && pids[2] == pids[3])
+  #expect(replies[2].hasSuffix("turn 3: three"))
+  #expect(try await machine.server.library.nativeSession(for: chat.id)?.handle == handle)
+  let saved = try await machine.server.library.session(chat.id)
+  #expect(saved?.model == "fake-large" && saved?.permission == "auto")
+
+  // An external replacement with no installer callback is noticed at send.
+  try Data("changed again".utf8).write(to: marker, options: .atomic)
+  try FileManager.default.removeItem(at: store.appendingPathComponent(handle))
+  let refused = await #expect(throws: ProtocolError.self) {
+    _ = try await client.call(SendTurn(sessionID: chat.id, text: "do not deliver"))
+  }
+  #expect(refused?.code == .nativeSessionGone)
+  #expect(try await machine.server.library.nativeSession(for: chat.id)?.handle == handle)
+  #expect(assistantTexts(try await client.call(SessionItems(sessionID: chat.id))) == replies)
+}
+
+@Test func updateChecksDescendantsAndOrphansAndRequiresCompleteProcessRows() {
+  let snapshot = "10 1 10\n11 10 10\n12 11 12\n13 1 10\n14 1 14"
+  #expect(RuntimeChildren.children(10, in: snapshot) == [11, 12, 13])
+  #expect(RuntimeChildren.children(99, in: snapshot) == nil)
+  #expect(RuntimeChildren.children(10, in: snapshot + "\n15 10") == nil)
+}

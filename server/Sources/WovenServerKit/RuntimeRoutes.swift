@@ -43,6 +43,7 @@ func registerRuntimes(_ router: inout Router, sessions: SessionManager, secrets:
       throw ProtocolError(.badRequest, "This machine has no \(request.runtime.rawValue) runtime.")
     }
     try await runtime.install()
+    await sessions.installed(request.runtime)
     return await runtime.status()
   }
 

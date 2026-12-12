@@ -22,6 +22,7 @@ struct ACPProfile: Sendable {
   var executable: String
   var arguments: [String]
   var environment: [String: String]
+  var launchFiles: (@Sendable () -> RuntimeFiles)?
   var protocolVersion: Int = 1
   /// The client capabilities sent with `initialize`. Forms (`elicitation/create`)
   /// reach the chat as prompts. Context compactions come as ACP's own
@@ -123,13 +124,19 @@ actor ACPConnection {
     }
   }
 
-  func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+  func request(_ method: String, _ params: JSONValue, timeout: Duration? = nil) async throws -> JSONValue {
     if closed { throw RuntimeError.failed("The runtime's process has ended.") }
     nextID += 1
     let id = nextID
     let message = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": params])
     return try await withCheckedThrowingContinuation { continuation in
       pending[id] = continuation
+      if let timeout {
+        Task {
+          try? await Task.sleep(for: timeout)
+          self.pending.removeValue(forKey: id)?.resume(throwing: RuntimeError.failed("The runtime did not answer in time."))
+        }
+      }
       child.send(Self.text(message))
     }
   }
@@ -147,6 +154,7 @@ actor ACPConnection {
                                   "error": .object(["code": .integer(Int64(code)), "message": .string(message)])])))
   }
 
+  var hasRequests: Bool { !pending.isEmpty }
   var isClosed: Bool { closed }
 
   func stop() async {
@@ -189,7 +197,7 @@ actor ACPConnection {
 }
 
 /// One ACP native session and its process, kept alive between turns.
-final class ACPSession: RuntimeSession, @unchecked Sendable {
+final class ACPSession: UpdatableSession, @unchecked Sendable {
   let nativeHandle: String
   /// Where it works.
   let directory: String
@@ -198,13 +206,29 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
   private let connection: ACPConnection
   private let profile: ACPProfile
   private let state: ACPState
+  private let files: RuntimeFiles?
+  private let children: RuntimeChildren?
+
+  var outdated: Bool { files != profile.launchFiles?() }
+
+  func idleForUpdate() async -> Bool {
+    guard let children, await children.idle() else { return false }
+    if profile.kind == .piDurable {
+      let result = try? await connection.request("woven/idle", .object(["sessionId": .string(nativeHandle)]), timeout: .seconds(2))
+      guard result?.bool == true else { return false }
+    }
+    guard await !connection.hasRequests else { return false }
+    return await state.idleForUpdate
+  }
 
   var configuration: SessionConfiguration {
     get async { await state.configuration }
   }
 
-  private init(nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
+  private init(files: RuntimeFiles?, children: RuntimeChildren?, nativeHandle: String, directory: String, connection: ACPConnection, profile: ACPProfile, state: ACPState,
                events: AsyncStream<RuntimeEvent>, emit: AsyncStream<RuntimeEvent>.Continuation) {
+    self.files = files
+    self.children = children
     self.nativeHandle = nativeHandle
     self.directory = directory
     self.connection = connection
@@ -215,6 +239,7 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
   }
 
   static func open(profile: ACPProfile, start: RuntimeStart) async throws -> ACPSession {
+    let files = profile.launchFiles?()
     let child = try ChildProcess(executable: profile.executable, arguments: profile.arguments, directory: start.directory,
                                  environment: profile.environment, logFile: profile.logFile)
     let connection = ACPConnection(child: child)
@@ -267,6 +292,9 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
           params["sessionId"] = .string(existing)
           let loaded = try await connection.request("session/load", .object(params))
           await state.setReplaying(false)
+          if let returned = loaded["sessionId"]?.string, returned != existing {
+            throw RuntimeError.failed("The adapter resumed a different session.")
+          }
           await state.capture(loaded)
         } catch let error as ACPError where profile.isMissingSession(error) {
           throw RuntimeError.nativeSessionGone
@@ -281,7 +309,8 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         await state.capture(created)
       }
       await state.setSession(handle)
-      let session = ACPSession(nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
+      let children = files == nil ? nil : await RuntimeChildren(child.pid)
+      let session = ACPSession(files: files, children: children, nativeHandle: handle, directory: start.directory, connection: connection, profile: profile, state: state,
                                events: events, emit: emit)
       if !start.choices.isEmpty { _ = try? await session.configure(start.choices) }
       return session
@@ -348,6 +377,15 @@ actor ACPState {
   private var subscriptionSignIn: Bool?
   /// Speeds asked for while Codex has not said its sign-in, waiting for it.
   private var signInWaiters: [CheckedContinuation<Void, Never>] = []
+
+  // Presentation closes unfinished tools at a turn boundary. Only the
+  // runtime's own terminal report makes them safe to retire.
+  private var outstanding = Set<String>()
+  private var threadActive = false
+  private var receiving = false
+  var idleForUpdate: Bool {
+    !receiving && !threadActive && !turnRunning && !ownTurn && tools.isEmpty && waiting.isEmpty && outstanding.isEmpty
+  }
 
   private var turnRunning = false
   /// The agent works on a turn it started by itself, with no `session/prompt` open.
@@ -762,6 +800,8 @@ actor ACPState {
   // MARK: Messages from the agent
 
   func receive(_ message: ACPConnection.Incoming) async {
+    receiving = true
+    defer { receiving = false }
     switch message {
     case .notification("session/update", let params):
       update(params["update"] ?? .null)
@@ -814,7 +854,10 @@ actor ACPState {
       return
     case "session_info_update":
       // Codex says when its thread goes idle.
-      if update["_meta"]?["codex"]?["threadStatus"]?["type"]?.string == "idle" { endOwnTurn() }
+      if !replaying, let status = update["_meta"]?["codex"]?["threadStatus"]?["type"]?.string {
+        threadActive = status == "active"
+        if status == "idle" { endOwnTurn() }
+      }
       return
     default:
       break
@@ -841,6 +884,7 @@ actor ACPState {
       let streamed = Self.merge(update, into: &call)
       let status = update["status"]?.string
       let finished = status == "completed" || status == "failed"
+      if finished { outstanding.remove(callID) } else { outstanding.insert(callID) }
       if status == "failed" { call.failed = true }
       // Streamed output travels as deltas, so a report that only adds output
       // does not resend the call.
@@ -916,6 +960,7 @@ actor ACPState {
     }
     let status = chunk ? nil : update["status"]?.string
     let ended = ["completed", "failed", "cancelled"].contains(status ?? "")
+    if ended { outstanding.remove(callID) } else { outstanding.insert(callID) }
     if status == "failed" || status == "cancelled" { call.failed = true }
     if status == "cancelled", call.output?.isEmpty ?? true { call.output = "The compaction stopped before it finished." }
     if call != before && (!ended || before == nil) {

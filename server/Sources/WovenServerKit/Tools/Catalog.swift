@@ -178,7 +178,7 @@ private func choiceValues(_ model: String?, _ thinking: String?, _ permission: S
 
 /// The arguments that choose them. Runtimes call the thinking level the
 /// reasoning or effort level too, so it is taken under each name.
-private let choiceInputs: [String: JSONValue] = [
+let choiceInputs: [String: JSONValue] = [
   "model": text("The model, by its id or name as `list_models` shows it."),
   "thinking": text("The thinking level, which runtimes also call the reasoning or effort level, by its id or name as `list_models` shows it."),
   "reasoning": text("The reasoning level: the same setting as `thinking`."),

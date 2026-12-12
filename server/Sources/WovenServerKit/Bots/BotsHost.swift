@@ -439,6 +439,8 @@ actor BotsHost {
     guard connection?.generation == current,
           let message = try? Wire.decoder.decode(JSONValue.self, from: Data(text.utf8)) else { return }
     switch message["type"]?.string {
+    case "runtime.updating":
+      restartRequested = true
     case "result", "error":
       guard let id = Self.idText(message["id"]), let waiting = pending.removeValue(forKey: id) else { return }
       let failure = message["type"]?.string == "error"

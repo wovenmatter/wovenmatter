@@ -68,6 +68,7 @@ describe("running chats", () => {
     hold();
     await server.request("message.send", { botId: bot.id, text: "hello" });
     await server.until(() => pushed(bot.id).length === 1);
+    expect(await app.idleForUpdate()).toBe(false);
     expect(pushed(bot.id)).toEqual([{ botId: bot.id, main: true, threads: [] }]);
     expect(await listed()).toEqual([{ botId: bot.id, main: true, threads: [] }]);
     letGo();
@@ -87,6 +88,7 @@ describe("running chats", () => {
     letGo();
     await server.until(() => pushed(bot.id).length === 4);
     expect(pushed(bot.id)[3]).toEqual(idle);
+    await expect.poll(() => app.idleForUpdate()).toBe(true);
   });
 
   it("says which Forum room has a bot's turn running, and never as the bot's own chats", async () => {
@@ -117,6 +119,7 @@ describe("running chats", () => {
     hold();
     await server.request("forum.post", { roomId: thread.roomId, text: "@Bot aside", mentions: [bot.id] });
     await server.until(() => forumPushed().length === 3);
+    expect(await app.idleForUpdate()).toBe(false);
     expect(forumPushed()[2]).toEqual([thread.roomId]);
     expect(await forumListed()).toEqual([thread.roomId]);
     expect(await listed()).toEqual([]);

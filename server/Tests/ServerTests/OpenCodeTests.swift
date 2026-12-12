@@ -883,3 +883,62 @@ private func schemaProblems(_ value: JSONValue, _ schema: JSONValue, at path: St
     .compactMap { event -> ToolCall? in if case .tool(_, let call, true) = event { call } else { nil } }.last
   #expect(stopped?.kind == .question && stopped?.failed == false)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func scheduledTaskSettingsRoundTripThroughMCP() async throws {
+  let (server, ui) = try await startServer(RecordedOpenCode())
+  defer { server.stopLater() }
+  let session = try await ui.call(CreateSession(runtime: .openCode, title: "Planner"))
+  _ = try await ui.call(UpdateSession(sessionID: session.id, tools: Set(ToolGroup.allCases)))
+  try await namePlannersNativeSession(session.id, in: server)
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "build", clearingThinking: false)
+  let socket = try ToolSocket(try #require(server.toolKeysForTests.access(.runtime(.openCode))))
+  func call(_ name: String, _ fields: [String: JSONValue], fails: Bool = false) async throws -> JSONValue {
+    let result = try #require(await socket.result(name, .object(fields), session: "ses_planner"))
+    #expect(result["isError"]?.bool == fails, "\(result)")
+    return result["structuredContent"] ?? .null
+  }
+  for tool in wovenToolCatalog() where ["create_scheduled_task", "change_scheduled_task"].contains(tool.name) {
+    for key in ["model", "thinking", "effort", "reasoning", "permission", "directory", "details"] {
+      #expect(tool.input["properties"]?[key] != nil)
+    }
+  }
+  let prompt = String(repeating: "Daily check. ", count: 25) + "End."
+  let result = try await call("create_scheduled_task", [
+    "title": .string("Morning"), "details": .string("Daily report"), "prompt": .string(prompt),
+    "runtime": .string("openCode"), "startsAt": .string("2039-02-03T06:00:00-05:00"),
+    "timeZone": .string("America/New_York"), "repeatUnit": .string("day"), "newSessionEachRun": .bool(true),
+    "directory": .string("/tmp"), "model": .string("example"), "reasoning": .string("medium"),
+    "permission": .string("build"), "enabled": .bool(false)])
+  let id = try #require(result["scheduleID"])
+  func read() async throws -> JSONValue {
+    let listing = try await call("list_schedules", ["scheduleID": id])
+    return try #require(listing["schedules"]?.array?.first)
+  }
+  let saved = try await read()
+  #expect(saved["prompt"]?.string == prompt)
+  #expect(saved["details"]?.string == "Daily report")
+  #expect(saved["directory"]?.string == "/tmp")
+  #expect(saved["model"]?.string == "example")
+  #expect(saved["thinking"]?.string == "medium")
+  #expect(saved["permission"]?.string == "build")
+  #expect(saved["machineID"]?.string == server.machineID)
+  #expect(saved["newSessionEachRun"]?.bool == true)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "thinking": .string("low"), "effort": .string("high")], fails: true)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "directory": .string("relative")], fails: true)
+  #expect(try await read() == saved)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "effort": .string("high"), "repeatInterval": .integer(2)])
+  let changed = try await read()
+  #expect(changed["thinking"]?.string == "high")
+  #expect(changed["permission"] == saved["permission"])
+  #expect(changed["repeatUnit"]?.string == "day" && changed["repeatInterval"]?.int == 2)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "repeatUnit": .string("none"),
+    "thinking": .string(""), "model": .string(""), "directory": .string(""), "details": .string(""), "permission": .string("")])
+  let cleared = try await read()
+  for key in ["model", "thinking", "permission", "directory", "details", "repeatUnit", "repeatInterval"] {
+    #expect(cleared[key] == nil)
+  }
+  try await server.library.setSessionChoices(session.id, model: nil, thinking: nil, permission: "plan", clearingThinking: false)
+  _ = try await call("change_scheduled_task", ["scheduleID": id, "permission": .string("build")], fails: true)
+  #expect(try await read() == cleared)
+}

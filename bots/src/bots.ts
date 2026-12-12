@@ -535,6 +535,8 @@ export class ThreadTitles {
     while (this.#inFlight.size) await Promise.all(this.#inFlight.values());
   }
 
+  get busy(): boolean { return this.#inFlight.size > 0; }
+
   async close(): Promise<void> {
     this.#abort.abort();
     await this.idle();
@@ -1275,16 +1277,15 @@ export class BotManager {
 
   /**
    * Live runs across every open bot: queued submissions plus running tasks, from Pi Durable's
-   * inspection. A graceful restart waits for this to reach zero (bounded), and Pi Durable resumes
-   * whatever is still live when the next process opens the bots.
+   * inspection. A failed inspection is never treated as idle.
    */
   async activeWork(): Promise<number> {
     let count = 0;
     for (const pending of [...this.#bots.values()]) {
       const bot = await pending.catch(() => undefined);
       if (!bot) continue;
-      const live = await bot.harness.inspect(ctx).catch(() => undefined);
-      if (live) count += live.submissions.length + live.tasks.length;
+      const live = await bot.harness.inspect(ctx);
+      count += live.submissions.length + live.tasks.length;
     }
     return count;
   }

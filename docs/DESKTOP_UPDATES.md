@@ -75,9 +75,35 @@ Reference: [publishing](https://sparkle-project.org/documentation/publishing/).
 
 ## Release pipeline
 
-`scripts/release-check.py` reports outdated dependencies and known
-vulnerabilities first. `scripts/cut-release.sh build X.Y.Z` then makes a fresh
-worktree of current `origin/main` on this Mac and compiles the production
+Release preparation consumes committed selections and runs only the read-only
+`scripts/release-check.py --security-only` assessment locally. The companion
+checker change must land before use. Report low and moderate findings. Triage
+exit 1 and hold for known exploitation, confirmed serious risk in shipped code
+or unresolved risk. Retry incomplete checks (exit 2) once, then hold on
+continued failure. Freshness checks and dependency PRs belong to maintenance.
+Release preparation never waits for merges or CI.
+
+Manual publication requires Trey's explicit approval of the exact notes and
+commit via the release skill. A separately authorized Mac Mini automation can
+run at 2 a.m. and noon in `America/New_York`. This repository installs no timer.
+The job uses `scripts/scheduled-release.py plan` and `execute --standing-authority`
+as described in the skill. It compares the latest public stable tag with the
+fetched main SHA. No advance means no release. Any advance counts, including
+documentation. Increment the patch digit, carrying into the minor number
+(0.6.9 to 0.7.0 and 0.9.9 to 0.10.0). Never select 1.0 automatically.
+
+The plan binds the public release ID, tag and commit, target version, main
+commit and security report. Later main advances wait for the next run. The
+Mac holds one local release lock throughout execution. Existing drafts,
+conflicting tags, changed baselines and signing failures stop automation.
+Investigate partial releases before retrying. Never automatically replace
+or delete their drafts or tags. Scheduled publication uses the runner's
+`--scheduled-notes` path after private verification. Only manual approval
+uses `--approved-notes`. Both paths verify again and read back the public
+release and exact notes.
+
+`scripts/cut-release.sh build X.Y.Z` makes a fresh
+worktree of the selected main commit on this Mac and compiles the production
 Release app with an ad-hoc signature and the release version, build number and
 source revision. The compile builds everything the app carries, including the
 Linux `woven-server` for x86_64 and aarch64 and the Linux Node record
@@ -152,7 +178,7 @@ files.
 
 `scripts/publish-release.sh` keeps downloaded draft bytes in a private local
 store, `~/Library/Caches/WovenMatter/ReleaseArtifacts/OWNER/REPO/RELEASE_ID-COMMIT`,
-so `--verify-only` followed by `--approved-notes` downloads each file once.
+so `--verify-only` followed by publication downloads each file once.
 Only bytes are stored, never a verification result. Every run reads fresh
 GitHub asset metadata, rehashes each copy, and discards corrupt, partial, or
 replaced bytes. A release that is not a private draft is refused before any
@@ -160,6 +186,6 @@ download. The script then repeats every checksum, provenance, update-signature,
 Developer ID, notarization and Gatekeeper check. Directly before publication
 the release ID, draft state, and every asset ID, size, digest, and upload time
 must still match the verified snapshot. Afterward the published description
-must match the approved file exactly; only CRLF line endings are normalized.
+must match the supplied file exactly; only CRLF line endings are normalized.
 The store for that release is then removed. A store for an abandoned draft can
 be deleted at any time.
