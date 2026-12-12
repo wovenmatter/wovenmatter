@@ -123,6 +123,9 @@ actor Scheduler {
     let now = now()
     var soonest = Self.longestSleep
     var reachable: Set<String>?
+    // Each session's next timer or wake-up, for the lists.
+    var waits: [String: SessionWaiting] = [:]
+    defer { sessions.board.setTimers(waits) }
     for item in items {
       // A chat moved to Trash has its timers and wake-ups paused; restoring it leaves them paused.
       if item.entry.kind == .timer || item.entry.kind == .wakeUp, item.entry.draft.enabled,
@@ -146,6 +149,10 @@ actor Scheduler {
         guard (try? await library.setNextFire(item.entry.id, at: next, stamp: item.stamp)) != nil else { continue }
       }
       guard let due = next else { continue }
+      if let sessionID = item.entry.draft.sessionID, item.entry.kind == .timer || item.entry.kind == .wakeUp,
+         waits[sessionID].flatMap(\.at).map({ due < $0 }) ?? true {
+        waits[sessionID] = SessionWaiting(kind: item.entry.kind == .timer ? .timer : .wakeUp, at: due)
+      }
       guard due <= now else {
         soonest = min(soonest, due.timeIntervalSince(now))
         continue

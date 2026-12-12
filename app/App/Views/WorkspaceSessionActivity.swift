@@ -1,4 +1,5 @@
 import SwiftUI
+import WovenProtocol
 
 extension EnvironmentValues {
     @Entry var workspaceApplicationModel: ApplicationModel? = nil
@@ -15,6 +16,31 @@ struct WorkspaceSessionIndicators: View {
                 Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(WovenPalette.foreground)
                     .help("Active timer").accessibilityLabel("Active timer")
             }
+        }
+    }
+}
+
+/// How long ago a running turn last showed output, counting each second,
+/// with "No output" before it once that is `SessionLiveStatus.quietAfter`
+/// or longer, unless the turn waits on something (`showsQuiet`).
+struct LiveOutputTime: View {
+    let output: LiveOutput
+    var showsQuiet = true
+
+    var body: some View {
+        if let at = output.at {
+            TimelineView(.periodic(from: at, by: 1)) { context in
+                let since = SessionLiveStatus.since(context.date.timeIntervalSince(at))
+                if showsQuiet, SessionLiveStatus.isQuiet(lastOutput: at, now: context.date) {
+                    Text("No output \(since)")
+                        .accessibilityLabel("No output for \(since)")
+                } else {
+                    Text(since)
+                        .accessibilityLabel(since == "now" ? "Output now" : "Last output \(since) ago")
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
         }
     }
 }

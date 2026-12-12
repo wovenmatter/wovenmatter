@@ -50,7 +50,9 @@ actor KeepAwake {
   }
 
   private func changed(_ state: SessionRunState) async {
-    if state.run == .running { running.insert(state.sessionID) } else { running.remove(state.sessionID) }
+    // Most changes say when a turn last showed output, which changes nothing here.
+    let changed = state.run == .running ? running.insert(state.sessionID).inserted : running.remove(state.sessionID) != nil
+    guard changed else { return }
     await update()
   }
 

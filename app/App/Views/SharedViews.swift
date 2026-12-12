@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WovenProtocol
 
 struct ConversationEmptyState: View {
     let icon: LucideGlyph
@@ -227,6 +228,8 @@ struct RailRow: View {
     var selected = false
     var isRunningConversation = false
     var conversationID: String? = nil
+    /// What the chat waits on other than the person: it does not show working meanwhile.
+    var waiting: SessionWaiting? = nil
     /// A reply the person has not seen: the dot chat rows show.
     var isUnread = false
     var iconColor: Color? = nil
@@ -261,7 +264,7 @@ struct RailRow: View {
 
     var body: some View {
         let activityPresentation = ConversationActivityPresentation.resolve(
-            isRunning: isRunningConversation,
+            isRunning: isRunningConversation && waiting == nil,
             reduceMotion: reduceMotion
         )
         Button {
@@ -283,6 +286,10 @@ struct RailRow: View {
                 Spacer(minLength: 4)
                 if let conversationID { WorkspaceSessionIndicators(sessionID: conversationID) }
                 if isUnread { UnreadDot() }
+                if isRunningConversation, let conversationID, let output = appModel?.workspace.liveOutput(of: conversationID) {
+                    LiveOutputTime(output: output, showsQuiet: waiting == nil)
+                        .font(.system(size: 10))
+                }
                 if showsPin {
                     LucideIcon(glyph: .pin, size: 11)
                         .foregroundStyle(WovenPalette.foreground)
@@ -493,7 +500,7 @@ struct ConversationRow: View {
     var body: some View {
         let conversation = presentation.conversation
         let activityPresentation = ConversationActivityPresentation.resolve(
-            isRunning: isRunning,
+            isRunning: isRunning && conversation.waiting == nil,
             reduceMotion: reduceMotion
         )
         let meta = presentation.meta
@@ -520,6 +527,8 @@ struct ConversationRow: View {
                 glyph: agentGlyph,
                 harnessLogo: harnessLogo,
                 sessionID: conversation.id,
+                isRunning: isRunning,
+                waiting: conversation.waiting,
                 unread: conversation.unread,
                 selected: selected,
                 hovered: hovered,
@@ -534,6 +543,7 @@ struct ConversationRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value
+            + (conversation.waiting.map { ", " + SessionLiveStatus.waitingText($0) } ?? "")
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
@@ -624,6 +634,7 @@ struct UnreadDot: View {
 /// A chat row's two lines and background: the title with its indicators, unread dot
 /// and time, then the agent or bot under it. Chat rows and bot chat rows share it.
 struct ConversationRowLabel: View {
+    @Environment(\.workspaceApplicationModel) private var model
     let title: String
     let subtitle: String
     let time: String
@@ -631,6 +642,11 @@ struct ConversationRowLabel: View {
     var harnessLogo: HarnessLogo? = nil
     /// The session whose timers show beside the title.
     var sessionID: String? = nil
+    /// Its turn runs, unless it waits on the person: the time is how long
+    /// ago it last showed output.
+    var isRunning = false
+    /// What it waits on other than the person.
+    var waiting: SessionWaiting? = nil
     let unread: Bool
     let selected: Bool
     let hovered: Bool
@@ -648,11 +664,17 @@ struct ConversationRowLabel: View {
                 Spacer(minLength: 4)
                 if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
                 if unread { UnreadDot() }
-                Text(time)
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .monospacedDigit()
-                    .opacity(showsSettle ? 0 : 1)
+                Group {
+                    if isRunning, let sessionID, let output = model?.workspace.liveOutput(of: sessionID) {
+                        LiveOutputTime(output: output, showsQuiet: waiting == nil)
+                    } else {
+                        Text(time)
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(WovenPalette.foreground)
+                .monospacedDigit()
+                .opacity(showsSettle ? 0 : 1)
             }
             HStack(spacing: 5) {
                 Group {
@@ -664,7 +686,8 @@ struct ConversationRowLabel: View {
                     }
                 }
                 .frame(width: 13, height: 13)
-                Text(subtitle)
+                // What it waits on leads the line, so the title keeps its room.
+                Text(waiting.map { "\(SessionLiveStatus.waitingText($0)) · \(subtitle)" } ?? subtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(WovenPalette.foreground)
                     .lineLimit(1)
