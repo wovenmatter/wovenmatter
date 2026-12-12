@@ -1433,48 +1433,35 @@ struct ComposerOptionMenu: View {
 
     private func speedName(_ speed: String) -> String { speedMetadata[speed]?.name ?? speed.capitalized }
 
-    /// One faster speed is a switch; more are a choice, standard first.
+    /// The speeds as one choice, standard first.
     @ViewBuilder private var speedControl: some View {
         let selected = speeds.contains(speed ?? "") ? speed ?? speeds[0] : speeds[0]
-        if speeds.count == 2 {
-            Toggle(speedName(speeds[1]) + " mode", isOn: Binding(
-                get: { selected == speeds[1] },
-                set: { onSelectSpeed($0 ? speeds[1] : speeds[0]) }
-            ))
-            .toggleStyle(CompactSwitchToggleStyle())
-            .font(.system(size: 13))
-            .foregroundStyle(WovenPalette.foreground)
+        Text("Speed")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(WovenPalette.mutedForeground)
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-            .help(speedMetadata[speeds[1]]?.description ?? "")
-        } else {
-            Text("Speed")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(WovenPalette.mutedForeground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-            ForEach(speeds, id: \.self) { option in
-                ComposerPopoverRow(action: { if option != selected { onSelectSpeed(option) } }) {
-                    HStack(spacing: 12) {
-                        Text(speedName(option))
-                        Spacer(minLength: 0)
-                        if option == selected {
-                            LucideIcon(glyph: .check, size: 14)
-                                .foregroundStyle(WovenPalette.primary)
-                        }
+            .padding(.vertical, 6)
+        ForEach(speeds, id: \.self) { option in
+            ComposerPopoverRow(action: { if option != selected { onSelectSpeed(option) } }) {
+                HStack(spacing: 12) {
+                    Text(speedName(option))
+                    Spacer(minLength: 0)
+                    if option == selected {
+                        LucideIcon(glyph: .check, size: 14)
+                            .foregroundStyle(WovenPalette.primary)
                     }
-                    .font(.system(size: 13))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 38)
-                    .help(speedMetadata[option]?.description ?? "")
-                    .accessibilityLabel(speedName(option))
-                    .accessibilityValue(option == selected ? "Selected" : "")
-                    .background(
-                        option == selected ? WovenPalette.muted.opacity(0.55) : .clear,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
                 }
+                .font(.system(size: 13))
+                .foregroundStyle(WovenPalette.foreground)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 38)
+                .help(speedMetadata[option]?.description ?? "")
+                .accessibilityLabel(speedName(option))
+                .accessibilityValue(option == selected ? "Selected" : "")
+                .background(
+                    option == selected ? WovenPalette.muted.opacity(0.55) : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
             }
         }
     }

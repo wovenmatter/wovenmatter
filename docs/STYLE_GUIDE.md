@@ -49,9 +49,8 @@ when an intentional design change is accepted.
   it starts with; a control that cannot be used yet shows disabled, never
   appears later.
   Below the models, the model popout offers the current model's speeds
-  that the account's subscription includes: one faster speed is a "Fast
-  mode" switch, more are a Speed list with Standard first. A model with one
-  speed shows none.
+  that the account's subscription includes, always as a Speed list with
+  Standard first, never a switch. A model with one speed shows none.
   A chat picks its harness in the model popout: below the models, a
   row of the harnesses installed on its machine, the chat's own selected,
   one not ready dimmed with why ("Signed out") and opening its settings.
