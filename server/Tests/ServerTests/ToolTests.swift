@@ -257,13 +257,13 @@ func aTabsLoopbackReachesNothingElse() async throws {
   let onA = try await a.connect()
   try await untilLinked(onA, to: b.server.machineID)
   let proxy = try await onA.call(LoopbackProxy(machineID: b.server.machineID)).port
-  for host in ["example.com", "10.1.2.3", "localhost.example.com"] {
+  for host in ["example.com", "fd00::1", "localhost.example.com"] {
     try await throughProxy(proxy, to: host, port: 80) { _, answer in #expect(answer == 2, "\(host)") }
   }
 
   let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
   _ = try await asServer.open(Hello(role: .server, machine: Machine(id: "elsewhere", name: "Elsewhere"), appVersion: appVersion))
-  await #expect(throws: ProtocolError.self) { _ = try await asServer.subscribe(OpenLoopback(host: "10.1.2.3", port: 80)) }
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.subscribe(OpenLoopback(host: "fd00::1", port: 80)) }
   let onB = try await b.connect()
   await #expect(throws: ProtocolError.self) { _ = try await onB.subscribe(OpenLoopback(host: "localhost", port: 80)) }
 }

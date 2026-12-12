@@ -178,7 +178,7 @@ now until the one behind is updated.
 ### The in-app browser's loopback
 
 Each in-app browser tab belongs to a machine, and its loopback (`localhost`,
-names under `.localhost`, `127.0.0.0/8`, `::1`) is that machine's own, on
+names under `.localhost`, addresses starting `127.`, `::1`) is that machine's own, on
 every port, for pages and WebSockets alike. A tab opened by hand belongs to
 this Mac. A tab a session's `browser` call opens, or a link the person follows
 in a chat, belongs to the chat's machine. A tab a page opens, and every

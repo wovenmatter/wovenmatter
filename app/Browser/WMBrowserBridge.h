@@ -27,7 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Why Chromium could not open this tab, once it has closed for that reason.
 @property(nonatomic, readonly, nullable) NSString *failureReason;
 @property(nonatomic, readonly) BOOL popup;
-// The machine whose loopback this page's localhost, 127.0.0.0/8 and ::1
+// The machine whose loopback this page's localhost, 127.x and ::1
 // reach; nil for this Mac's own. Set before the page first loads.
 @property(nonatomic, copy, nullable) NSString *machine;
 // Chromium has created this page's browser, so it can take automation.

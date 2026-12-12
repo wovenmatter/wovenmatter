@@ -1,7 +1,7 @@
 import Foundation
 
 /// Whether `host` names a machine's own loopback: `localhost`, a name under
-/// `.localhost`, an address in `127.0.0.0/8`, or `::1`, with or without
+/// `.localhost`, an address starting `127.`, or `::1`, with or without
 /// brackets. A browser tab bound to another machine sends these to that
 /// machine (ARCHITECTURE: the in-app browser's loopback).
 public func isLoopbackHost(_ host: String) -> Bool {
