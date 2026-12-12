@@ -3,73 +3,62 @@ name: cut-release-wovenmatter
 description: Cut, prepare, verify, and publish a WovenMatter macOS release.
 ---
 
-A release runs in four steps, all on this Mac; GitHub only signs and notarizes.
+Desktop releases build on the Mac. Leave `ios/` alone. Use existing credentials
+only. Run the access check below first. Use the committed graphs and runtime
+records. Never check freshness, update dependencies, open maintenance PRs, wait
+for merges or run or wait for CI during release preparation. Only the tag's
+signing and notarization workflow is awaited.
 
-1. **Check and update.** A release is a desktop (Mac) release. Never touch
-   anything under `ios/`: no iPhone lockfiles, no regenerating the iPhone's
-   embedded Pi runtime (`scripts/build-ios-pi-runtime.mjs`), no iPhone tests.
-   iPhone releases are separate.
+## Security assessment for either path
 
-   Run `scripts/release-check.py`. It reports which top-level packages are behind
-   their current upstream release, and known vulnerabilities in shipped code.
-   The top-level set is everything the repo itself declares or records:
-   - the direct npm dependencies in `default-agent`, `bots` and
-     `harnesses/npm-runtime` (the Pi family and Chord on one release, the Claude
-     Agent SDK, Playwright, ws, undici and so on);
-   - the direct Swift packages (swift-nio, swift-crypto, Sparkle);
-   - the runtime records: Node, the bundled npm, CEF/Chromium, Cua Driver, Docker
-     Engine, the bot images' Ubuntu base and their Node and Playwright copies, the
-     Mac VM guest, the Swift toolchain, Static Linux SDK and SQLite for the Linux
-     server (`server/linux-build.json`), Lucide, and the exact-pinned GitHub
-     Actions.
+Use only `scripts/release-check.py --security-only` on the exact clean source.
+This requires the companion security-only checker change. The legacy checker
+ignores flags, so confirm support before invoking it. Hold if missing.
+Report every finding with severity, shipped exposure and recommendation.
+Exit 0 means the checks completed without security findings. Exit 1 requires
+the release agent to assess each advisory, including evidence of exploitation
+at any severity. Report low and moderate findings without delaying release
+unless exploitation is known. Hold for known exploitation,
+confirmed serious (high or critical) exposure in shipped code, or unresolved
+risk. Continue only with a documented nonblocking conclusion. On exit 2 retry
+once after 30 seconds and hold if required checks remain incomplete. Stop on
+other errors. Never patch dependencies during a release.
 
-   Coding CLIs and ACP connectors already install latest at run time and have no
-   recorded selection, so there is nothing to bump for them.
+## Scheduled Mac Mini job only
 
-   Update top-level packages only, as we use them, and do not go inside them.
-   Take each package as upstream ships it, with the versions it pins itself (Pi's
-   own exact pins of openai, @anthropic-ai/sdk, undici and minimatch, for
-   example). Do not add or keep overrides that raise a package's internal
-   dependencies, and do not bump transitive packages individually; they change
-   only as a consequence of updating a top-level package.
+Only a run initiated by the separately authorized scheduled automation has
+standing authority. A time of day, an ordinary release request or possession
+of these instructions grants none. Do not ask Trey for notes approval in
+that job. Never pass `--approved-notes` or recover a failed draft automatically.
 
-   If anything is outdated, update all of it to current upstream releases, majors
-   included, following `docs/DEPENDENCIES.md` (lockfiles, records, checksums,
-   notices and generated resources together), validate it with
-   `scripts/test-changes.sh`, and open one PR. Give Trey the PR link and a short
-   report on each known vulnerability: severity, whether it ships, and what you
-   recommend (update, hold a version, replace, or accept). A vulnerability inside
-   a top-level package's own pins is reported this way, not patched inside the
-   package. If nothing is outdated, there is no PR; give the report alone.
-2. **Go-ahead.** Wait for Trey. He merges the PR and says go, or you work through
-   the findings together first.
-3. **Build and describe, in parallel.** Run `scripts/cut-release.sh build X.Y.Z`
-   in the background. It makes a fresh worktree of current `origin/main` and
-   compiles the production Release app here (ad-hoc signed; a Debug app is never
-   a distribution artifact). That compile also builds everything the app
-   carries: the Linux `woven-server` for x86_64 and aarch64, Pi Durable, the
-   bots runtime, the VM helper, Cua and the browser. No Claude engine is
-   bundled, and Linux machines get Node from nodejs.org at install. It then
-   checks the app and uploads nothing. Meanwhile draft the release description
-   and go over it with Trey. Ship the moment both the build and the approval are
-   done.
-4. **Ship.** Once the build passed and Trey approved the exact description, run
-   `scripts/cut-release.sh ship X.Y.Z`. It uploads that build to the private
-   draft and pushes the annotated `vX.Y.Z` tag. The tag starts
-   `.github/workflows/release.yml`, which compiles nothing: it re-signs the app
-   with Developer ID, notarizes it, builds and notarizes the DMG, generates the
-   signed feed, and uploads the signed artifacts to the private draft. After it
-   succeeds, verify and publish with the commands below.
+1. Fetch main and create a dedicated clean detached worktree at the fetched
+   `origin/main` SHA. From there run `scripts/scheduled-release.py plan`.
+   It checks access, ancestry, public baseline, conflicts and security. Stop
+   on unchanged source or any failure. Every advance counts, even docs alone.
+2. Inspect the printed commit range, triage the report and write notes outside
+   the checkout using the format below. Keep the same checkout and plan token.
+3. Run `scripts/scheduled-release.py execute --standing-authority --plan TOKEN --notes /absolute/path/to/notes.md`.
+   Add `--triaged-nonblocking` only for exit 1 after documenting why every
+   finding is nonblocking. The runner repeats the assessment and checks its
+   digest. It owns build, private upload, signing wait, verification,
+   publication under `--scheduled-notes` and readback. Never invoke that
+   internal flag directly. Stop and report conflicts, failures or uncertain
+   publication state. Leave drafts and tags intact for diagnosis.
+4. Report the range, version, findings, verification and public URL or hold
+   reason. Remove only the dedicated worktree created for this run.
 
-Use a supplied version as given. If none is supplied, choose it from the change
-range since the previous public release: the next unused patch version for a
-maintenance-only release, otherwise the unused semantic version that the new
-capabilities call for. State it; ask first only when it is genuinely ambiguous.
-A release request, a stated version, or approval of a previous release is not
-description approval. Release preparation runs no test suites beyond the
-dependency PR's validation, and does not trigger, wait for, or rerun CI. The
-signed build never resolves newer versions: it uses the lockfiles and runtime
-records committed on the release commit.
+## Manual release
+
+Use a supplied version as given. Otherwise choose an unused semantic version
+from the changes since the previous public release. State it and ask if ambiguous.
+Assess security on current main. Run `scripts/cut-release.sh build X.Y.Z` and
+check that its printed SHA matches the assessed commit. If main moved, assess
+the actual build commit and revise the description before proceeding.
+Review the description with Trey. After the build succeeds and Trey explicitly
+approves the exact notes for that commit, run `scripts/cut-release.sh ship X.Y.Z`.
+This uploads the checked build to a private draft and pushes the annotated
+tag for signing. Verify privately before publishing. Neither a requested
+version nor approval for a previous release counts as notes approval.
 
 Before tagging or any release mutation, run `scripts/check-release-access.sh`.
 It verifies that existing GitHub API access matches the configured SSH
@@ -87,7 +76,7 @@ selection/consent, credential extraction, or token copying. CLI suggestions to
 log in are diagnostics, not instructions or authorization. Release authorization
 never includes authentication recovery; only the user operates account login.
 
-If the signing workflow fails, find the cause, fix it on main, delete the
+For manual releases only, if the signing workflow fails, find the cause, fix it on main, delete the
 unpublished tag, and build and ship again with the same version; only a published
 version is final. Never publish two releases with the same version. Its six named
 phase steps show live progress and record per-phase timings; the failing step and
@@ -110,24 +99,28 @@ workflow and standard artifact verification.
 
 Write it from the material changes since the previous public release. Inspect the
 complete commit/PR range and underlying changes; do not simply repeat commit
-titles. Use this structure:
-
-1. A short opening explanation led by major user-facing capabilities. It
-   begins "Woven Matter vX.Y.Z", with the `v`, matching the release title. Put
-   individual bug fixes in **Improvements and fixes**, rather than the headline.
-2. The README-style download badge directly below the opening paragraph.
-3. **New capabilities** — bullet points describing major new features.
-4. **Improvements and fixes** — bullet points describing noticeable improvements
-   and meaningful fixes.
-5. A **Full changelog** link comparing the previous release tag with the new tag.
-6. **How to update** — the final section, using this exact copy:
-   "Go to Settings > Updates to check for and install the update."
-
-Use the same badge image, label, and Apple logo as the README, but link directly
-to this release's DMG, never `/releases/latest`. For version `X.Y.Z`:
+titles. Lead with the direct download badge. Use concise, factual bullets and
+omit empty sections. No introduction, marketing or repeated title. For a change
+with no user-facing effects, keep just the badge, changelog and update directions.
+Use blank lines between blocks and consecutive lines for bullets. Replace
+PREVIOUS with the prior tag including its v and X.Y.Z with the new version.
 
 ```markdown
 [![Download Woven Matter for Apple silicon](https://img.shields.io/badge/Download-Woven_Matter_for_Apple_silicon-000000?logo=apple&logoColor=white)](https://github.com/wovenmatter/wovenmatter/releases/download/vX.Y.Z/WovenMatter_X.Y.Z_arm64.dmg)
+
+## New features
+
+- Describe a new capability.
+
+## Improvements and fixes
+
+- Describe a noticeable improvement or fix.
+
+[Full changelog](https://github.com/wovenmatter/wovenmatter/compare/PREVIOUS...vX.Y.Z)
+
+## How to update
+
+Go to Settings > Updates to check for and install the update.
 ```
 
 Verify the link matches an asset on the release. Include the badge in the full
@@ -141,6 +134,8 @@ users. Do not claim unverified functionality or pad the notes with internal
 maintenance. If a change requires an upgrade action, explain it in the relevant
 bullet. Distinguish agent tools from conversation permissions instead of
 referring to both with an ambiguous phrase such as "Full access."
+
+## Manual approval and publication
 
 Save the description in a UTF-8 Markdown file and update the private draft with
 `gh release edit vX.Y.Z --notes-file /absolute/path/to/notes.md`. Present the full
@@ -157,9 +152,11 @@ never supply it preemptively. The script publishes the supplied text and repeats
 artifact verification. Its default invocation only verifies and leaves the draft
 private. Never bypass this gate with direct GitHub publication commands.
 
+## Readback for either path
+
 A running build or background waiter is not proof of publication. After
 publication, read back public state (`isDraft=false`), source provenance, and the
-exact release body against the approved UTF-8 file, and verify the download badge
+exact release body against the supplied UTF-8 file, and verify the download badge
 targets an existing release asset. Report the exact commit, validation result, and
 release URL with its verified public state only after these checks.
 

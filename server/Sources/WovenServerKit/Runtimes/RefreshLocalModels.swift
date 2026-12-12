@@ -22,28 +22,28 @@ extension Secrets {
   /// Read and write on the secrets actor without suspension. Never resurrect a
   /// removed server or overwrite edits made while the network request was running.
   func applyLocalCatalogs(_ catalogs: [JSONValue], for original: [SavedModelServer]) throws {
-    var saved = try localModelServers()
-    var failed = false, changed = false
-    for (before, result) in zip(original, catalogs) {
-      guard let index = saved.firstIndex(where: { $0.server.id == before.server.id }),
-            saved[index].key == before.key, saved[index].server.url == before.server.url,
-            saved[index].server.verifiedAt == before.server.verifiedAt else { continue }
-      guard result["url"]?.string == before.server.url, let models = result["models"]?.array?.compactMap(\.string),
-            !models.isEmpty else { failed = true; continue }
-      var server = saved[index].server
-      let windows = reportedContextWindows(result["contextWindows"], models: models)
-      let names = reportedNames(result["names"], models: models)
-      let reasoning = reportedReasoning(result["reasoning"], models: models)
-      server.models = models
-      server.reportedContextWindows = windows.isEmpty ? nil : windows
-      server.reportedNames = names.isEmpty ? nil : names
-      server.reportedReasoning = reasoning.isEmpty ? nil : reasoning
-      if server != saved[index].server {
+    let failed = try updateLocalModelServers { saved in
+      var failed = false
+      for (before, result) in zip(original, catalogs) {
+        guard let index = saved.firstIndex(where: { $0.server.id == before.server.id }),
+              saved[index].key == before.key, saved[index].server.url == before.server.url,
+              saved[index].server.verifiedAt == before.server.verifiedAt else { continue }
+        guard result["url"]?.string == before.server.url, let models = result["models"]?.array?.compactMap(\.string),
+              !models.isEmpty else { failed = true; continue }
+        var server = saved[index].server
+        let windows = reportedLimits(result["contextWindows"], models: models)
+        let outputs = reportedLimits(result["maxOutputTokens"], models: models)
+        let names = reportedNames(result["names"], models: models)
+        let reasoning = reportedReasoning(result["reasoning"], models: models)
+        server.models = models
+        server.reportedContextWindows = windows.isEmpty ? nil : windows
+        server.reportedMaxOutputTokens = outputs.isEmpty ? nil : outputs
+        server.reportedNames = names.isEmpty ? nil : names
+        server.reportedReasoning = reasoning.isEmpty ? nil : reasoning
         saved[index].server = server
-        changed = true
       }
+      return failed
     }
-    if changed { try setLocalModelServers(saved) }
     if failed { throw RuntimeError.failed("Some local model servers could not be reached. Their last catalogs are still in use.") }
   }
 }

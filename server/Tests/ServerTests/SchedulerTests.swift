@@ -208,3 +208,18 @@ func aDismissedQuestionPausesTheGoal() async throws {
   #expect(try await client.call(ListSessions()).first { $0.id == session.id }?.goal != nil)
   try await client.unsubscribe(subscription.id)
 }
+
+@Test(.timeLimit(.minutes(1)))
+func scheduledTaskDoesNotSendItsPromptUnderRefusedSettings() async throws {
+  let running = try await TestServer.start(store: StandInRuntime.NativeStore())
+  defer { running.server.stopLater() }
+  let client = try await running.connect()
+  var draft = task(on: running.server.machineID, startsAt: Date().addingTimeInterval(1))
+  draft.model = "unavailable"
+  let entry = try await client.call(SaveSchedule(draft: draft))
+  try await waitFor { try await client.call(ListSchedules()).first { $0.id == entry.id }?.state?.lastError != nil }
+  let state = try #require(try await client.call(ListSchedules()).first { $0.id == entry.id }?.state)
+  #expect(state.lastError?.contains("unavailable") == true)
+  #expect(state.lastSessionID == nil)
+  #expect(try await runs(client).isEmpty)
+}
