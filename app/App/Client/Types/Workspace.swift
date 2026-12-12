@@ -98,7 +98,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var pinOrder: Int64
     var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
-    /// The person settled it in the Inbox, and nothing newer has come since.
+    /// Sort key for the latest settle action, or nil when the chat is unsettled.
     var settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
     var inboxPinOrder: Int64 = 0

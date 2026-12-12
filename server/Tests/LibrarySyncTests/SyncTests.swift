@@ -536,6 +536,10 @@ private func contents(_ library: Library) async throws -> Set<SyncRow> {
   let again = try #require(try await a.updateSession(forum.sessionID, settled: true).settledOrder)
   #expect(again > second)
 
+  // Settling a chat again moves it ahead even without an intervening un-settle.
+  let latest = try #require(try await a.updateSession(chat.id, settled: true).settledOrder)
+  #expect(latest > again)
+
   let transfer = try await a.botsTransferExpected()
   try await b.carryBotChats(transfer.chats, sessions: "b")
   #expect(try await b.session("forum:b:1")?.settledOrder == again)
