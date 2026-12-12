@@ -220,7 +220,7 @@ export function reportedReasoning(entry) {
 
 // Checks a model server: its catalog, then a tiny unsaved Responses turn
 // only when a model reports both limits. Discovery must work without them.
-export async function probeLocalServer(address, key) {
+export async function probeLocalServer(address, key, { catalogOnly = false } = {}) {
   let url;
   try { url = new URL(String(address ?? '').trim()); } catch { throw new Error('Enter a full server URL, such as http://localhost:32100/v1.'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -264,7 +264,7 @@ export async function probeLocalServer(address, key) {
   }
   const result = { url: base, models, contextWindows, maxOutputTokens, names, reasoning };
   const model = models.find(id => Object.hasOwn(contextWindows, id) && Object.hasOwn(maxOutputTokens, id));
-  if (!model) return result;
+  if (catalogOnly || !model) return result;
   const reply = await request('/responses', { model, input: 'Reply OK.', max_output_tokens: 1, store: false, stream: false });
   if (reply?.object !== 'response' || !Array.isArray(reply.output) || !['completed', 'incomplete'].includes(reply.status)) {
     throw new Error('The server listed models but did not complete a compatible Responses API check.');

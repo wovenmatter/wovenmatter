@@ -14,7 +14,7 @@ import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlit
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, defaultThinkingLevel, localLimitError, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, catalog, defaultThinkingLevel, localLimitError, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
 import { speedNames, standard } from './speed.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
@@ -188,6 +188,12 @@ export class Session {
     await this.applyContextWindows(this.settings);
     this.projection = new Projection(this.send);
     this.projection.attach(await this.conversation.watch(context));
+    // A discovery process lives only until the server has read its options.
+    if (process.env.WOVEN_PI_DISCOVERY === '1') {
+      this.harness.resume();
+      await Promise.all([catalog(this.models, { refresh: true }), this.models.speeds.refresh()]);
+      return;
+    }
     // Work left unfinished can make a request as soon as scheduling resumes.
     // Apply the chat's choices first, leaving each unavailable option alone.
     await this.ensureModel();
