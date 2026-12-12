@@ -112,7 +112,7 @@ with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
 the bots runtime and the harness files in one archive. The Linux machine
 downloads the official Node for Linux from nodejs.org and checks it against
-the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `sha256sum`, and
+the SHA-256 the Mac app carries. It needs `tar`, `gzip`, `flock`, `sha256sum`, and
 `curl` or `wget`. The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. The bots' container engine is a system unit, `woven-bots-engine`,
@@ -1270,11 +1270,21 @@ Background** there, or turning the app off under Background App Activity in
 System Settings, stops the server and whatever it is running. Opening the app
 starts it again.
 
-The app updates through Sparkle. Another Mac's UI can ask this Mac's server to
-update it (`UpdateApp`): the server opens the app if it is closed and hands the
-request to it, and the app downloads the newest release, installs it with no
-window and relaunches. A Linux machine's server is updated by a Mac's server
-over SSH, to the release that Mac carries.
+The app updates through Sparkle. An ordinary quit leaves the server running.
+Before replacement the updater checks for active work and waits for the
+server to close its sessions, listeners and library. The launchd process
+waits for the installed app to change, then runs it, or resumes the installed
+app if the update fails. Local connections require the running app’s own
+release and build identity before exposing the server to stores. An outdated
+job is reloaded once. A mismatch after that is an actionable failure.
+
+Another Mac can ask for this update through `UpdateApp`. The requesting UI
+waits for a new server to report the expected release. A Mac installs Linux
+servers over SSH from its own bundle. The installer checks the executable,
+service process and readiness record, and requires a matching peer hello.
+If startup fails it restores the previous unit and release without replacing
+the library. When updating everything, harness installations finish first.
+Linux upgrades that need the new Mac's payload resume after its relaunch.
 
 ## Development
 

@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Settings → Updates: this Mac's version with Check for updates and Update this Mac, three
 /// rows that update all your machines at once, then each machine, which opens to update
-/// everything on it or one part: Woven Matter, the bots where they run, or a harness. Updates
-/// run side by side; only the rows an update covers wait.
+/// everything on it or one part: Woven Matter, the bots where they run, or a harness. A batch finishes harnesses and remote work
+/// before allowing the local installer to relaunch the app.
 struct SettingsUpdatesView: View {
     @Bindable var model: ApplicationModel
     var reservesRailControlSpace = false
@@ -14,6 +14,7 @@ struct SettingsUpdatesView: View {
     private var bots: BotsStore { model.bots }
     /// An update that would stop the bots' work or move them to a new image, waiting for the alert.
     @State private var confirming: UpdatesStore.Request?
+    @State private var confirmingInterruption = false
     private var thisMac: Machine? { model.machines.thisMachine }
     private var thisMacState: UpdatesStore.MachineState { thisMac.map { updates.state(of: $0.id) } ?? .init() }
 
@@ -121,6 +122,21 @@ struct SettingsUpdatesView: View {
             if updates.releaseError != nil {
                 SettingsNote("The newest release couldn't be checked, so machines are compared with this Mac.")
             }
+            let updater = DesktopUpdater.shared
+            if let message = updater.waitingMessage {
+                SettingsNote(message)
+                if updater.canInterrupt {
+                    Button("Stop work and update…") { confirmingInterruption = true }
+                        .buttonStyle(SettingsQuietButtonStyle())
+                        .alert("Stop current work?", isPresented: $confirmingInterruption) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Stop work and update", role: .destructive) { updater.interruptAndInstall() }
+                        } message: {
+                            Text("This interrupts active agent and bot work on this Mac to install Woven Matter.")
+                        }
+                }
+            }
+            if let error = updater.errorMessage { SettingsError(error) }
             ForEach(updates.failures, id: \.self) { SettingsError($0) }
         }
     }

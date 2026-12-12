@@ -53,14 +53,15 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
       defer { installing.withLock { _ = $0.remove(host) } }
       let end: InstallEvent
       do {
-        let machineID = try await install.install(on: target, progress: stage)
+        let activation = try await install.install(on: target, progress: stage)
+        let machineID = activation.machineID
         stage(.connecting)
         // The new server writes its SSH route onto its own row at start, so
         // the row arrives with it.
         let deadline = ContinuousClock.now + .seconds(120)
         var joined = false
         while true {
-          if await peers.isOnline(machineID), try await library.sshRoute(of: machineID) != nil {
+          if await peers.hasActivated(activation), try await library.sshRoute(of: machineID) != nil {
             joined = true
             break
           }
@@ -83,13 +84,36 @@ func registerMachineInstall(_ router: inout Router, library: Library, peers: Pee
 
   router.on(UpdateServer.self) { request, _ in
     let (install, target) = try await linuxTarget(request.machineID, library: library, peers: peers, install: install)
+    guard installing.withLock({ $0.insert(target.host).inserted }) else {
+      throw ProtocolError(.busy, "The server is already being installed on \(target.host).")
+    }
+    defer { installing.withLock { _ = $0.remove(target.host) } }
+    let activation: LinuxInstall.Activation
     do {
-      try await install.install(on: target)
+      activation = try await install.install(on: target, beforeStarting: {
+        // Transfers can take minutes. Work may have started since the UI checked.
+        guard let peer = await peers.client(for: request.machineID), let remote = await peer.remote else {
+          throw ProtocolError(.ownerUnreachable, "Reconnect \(target.host) before updating its server.")
+        }
+        guard remote.appVersion.compare(install.appVersion, options: .numeric) != .orderedDescending else {
+          throw ProtocolError(.refused, "\(target.host) is running a newer release. Update this Mac first.")
+        }
+        do {
+          _ = try await peer.call(PrepareAppUpdate(staged: true), timeout: .seconds(15))
+        } catch let error as ProtocolError where error.code == .unknownMethod {
+          let current = try await peer.subscribe(SubscribeRunStates())
+          try await peer.unsubscribe(current.id)
+          guard !current.reply.contains(where: { $0.run == .running || $0.awaiting != nil }) else {
+            throw ProtocolError(.busy, "Wait for active work on \(target.host) to finish and try again.")
+          }
+        }
+      })
     } catch let failure as LinuxInstall.Failure {
       throw ProtocolError(.failed, failure.description)
     }
-    // Looks for it at once rather than at the next discovery.
-    _ = await peers.waitForServer(of: request.machineID, timeout: .seconds(60))
+    guard await peers.waitForServer(of: request.machineID, timeout: .seconds(60), activation: activation) else {
+      throw ProtocolError(.failed, "Installed Woven Matter \(install.appVersion) on \(target.host), but the new server did not reconnect with a matching library. Check the device and its server log.")
+    }
     return Done()
   }
 

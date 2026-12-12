@@ -13,6 +13,8 @@ final class ServerConnection {
     /// The server's hello on the current or last connection.
     private(set) var remote: Hello?
 
+    /// Only the local server is required to run this app's build.
+    @ObservationIgnored var activationFailed: ((String) -> Void)?
     @ObservationIgnored private var client: Client?
     /// Counts connections, so a follower can tell a new one from the one it lost.
     @ObservationIgnored private(set) var generation = 0
@@ -21,9 +23,9 @@ final class ServerConnection {
 
     init(endpoint: ServerEndpoint) {
         self.endpoint = endpoint
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let release = AppRelease.running
         hello = Hello(role: .ui, machine: WovenProtocol.Machine(id: "ui-" + UUID().uuidString.lowercased(), name: "Woven Matter"),
-                      appVersion: version)
+                      appVersion: release.version, appBuild: release.build)
     }
 
     func start() {
@@ -41,15 +43,47 @@ final class ServerConnection {
 
     private func run() async {
         var delay = Duration.milliseconds(250)
+        var reloaded = false
+        var deadline: ContinuousClock.Instant?
+        if case .unix = endpoint { deadline = .now + .seconds(90) }
         while !Task.isCancelled {
+            if let deadline, ContinuousClock.now >= deadline {
+                runner = nil
+                activationFailed?("The Woven server did not become ready. Try again or check the server log in the app’s data folder.")
+                return
+            }
             do {
                 let transport = try await SocketTransport.connect(endpoint)
                 let client = Client(transport: transport)
-                let remote = try await client.open(hello)
+                let remote = try await open(client)
                 guard !Task.isCancelled else {
                     await client.close()
                     return
                 }
+                // No store or subscription sees a local server until its
+                // running build has answered, including after reconnects.
+                if case .unix = endpoint, !remote.isServer(for: hello) {
+                    await client.close()
+                    guard !reloaded else {
+                        runner = nil
+                        activationFailed?("The background server still differs from this app after restart. Quit and reopen the installed Woven Matter app.")
+                        return
+                    }
+                    do {
+                        try await ThisMachineServer.start(reload: true)
+                    } catch {
+                        runner = nil
+                        activationFailed?(error.localizedDescription)
+                        return
+                    }
+                    reloaded = true
+                    deadline = .now + .seconds(90)
+                    delay = .milliseconds(250)
+                    continue
+                }
+                // A later intentional Stop is allowed to stay stopped.
+                deadline = nil
+                reloaded = false
                 self.client = client
                 self.remote = remote
                 generation += 1
@@ -65,7 +99,28 @@ final class ServerConnection {
         }
     }
 
+    private func open(_ client: Client) async throws -> Hello {
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(10))
+            await client.close()
+        }
+        defer { timeout.cancel() }
+        do {
+            return try await client.open(hello)
+        } catch {
+            await client.close()
+            throw error
+        }
+    }
+
     // MARK: Requests
+
+    func currentRunStates() async throws -> [SessionRunState] {
+        guard let client else { throw ClientError.notConnected }
+        let read = try await client.subscribe(SubscribeRunStates())
+        try await client.unsubscribe(read.id)
+        return read.reply
+    }
 
     func call<R: Request>(_ request: R) async throws -> R.Reply {
         guard let client else { throw ClientError.notConnected }

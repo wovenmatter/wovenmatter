@@ -83,15 +83,23 @@ final class WovenMatterLifecycleDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
-    /// Quitting, including Sparkle's install-on-quit, only closes the browsers
-    /// first. Whatever the app started stops with it.
+    /// Ordinary quits leave the server running. A staged Sparkle update
+    /// must finish the server handoff before the app can be replaced.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let prepareBrowserTermination else { return .terminateNow }
         guard !terminating else { return .terminateLater }
         terminating = true
         Task {
+            let updater = DesktopUpdater.shared
+            guard await updater.prepareToQuit() else {
+                terminating = false
+                return sender.reply(toApplicationShouldTerminate: false)
+            }
             let allowed = await prepareBrowserTermination()
-            if !allowed { terminating = false }
+            if !allowed {
+                terminating = false
+                updater.cancelTermination()
+            }
             sender.reply(toApplicationShouldTerminate: allowed)
         }
         return .terminateLater

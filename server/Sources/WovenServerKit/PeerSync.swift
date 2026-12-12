@@ -11,6 +11,7 @@ actor PeerSync {
     /// Its library has this one's shape, so the two sync.
     var syncs: Bool
     var appVersion: String
+    var serverID: String?
     /// The tailnet address its server answered on.
     var machine: TailnetMachine
     /// The machine as its server described itself, for one not yet synced here.
@@ -163,6 +164,13 @@ actor PeerSync {
     statuses[machineID]?.online == true
   }
 
+  /// The exact process the installer started must answer, with this Mac's
+  /// library shape. A lingering link to its predecessor cannot satisfy this.
+  func hasActivated(_ activation: LinuxInstall.Activation) -> Bool {
+    guard let status = statuses[activation.machineID] else { return false }
+    return status.online && status.syncs && status.serverID == activation.serverID && status.appVersion == activation.appVersion
+  }
+
   /// The machines whose servers this one is linked to now.
   func onlineMachineIDs() -> Set<String> {
     Set(statuses.filter(\.value.online).keys)
@@ -175,10 +183,12 @@ actor PeerSync {
 
   /// Looks at the tailnet until that machine's server answers, for up to
   /// `timeout`; true when it did.
-  func waitForServer(of machineID: String, timeout: Duration) async -> Bool {
+  func waitForServer(of machineID: String, timeout: Duration, activation: LinuxInstall.Activation? = nil) async -> Bool {
     let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-      if statuses[machineID]?.online == true { return true }
+    while !Task.isCancelled, ContinuousClock.now < deadline {
+      if let activation {
+        if activation.machineID == machineID, hasActivated(activation) { return true }
+      } else if isOnline(machineID) { return true }
       await retryNow()
       try? await Task.sleep(for: .seconds(2))
     }
@@ -284,7 +294,7 @@ actor PeerSync {
     // Machines on any releases link and show online; they sync only while
     // their libraries have the same shape.
     let syncs = remote.libraryShape != nil && remote.libraryShape == hello.libraryShape
-    statuses[peerID] = Status(online: true, syncs: syncs, appVersion: remote.appVersion, machine: machine,
+    statuses[peerID] = Status(online: true, syncs: syncs, appVersion: remote.appVersion, serverID: remote.serverID, machine: machine,
                               described: remote.machine)
     defer {
       statuses[peerID]?.online = false

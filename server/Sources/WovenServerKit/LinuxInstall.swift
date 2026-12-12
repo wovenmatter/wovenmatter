@@ -1,4 +1,5 @@
 import Foundation
+import WovenLibrary
 import WovenProtocol
 #if canImport(Glibc)
 import Glibc
@@ -50,11 +51,21 @@ struct LinuxInstall: Sendable {
     return Resources.root.appendingPathComponent("linux-server", isDirectory: true)
   }
 
-  /// Copies the release there and (re)starts the unit. The data folder stays.
-  /// Returns the id of the machine the server there runs as. `progress` is
-  /// told each stage as it begins, up to `starting`.
-  @discardableResult
-  func install(on target: Target, progress: @escaping @Sendable (InstallStage) -> Void = { _ in }) async throws -> String {
+  /// Identifies the process that actually started on Linux. A machine id
+  /// alone survives a restart and says nothing about which server answered.
+  struct Activation: Equatable, Sendable {
+    var machineID: String
+    var serverID: String
+    var appVersion: String
+  }
+
+  /// Stage everything before checking for busy work one last time. The
+  /// previous server stays up while we transfer and verify the payload.
+  func install(on target: Target, progress: @escaping @Sendable (InstallStage) -> Void = { _ in },
+               beforeStarting: @Sendable () async throws -> Void = {}) async throws -> Activation {
+    guard !appVersion.isEmpty, Self.isPlain(appVersion, extra: ".-+") else {
+      throw Failure(description: "The app release is missing or invalid.")
+    }
     let host = target.host
     progress(.checking)
     let facts = try await ssh(target, script: """
@@ -118,17 +129,22 @@ struct LinuxInstall: Sendable {
       WantedBy=default.target
       """
     progress(.sending)
-    let installed = try await ssh(target, input: upload, onLine: { line in
+    let receipt = UUID().uuidString
+    let digest = try Library.digest(ofFile: bundle.appendingPathComponent("linux-\(arch)/woven-server"))
+    _ = try await ssh(target, input: upload, onLine: { line in
       if let stage = Self.stage(marked: line) { progress(stage) }
     }, script: """
       set -eu
       root="\(root)"
       mkdir -p "$root/data" "$HOME/.config/systemd/user"
+      \(Self.lock)
       rm -rf "$root/release.next"
       mkdir -p "$root/release.next/resources"
       tar -xzf - -C "$root/release.next/resources"
       mv "$root/release.next/resources/woven-server" "$root/release.next/woven-server"
       chmod 0755 "$root/release.next/woven-server"
+      [ "$(sha256sum "$root/release.next/woven-server" | cut -d ' ' -f 1)" = "\(digest)" ] \\
+        || { echo "The Linux server did not match the one in this Mac’s app." >&2; exit 1; }
       # Node from nodejs.org, checked against the SHA-256 this Mac carries.
       node="$root/\(nodeFolder)"
       if [ ! -x "$node/bin/node" ]; then
@@ -152,29 +168,94 @@ struct LinuxInstall: Sendable {
       "$node/bin/node" --version >/dev/null
       # Resources.npm finds Node's npm beside the resources.
       ln -s "$node" "$root/release.next/resources/node"
-      echo "\(Self.marker)starting"
-      systemctl --user stop \(unit).service 2>/dev/null || true
-      rm -rf "$root/release"
-      mv "$root/release.next" "$root/release"
-      for other in "$root/node"/*; do [ "$other" = "$node" ] || rm -rf "$other"; done
-      cat > "$HOME/.config/systemd/user/\(unit).service" <<'WOVEN_UNIT'
-      \(unitText)
-      WOVEN_UNIT
-      systemctl --user daemon-reload
-      systemctl --user enable \(unit).service >/dev/null 2>&1
-      systemctl --user restart \(unit).service
-      # The server names its machine once it has started.
-      i=0
-      while [ ! -s "$root/data/machine-id" ] && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done
-      cat "$root/data/machine-id"
+      echo "\(receipt)" > "$root/release.next/staged"
       """)
+    try await beforeStarting()
+    progress(.starting)
+    let installed = try await ssh(target, script: activationScript(unitText: unitText, receipt: receipt,
+                                                                   nodeFolder: nodeFolder, machineID: target.machineID))
     if linger == "no" {
       // Without lingering the unit stops when the person logs out there.
       _ = try? await ssh(target, script: "loginctl enable-linger \"$(id -un)\"")
     }
-    let machineID = Self.machineID(installed)
-    guard !machineID.isEmpty else { throw Failure(description: "The server on \(host) did not start.") }
-    return machineID
+    return try activation(installed, on: target)
+  }
+
+  /// Serializes installs from all Macs, including two SSH aliases for the
+  /// same machine. The receipt keeps a superseded upload from activating.
+  private static let lock = """
+    exec 9>"$root/install.lock"
+    command -v flock >/dev/null || { echo "Installing the server needs flock." >&2; exit 1; }
+    flock -n 9 || { echo "Another install is in progress on this machine." >&2; exit 1; }
+    """
+
+  /// The server writes server-ready after opening the library and starting
+  /// its listeners. Only accept the new executable and systemd's current PID.
+  /// The old release and unit stay available until the new one is ready.
+  func activationScript(unitText: String, receipt: String, nodeFolder: String, machineID: String?) -> String {
+    """
+    set -eu
+    root="$HOME/.local/share/\(unit)"
+    \(Self.lock)
+    [ "$(cat "$root/release.next/staged")" = "\(receipt)" ] \\
+      || { echo "Another install replaced the staged server." >&2; exit 1; }
+    cd "$root"
+    service="\(unit).service"
+    file="$HOME/.config/systemd/user/$service"
+    cat > "$file.next" <<'WOVEN_UNIT'
+    \(unitText)
+    WOVEN_UNIT
+    rm -rf release.previous
+    rm -f "$file.previous"
+    if [ -f "$file" ]; then cp "$file" "$file.previous"; fi
+    if [ -f "$file" ] || [ -d release ]; then systemctl --user stop "$service"; fi
+    recover() {
+      trap - EXIT HUP INT TERM
+      echo "The new server did not start correctly." >&2
+      if [ -d release.previous ]; then
+        systemctl --user stop "$service" || exit 1
+        rm -rf release
+        mv release.previous release
+        if [ -f "$file.previous" ]; then mv "$file.previous" "$file"; fi
+        systemctl --user daemon-reload
+        systemctl --user restart "$service"
+        echo "Restart requested for the previous release." >&2
+      elif [ -d release.next ]; then
+        if [ -d release ]; then systemctl --user restart "$service"; fi
+      else
+        systemctl --user disable --now "$service" || true
+      fi
+      exit 1
+    }
+    trap recover EXIT HUP INT TERM
+    if [ -d release ]; then mv release release.previous; fi
+    mv release.next release
+    mv "$file.next" "$file"
+    rm -f data/server-ready
+    systemctl --user daemon-reload
+    systemctl --user enable "$service" >/dev/null
+    systemctl --user restart "$service"
+    i=0
+    while [ "$i" -lt 60 ]; do
+      if [ -s data/server-ready ]; then
+        read -r pid version server < data/server-ready
+        [ "$pid" = "$(systemctl --user show "$service" -p MainPID --value)" ]
+        [ "/proc/$pid/exe" -ef release/woven-server ]
+        [ "$version" = "\(appVersion)" ] && [ -n "$server" ] || exit 1
+        machine="$(cat data/machine-id)"
+        [ -n "$machine" ]
+        \(machineID.map { "[ \"$machine\" = \"\($0)\" ]" } ?? "")
+        trap - EXIT HUP INT TERM
+        echo "$machine $server"
+        rm -rf release.previous "$file.previous" || true
+        for other in "$root/node"/*; do [ "$other" = "$root/\(nodeFolder)" ] || rm -rf "$other" || true; done
+        exit 0
+      fi
+      sleep 1
+      i=$((i + 1))
+    done
+    exit 1
+    """
   }
 
   /// What the install script prints before each stage it reaches.
@@ -184,10 +265,15 @@ struct LinuxInstall: Sendable {
     line.hasPrefix(marker) ? InstallStage(rawValue: String(line.dropFirst(marker.count))) : nil
   }
 
-  /// The machine id the install script ends with, after its stage lines.
-  static func machineID(_ output: String) -> String {
-    output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-      .last { !$0.isEmpty && !$0.hasPrefix(marker) } ?? ""
+  /// A fresh launch has two identifiers. Never treat a surviving machine-id
+  /// or a stage line alone as acknowledgement of an update.
+  func activation(_ output: String, on target: Target) throws -> Activation {
+    let fields = output.split(whereSeparator: \.isWhitespace)
+    guard fields.count == 2, UUID(uuidString: String(fields[1])) != nil,
+          target.machineID == nil || target.machineID == String(fields[0]) else {
+      throw Failure(description: "Could not verify the new server on \(target.host).")
+    }
+    return Activation(machineID: String(fields[0]), serverID: String(fields[1]), appVersion: appVersion)
   }
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's

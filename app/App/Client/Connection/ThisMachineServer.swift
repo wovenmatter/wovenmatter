@@ -1,6 +1,30 @@
 import Foundation
 import WovenProtocol
 
+/// Each process captures the signed app's identity at startup. Reading the
+/// on-disk plist separately detects an update replacing a running app.
+struct AppRelease: Equatable, Sendable {
+    let version: String
+    let build: String
+
+    private init(_ info: [String: Any]) {
+        version = info["CFBundleShortVersionString"] as? String ?? "dev"
+        let number = info["CFBundleVersion"] as? String ?? "dev"
+        let revision = info["WovenMatterSourceRevision"] as? String ?? ""
+        build = revision.isEmpty ? number : number + "-" + revision
+    }
+
+    static let running = AppRelease(Bundle.main.infoDictionary ?? [:])
+
+    static var installed: AppRelease? {
+        let url = Bundle.main.bundleURL.appending(path: "Contents/Info.plist")
+        guard let data = try? Data(contentsOf: url),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              info["CFBundleShortVersionString"] is String, info["CFBundleVersion"] is String else { return nil }
+        return AppRelease(info)
+    }
+}
+
 /// This Mac's background server: the app's own signed program run with
 /// `--server`, as a per-user launchd agent so it outlives the window. Closing
 /// or quitting the UI leaves it and its sessions running; launchd restarts it
@@ -31,20 +55,64 @@ enum ThisMachineServer {
             : FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents/" + label + ".plist")
     }
 
-    /// Starts the server if it is not running. Never restarts a running one.
-    static func start() async throws {
+    /// A normal launch reuses the current server. A mismatched hello calls
+    /// for a fresh registration even if the plist on disk is already correct.
+    static func start(reload: Bool = false) async throws {
         try await Task.detached(priority: .userInitiated) {
+            guard AppRelease.installed == AppRelease.running else {
+                throw Failure("Woven Matter has changed on disk. Quit and reopen the installed app.")
+            }
             let changed = try writeJob()
             if try launchctl(["print", service]) != 0 {
                 try checked(["bootstrap", domain, jobFile.path])
-            } else if changed {
-                // An updated, rebuilt or moved app: load the new job.
-                _ = try launchctl(["bootout", service])
+            } else if changed || reload {
+                try checked(["bootout", service])
                 try await waitUntilUnloaded()
                 try checked(["bootstrap", domain, jobFile.path])
             }
             try checked(["kickstart", service])
         }.value
+    }
+
+    /// The UI and server rendezvous once per install. The ID belongs to a
+    /// single process, so a stale file can never restart a later manual Stop.
+    private static var handoff: URL { dataFolder.appending(path: "server-update") }
+
+    @MainActor
+    static func stopForUpdate(_ server: ServerConnection, confirmed: Bool) async throws {
+        guard server.isConnected, let id = server.remote?.serverID else { throw ClientError.notConnected }
+        try Data(id.utf8).write(to: handoff, options: .atomic)
+        do {
+            _ = try await server.call(PrepareAppUpdate(stop: true, confirmed: confirmed))
+            let deadline = ContinuousClock.now + .seconds(exitTimeOut + 5)
+            while ContinuousClock.now < deadline {
+                if (try? String(contentsOf: handoff, encoding: .utf8)) == "stopped " + id { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw Failure("The Woven server did not finish shutting down. Check the server log and try again.")
+        } catch {
+            cancelUpdate()
+            throw error
+        }
+    }
+
+    static func cancelUpdate() { try? FileManager.default.removeItem(at: handoff) }
+
+    /// Runs in the independent server process after a clean shutdown. Keep
+    /// the launchd job alive while Sparkle swaps the app. If installation is
+    /// cancelled, fails or never finishes, resume the installed program.
+    static func awaitReplacement(id: String) async -> Bool {
+        guard (try? String(contentsOf: handoff, encoding: .utf8)) == id else { return false }
+        let stopped = "stopped " + id
+        do { try Data(stopped.utf8).write(to: handoff, options: .atomic) }
+        catch { return true }
+        let deadline = ContinuousClock.now + .seconds(180)
+        while ContinuousClock.now < deadline, (try? String(contentsOf: handoff, encoding: .utf8)) == stopped {
+            if let installed = AppRelease.installed, installed != AppRelease.running { break }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        cancelUpdate()
+        return true
     }
 
     /// Seconds launchd gives the server to end after SIGTERM before killing it.
@@ -54,22 +122,23 @@ enum ThisMachineServer {
     /// the new job until the old one has exited and been removed.
     private static func waitUntilUnloaded() async throws {
         let deadline = ContinuousClock.now + .seconds(exitTimeOut + 5)
-        while try launchctl(["print", service]) == 0, ContinuousClock.now < deadline {
+        while try launchctl(["print", service]) == 0 {
+            guard ContinuousClock.now < deadline else {
+                throw Failure("The previous Woven server did not stop. Wait a moment and try again.")
+            }
             try await Task.sleep(for: .milliseconds(100))
         }
     }
 
-    /// Restarts the server, for a server left running by another app release.
-    static func restart() async throws {
-        try await Task.detached(priority: .userInitiated) {
-            try checked(["kickstart", "-k", service])
-        }.value
+    private struct Failure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
     }
 
     private static func arguments() -> [String] {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        var arguments = [Bundle.main.executableURL?.path ?? "", ServerEntry.argument, dataFolder.path,
-                         "--app-version", version]
+        // Keep the job stable across releases. The server reports its own
+        // build, so an already updated server need not be restarted again.
+        var arguments = [Bundle.main.executableURL?.path ?? "", ServerEntry.argument, dataFolder.path]
         if isDevelopmentInstance {
             arguments += ["--folders", dataFolder.appending(path: "Folders").path, "--stand-in-runtime",
                           "--instance", AppDataFolder.developmentInstance ?? "dev"]

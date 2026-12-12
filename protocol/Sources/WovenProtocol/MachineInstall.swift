@@ -119,6 +119,16 @@ public struct UpdateApp: Request {
   public init() {}
 }
 
+extension Hello {
+  /// The Mac chooses its release from its own feed. A newer publication may
+  /// have appeared since the requesting Mac last checked.
+  public func confirmsUpdate(of previous: Hello, expecting target: String?) -> Bool {
+    guard role == .server, machine.id == previous.machine.id, let serverID, serverID != previous.serverID,
+          appVersion.compare(previous.appVersion, options: .numeric) == .orderedDescending else { return false }
+    return target.map { appVersion.compare($0, options: .numeric) != .orderedAscending } ?? true
+  }
+}
+
 /// Looks at a Linux machine over SSH before the server is installed there.
 /// Changes nothing.
 public struct InspectMachine: Request {

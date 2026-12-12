@@ -8,9 +8,29 @@ import WovenProtocol
 /// them out over SSH for a Linux machine it cannot reach, which is how a
 /// stopped one is started. Both platforms write the server's log to
 /// `server.log` in its data folder.
-func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, peers: PeerSync,
+func registerServerControl(_ router: inout Router, library: Library, sessions: SessionManager, bots: BotsHost, peers: PeerSync,
                            tailnet: any Tailnet, dataFolder: URL, instance: String?, install: LinuxInstall?) {
   let log = dataFolder.appendingPathComponent("server.log")
+
+  router.on(PrepareAppUpdate.self) { request, caller in
+    if request.stop || request.confirmed {
+      guard case .local = caller.origin, caller.hello.role == .ui else {
+        throw ProtocolError(.refused, "Only this Mac’s updater can stop its server for installation.")
+      }
+    }
+    try await bots.checkAppUpdate(caller: caller, confirmed: request.confirmed)
+    guard !sessions.isInstalling else {
+      throw ProtocolError(.refused, "A harness is being installed. Wait for it to finish before updating.")
+    }
+    if request.staged {
+      guard MachinePlatform.current == .linux, caller.hello.role == .server else {
+        throw ProtocolError(.refused, "Only an installing server can reserve a Linux update.")
+      }
+    }
+    try sessions.board.checkUpdate(confirmed: request.confirmed, reserving: request.stop || request.staged)
+    if request.stop { try controlSelf(.stop, instance: instance) }
+    return Done()
+  }
 
   router.on(ControlServer.self) { request, _ in
     if request.machineID == library.machineID {
@@ -122,6 +142,7 @@ extension LinuxInstall {
       uname -m
       command -v systemctl >/dev/null && echo systemd || echo none
       df -Pk "$HOME" | tail -n 1
+      command -v flock >/dev/null && echo flock || echo none
       """).split(separator: "\n").map(String.init)
     guard lines.count >= 3 else { throw Failure(description: "\(host) did not describe itself over SSH.") }
     let arch = lines[0].trimmingCharacters(in: .whitespaces)
@@ -132,6 +153,7 @@ extension LinuxInstall {
       problems.append("This Mac does not carry the Linux server for \(arch).")
     }
     if lines[1] != "systemd" { problems.append("\(host) has no systemd to run the server.") }
+    if lines.count > 3, lines[3] != "flock" { problems.append("\(host) needs flock to serialize server installations.") }
     // df -P: filesystem, 1024-blocks, used, available, capacity, mount point.
     let df = lines[2].split(separator: " ", omittingEmptySubsequences: true)
     let blocks = df.count >= 4 ? Int64(df[1]) : nil, free = df.count >= 4 ? Int64(df[3]) : nil
