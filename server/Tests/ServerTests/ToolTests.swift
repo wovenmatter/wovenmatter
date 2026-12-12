@@ -269,6 +269,74 @@ func aTabsLoopbackReachesNothingElse() async throws {
   await #expect(throws: ProtocolError.self) { _ = try await onB.subscribe(OpenLoopback(host: "localhost", port: 80)) }
 }
 
+/// A sign-in made in the browser on one Mac reaches every other, sealed for
+/// each; signing out reaches them too. Loopback cookies stay where they were
+/// set, nothing reaches a Mac while sign-in sync is off, and only a Mac's own
+/// window reads them.
+@Test(.timeLimit(.minutes(1)))
+func browserSignInsReachEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let session = BrowserCookie(name: "user_session", value: "secret-a", domain: "github.com", path: "/", secure: true,
+                              httpOnly: true, expires: Date().timeIntervalSince1970 + 3600)
+  let shared = BrowserCookie(name: "sid", value: "secret-b", domain: ".example.com", path: "/", secure: true, httpOnly: false)
+  let devServer = BrowserCookie(name: "sid", value: "dev", domain: "localhost", path: "/", secure: false, httpOnly: true)
+  _ = try await onA.call(SaveBrowserCookies(set: [session, shared, devServer], removed: []))
+
+  try await until { Set(try await onB.call(ListBrowserCookies())) == [session, shared] }
+  #expect(Set(try await onA.call(ListBrowserCookies())) == [session, shared])
+
+  _ = try await onB.call(SaveBrowserCookies(set: [], removed: [session.key]))
+  try await until { try await onA.call(ListBrowserCookies()) == [shared] }
+
+  _ = try await onA.call(SetSetting(key: BrowserSignIns.settingKey, value: .bool(false)))
+  try await until { try await onB.call(ListBrowserCookies()).isEmpty }
+
+  let asServer = Client(transport: try await connectWebSocket(.tcp(host: "127.0.0.1", port: b.server.port!)))
+  _ = try await asServer.open(Hello(role: .server, machine: Machine(id: a.server.machineID, name: "Laptop"), appVersion: appVersion))
+  await #expect(throws: ProtocolError.self) { _ = try await asServer.call(ListBrowserCookies()) }
+}
+
+/// The browser's tabs are one set on every Mac: each shows where a tab is,
+/// whose localhost it reaches and which Mac last showed it, and closing one
+/// closes it everywhere.
+@Test(.timeLimit(.minutes(1)))
+func browserTabsAreOneSetOnEveryMac() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let onA = try await a.connect(), onB = try await b.connect()
+  try await untilLinked(onA, to: b.server.machineID)
+  let id = UUID().uuidString.lowercased()
+  let opened = BrowserTab(id: id, url: "http://me:pw@localhost:5173/app#token", title: "App",
+                          machineID: b.server.machineID, sessionID: "s1", openedAt: 1)
+  // Once A's library has B's row.
+  try await until { (try? await onA.call(SaveBrowserTab(tab: opened))) != nil }
+  try await until { try await onB.call(ListBrowserTabs()).first?.shownOn == a.server.machineID }
+  let tab = try #require(try await onB.call(ListBrowserTabs()).first)
+  #expect(tab.url == "http://localhost:5173/app" && tab.machineID == b.server.machineID && tab.sessionID == "s1")
+
+  var moved = tab
+  moved.url = "http://localhost:5173/settings"
+  _ = try await onB.call(SaveBrowserTab(tab: moved))
+  try await until { try await onA.call(ListBrowserTabs()).first?.shownOn == b.server.machineID }
+  #expect(try await onA.call(ListBrowserTabs()).map(\.url) == ["http://localhost:5173/settings"])
+
+  _ = try await onA.call(CloseBrowserTab(id: id))
+  try await until { try await onB.call(ListBrowserTabs()).isEmpty }
+  await #expect(throws: ProtocolError.self) { _ = try await onB.call(SaveBrowserTab(tab: moved)) }
+}
+
+/// Waits until `condition` holds.
+private func until(_ condition: () async throws -> Bool) async throws {
+  for _ in 0..<400 {
+    if try await condition() { return }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  throw ToolFailure("It never happened.")
+}
+
 /// Waits until this machine's server is linked to `machineID`'s.
 private func untilLinked(_ client: Client, to machineID: String) async throws {
   for _ in 0..<400 {

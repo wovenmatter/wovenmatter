@@ -282,6 +282,25 @@ public enum Schema {
       .text("machine_id", ""),
       .blob("sealed"),
     ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
+    // One tab of the in-app browser, which every Mac shows. `machine_id` is
+    // the machine whose loopback its localhost is; `shown_on` the Mac whose
+    // page last reported its address.
+    Table("browser_tabs", .newestWins, [
+      .text("url", ""),
+      .text("title", ""),
+      .text("machine_id", ""),
+      .text("session_id"),
+      .text("shown_on", ""),
+      .integer("opened_at", 0),
+    ], parents: [Parent(column: "machine_id", table: "machines")]),
+    // One browser cookie sealed for one machine, as a sealed secret is. `name`
+    // is a keyed digest of its domain, path and name, so the library never
+    // says which sites hold sign-ins; the row named `key` holds that key.
+    Table("browser_cookies", .newestWins, [
+      .text("name", ""),
+      .text("machine_id", ""),
+      .blob("sealed"),
+    ], parents: [Parent(column: "machine_id", table: "machines")], naturalKey: ["name", "machine_id"]),
     // A database's description and its latest published copy, by digest.
     Table("databases", .newestWins, [
       .text("machine_id", ""),

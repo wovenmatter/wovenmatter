@@ -105,7 +105,8 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins) is sealed separately
+/// Sealing: each synced secret (provider API keys, GitHub credentials, the MCP gateway's values and sign-ins,
+/// the browser's cookies) is sealed separately
 /// for every machine with that machine's public key (HPKE, X25519 with
 /// ChaCha20-Poly1305), so only that machine can open its copy.
 enum Sealing {
@@ -224,6 +225,28 @@ actor Secrets {
                                    ["name": .text(name), "machine_id": .text(machineID), "sealed": .blob(sealed)])
       }
     }
+  }
+
+  // MARK: Browser cookies (sealed per machine, in their own table)
+
+  /// `value` sealed under `name` for each machine with a public key, or
+  /// only for `machines` when given, by machine.
+  func seal(_ value: Data, name: String, for machines: Set<String>? = nil) async throws -> [String: Data] {
+    var sealed: [String: Data] = [:]
+    for (machineID, publicKey) in try await publicKeys() where machines?.contains(machineID) ?? true {
+      sealed[machineID] = try Sealing.seal(value, name: name, for: publicKey)
+    }
+    return sealed
+  }
+
+  /// This machine's copy of a value sealed under `name`, opened.
+  func open(_ sealed: Data, name: String) throws -> Data {
+    try Sealing.open(sealed, name: name, with: privateKey)
+  }
+
+  /// The machines anything can be sealed for.
+  func sealableMachines() async throws -> Set<String> {
+    Set(try await publicKeys().map(\.0))
   }
 
   private func publicKeys() async throws -> [(String, Curve25519.KeyAgreement.PublicKey)] {

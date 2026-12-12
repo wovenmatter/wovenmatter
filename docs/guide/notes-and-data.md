@@ -76,8 +76,19 @@ the Mac you sent your message from, or else the Mac you used most recently
 with Woven Matter open. When an agent starts a dev server, it opens it here.
 A tab an agent opens, or a link you click in a chat, reaches `localhost` on the
 machine that chat runs on, so a dev server on another machine opens as if it
-ran here. The address field names that machine, and **Localhost on** in the
-browser menu moves a tab to another of your machines.
+ran here. The address field and the tab name that machine, and **Localhost on**
+in the browser menu moves a tab to another of your machines.
+
+Your browser tabs are the same on every Mac. A tab opened on another Mac, by
+you or an agent, shows in the tab strip here too; choose it and it opens here
+at the address it was on, and an agent can keep working in it from this Mac.
+Closing a tab closes it on every Mac.
+
+Sign-ins are shared too: sign in to a site on one Mac and you are signed in on
+every Mac, and so are the agents that use the browser. Signing out spreads the
+same way. Sign-ins to `localhost` dev servers are not shared. Turn
+this off with **Sync sign-ins across your Macs** in Settings → Browser.
+**Clear Browser Data…** signs you out of every site.
 
 ## Databases
 

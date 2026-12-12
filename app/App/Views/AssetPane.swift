@@ -24,11 +24,17 @@ struct AssetPane: View {
                         ForEach(assets.tabs.tabs) { tab in
                             HStack(spacing: 4) {
                                 Button {
-                                    assets.tabs.select(tab)
+                                    assets.select(tab)
                                 } label: {
                                     HStack(spacing: 5) {
                                         Image(systemName: icon(tab))
                                         Text(assets.title(for: tab, notes: notes)).lineLimit(1)
+                                        // Whose localhost this tab reaches, when it is not this Mac's.
+                                        if let machine = assets.machine(of: tab) {
+                                            Text(machineName(machine)).lineLimit(1)
+                                                .foregroundStyle(WovenPalette.mutedForeground)
+                                                .layoutPriority(-1)
+                                        }
                                     }
                                     .padding(.leading, 9).frame(maxWidth: 140, alignment: .leading)
                                     .frame(height: WovenMetrics.assetToolbarControlHeight)
@@ -82,8 +88,12 @@ struct AssetPane: View {
                 case .browser(let id):
                     if let page = assets.pages[id] {
                         BrowserPane(page: page, revision: assets.pageRevision, machines: model.machines.machines,
-                                    move: { assets.move(id, to: $0) })
+                                    move: { assets.move(id, to: $0) }, clearSignIns: { assets.clearSignIns() },
+                                    signInSync: assets.signInSync)
                             .id(ObjectIdentifier(page))
+                    } else {
+                        // A tab last open on another Mac opens here once chosen.
+                        Color.clear.onAppear { assets.showing(id) }
                     }
                 case .document(let id):
                     if let url = assets.documents[id] {
@@ -101,6 +111,10 @@ struct AssetPane: View {
                 }.keyboardShortcut("w", modifiers: .command)
             }.hidden().accessibilityHidden(true)
         }
+    }
+
+    private func machineName(_ id: String) -> String {
+        model.machines.machines.first { $0.id == id }?.name ?? "Another machine"
     }
 
     private func icon(_ tab: WorkspaceAssetTabs.Tab) -> String {

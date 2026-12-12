@@ -111,6 +111,7 @@ public final class WovenServer: Sendable {
   private let keepAwake: KeepAwake
   private let subagents: Subagents
   private let loopback: Loopback
+  private let browser: BrowserStore
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -198,6 +199,8 @@ public final class WovenServer: Sendable {
     registerMCPGateway(&routes, gateway: gateway)
     let loopback = Loopback(peers: peers)
     registerLoopback(&routes, loopback: loopback, library: library)
+    let browser = BrowserStore(library: library, secrets: secrets)
+    registerBrowser(&routes, browser: browser)
     await bots.offerTools(tools)
     await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
@@ -277,7 +280,7 @@ public final class WovenServer: Sendable {
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener,
                              endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
-                             subagents: tools.subagents, loopback: loopback)
+                             subagents: tools.subagents, loopback: loopback, browser: browser)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
@@ -294,8 +297,10 @@ public final class WovenServer: Sendable {
                sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
                endpoint: MCPEndpoint, scheduler: Scheduler,
-               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents, loopback: Loopback) {
+               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents, loopback: Loopback,
+               browser: BrowserStore) {
     self.loopback = loopback
+    self.browser = browser
     self.keepAwake = keepAwake
     self.subagents = subagents
     self.usage = usage
@@ -366,7 +371,7 @@ public final class WovenServer: Sendable {
     await library.close()
   }
 
-  /// Seals API keys for machines that lack a copy, and notices when this
+  /// Seals API keys and browser cookies for machines that lack a copy, and notices when this
   /// machine has been removed.
   private func watchLibrary() {
     let changes = library.changes()
@@ -393,6 +398,7 @@ public final class WovenServer: Sendable {
   /// What every server does after the library changes, wherever the change was made.
   private func libraryChanged() async {
     await secrets.sealForEveryMachine()
+    await browser.sealForEveryMachine()
   }
 
   fileprivate func serve(_ transport: any MessageTransport, origin: Caller.Origin, router: Router, hello: Hello) async {

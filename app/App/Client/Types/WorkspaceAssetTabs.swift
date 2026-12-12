@@ -37,6 +37,10 @@ public struct WorkspaceAssetTabs: Equatable, Sendable {
     }
     select(tab)
   }
+  /// Puts a tab at the end of the strip without choosing it or showing the strip.
+  public mutating func add(_ tab: Tab) {
+    if !tabs.contains(tab) { tabs.append(tab) }
+  }
   public mutating func select(_ tab: Tab) {
     guard tabs.contains(tab) else { return }
     selected = tab; isPresented = true

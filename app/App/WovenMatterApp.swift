@@ -116,7 +116,9 @@ struct WovenMatterApp: App {
                 .onAppear {
                     applicationModel.settings.configureDictationHistory()
                     DesktopUpdater.shared.start()
-                    lifecycleDelegate.prepareBrowserTermination = { await WorkspaceAssetSession.shutdown() }
+                    lifecycleDelegate.prepareBrowserTermination = { [workspaceAssets = applicationModel.workspaceAssets] in
+                        await workspaceAssets.shutdown()
+                    }
                     #if DEBUG
                     WindowCapture.startIfRequested()
                     WindowCapture.openRequestedSettings(applicationModel)
