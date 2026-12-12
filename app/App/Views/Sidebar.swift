@@ -740,6 +740,7 @@ struct SidebarNavigationPage: View {
                                     selected: selected,
                                     isRunningConversation: runningConversationIDs.contains(conversation.id),
                                     conversationID: conversation.id,
+                                    waiting: conversation.waiting,
                                     isUnread: conversation.unread,
                                     details: .conversation(ListPresentationCache.shared.presentation(
                                         for: conversation,

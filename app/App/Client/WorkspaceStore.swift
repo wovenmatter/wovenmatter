@@ -73,15 +73,54 @@ final class WorkspaceStore {
             let task = Task { [weak self] in
                 await connection.follow(SubscribeRunStates(), reply: { [weak self] states in
                     self?.runStateFollowers[id]?.states = Dictionary(states.map { ($0.sessionID, $0) }, uniquingKeysWith: { $1 })
+                    for state in states { self?.outputHeard[state.sessionID] = nil }
                     self?.applyRunStates()
                 }, event: { [weak self] state in
-                    self?.runStateFollowers[id]?.states[state.sessionID] = state
-                    self?.applyRunStates()
+                    self?.heard(state, on: id)
                 })
             }
             runStateFollowers[id] = RunStateFollower(connection: connection, task: task)
         }
         applyRunStates()
+    }
+
+    /// When each session's running turn last showed output, apart from the
+    /// overview, so only the views that show it are drawn again as it moves.
+    @ObservationIgnored private var liveOutputs: [String: LiveOutput] = [:]
+    /// When this Mac heard of each session's newest output, as the owner
+    /// tells it at once: timed by this Mac's clock, not the owner's.
+    @ObservationIgnored private var outputHeard: [String: Date] = [:]
+
+    /// When the session's running turn last showed output.
+    func liveOutput(of sessionID: String) -> LiveOutput {
+        if let output = liveOutputs[sessionID] { return output }
+        let output = LiveOutput(at: lastOutput(of: sessionID))
+        liveOutputs[sessionID] = output
+        return output
+    }
+
+    private func lastOutput(of sessionID: String) -> Date? {
+        guard let at = runState(sessionID)?.lastOutputAt else { return nil }
+        return outputHeard[sessionID] ?? at
+    }
+
+    /// A machine's server told of a change. One that only says the running
+    /// turn showed output again moves its time alone, not the overview.
+    private func heard(_ state: SessionRunState, on id: ObjectIdentifier) {
+        let before = runStateFollowers[id]?.states[state.sessionID]
+        runStateFollowers[id]?.states[state.sessionID] = state
+        if let at = state.lastOutputAt, at != before?.lastOutputAt { outputHeard[state.sessionID] = Date() }
+        if state.lastOutputAt == nil { outputHeard[state.sessionID] = nil }
+        var unchanged = state
+        unchanged.lastOutputAt = before?.lastOutputAt
+        if unchanged == before { applyLiveOutputs() } else { applyRunStates() }
+    }
+
+    private func applyLiveOutputs() {
+        for (id, output) in liveOutputs {
+            let at = lastOutput(of: id)
+            if output.at != at { output.at = at }
+        }
     }
 
     private func runState(_ sessionID: String) -> SessionRunState? {
@@ -114,7 +153,9 @@ final class WorkspaceStore {
             let state = runState(overview.conversations[index].id)
             overview.conversations[index].activity = Self.activity(state)
             overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
+            overview.conversations[index].waiting = state?.waiting
         }
+        applyLiveOutputs()
         // A subagent that now waits for the person's approval is theirs.
         overview.conversations = Self.quieted(overview.conversations)
         if overview != workspaceOverview { workspaceOverview = overview }
@@ -377,6 +418,7 @@ final class WorkspaceStore {
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
             parentID: session.parentID,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
+            waiting: runState(session.id)?.waiting,
             subagent: session.subagent)
     }
 

@@ -520,7 +520,11 @@ that cannot start, and a goal goes on where the chat is, unless the new
 machine stopped answering and may have taken it.
 
 Questions, approvals and run state are live state on the owning server. They
-are not stored in the library.
+are not stored in the library. A session's run state also says when its
+running turn last showed output, to within a few seconds, and what it waits on
+other than the person, so lists never show it working meanwhile: during a turn,
+the subagents a `wait_session` call waits for; between turns, its subagents
+that wake it and still work for what it asked, else its next timer or wake-up.
 
 A goal is a prompt that belongs to its session. Setting one on an idle session
 starts a turn toward it, and each turn that ends with the goal still set is

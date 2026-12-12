@@ -115,6 +115,9 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var parentID: String? = nil
     /// What its running turn waits on the person for, as `activity` is `.blocked`.
     var awaiting: Prompt.Kind? = nil
+    /// What it waits on other than the person, as its owner says: it is not
+    /// working meanwhile.
+    var waiting: SessionWaiting? = nil
     /// Where it stands as a subagent, from its synced transcript.
     var subagent: SubagentStanding? = nil
     /// A subagent its parent looks after (`WorkspaceStore.quieted`).

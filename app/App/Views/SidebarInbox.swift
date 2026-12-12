@@ -175,14 +175,16 @@ struct SidebarInboxPage: View {
         .onChange(of: filterChoices) { _, choices in dropRemovedFilters(choices) }
     }
 
-    /// A thread's running turn, waiting on the person or not; nil while none runs.
+    /// A thread's running turn, waiting on the person or not; nil while none
+    /// runs. A chat whose subagents still work for it is not done either.
     private func activity(_ item: InboxItem) -> SessionActivity? {
         switch item {
         case .chat(let chat):
             switch chat.activity {
             case .blocked: return .blocked
             case .working: return .working
-            case .idle, .failed: return runningConversationIDs.contains(chat.id) ? .working : nil
+            case .idle, .failed:
+                return runningConversationIDs.contains(chat.id) || chat.waiting?.kind == .subagents ? .working : nil
             }
         case .bot(let chat):
             return bots.isRunning(chat.target) ? .working : nil

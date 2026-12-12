@@ -113,6 +113,9 @@ actor Subagents {
   /// `wait_session` calls in flight, by parent, then subagent: those are
   /// not woken for until the wait ends.
   private var waits: [String: [String: Int]] = [:]
+  /// How many of the subagents each of those calls waits for still work, by
+  /// parent, then call, for the lists.
+  private var waitedWorking: [String: [UUID: Int]] = [:]
   /// Questions and approvals this machine's parents' subagents have open,
   /// by parent, then subagent, then prompt, as the subagents' owners said,
   /// until their turn has ended as synced.
@@ -210,12 +213,29 @@ actor Subagents {
   /// question to say, whether a report is due.
   private func deliverAll() async {
     await forgetEnded()
-    let parents = (try? await library.parentsOfWakingSubagents()) ?? [:]
+    let read = try? await library.parentsOfWakingSubagents()
+    let parents = read ?? [:]
     for (parent, mark) in parents where looked[parent] != mark {
       looked[parent] = mark
+      await tellWaiting(parent)
       deliver(to: parent)
     }
+    // A parent no longer listed (deleted, or its subagents are) waits on none.
+    for parent in looked.keys where read != nil && parents[parent] == nil {
+      looked[parent] = nil
+      sessions.board.setSubagents(0, of: parent)
+    }
     for parent in asking.keys where parents[parent] == nil { deliver(to: parent) }
+  }
+
+  /// Tells the lists how many of `parentID`'s subagents that wake it still
+  /// work for it: asked something it has not reported, and not done. None
+  /// while it is in Trash.
+  private func tellWaiting(_ parentID: String) async {
+    let archived = (try? await library.session(parentID))?.archived ?? true
+    let working = archived ? 0 : ((try? await library.subagents(of: parentID, waking: true)) ?? [])
+      .filter { $0.owes && !$0.due }.count
+    sessions.board.setSubagents(working, of: parentID)
   }
 
   /// Forgets the prompts whose turn the subagent's synced transcript shows
@@ -504,12 +524,16 @@ actor Subagents {
   func wait(_ parentID: String, for children: [String], timeout: Duration) async
     -> (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool) {
     for child in children { waits[parentID, default: [:]][child, default: 0] += 1 }
+    let id = UUID()
     let deadline = ContinuousClock.now + timeout
     var result: (progress: [SubagentProgress], prompts: [String: Prompt], timedOut: Bool)
     while true {
       let progress = ((try? await library.subagents(of: parentID)) ?? []).filter { children.contains($0.session.id) }
       let prompts = await openPrompts(among: children, of: parentID)
-      let done = progress.allSatisfy { ($0.settled && !$0.waitingOnSubagents) || prompts[$0.session.id] != nil }
+      let working = progress.filter { !($0.settled && !$0.waitingOnSubagents) && prompts[$0.session.id] == nil }
+      waitedWorking[parentID, default: [:]][id] = working.count
+      sessions.board.setTurnWait(waitedWorking[parentID]?.values.reduce(0, +) ?? 0, of: parentID)
+      let done = working.isEmpty
       if done || ContinuousClock.now >= deadline {
         result = (progress, prompts, !done)
         break
@@ -525,6 +549,9 @@ actor Subagents {
       waits[parentID]?[child] = left > 0 ? left : nil
     }
     if waits[parentID]?.isEmpty == true { waits[parentID] = nil }
+    waitedWorking[parentID]?[id] = nil
+    if waitedWorking[parentID]?.isEmpty == true { waitedWorking[parentID] = nil }
+    sessions.board.setTurnWait(waitedWorking[parentID]?.values.reduce(0, +) ?? 0, of: parentID)
     // What the wait held back, such as a subagent still working, wakes the parent later.
     deliver(to: parentID)
     return result

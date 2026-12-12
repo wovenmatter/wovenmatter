@@ -19,26 +19,85 @@ struct SessionNotStarted: Error {
 }
 
 /// What this machine's sessions are doing, for lists: every session that is
-/// not idle, and the subscribers that hear each change.
+/// not idle or waits on something, and the subscribers that hear each change.
+/// A session's host says whether a turn runs; the subagents and the
+/// scheduler say what it waits on (`SessionRunState.waiting`).
 final class RunBoard: Sendable {
   private struct State {
+    /// What each host last said, while not idle.
+    var hosts: [String: SessionRunState] = [:]
+    /// Subagents still working for each session, which wake it.
+    var subagents: [String: Int] = [:]
+    /// Subagents each session's running turn waits for with `wait_session`.
+    var turnWaits: [String: Int] = [:]
+    /// Each session's next timer or wake-up.
+    var timers: [String: SessionWaiting] = [:]
+    /// What subscribers last heard, for every session not idle.
     var states: [String: SessionRunState] = [:]
     var subscribers: [UUID: AsyncStream<SessionRunState>.Continuation] = [:]
+
+    /// The host's state with what the session waits on: during a turn only
+    /// a wait the turn is in; between turns its subagents, else its timer.
+    func merged(_ sessionID: String) -> SessionRunState {
+      var value = hosts[sessionID] ?? SessionRunState(sessionID: sessionID, run: .idle)
+      if value.run == .running {
+        value.waiting = turnWaits[sessionID].map { SessionWaiting(kind: .subagents, count: $0) }
+      } else {
+        value.lastOutputAt = nil
+        // A chat whose native session is gone can only be read: nothing it waits on reaches it.
+        value.waiting = value.run == .nativeSessionGone ? nil
+          : subagents[sessionID].map { SessionWaiting(kind: .subagents, count: $0) } ?? timers[sessionID]
+      }
+      return value
+    }
+
+    /// Sets what subscribers hear of `sessionID` now, and tells them if it
+    /// changed. They hear it under the lock, so the hosts, the subagents and
+    /// the scheduler, writing from their own actors, are heard in the order
+    /// they wrote; a yield never waits.
+    mutating func publish(_ sessionID: String) {
+      let value = merged(sessionID)
+      let idle = value.run == .idle && value.awaiting == nil && value.waiting == nil
+      guard states[sessionID] != value, !(idle && states[sessionID] == nil) else { return }
+      states[sessionID] = idle ? nil : value
+      for subscriber in subscribers.values { subscriber.yield(value) }
+    }
   }
 
   private let state = Mutex(State())
 
+  /// What the session's host says now.
   func set(_ value: SessionRunState) {
-    let subscribers = state.withLock { state -> [AsyncStream<SessionRunState>.Continuation] in
+    change([value.sessionID]) { state in
       let idle = value.run == .idle && value.awaiting == nil
-      guard state.states[value.sessionID] != value, !(idle && state.states[value.sessionID] == nil) else { return [] }
-      state.states[value.sessionID] = idle ? nil : value
-      return Array(state.subscribers.values)
+      state.hosts[value.sessionID] = idle ? nil : value
     }
-    for subscriber in subscribers { subscriber.yield(value) }
   }
 
-  /// Every session that is not idle now.
+  /// How many of `sessionID`'s subagents that wake it still work for it.
+  func setSubagents(_ count: Int, of sessionID: String) {
+    change([sessionID]) { $0.subagents[sessionID] = count > 0 ? count : nil }
+  }
+
+  /// How many subagents `sessionID`'s running turn waits for now.
+  func setTurnWait(_ count: Int, of sessionID: String) {
+    change([sessionID]) { $0.turnWaits[sessionID] = count > 0 ? count : nil }
+  }
+
+  /// Every session's next timer or wake-up, in place of those before.
+  func setTimers(_ timers: [String: SessionWaiting]) {
+    let before = state.withLock { Set($0.timers.keys) }
+    change(before.union(timers.keys)) { $0.timers = timers }
+  }
+
+  private func change(_ sessionIDs: Set<String>, _ body: (inout State) -> Void) {
+    state.withLock { state in
+      body(&state)
+      for id in sessionIDs { state.publish(id) }
+    }
+  }
+
+  /// Every session that is not idle or waits on something now.
   var current: [SessionRunState] { state.withLock { Array($0.states.values) } }
 
   func subscribe() -> ([SessionRunState], AsyncStream<SessionRunState>) {
@@ -1162,6 +1221,10 @@ actor SessionHost {
   private var closed = false
   private var generation = 0
   private var run: RunState
+  /// When the running turn last said or did anything, or started, and
+  /// when the lists were last told (`post`).
+  private var outputAt: Date?
+  private var outputPosted: Date?
   private var inProgress: [LiveItem] = []
   private var assistantItemID: String?
   private var toolItemIDs: [String: String] = [:]
@@ -2233,6 +2296,7 @@ actor SessionHost {
     }
     if output, run == .idle { await runtimeStarted() }
     await take(event)
+    if output, run == .running { noteOutput() }
     // Saying anything, the turn shows its native session took its message
     // and what it was handed, once that is shown.
     if output, untaken {
@@ -2822,6 +2886,8 @@ actor SessionHost {
     guard prompts.contains(where: { $0.id == id }) else { return }
     prompts.removeAll { $0.id == id }
     broadcast(.answered(promptID: id))
+    // Time spent waiting on the person is not silence.
+    if run == .running { outputAt = Date() }
     post()
     subagents?.promptResolved(sessionID, id)
   }
@@ -2837,15 +2903,29 @@ actor SessionHost {
   }
 
   private func setRun(_ state: RunState) {
+    if state == .running, run != .running { outputAt = Date() }
     run = state
     broadcast(.runState(state))
     post()
   }
 
+  /// The runtime said or did something: the lists hear of it at most every
+  /// few seconds, which is as close as they show it.
+  private func noteOutput() {
+    let now = Date()
+    outputAt = now
+    if outputPosted.map({ now.timeIntervalSince($0) >= Self.outputPostInterval }) ?? true { post() }
+  }
+
+  static let outputPostInterval: TimeInterval = 5
+
   /// Tells the lists what this session is doing now, and what it waits on:
   /// an approval, which only the person gives, before a question.
   private func post() {
-    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: Subagents.foremost(prompts)?.kind))
+    let output = run == .running ? outputAt : nil
+    outputPosted = output
+    board.set(SessionRunState(sessionID: sessionID, run: run, awaiting: Subagents.foremost(prompts)?.kind,
+                              lastOutputAt: output))
   }
 
   /// Hands an event to every subscriber without waiting. One that has fallen
