@@ -226,7 +226,7 @@ extension Library {
         .compactMap { $0.text("id") }
       let chats = try db.query("""
         SELECT c.bot_id, c.conversation_id, s.title, s.archived, s.archived_at, s.folder_id, s.pinned, s.read_at, s.settled_at,
-          s.inbox_pinned, s.created_at
+          s.settled_order, s.inbox_pinned, s.created_at
         FROM bot_chats c JOIN sessions s ON s.id = c.session_id
         WHERE s.machine_id = ? AND s.deleted = 0 AND c.deleted = 0
         """, [.text(machineID)]).map { row in
@@ -234,7 +234,8 @@ extension Library {
         let session = BotsTransferExpected.CarriedSession(
           title: row.text("title") ?? "", archived: row.bool("archived"), archivedAt: row.integer("archived_at") ?? 0,
           folderID: row.text("folder_id"), pinned: row.bool("pinned"), readAt: row.integer("read_at") ?? 0,
-          settledAt: row.integer("settled_at") ?? 0, inboxPinOrder: row.integer("inbox_pinned") ?? 0,
+          settledAt: row.integer("settled_at") ?? 0, settledOrder: row.text("settled_order") ?? "",
+          inboxPinOrder: row.integer("inbox_pinned") ?? 0,
           createdAt: row.integer("created_at") ?? 0)
         return BotsTransferExpected.Chat(botID: bot.isEmpty ? nil : bot, conversationID: Int(row.integer("conversation_id") ?? 0),
                                          session: session)
@@ -263,7 +264,7 @@ extension Library {
           "archived": .integer(carried.archived ? 1 : 0), "archived_at": .integer(carried.archivedAt),
           "folder_id": carried.folderID.map(SQLValue.text) ?? .null, "pinned": .integer(carried.pinned ? 1 : 0),
           "read_at": .integer(carried.readAt), "settled_at": .integer(carried.settledAt),
-          "inbox_pinned": .integer(carried.inboxPinOrder), "created_at": .integer(carried.createdAt),
+          "settled_order": .text(carried.settledOrder), "inbox_pinned": .integer(carried.inboxPinOrder), "created_at": .integer(carried.createdAt),
         ])
       }
     }
@@ -308,6 +309,39 @@ extension Library {
                                          [.text(machineID), .text(RuntimeKind.bots.rawValue)]).compactMap { $0.text("id") }
       for session in sessions { try writer.delete("sessions", id: session) }
       try writer.db.run("DELETE FROM bot_checkpoints")
+    }
+  }
+
+  /// The session of a bot's chat that this machine holds: its thread
+  /// `conversationID`, else its main chat, which is also where it speaks
+  /// from the Forum (`conversationID` nil). `unsaved`: a conversation the
+  /// bot speaks in now that is not saved yet, a thread just begun, is named
+  /// by the session it will be saved under, beside its main chat's.
+  public func botChatSession(botID: String, conversationID: Int?, unsaved: Bool = false) async throws -> String? {
+    let machineID = machineID
+    return try await read { db in
+      let chats = try db.query("""
+        SELECT c.session_id, c.conversation_id, c.kind FROM bot_chats c JOIN sessions s ON s.id = c.session_id
+        WHERE c.deleted = 0 AND s.deleted = 0 AND s.machine_id = ? AND c.bot_id = ? AND c.kind IN ('main', 'thread')
+        """, [.text(machineID), .text(botID)])
+      if let id = conversationID, let thread = chats.first(where: { $0.integer("conversation_id") == Int64(id) }) {
+        return thread.text("session_id")
+      }
+      guard let main = chats.first(where: { $0.text("kind") == SavedBotChat.Kind.main.rawValue }),
+            let session = main.text("session_id") else { return nil }
+      guard unsaved, let id = conversationID, let mainID = main.integer("conversation_id"),
+            session.hasSuffix(":\(mainID)") else { return session }
+      return session.dropLast(String(mainID).count) + String(id)
+    }
+  }
+
+  /// The bot and conversation a bot chat's session holds; nil for another session.
+  public func botChat(_ sessionID: String) async throws -> (botID: String, conversationID: Int)? {
+    try await read { db in
+      guard let row = try db.query("""
+        SELECT bot_id, conversation_id FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id != ''
+        """, [.text(sessionID)]).first, let botID = row.text("bot_id") else { return nil }
+      return (botID, Int(row.integer("conversation_id") ?? 0))
     }
   }
 

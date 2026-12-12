@@ -266,6 +266,11 @@ final class ACPSession: UpdatableSession, @unchecked Sendable {
       var sessionParams: [String: JSONValue] = [
         "cwd": .string(start.directory), "mcpServers": .array(profile.tools?.acpServers ?? []),
       ]
+      let capabilities = initialized["agentCapabilities"]
+      if capabilities?["sessionCapabilities"]?["options"]?.objectValue != nil, !start.choices.isEmpty {
+        let options = await state.initialOptions(start.choices, reportsSignIn: capabilities?["auth"]?["status"] != nil)
+        if !options.isEmpty { sessionParams["configOptions"] = .array(options) }
+      }
       if let instructions = profile.tools?.instructions {
         if initialized["agentCapabilities"]?["sessionCapabilities"]?["systemPrompt"] != nil {
           sessionParams["systemPrompt"] = .object(["mode": .string("append"),
@@ -616,6 +621,38 @@ actor ACPState {
   }
 
   // MARK: Configuration
+
+  /// ACP setup takes the same option ids as a live change, in order. The
+  /// adapter checks each against the options left by the previous one.
+  func initialOptions(_ choices: SessionChoices, reportsSignIn: Bool) async -> [JSONValue] {
+    var options: [JSONValue] = []
+    func add(_ id: String, _ value: String?) {
+      if let value { options.append(.object(["configId": .string(id), "value": .string(value)])) }
+    }
+    add("model", choices.model)
+    switch profile.kind {
+    case .codex:
+      add("reasoning_effort", choices.thinking)
+      add("mode", choices.permission)
+      if let speed = choices.speed {
+        if speed == Self.standardSpeed.id {
+          add("fast-mode", "off")
+          add("ultrafast-mode", "off")
+        } else if speed == "fast-mode" || speed == "ultrafast-mode" {
+          if reportsSignIn { await signInSaid() }
+          if subscriptionSignIn == true { add(speed, "on") }
+        }
+      }
+    case .claudeCode:
+      add("effort", choices.thinking)
+      add("mode", choices.permission)
+    case .piDurable:
+      add("thinking", choices.thinking)
+      add("speed", choices.speed)
+    default: break
+    }
+    return options
+  }
 
   /// Applies each choice on its own, model first, so one the agent refuses
   /// leaves the others applied, as the saved ones are when a session opens.

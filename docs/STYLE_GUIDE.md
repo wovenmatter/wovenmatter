@@ -455,9 +455,7 @@ when an intentional design change is accepted.
   starts 8 points below its title and count; the switch, the search field and the list are 8 points apart. List headings (Pinned, Working,
   Settled) are the 26-point headings with a trailing chevron; the line under pinned items
   has 8 points above and below. Chat, bot, note and app rows are 54 points tall with 12 points
-  inside; empty and status rows are at least a row tall. Chat titles use the available
-  first line. The time sits at the right of the second line, opposite the harness or bot
-  label. A row's time, like every time
+  inside; empty and status rows are at least a row tall. A row's time, like every time
   something happened, is the time of day today and the weekday for the six days before; older
   ones show the date. Message times, histories and "Edited", "Added" or "checked" stamps keep
   the time beside the weekday and date. The top actions are Inbox and Bots, which open in the content rail, as
@@ -485,11 +483,13 @@ when an intentional design change is accepted.
   chat and bot chat (a bot's main channel or own thread, the Forum or a Forum thread) from
   every project that is not pinned, settled or working, newest first,
   with the rows chats use. Below them, **Working** lists every other thread with a turn running,
-  those waiting on the person first; it is gone while nothing runs. On hover **Settle** (a check and the
-  word) appears beside the title, above the time. It is also in the context menu. Settling
-  marks it read and moves it to **Settled**, a shelf at the bottom that is collapsed by
-  default, shows ten rows and then Show more, and offers **Un-settle** on hover. Anything
-  new in a settled thread brings it back. Settling the open thread opens the next one, and
+  those waiting on the person first; it is gone while nothing runs. On hover a row's time
+  gives way to **Settle** (a check and the word), which is also in its context menu; settling
+  marks it read and moves it to the top of **Settled**, most recently settled first.
+  This shelf at the bottom is collapsed by default, shows ten rows and then Show more,
+  and offers **Un-settle** on hover. Anything new in a settled thread brings it back.
+  A new turn puts it in **Working**, then back in the main list when the turn ends.
+  Settling the open thread opens the next one, and
   settling a pinned thread unpins it in the Inbox for good: un-settling it, or something
   new in it, does not pin it again. The filter opens a popover of check rows: chats and
   bots, chats or bots; Device and Project for chats; Bot (the Forum among them), Group

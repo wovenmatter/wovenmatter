@@ -138,14 +138,17 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// last read it.
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
-  public var settled: Bool
+  public var settled: Bool { settledOrder != nil }
+  /// The settle action's clock stamp, newest first in the Inbox.
+  public var settledOrder: String?
   /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
   /// pinned there. Apart from `pinOrder`, its pin in its project.
   public var inboxPinOrder: Int64
   /// The groups of Woven tools it may use; nil follows the defaults for new chats.
   public var tools: Set<ToolGroup>?
   /// The chat session that started it with `start_session`, which makes it
-  /// that session's subagent; nil for a session the person or a bot started.
+  /// that session's subagent, or the bot chat a bot started it from, which
+  /// it reports to; nil for a session the person started.
   /// Written once, when it is created.
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.
@@ -157,7 +160,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               speed: String? = nil, archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
+              inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
@@ -178,7 +182,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
     self.unread = unread
-    self.settled = settled
+    self.settledOrder = settledOrder
     self.inboxPinOrder = inboxPinOrder
     self.tools = tools
     self.parentID = parentID
@@ -1111,6 +1115,8 @@ public struct SessionCommand: Codable, Sendable, Hashable {
 /// can be, and its slash commands: one shape for every runtime. The lists are
 /// what the runtime reports while its process runs; they are empty otherwise.
 public struct SessionConfiguration: Codable, Sendable, Hashable {
+  /// Present for machine discovery. An explicit empty list means this model has no thinking levels.
+  public var modelThinkingLevels: [String: [SessionOption]]?
   public var model: String?
   public var thinking: String?
   public var permission: String?

@@ -54,7 +54,7 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
       if let index { saved[index] = entry } else { saved.append(entry) }
       return server
     }
-    await sessions.readAgain(.piDurable)
+    await sessions.readAgain(.piDurable, checkLocalServers: false)
     return server
   }
   router.on(SetLocalModelLimit.self) { request, _ in
@@ -74,12 +74,12 @@ func registerLocalModelServers(_ router: inout Router, sessions: SessionManager,
       saved[index].server[keyPath: field] = overrides.isEmpty ? nil : overrides
       return saved[index].server
     }
-    await sessions.readAgain(.piDurable)
+    await sessions.readAgain(.piDurable, checkLocalServers: false)
     return server
   }
   router.on(RemoveLocalModelServer.self) { request, _ in
     try await secrets.updateLocalModelServers { saved in saved.removeAll { $0.server.id == request.id } }
-    await sessions.readAgain(.piDurable)
+    await sessions.readAgain(.piDurable, checkLocalServers: false)
     return Done()
   }
 }

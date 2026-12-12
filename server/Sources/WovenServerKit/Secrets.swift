@@ -285,7 +285,7 @@ actor Secrets {
 
   // MARK: Local model servers (this machine only)
 
-  struct SavedModelServer: Codable {
+  struct SavedModelServer: Codable, Equatable {
     var server: LocalModelServer
     var key: String
   }
@@ -297,8 +297,10 @@ actor Secrets {
 
   /// Merge changes on the secrets actor so a slow catalog check cannot undo an override.
   func updateLocalModelServers<T: Sendable>(_ change: @Sendable (inout [SavedModelServer]) throws -> T) throws -> T {
-    var servers = try localModelServers()
+    let original = try localModelServers()
+    var servers = original
     let result = try change(&servers)
+    guard servers != original else { return result }
     try store.write("local-model-servers", servers.isEmpty ? nil : try JSONEncoder().encode(servers))
     return result
   }

@@ -55,6 +55,14 @@ public struct RuntimeStart: Sendable {
   /// The models the runtime last offered on this machine; empty while it
   /// has not reported here.
   public var offeredModels: [String] = []
+  /// The thinking levels it offered here for the requested model.
+  var offeredThinking: [String] = []
+
+  var launchModel: String? { choices.model.flatMap { offeredModels.contains($0) ? $0 : nil } }
+  var launchThinking: String? {
+    guard launchModel != nil, let level = choices.thinking, offeredThinking.contains(level) else { return nil }
+    return level
+  }
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
               tools: ToolAccess? = nil, openLimit: Duration? = nil) {
