@@ -1,6 +1,8 @@
 import SwiftUI
+import WovenProtocol
 
 struct SettingsBrowserView: View {
+    let settings: SettingsStore
     var reservesRailControlSpace = false
     var onBack: () -> Void
 
@@ -20,6 +22,11 @@ struct SettingsBrowserView: View {
             }
             SettingsSection(title: "Appearance") {
                 SettingsToggleRow(title: "Dark mode", isOn: $darkMode)
+            }
+            SettingsSection(title: "Sign-ins") {
+                SettingsToggleRow(title: "Sync sign-ins across your Macs", isOn: Binding(
+                    get: { BrowserSignIns.enabled(settings.values[BrowserSignIns.settingKey]) },
+                    set: { on in Task { try? await settings.set(BrowserSignIns.settingKey, to: .bool(on)) } }))
             }
         }
         .onChange(of: darkMode) { _, dark in

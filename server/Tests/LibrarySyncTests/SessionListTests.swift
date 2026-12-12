@@ -159,3 +159,27 @@ import WovenProtocol
   #expect(try await library.updateArtifact(note.id, pinOrder: 1).pinOrder == 1)
   #expect(try await library.updateArtifact(note.id, pinned: false).pinned == false)
 }
+
+@Test func startingWorkInAnotherFolderBringsASettledChatBackEvenWithoutANewerTimestamp() async throws {
+  let library = try await Library.open(
+    folder: FileManager.default.temporaryDirectory.appendingPathComponent("woven-resume-\(UUID().uuidString)"), machineName: "a")
+  let folder = try await library.createFolder(name: "Project", path: "/project")
+  let chat = try await library.createSession(runtime: .codex, title: "Chat")
+  let time = Date()
+  _ = try await library.appendItem(sessionID: chat.id, content: .userMessage(text: "First"), createdAt: time)
+  let settled = try await library.updateSession(chat.id, settled: true)
+  let moved = try await library.updateSession(chat.id, folderID: folder.id)
+  #expect(moved.settled && moved.settledOrder == settled.settledOrder)
+
+  _ = try await library.appendItem(sessionID: chat.id, content: .userMessage(text: "Again"), createdAt: time,
+                                   beginningTurn: .message(after: 1))
+  #expect(try await library.session(chat.id)?.settled == false)
+  _ = try await library.appendItem(sessionID: chat.id, content: .notice(Notice(kind: .turnEnded, text: "")), endingTurn: true)
+  #expect(try await library.session(chat.id)?.settled == false)
+
+  // A turn the runtime starts itself need not save a message.
+  _ = try await library.updateSession(chat.id, settled: true)
+  try await library.setTurnRunning(chat.id, true)
+  try await library.setTurnRunning(chat.id, false)
+  #expect(try await library.session(chat.id)?.settled == false)
+}

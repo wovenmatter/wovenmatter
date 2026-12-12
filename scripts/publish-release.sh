@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ -z "${WOVEN_RELEASE_FD:-}" ]; then
+  exec python3 "$(dirname "$0")/release-lock.py" bash "$0" "$@"
+fi
+
 usage() {
-  printf '%s\n' 'usage: publish-release.sh [--verify-only | --approved-notes FILE] vX.Y.Z EXPECTED_COMMIT_SHA' >&2
+  printf '%s\n' 'usage: publish-release.sh [--verify-only | --approved-notes FILE | --scheduled-notes FILE] vX.Y.Z EXPECTED_COMMIT_SHA' >&2
   exit 64
 }
 
 verify_only=true
-approved_notes=""
+notes_file=""
 case "${1:-}" in
   --verify-only) shift ;;
-  --approved-notes)
+  --approved-notes|--scheduled-notes)
+    if [ "$1" = --scheduled-notes ]; then
+      : "${WOVEN_SCHEDULED_STATE:?Only the standing-authority runner can supply scheduled notes}"
+    elif [ -n "${WOVEN_SCHEDULED_STATE:-}" ]; then
+      usage
+    fi
     [ "$#" -ge 2 ] || usage
-    approved_notes="$2"
+    notes_file="$2"
     verify_only=false
     shift 2
     ;;
@@ -26,13 +35,13 @@ repository="wovenmatter/wovenmatter"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 [[ "$expected_sha" =~ ^[0-9a-f]{40}$ ]] || usage
 
-# Snapshot the approved description before changing directory or contacting GitHub.
-# The operator must obtain Trey's approval; this flag is an explicit attestation.
+# Snapshot the description before changing directory or contacting GitHub.
+# Only --approved-notes attests to Trey's approval.
 notes_snapshot="$(mktemp)"
 trap 'rm -f "$notes_snapshot"' EXIT
 if ! "$verify_only"; then
-  [ -f "$approved_notes" ] || { printf '%s\n' 'Approved notes file is required.' >&2; exit 65; }
-  cp "$approved_notes" "$notes_snapshot"
+  [ -f "$notes_file" ] || { printf '%s\n' 'Release notes file is required.' >&2; exit 65; }
+  cp "$notes_file" "$notes_snapshot"
   python3 - "$notes_snapshot" <<'PYNOTES'
 from pathlib import Path
 import sys
@@ -107,11 +116,16 @@ grep -Fq 'source=Notarized Developer ID' <<<"$gatekeeper_result"
 # In both modes, the verified bytes must still be the draft's current assets:
 # refuse if the draft, its ID, or any asset ID/size/digest/upload time changed
 # while downloading or verifying. This directly precedes publication.
+if [ -n "${WOVEN_SCHEDULED_STATE:-}" ]; then
+  guard=(guard --tag "$tag" --sha "$expected_sha")
+  if ! "$verify_only"; then guard+=(--notes "$notes_snapshot"); fi
+  python3 scripts/scheduled-release.py "${guard[@]}"
+fi
 python3 scripts/release-artifacts.py unchanged "$record"
 printf 'Verified private release %s at %s.\n' "$tag" "$expected_sha"
 printf 'Release workflow: %s\n' "$release_run_url"
 if "$verify_only"; then
-  printf '%s\n' 'Release remains private. Present the description to Trey and wait for explicit approval before using --approved-notes.'
+  printf '%s\n' 'Release remains private. Manual publication requires explicit approval of the exact notes.'
   exit 0
 fi
 
