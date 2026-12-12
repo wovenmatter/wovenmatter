@@ -411,7 +411,8 @@ final class WorkspaceStore {
         let session = try await owner.call(StartSession(
             runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
             model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
-            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            speed: draft.chosen.speed, tools: draft.tools, text: input.text,
+            attachments: try await attachments(input.attachments, on: owner),
             context: input.visibleWorkspace?.promptContext,
             // This Mac, so the turn's browser calls use its window.
             fromMachine: server?.remote?.machine.id, worktree: worktree))
