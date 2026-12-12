@@ -138,7 +138,9 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   /// last read it.
   public var unread: Bool
   /// The person settled it, and nothing newer has come since.
-  public var settled: Bool
+  public var settled: Bool { settledOrder != nil }
+  /// The settle action's clock stamp, newest first in the Inbox.
+  public var settledOrder: String?
   /// Its place among those pinned in the Inbox, lowest first; 0 when it is not
   /// pinned there. Apart from `pinOrder`, its pin in its project.
   public var inboxPinOrder: Int64
@@ -158,7 +160,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public init(id: String, machineID: String, runtime: RuntimeKind, title: String, folderID: String?,
               directory: String = "", model: String? = nil, thinking: String? = nil, permission: String? = nil,
               speed: String? = nil, archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
-              preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
+              preview: String? = nil, unread: Bool = false, settledOrder: String? = nil,
+              inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
               archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
     self.id = id
@@ -179,7 +182,7 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.lastActivityAt = lastActivityAt ?? createdAt
     self.preview = preview
     self.unread = unread
-    self.settled = settled
+    self.settledOrder = settledOrder
     self.inboxPinOrder = inboxPinOrder
     self.tools = tools
     self.parentID = parentID

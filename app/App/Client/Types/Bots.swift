@@ -118,8 +118,8 @@ struct BotChatSummary: Identifiable, Equatable, Sendable {
     let preview: String?
     let lastActivityAt: Date
     let unread: Bool
-    /// Settled in the Inbox, and nothing newer has come since.
-    let isSettled: Bool
+    /// Sort key for the latest settle action, or nil when the chat is unsettled.
+    let settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
     let inboxPinOrder: Int64
 

@@ -217,6 +217,7 @@ extension Library {
         changes["inbox_pinned"] = .integer(0)
       } else if inboxPinned == true {
         changes["settled_at"] = .integer(0)
+        changes["settled_order"] = .text("")
         if !row.bool("inbox_pinned") { changes["inbox_pinned"] = .integer(Self.newPinOrder()) }
       } else if let inboxPinOrder, inboxPinOrder > 0, row.bool("inbox_pinned") {
         changes["inbox_pinned"] = .integer(inboxPinOrder)
@@ -230,6 +231,7 @@ extension Library {
         // A session with nothing in it yet is settled as of its creation.
         if let settled {
           changes["settled_at"] = .integer(settled ? max(newest, row.integer("created_at") ?? 0, 1) : 0)
+          changes["settled_order"] = .text(settled ? writer.nextStamp() : "")
         }
       }
       changes = changes.filter { row[$0.key] != $0.value }
@@ -676,9 +678,18 @@ extension Library {
     }
   }
 
+  private static func unsettleForTurn(_ sessionID: String, _ writer: Writer) throws {
+    // Even a turn without a new message, or one in the same millisecond as
+    // the last item, brings the session back after it leaves Working.
+    if try writer.row("sessions", sessionID)?.bool("settled_at") == true {
+      try writer.put("sessions", id: sessionID, ["settled_at": .integer(0), "settled_order": .text("")])
+    }
+  }
+
   /// Marks that a turn of this session is running, or no longer is.
   public func setTurnRunning(_ sessionID: String, _ running: Bool) async throws {
     try await write { writer in
+      if running { try Self.unsettleForTurn(sessionID, writer) }
       try writer.db.run("UPDATE native_sessions SET turn_running = ?, updated_at = ? WHERE session_id = ?",
                         [.integer(running ? 1 : 0), .integer(Writer.now()), .text(sessionID)])
     }
@@ -699,6 +710,7 @@ extension Library {
   }
 
   private static func beginTurn(_ sessionID: String, giving given: TurnStart, _ writer: Writer) throws {
+    try unsettleForTurn(sessionID, writer)
     if case .message(let after) = given {
       try writer.db.run("""
         UPDATE native_sessions SET turn_running = 1, handoff_pending = 0, seen = ?, fresh = 0, continued = 0, moved = '',
@@ -1020,6 +1032,7 @@ extension Library {
     let shownAt = row.integer("shown_at") ?? 0
     let unread = row.text("last_kind").map { $0 != "userMessage" } == true && shownAt > (row.integer("read_at") ?? 0)
     let settledAt = row.integer("settled_at") ?? 0
+    let settled = settledAt > 0 && shownAt <= settledAt
     return Session(id: row.text("id") ?? "", machineID: row.text("machine_id") ?? "",
                    runtime: RuntimeKind(rawValue: row.text("runtime") ?? ""), title: row.text("title") ?? "",
                    folderID: row.text("folder_id"), directory: row.text("directory") ?? "", model: row.text("model"),
@@ -1027,7 +1040,7 @@ extension Library {
                    archived: row.bool("archived"),
                    pinOrder: row.integer("pinned") ?? 0, goal: row.text("goal"), createdAt: row.date("created_at"),
                    lastActivityAt: row.date("active_at"), preview: row.text("preview_text").flatMap(Self.preview),
-                   unread: unread, settled: settledAt > 0 && shownAt <= settledAt,
+                   unread: unread, settledOrder: settled ? row.text("settled_order") : nil,
                    inboxPinOrder: row.integer("inbox_pinned") ?? 0,
                    tools: row.text("tools").flatMap(Self.toolGroups),
                    archivedAt: row.bool("archived") ? row.date("archived_at") : nil,

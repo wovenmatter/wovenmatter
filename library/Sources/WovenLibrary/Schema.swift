@@ -166,6 +166,8 @@ public enum Schema {
       // The newest item when the person settled it, by its `created_at`; a
       // newer item brings it back. 0 when it is not settled.
       .integer("settled_at", 0),
+      // Clock stamp of the settle action, independent of the item's age.
+      .text("settled_order", ""),
       // Its place among those pinned in the Inbox, apart from `pinned`, which is
       // its pin in its project. Settling clears it.
       .integer("inbox_pinned", 0),
