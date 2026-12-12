@@ -1921,16 +1921,24 @@ actor SessionHost {
       prompts.append(prompt)
       broadcast(.awaiting(prompt))
       post()
-      // Woven's own approval, such as a move, is the person's: its manager is told none it may allow.
-      var told = prompt
-      told.options = prompt.options.map { PromptOption(id: $0.id, name: $0.name, detail: $0.detail) }
-      subagents?.promptOpened(sessionID, told)
+      subagents?.promptOpened(sessionID, Self.forManager(prompt))
       leave()
     }
   }
 
   /// Woven asks it itself (`ask`), rather than the runtime.
   func asksItself(_ promptID: String) -> Bool { ownPrompts[promptID] != nil }
+
+  /// Its open prompts as the session that started it sees them (`forManager`).
+  var openPromptsForManager: [Prompt] { prompts.map { ownPrompts[$0.id] == nil ? $0 : Self.forManager($0) } }
+
+  /// Woven's own approval, such as a move, is the person's: it offers a
+  /// manager nothing to allow once.
+  private static func forManager(_ prompt: Prompt) -> Prompt {
+    var told = prompt
+    told.options = prompt.options.map { PromptOption(id: $0.id, name: $0.name, detail: $0.detail) }
+    return told
+  }
 
   /// Moves the chat (`body`) once the running turn ends, as its agent asked
   /// and the person agreed. A message from the person meanwhile keeps it here.

@@ -664,7 +664,9 @@ person can open, answer, change and stop.
   with `answer_session`, and cannot decline; only when it truly needs the
   person does it ask them, in its own chat, and answer with what they say.
   A bot chat is told as it is told reports, by a delivery id made from the
-  session and the prompt, and its bot answers with `answer_session` too; a
+  session, the prompt and the conversation, so one open as its thread is
+  deleted is told again in the chat that takes it, and its bot answers with
+  `answer_session` too; a
   question of a session whose bot chat is gone is told to the bots host,
   and said again there when the bots move. A question answered, by the
   parent or the person, is no longer open, so the other's answer is refused

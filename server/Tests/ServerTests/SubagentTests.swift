@@ -1322,9 +1322,12 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
                            title: "Colours", pinned: false, createdAt: Date())],
     items: [], checkpoint: "bot:b1", upTo: 0))
   let tools = try await machine.tools
+  // Taken once by delivery id, as the bots runtime takes them.
   let sent = Mutex<[JSONValue]>([])
   await tools.subagents.setBotDelivery { request in
-    sent.withLock { $0.append(request) }
+    sent.withLock { sent in
+      if !sent.contains(where: { $0["deliveryId"] == request["deliveryId"] }) { sent.append(request) }
+    }
     return .object([:])
   }
   let bot = ToolCaller(machineID: machine.server.machineID, botID: "b1", botConversation: BotConversation(id: 7, threadTitle: "Colours"))
@@ -1353,26 +1356,27 @@ func aBotHearsEachQuestionOfASessionItStartedOnceAndAnswersIt() async throws {
   #expect(try await eventually { sent.withLock { $0.count } == 2 })
   #expect(sent.withLock { $0[1]["text"]?.string?.contains("Answered") } == true)
 
-  // With its thread deleted, its next question reaches the bot's main chat; one the person answered first is not answered again.
-  try await machine.server.library.deleteSession(threadID)
-  try await settle()
+  // A question open as its thread is deleted is said again in the bot's main
+  // chat; one the person answered first is not answered again.
   _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Ask me: which shape?")])
   #expect(try await eventually { sent.withLock { $0.count } == 3 })
-  #expect(sent.withLock { $0[2]["conversationId"] } == .integer(1) && sent.withLock { $0[2]["text"]?.string?.contains("question-2") } == true)
+  try await machine.server.library.deleteSession(threadID)
+  #expect(try await eventually { sent.withLock { $0.count } == 4 })
+  #expect(sent.withLock { $0[3]["conversationId"] } == .integer(1) && sent.withLock { $0[3]["text"]?.string?.contains("question-2") } == true)
   _ = try await machine.client.call(AnswerPrompt(sessionID: child, promptID: "question-2", answer: .option("blue")))
   let late = await call("answer_session", ["sessionID": .string(child), "promptID": .string("question-2"), "option": .string("red")])
   #expect(late.isError && text(late).contains("no longer waits"), "\(text(late))")
 
   // An approval it may allow once, and nothing broader.
-  #expect(try await eventually { sent.withLock { $0.count } == 4 })
-  _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Approve me: delete it?")])
   #expect(try await eventually { sent.withLock { $0.count } == 5 })
-  #expect(sent.withLock { $0[4]["text"]?.string?.contains("allow it once") } == true, "\(sent.withLock { $0[4] })")
+  _ = await call("send_to_session", ["sessionID": .string(child), "text": .string("Approve me: delete it?")])
+  #expect(try await eventually { sent.withLock { $0.count } == 6 })
+  #expect(sent.withLock { $0[5]["text"]?.string?.contains("allow it once") } == true, "\(sent.withLock { $0[5] })")
   let broader = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("always")])
   #expect(broader.isError && text(broader).contains("only once"), "\(text(broader))")
   let allowed = await call("answer_session", ["sessionID": .string(child), "promptID": .string("approval-3"), "option": .string("once")])
   #expect(!allowed.isError, "\(text(allowed))")
-  #expect(try await eventually { sent.withLock { $0.count } == 6 })
+  #expect(try await eventually { sent.withLock { $0.count } == 7 })
 }
 
 // MARK: Instructions

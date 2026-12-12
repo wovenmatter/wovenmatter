@@ -393,7 +393,9 @@ actor Subagents {
       entries.append((await Self.entry(progress, library), Self.deliveryID("\(progress.session.id)@\(progress.lastEnd ?? 0)")))
     }
     for (session, prompt) in questions {
-      entries.append((Self.entry(session, prompt, mayApprove: true), Self.deliveryID("\(session.id)?\(prompt.id)")))
+      // By the conversation too: one said in a thread deleted since is said again in the chat that takes it now.
+      entries.append((Self.entry(session, prompt, mayApprove: true),
+                      Self.deliveryID("\(session.id)?\(prompt.id)@\(chat.conversationID)")))
     }
     do {
       for (entry, deliveryID) in entries {
@@ -422,7 +424,7 @@ actor Subagents {
   }
 
   /// The id the bots runtime takes a report by, once: a session's turn
-  /// (`session@end`) or its prompt (`session?prompt`).
+  /// (`session@end`) or its prompt in a conversation (`session?prompt@conversation`).
   static func deliveryID(_ key: String) -> String {
     let digest = SHA256.hash(data: Data(key.utf8))
     return "report:" + digest.map { String(format: "%02x", $0) }.joined()
@@ -575,9 +577,12 @@ actor Subagents {
       + "with what they say; never guess. If it no longer waits, it was answered or dismissed."
     switch prompt.kind {
     case .approval:
-      guard mayApprove, let once = prompt.options.first(where: \.allowsOnce) else {
+      guard mayApprove else {
         return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat: your own "
           + "permission mode would ask them too."
+      }
+      guard let once = prompt.options.first(where: \.allowsOnce) else {
+        return "waits for the person to approve: \(prompt.text) Only the person can approve it, in that chat."
       }
       return "waits for approval (promptID \(prompt.id)): \(prompt.text)\nYour own permission mode lets this through without "
         + "asking, so you may allow it once with `answer_session` (option \(once.id)) when it is part of the task. " + ownChat
@@ -665,7 +670,9 @@ actor Subagents {
     var prompts = (asking[parentID] ?? [:]).filter { children.contains($0.key) }
       .compactMapValues { Self.foremost($0.values.sorted { ($0.after ?? 0) < ($1.after ?? 0) }.map(\.prompt)) }
     for child in children {
-      if let host = await sessions.openHost(for: child), let prompt = Self.foremost(await host.openPrompts) { prompts[child] = prompt }
+      if let host = await sessions.openHost(for: child), let prompt = Self.foremost(await host.openPromptsForManager) {
+        prompts[child] = prompt
+      }
     }
     return prompts
   }
