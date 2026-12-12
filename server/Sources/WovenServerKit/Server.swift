@@ -110,6 +110,7 @@ public final class WovenServer: Sendable {
   private let titles: Titles
   private let keepAwake: KeepAwake
   private let subagents: Subagents
+  private let loopback: Loopback
   private let usage: UsageScanner?
   private let connections = Mutex<[UUID: any MessageTransport]>([:])
   private let removal = Mutex<(removed: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
@@ -195,6 +196,8 @@ public final class WovenServer: Sendable {
     registerSubagents(&routes, subagents: tools.subagents)
     registerOutsideAgents(&routes, keys: toolKeys, library: library)
     registerMCPGateway(&routes, gateway: gateway)
+    let loopback = Loopback(peers: peers)
+    registerLoopback(&routes, loopback: loopback, library: library)
     await bots.offerTools(tools)
     await bots.offerGateway(gateway)
     let endpoint = MCPEndpoint(keys: toolKeys, tools: tools, gateway: gateway)
@@ -274,7 +277,7 @@ public final class WovenServer: Sendable {
                              sessions: sessions, peers: peers, secrets: secrets, github: github, bots: bots, listeners: listeners,
                              tailnetListener: tailnetListener,
                              endpoint: endpoint, scheduler: scheduler, titles: titles, keepAwake: keepAwake, usage: usage,
-                             subagents: tools.subagents)
+                             subagents: tools.subagents, loopback: loopback)
     pending.server.withLock { $0 = server }
     await peers.start()
     await bots.start()
@@ -291,7 +294,8 @@ public final class WovenServer: Sendable {
                sessions: SessionManager, peers: PeerSync, secrets: Secrets,
                github: GitHub, bots: BotsHost, listeners: [Listener], tailnetListener: TailnetListener?,
                endpoint: MCPEndpoint, scheduler: Scheduler,
-               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents) {
+               titles: Titles, keepAwake: KeepAwake, usage: UsageScanner?, subagents: Subagents, loopback: Loopback) {
+    self.loopback = loopback
     self.keepAwake = keepAwake
     self.subagents = subagents
     self.usage = usage
@@ -350,6 +354,7 @@ public final class WovenServer: Sendable {
     for listener in listeners { await listener.stop() }
     await tailnetListener?.stop()
     endpoint.stop()
+    await loopback.stop()
     await bots.stop()
     await peers.stop()
     for transport in connections.withLock({ Array($0.values) }) { transport.close() }

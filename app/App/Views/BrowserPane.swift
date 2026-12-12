@@ -4,6 +4,10 @@ import SwiftUI
 struct BrowserPane: View {
     let page: WMBrowserPage
     let revision: Int
+    /// The machines whose localhost a tab can reach, this Mac first.
+    let machines: [Machine]
+    /// Opens the page again with its localhost on that machine, nil for this Mac.
+    let move: (String?) -> Void
     @Environment(\.wovenTheme) private var theme
     @State private var address = ""
     /// What the person typed and has not submitted, over the page address
@@ -26,23 +30,42 @@ struct BrowserPane: View {
                 control(page.loading ? "Stop loading" : "Reload", symbol: page.loading ? "xmark" : "arrow.clockwise") {
                     if page.loading { page.stop() } else { page.reload() }
                 }
-                TextField("Search or enter address", text: $address)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .padding(.horizontal, 10)
-                    .frame(height: WovenMetrics.assetToolbarControlHeight)
-                    .background(theme.palette.workspace)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                    .focused($addressFocused)
-                    .onSubmit(navigate)
-                    .accessibilityLabel("Browser address")
-                    .help(page.url)
+                HStack(spacing: 6) {
+                    TextField("Search or enter address", text: $address)
+                        .textFieldStyle(.plain)
+                        .focused($addressFocused)
+                        .onSubmit(navigate)
+                        .accessibilityLabel("Browser address")
+                        .help(page.url)
+                    // Whose localhost this tab reaches, when it is not this Mac's.
+                    if let machine = page.machine {
+                        Text(machines.first { $0.id == machine }?.name ?? "Another machine")
+                            .lineLimit(1)
+                            .foregroundStyle(WovenPalette.mutedForeground)
+                            .accessibilityLabel("Localhost on \(machines.first { $0.id == machine }?.name ?? "another machine")")
+                    }
+                }
+                .font(.system(size: 12.5))
+                .padding(.horizontal, 10)
+                .frame(height: WovenMetrics.assetToolbarControlHeight)
+                .background(theme.palette.workspace)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
                 Menu {
                     Button("Find in Page…") { showsFind = true; findFocused = true }
                     Button("Copy Page URL") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(page.url, forType: .string)
                     }.disabled(page.url == "about:blank")
+                    if machines.count > 1 {
+                        Menu("Localhost on") {
+                            ForEach(machines) { machine in
+                                let target = machine.isThisMachine ? nil : machine.id
+                                Toggle(machine.isThisMachine ? "This Mac" : machine.name, isOn: Binding(
+                                    get: { page.machine == target }, set: { if $0 { move(target) } }))
+                                .toggleStyle(.automatic)
+                            }
+                        }
+                    }
                     if !page.passwordUsernames.isEmpty {
                         Menu("Fill Saved Password") {
                             ForEach(page.passwordUsernames, id: \.self) { username in

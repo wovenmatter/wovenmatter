@@ -105,6 +105,7 @@ final class ApplicationModel {
         bots.attach(machineConnections, machines: machines, settings: settings, workspace: workspace)
         scheduledTasks.attach(server, workspace: workspace)
         server.start()
+        workspaceAssets.attach(server, connections: machineConnections)
         uiTools = UIToolsStore(server: server, assets: workspaceAssets)
         DesktopUpdater.shared.report = { [weak server] event, version in
             _ = try? await server?.call(RecordAppEvent(event, targetVersion: version))

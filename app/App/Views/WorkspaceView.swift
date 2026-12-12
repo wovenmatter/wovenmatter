@@ -870,9 +870,15 @@ struct WorkspaceView: View {
             return .handled
         }
 
-        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser,
-              assets.openBrowser(url: url.absoluteString, fallback: url) != nil else {
-            return .systemAction
+        // A chat's link opens on the chat's machine, so its localhost is that
+        // machine's own, which only the in-app browser reaches.
+        let machine = panel.flatMap { panel in panel.botTarget == nil ? chatMachine(panel.conversationID) : nil }
+        let elsewhere = machine.flatMap { model.machines.machine(id: $0) }?.isThisMachine == false
+            && url.host.map(isLoopbackHost) == true
+        guard WebLinkDestination.accepts(url), WebLinkDestination.current == .inAppBrowser || elsewhere,
+              assets.openBrowser(url: url.absoluteString, fallback: elsewhere ? nil : url, machine: machine) != nil else {
+            // This Mac's default browser would reach this Mac's localhost instead.
+            return elsewhere ? .handled : .systemAction
         }
         // The browser sits beside the primary panel. Keep the chat the link came from beside it.
         if let panel, panel.id != .primary {
@@ -886,6 +892,11 @@ struct WorkspaceView: View {
         destination = .workspace
         compactWorkspacePane = .note
         return .handled
+    }
+
+    /// The machine a chat runs on.
+    private func chatMachine(_ id: String?) -> String? {
+        overview?.conversations.first { $0.id == id }?.machineID
     }
 
     private func selectProject(_ id: String?) {

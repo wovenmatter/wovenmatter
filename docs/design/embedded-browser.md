@@ -43,7 +43,23 @@ again; meanwhile the field shows the page's own address.
 ## Profile and passwords
 
 The browser runs on an in-memory profile, so cookies and site data last only
-until the app quits. Website passwords are not saved or filled. Before
+until the app quits.
+
+A tab whose localhost is another machine's (ARCHITECTURE: the in-app
+browser's loopback) uses that machine's own in-memory request context,
+created the first time one of its tabs opens. Its proxy preference is
+`socks5://127.0.0.1:PORT`, the server's proxy for that machine, with the
+bypass list `*;<-loopback>`: `<-loopback>` removes Chromium's implicit bypass
+of loopback, and as the later rule it wins over `*`, which keeps every other
+host direct. A PAC script cannot do this, since Chromium bypasses loopback for
+PAC regardless. `<-loopback>` also sends link-local addresses to the proxy,
+which refuses them. The context's pages wait until its proxy is set; a page's
+request context cannot change, so moving a tab to another machine opens its
+address again in a new page. The address field names the machine when it is
+not this Mac, and the browser menu's **Localhost on** moves the tab. Such a
+tab has none of the sign-ins made in this Mac's own tabs.
+
+Website passwords are not saved or filled. Before
 starting Chromium the app turns off Keychain prompts for the whole process, and
 the bridge refuses to start without that policy.
 
@@ -61,7 +77,9 @@ seconds and refuses results over 1 MiB.
   each action the app runs the bundled Node with `browser-runtime.mjs` from
   `default-agent/`, which drives the one page with Playwright over CDP that the
   app relays to CEF. The helper gets only that page. Agent downloads go to a
-  private temporary folder under opaque identifiers.
+  private temporary folder under opaque identifiers. A tab an agent opens
+  belongs to the agent's machine, so a dev server it serves on `localhost`
+  opens as it is (see below).
 - **computer** controls the Mac's apps through the bundled Cua Driver
   (`app/Automation/cua-version.json` records its release and checksums). The
   app starts the driver itself so macOS credits its grants to Woven Matter,

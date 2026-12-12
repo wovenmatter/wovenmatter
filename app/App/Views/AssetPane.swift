@@ -81,7 +81,9 @@ struct AssetPane: View {
                     }
                 case .browser(let id):
                     if let page = assets.pages[id] {
-                        BrowserPane(page: page, revision: assets.pageRevision).id(id)
+                        BrowserPane(page: page, revision: assets.pageRevision, machines: model.machines.machines,
+                                    move: { assets.move(id, to: $0) })
+                            .id(ObjectIdentifier(page))
                     }
                 case .document(let id):
                     if let url = assets.documents[id] {

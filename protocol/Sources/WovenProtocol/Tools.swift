@@ -202,12 +202,16 @@ public struct UIToolCall: Codable, Sendable, Hashable, Identifiable {
   public var arguments: JSONValue
   /// The session that made the call, when a session did.
   public var sessionID: String?
+  /// The machine a browser tab the call opens belongs to: its localhost is
+  /// that machine's own. Nil for this machine's, and for a bot's.
+  public var machineID: String?
 
-  public init(id: String, tool: String, arguments: JSONValue, sessionID: String?) {
+  public init(id: String, tool: String, arguments: JSONValue, sessionID: String?, machineID: String? = nil) {
     self.id = id
     self.tool = tool
     self.arguments = arguments
     self.sessionID = sessionID
+    self.machineID = machineID
   }
 }
 

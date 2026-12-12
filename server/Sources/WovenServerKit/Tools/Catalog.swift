@@ -1492,6 +1492,8 @@ private let uiTools: [WovenTool] = [
       so when they have Woven browser tabs open or speak of the browser, use this on those tabs, not your own \
       browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
       used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
+      To show them a page a chat session serves, such as a dev server, `open` its localhost URL: the tab reaches the \
+      session's own machine's localhost from a window on any Mac. `navigate` keeps a tab's machine. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \
@@ -1592,10 +1594,13 @@ private let uiTools: [WovenTool] = [
     }),
 ]
 
-/// A browser call carried out by the UI on this Mac.
+/// A browser call carried out by the UI on this Mac. A tab a session opens
+/// belongs to the session's machine, so its localhost is that machine's own;
+/// a bot's localhost is its container's, so its tabs belong to this Mac.
 private func browserHere(_ call: ToolRequest) async -> ToolResult {
   automationResult(
     await call.tools.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+                                 machineID: call.caller.botID == nil ? call.caller.machineID : nil,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")
 }

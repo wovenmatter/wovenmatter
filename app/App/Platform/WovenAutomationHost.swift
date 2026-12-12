@@ -26,7 +26,7 @@ final class WovenAutomationHost {
             do {
                 let result: JSONValue
                 switch call.tool {
-                case "browser": result = try await browser(call.arguments)
+                case "browser": result = try await browser(call.arguments, machine: call.machineID)
                 case "computer": result = try await computer.execute(call.arguments, callerID: caller)
                 default: return .error("Unknown tool \(call.tool).")
                 }
@@ -74,7 +74,8 @@ final class WovenAutomationHost {
         (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
-    private func browser(_ input: JSONValue) async throws -> JSONValue {
+    /// A tab `open` makes belongs to `machine`, the calling session's: its localhost is that machine's own.
+    private func browser(_ input: JSONValue, machine: String?) async throws -> JSONValue {
         guard let args = input.objectValue, let action = args["action"]?.string else { throw WorkspaceToolError.invalid("Provide a browser action.") }
         let keys: Set<String> = ["action", "tabId", "frame", "url", "selector", "text", "key", "x", "y", "button", "clickCount", "destination", "code", "value", "checked", "accept", "name", "mimeType", "data", "id", "offset"]
         guard Set(args.keys).isSubset(of: keys) else { throw WorkspaceToolError.invalid("Unknown browser parameter.") }
@@ -85,7 +86,7 @@ final class WovenAutomationHost {
         if action == "open" {
             let url = args["url"]?.string ?? "about:blank"
             guard let destination = BrowserAddress.destination(for: url) else { throw WorkspaceToolError.invalid("Use an HTTP(S) browser URL.") }
-            guard let page = assets.openBrowser(url: destination.absoluteString), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
+            guard let page = assets.openBrowser(url: destination.absoluteString, machine: machine), let id = assets.pages.first(where: { $0.value === page })?.key else { throw WorkspaceToolError.invalid(assets.notice ?? "The browser could not open a tab.") }
             return .object(["tabId": .string(id.uuidString.lowercased())])
         }
         guard let raw = args["tabId"]?.string, let id = UUID(uuidString: raw), let page = assets.pages[id], !page.closed else {
