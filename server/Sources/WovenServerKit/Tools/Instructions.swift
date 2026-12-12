@@ -54,7 +54,7 @@ enum WovenInstructions {
       `scheduleID`). Pass ids straight back as arguments. A tool \
       that fails rejects with an Error with its message; catch it to go on. One rejected call fails a whole \
       `Promise.all` unless each call is caught.
-      - Images a tool returns (`preview_html`, and screenshots and snapshots from `browser` and `computer`) reach \
+      - Images a tool returns (`preview_html`, and screenshots and snapshots from `browser`, `computer` and `simulator`) reach \
       you with the script's result. The script sees only their object, so it need not return them.
       - A script has no timers and stops at the first syntax error, so write it whole: close every bracket, quote \
       and backtick.

@@ -44,13 +44,14 @@ enum Simulators {
     return devices.sorted { ($0.booted ? 0 : 1, $0.runtime, $0.name) < ($1.booted ? 0 : 1, $1.runtime, $1.name) }
   }
 
-  /// "com.apple.CoreSimulator.SimRuntime.iOS-27-2" → "iOS 27.2".
+  /// "com.apple.CoreSimulator.SimRuntime.iOS-27-2" → "iOS 27.2", and a
+  /// runtime for one device ("…iOS-27-2-iPhone19-4") the same.
   static func runtimeName(_ id: String) -> String {
     let last = id.split(separator: ".").last.map(String.init) ?? id
-    var parts = last.split(separator: "-").map(String.init)
-    guard parts.count > 1 else { return last }
-    let platform = parts.removeFirst()
-    return platform + " " + parts.joined(separator: ".")
+    let parts = last.split(separator: "-").map(String.init)
+    let numbers = parts.dropFirst().prefix { Int($0) != nil }
+    guard let platform = parts.first, !numbers.isEmpty else { return last }
+    return platform + " " + numbers.joined(separator: ".")
   }
 
   /// The device a call names, else the one booted.
@@ -71,18 +72,22 @@ enum Simulators {
     return booted[0]
   }
 
+  /// How long one simctl command may take: a call answers well within a
+  /// harness's own limit on a tool call (Codex's is a minute).
+  static let limit = Duration.seconds(40)
+
   /// Boots `device` and shows it on the Mac's screen, where the person can
-  /// watch and `computer` can act on it, and returns once it has finished booting.
+  /// watch and `computer` can act on it. simctl returns once it has booted.
   static func boot(_ device: Device) async throws {
     if !device.booted {
-      let result = await ChildProcess.run(xcrun, ["simctl", "boot", device.id], timeout: .seconds(120))
+      let result = await ChildProcess.run(xcrun, ["simctl", "boot", device.id], timeout: limit)
+      if result.status == -1 { throw stillGoing("boot") }
       // Booted meanwhile, by Xcode or another call, is booted.
       if result.status != 0, !result.output.contains("current state: Booted") {
         throw ToolFailure(failure("boot", result.output))
       }
     }
     await show(device)
-    _ = try await simctl(["bootstatus", device.id], timeout: .seconds(180))
   }
 
   /// Opens the app that shows simulators, without taking the person's focus:
@@ -91,10 +96,10 @@ enum Simulators {
   /// device it shows, and lists the others.
   private static func show(_ device: Device) async {
     let hub = await ChildProcess.run("/usr/bin/open", ["-g", "-b", "com.apple.dt.Devices", "--args",
-                                                       "-lastSelectedDeviceIdentifier", device.id], timeout: .seconds(30))
+                                                       "-lastSelectedDeviceIdentifier", device.id], timeout: .seconds(10))
     guard hub.status != 0 else { return }
     await ChildProcess.run("/usr/bin/open", ["-g", "-b", "com.apple.iphonesimulator", "--args", "-CurrentDeviceUDID", device.id],
-                           timeout: .seconds(30))
+                           timeout: .seconds(10))
   }
 
   /// The bundle identifier of the app at `path`, read from its Info.plist.
@@ -119,9 +124,10 @@ enum Simulators {
 
   /// Runs `xcrun simctl` and returns its output; a failure throws what it said.
   @discardableResult
-  static func simctl(_ arguments: [String], timeout: Duration = .seconds(60)) async throws -> String {
+  static func simctl(_ arguments: [String]) async throws -> String {
     #if os(macOS)
-    let result = await ChildProcess.run(xcrun, ["simctl"] + arguments, mergeErrors: false, timeout: timeout)
+    let result = await ChildProcess.run(xcrun, ["simctl"] + arguments, mergeErrors: false, timeout: limit)
+    if result.status == -1 { throw stillGoing(arguments.first ?? "simctl") }
     guard result.status == 0 else {
       throw ToolFailure(failure(arguments.first ?? "simctl", result.errors.isEmpty ? result.output : result.errors))
     }
@@ -132,6 +138,12 @@ enum Simulators {
   }
 
   private static let xcrun = "/usr/bin/xcrun"
+
+  /// A command that ran past `limit`, which the Simulator may still be carrying out.
+  private static func stillGoing(_ action: String) -> ToolFailure {
+    ToolFailure("simctl \(action) did not finish within 40 seconds and may still be going; check with `devices` "
+                + "or a screenshot before trying again.")
+  }
 
   private static func failure(_ action: String, _ said: String) -> String {
     let said = said.trimmingCharacters(in: .whitespacesAndNewlines)

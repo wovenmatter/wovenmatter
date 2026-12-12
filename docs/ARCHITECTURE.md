@@ -962,10 +962,12 @@ window holds, and returns a screenshot; it saves nothing.
 - `computer` and `preview_html` are carried out on the caller's own machine.
 - `simulator` drives the iOS Simulators of the caller's Mac with that Mac's
   own Xcode (`xcrun simctl`). The server carries it out as the person, so a
-  runtime's sandbox does not stand in its way: it lists, boots (shown on the
-  Mac's screen in Xcode's Device Hub, or the Simulator app), installs,
-  launches, opens a URL and takes screenshots. A screenshot goes to the agent
-  and, as with `send_file`, into its chat as an attachment on its message.
+  runtime's sandbox stands neither in its way nor in the way of the app it
+  installs and launches, which runs as the person. It lists, boots (shown on
+  the Mac's screen in Xcode's Device Hub, or the Simulator app), installs,
+  launches, opens a URL and takes screenshots, each within 40 seconds, inside
+  a harness's own limit on a tool call. A screenshot goes to the agent and, as
+  with `send_file`, into its chat as an attachment on its message.
   Taps and typing go through `computer`. Bots are not offered it.
 
 - A harness or Pi Durable starts a small local bridge, `harnesses/woven-mcp.mjs`,
@@ -980,8 +982,8 @@ window holds, and returns a screenshot; it saves nothing.
   object of that shape, given to MCP as structured content and as its text, so
   a script gets a value it can use and pass back: an id is named as the
   argument that takes it. A failure is an error result with text alone.
-  `preview_html`, `browser` and `computer` put their images beside that
-  object, never in it. Old transcripts keep the text their tools returned.
+  `preview_html`, `browser`, `computer` and `simulator` put their images
+  beside that object, never in it. Old transcripts keep the text their tools returned.
 - The tools are in groups, and each session is offered only the groups it may
   use. A tool in no group (goals, places, `render_html`, `preview_html`,
   `send_file`, `simulator`) is always offered to sessions. Bots are offered only the tools meant for them,

@@ -317,6 +317,7 @@ func theSimulatorToolActsOnTheDeviceNamedElseTheOneBooted() throws {
   let devices = try Simulators.parse(listed)
   #expect(devices.map(\.id) == ["B2", "D4", "A1"])
   #expect(devices.first?.runtime == "iOS 27.2")
+  #expect(Simulators.runtimeName("com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4") == "iOS 27.2")
   #expect(try Simulators.device(nil, in: devices).id == "B2")
   #expect(try Simulators.device("a1", in: devices).id == "A1")
   #expect(try Simulators.device("iPhone Air", in: devices).id == "B2")

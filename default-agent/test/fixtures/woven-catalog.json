@@ -1715,7 +1715,7 @@
     "readOnly" : false
   },
   {
-    "description" : "Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with `-destination 'id=<device id>'`), then install the .app it made and launch it. Every screenshot also shows in this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), screenshot (caption), shutdown. Without `device`, an action uses the one booted simulator.",
+    "description" : "Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with `-destination 'generic/platform=iOS Simulator'`), then install the .app it made and launch it. Every screenshot also shows in this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), screenshot (caption), shutdown. Without `device`, an action uses the one booted simulator.",
     "images" : true,
     "inputSchema" : {
       "additionalProperties" : false,

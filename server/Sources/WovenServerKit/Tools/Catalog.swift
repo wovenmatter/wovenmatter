@@ -1497,7 +1497,7 @@ private let simulatorTools: [WovenTool] = [
     description: """
       Drive an iOS Simulator on this Mac, which the person can watch in Xcode's Device Hub (or the Simulator app). \
       Use this rather than running simctl yourself. Build the app with your own tools (xcodebuild with \
-      `-destination 'id=<device id>'`), then install the .app it made and launch it. Every screenshot also shows in \
+      `-destination 'generic/platform=iOS Simulator'`), then install the .app it made and launch it. Every screenshot also shows in \
       this chat, so take one when there is something to see. Tap, type and swipe with `computer` on the device's \
       window when it is offered. Actions: devices, boot (device; shows it on the Mac's screen), install (path of a \
       .app), launch (bundleID, arguments; relaunches a running app), terminate (bundleID), open_url (url), \
@@ -1536,7 +1536,7 @@ private let simulatorTools: [WovenTool] = [
       case "install":
         let path = try call.arguments.string("path")
         guard path.hasPrefix("/") else { throw ToolFailure("Give `path` as an absolute path; \(path) is not one.") }
-        try await Simulators.simctl(["install", device.id, path], timeout: .seconds(180))
+        try await Simulators.simctl(["install", device.id, path])
         return simulatorShape.result(["device": shown(device), "bundleID": .text(Simulators.bundleID(ofApp: path))])
       case "launch":
         let bundleID = try call.arguments.string("bundleID")
@@ -1558,7 +1558,7 @@ private let simulatorTools: [WovenTool] = [
         let shot = try await Simulators.screenshot(device)
         var inChat = false
         if let sessionID = call.caller.sessionID {
-          let attachment = Attachment(name: "\(device.name) screenshot.png", mimeType: "image/png",
+          let attachment = Attachment(name: try HandedFiles.name("\(device.name) screenshot.png"), mimeType: "image/png",
                                       digest: try await call.tools.library.storeContent(shot.png), size: Int64(shot.png.count))
           try await call.tools.sessions.host(for: sessionID).hand(attachment, caption: caption)
           inChat = true
