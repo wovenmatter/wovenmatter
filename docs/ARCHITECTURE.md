@@ -188,7 +188,8 @@ cookies and its sign-in redirects.
 
 - **The tab's side.** Tabs of this Mac use the browser's own profile and
   reach this Mac's loopback directly. The tabs of each other machine share an
-  in-memory profile of their own, without this Mac's sign-ins, whose proxy
+  in-memory profile of their own, with the shared sign-ins but not this
+  profile's loopback cookies, whose proxy
   sends loopback (and link-local addresses, which it refuses), and nothing
   else, to this Mac's server. So nothing listens on the viewing Mac for
   another machine's ports, and two machines' servers on one port open side by
@@ -250,7 +251,8 @@ fetched by digest when needed.
   once by the owning machine, never edited.
 - **Newest write wins**: machines, sessions (title, folder, archived), projects,
   project joins, folders, folder references, settings, schedules, scheduled
-  task runs, sealed secrets, database descriptions, usage hours.
+  task runs, sealed secrets, database descriptions, usage hours, the in-app
+  browser's tabs and its sealed cookies.
   Only the owning machine writes its timers, wake-ups and `usage_hours` rows; a
   request about another machine's timer or wake-up is refused with the owner's
   name, so the caller can send it there. A scheduled task belongs to its
@@ -1284,6 +1286,16 @@ transfer.
   connections that ssh binds to GitHub's host keys. The files name the relay
   only after the container has connected to it, and access turned off removes
   them and stops the relay.
+- The in-app browser's sign-ins sync while the synced setting
+  `browser.signInSync` is on (it is unless turned off). Each cookie is sealed
+  for every Mac as an API key is, in its own table, `browser_cookies`,
+  under a digest of its domain, path and name; Linux servers hold none. Only
+  a Mac's own window gets them opened: each request carries a key the server
+  keeps in the Keychain, which gives it only to this same signed program,
+  never to another program of the same user. Chromium keeps them in memory.
+  Turning sync off clears what is shared. Loopback cookies never leave
+  the browser profile they were set in. See
+  [the embedded browser](design/embedded-browser.md).
 - The same socket gives GitHub CLI and Git's HTTPS credential helper the
   GitHub token when they run. The server checks access on the machine and
   checks the bot's access for relayed requests. The launcher supplies

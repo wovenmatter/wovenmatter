@@ -9,6 +9,12 @@ import WovenServerKit
 enum ServerEntry {
     static let argument = "--server"
 
+    /// The key this Mac's server keeps for its window's browser sign-ins,
+    /// from the Keychain, which gives it only to this program.
+    static func browserWindowKey(machine: String) -> Data? {
+        try? KeychainSecretStore(account: machine).read(browserWindowSecret)
+    }
+
     static func run(_ arguments: [String]) -> Never {
         // The harness catalog, Pi Durable and the bots runtime ship inside the
         // app, with the Node that runs them.

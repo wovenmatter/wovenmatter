@@ -5,6 +5,7 @@
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_version.h"
 #include "include/cef_client.h"
+#include "include/cef_cookie.h"
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
 #include "include/wrapper/cef_helpers.h"
@@ -17,6 +18,7 @@
 #include <unistd.h>
 #include <memory>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -169,6 +171,9 @@ class AutomationObserver;
   // Chromium has initialized it and its proxy is in place.
   std::map<std::string, CefRefPtr<CefRequestContext>> loopbackContexts_;
   std::map<std::string, bool> loopbackReady_;
+  // Each profile's shared sign-ins, by machine ("" for this Mac's): absent
+  // until its import starts, `CookiesImporting` during it, then `CookiesReady`.
+  std::map<std::string, int> cookieState_;
 }
 @property(nonatomic) NSMutableDictionary<NSString *, NSNumber *> *loopbackPorts;
 @property(nonatomic) NSMutableSet<WMBrowserPage *> *pages;
@@ -196,6 +201,7 @@ class AutomationObserver;
 - (void)failStart:(NSString *)message;
 - (CefRefPtr<CefRequestContext>)loopbackContextForMachine:(NSString *)machine;
 - (void)loopbackContextInitialized:(NSString *)machine;
+- (BOOL)cookiesReadyForMachine:(nullable NSString *)machine;
 @end
 
 @implementation WMBrowserApplication
@@ -267,6 +273,98 @@ class LoopbackContextHandler final : public CefRequestContextHandler {
  private:
   NSString *machine_;
   IMPLEMENT_REFCOUNTING(LoopbackContextHandler);
+};
+
+// Cookies cross the bridge as dictionaries; CEF keeps times as microseconds
+// since 1601.
+static const double WindowsEpochOffset = 11644473600.0;
+enum { CookiesImporting = 1, CookiesReady = 2 };
+static NSDictionary *CookieDictionary(const CefCookie &cookie) {
+  NSMutableDictionary *result = [@{
+    @"name": String(CefString(&cookie.name)), @"value": String(CefString(&cookie.value)),
+    @"domain": String(CefString(&cookie.domain)), @"path": String(CefString(&cookie.path)),
+    @"secure": @(cookie.secure != 0), @"httpOnly": @(cookie.httponly != 0),
+    @"sameSite": @((int)cookie.same_site), @"priority": @((int)cookie.priority),
+  } mutableCopy];
+  if (cookie.has_expires) result[@"expires"] = @((double)cookie.expires.val / 1e6 - WindowsEpochOffset);
+  return result;
+}
+static NSString *CookieText(NSDictionary *cookie, NSString *key) {
+  id value = cookie[key];
+  return [value isKindOfClass:NSString.class] ? value : nil;
+}
+// The address a cookie is set for: its host, over HTTPS when it is secure.
+static bool CefCookieFromDictionary(NSDictionary *source, CefCookie &cookie, CefString &url) {
+  NSString *name = CookieText(source, @"name"), *value = CookieText(source, @"value");
+  NSString *domain = CookieText(source, @"domain"), *path = CookieText(source, @"path");
+  if (!name || !value || !domain || !path) return false;
+  NSString *host = [domain hasPrefix:@"."] ? [domain substringFromIndex:1] : domain;
+  if (!host.length) return false;
+  BOOL secure = [source[@"secure"] boolValue];
+  CefString(&cookie.name) = Cef(name);
+  CefString(&cookie.value) = Cef(value);
+  // An empty domain makes a host-only cookie, as one without a leading dot is.
+  if ([domain hasPrefix:@"."]) CefString(&cookie.domain) = Cef(domain);
+  CefString(&cookie.path) = Cef(path.length ? path : @"/");
+  cookie.secure = secure;
+  cookie.httponly = [source[@"httpOnly"] boolValue];
+  cookie.same_site = (cef_cookie_same_site_t)[source[@"sameSite"] intValue];
+  cookie.priority = (cef_cookie_priority_t)[source[@"priority"] intValue];
+  if (NSNumber *expires = source[@"expires"]) {
+    cookie.has_expires = 1;
+    cookie.expires.val = (int64_t)((expires.doubleValue + WindowsEpochOffset) * 1e6);
+  }
+  url = Cef([NSString stringWithFormat:@"%@://%@%@", secure ? @"https" : @"http", host, path.length ? path : @"/"]);
+  return true;
+}
+static std::string CookieKey(NSString *domain, NSString *path, NSString *name) {
+  return std::string((domain ?: @"").lowercaseString.UTF8String) + '\0' + (path ?: @"").UTF8String + '\0' + (name ?: @"").UTF8String;
+}
+// Runs `done` on the main thread, outside the CEF callback.
+static void OnMain(dispatch_block_t done) {
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, done);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+class CookieSetCallback final : public CefSetCookieCallback {
+ public:
+  explicit CookieSetCallback(dispatch_block_t done) : done_([done copy]) {}
+  void OnComplete(bool) override { if (done_) OnMain(done_); done_ = nil; }
+  ~CookieSetCallback() override { if (done_) OnMain(done_); }
+ private:
+  dispatch_block_t done_;
+  IMPLEMENT_REFCOUNTING(CookieSetCallback);
+};
+// Collects a profile's cookies; CEF releases it once it has visited them all,
+// or at once when there are none.
+class CookieReader final : public CefCookieVisitor {
+ public:
+  explicit CookieReader(void (^done)(NSArray *)) : done_([done copy]), cookies_([NSMutableArray new]) {}
+  bool Visit(const CefCookie &cookie, int, int, bool &) override {
+    [cookies_ addObject:CookieDictionary(cookie)];
+    return true;
+  }
+  ~CookieReader() override {
+    NSArray *cookies = cookies_;
+    void (^done)(NSArray *) = done_;
+    OnMain(^{ done(cookies); });
+  }
+ private:
+  void (^done_)(NSArray *);
+  NSMutableArray *cookies_;
+  IMPLEMENT_REFCOUNTING(CookieReader);
+};
+// Deletes the cookies named by domain, path and name.
+class CookieRemover final : public CefCookieVisitor {
+ public:
+  explicit CookieRemover(std::set<std::string> keys) : keys_(std::move(keys)) {}
+  bool Visit(const CefCookie &cookie, int, int, bool &deleteCookie) override {
+    deleteCookie = keys_.count(CookieKey(String(CefString(&cookie.domain)), String(CefString(&cookie.path)),
+                                         String(CefString(&cookie.name)))) > 0;
+    return true;
+  }
+ private:
+  std::set<std::string> keys_;
+  IMPLEMENT_REFCOUNTING(CookieRemover);
 };
 
 // Loads a page's pending address in a later CEF task: CEF defers a load asked
@@ -711,6 +809,8 @@ class AutomationObserver final : public CefDevToolsMessageObserver {
   CefRefPtr<CefRequestContext> context;
   // Another machine's page waits for that machine's profile and proxy.
   if (_machine && !(context = [_runtime loopbackContextForMachine:_machine])) return;
+  // And for its profile's shared sign-ins.
+  if (![_runtime cookiesReadyForMachine:_machine]) return;
   _started = YES;
   CefWindowInfo window;
   window.SetAsChild((__bridge void *)_view, CefRect(0, 0, _view.bounds.size.width, _view.bounds.size.height));
@@ -1011,6 +1111,112 @@ static NSString *const CredentialPromptFailure =
   for (WMBrowserPage *page in _pages.allObjects)
     if ([page.machine isEqualToString:machine] && !page.started) [page createBrowser];
 }
+// MARK: Shared sign-ins
+
+// A profile by machine ("" for this Mac's), once its pages may use it.
+- (CefRefPtr<CefRequestContext>)cookieContext:(const std::string &)key {
+  if (!_running) return nullptr;
+  if (key.empty()) return CefRequestContext::GetGlobalContext();
+  auto context = loopbackContexts_.find(key);
+  return context != loopbackContexts_.end() && loopbackReady_[key] ? context->second : nullptr;
+}
+- (void)setStartingCookies:(NSArray<NSDictionary *> *)cookies {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  BOOL first = _startingCookies == nil;
+  _startingCookies = [cookies copy];
+  // Pages waited for them.
+  if (first && _running) for (WMBrowserPage *page in _pages.allObjects) [page createBrowser];
+}
+// Whether the profile of `machine`'s pages has its shared sign-ins. The first
+// time it is asked once the profile and the sign-ins exist, it imports them,
+// and its pages open when that is done (or after five seconds regardless).
+- (BOOL)cookiesReadyForMachine:(NSString *)machine {
+  auto key = std::string((machine ?: @"").UTF8String);
+  auto state = cookieState_.find(key);
+  if (state != cookieState_.end()) return state->second == CookiesReady;
+  auto context = [self cookieContext:key];
+  if (!context || !_startingCookies) return NO;
+  cookieState_[key] = CookiesImporting;
+  NSString *profile = [machine ?: @"" copy];
+  __block BOOL finished = NO;
+  dispatch_block_t ready = ^{
+    if (finished) return;
+    finished = YES;
+    auto key = std::string(profile.UTF8String);
+    if (self->cookieState_[key] != CookiesImporting) return;
+    self->cookieState_[key] = CookiesReady;
+    for (WMBrowserPage *page in self.pages.allObjects)
+      if ([(page.machine ?: @"") isEqualToString:profile] && !page.started) [page createBrowser];
+  };
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ready);
+  auto manager = context->GetCookieManager(nullptr);
+  __block NSUInteger remaining = 1;
+  dispatch_block_t done = ^{ if (--remaining == 0) ready(); };
+  for (NSDictionary *source in _startingCookies) {
+    CefCookie cookie;
+    CefString url;
+    if (!manager || !CefCookieFromDictionary(source, cookie, url)) continue;
+    remaining++;
+    if (!manager->SetCookie(url, cookie, new CookieSetCallback(done))) continue;
+  }
+  done();
+  return NO;
+}
+- (void)applyCookies:(NSArray<NSDictionary *> *)cookies removing:(NSArray<NSDictionary *> *)removed {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  std::set<std::string> keys;
+  for (NSDictionary *cookie in removed)
+    keys.insert(CookieKey(CookieText(cookie, @"domain"), CookieText(cookie, @"path"), CookieText(cookie, @"name")));
+  for (const auto &state : cookieState_) {
+    auto context = [self cookieContext:state.first];
+    auto manager = context ? context->GetCookieManager(nullptr) : nullptr;
+    if (!manager) continue;
+    if (!keys.empty()) manager->VisitAllCookies(new CookieRemover(keys));
+    for (NSDictionary *source in cookies) {
+      CefCookie cookie;
+      CefString url;
+      if (CefCookieFromDictionary(source, cookie, url)) manager->SetCookie(url, cookie, nullptr);
+    }
+  }
+}
+- (void)readCookies:(void (^)(NSDictionary<NSString *, NSArray<NSDictionary *> *> *))completion {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *profiles = [NSMutableDictionary new];
+  NSMutableSet<NSString *> *waiting = [NSMutableSet new];
+  __block BOOL answered = NO;
+  void (^answer)(void) = ^{
+    if (answered) return;
+    answered = YES;
+    completion(profiles);
+  };
+  for (const auto &state : cookieState_) {
+    if (state.second != CookiesReady) continue;
+    auto context = [self cookieContext:state.first];
+    auto manager = context ? context->GetCookieManager(nullptr) : nullptr;
+    if (!manager) continue;
+    NSString *profile = [NSString stringWithUTF8String:state.first.c_str()];
+    __block BOOL failed = NO;
+    [waiting addObject:profile];
+    CefRefPtr<CookieReader> reader = new CookieReader(^(NSArray *cookies) {
+      if (answered || ![waiting containsObject:profile]) return;
+      [waiting removeObject:profile];
+      if (!failed) profiles[profile] = cookies;
+      if (!waiting.count) answer();
+    });
+    // A refused visit still releases the reader, which then reports nothing.
+    if (!manager->VisitAllCookies(reader)) failed = YES;
+  }
+  if (!waiting.count) { OnMain(answer); return; }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), answer);
+}
+- (void)clearCookies {
+  NSAssert(NSThread.isMainThread, @"Browser operations require the main thread");
+  for (const auto &state : cookieState_) {
+    auto context = [self cookieContext:state.first];
+    auto manager = context ? context->GetCookieManager(nullptr) : nullptr;
+    if (manager) manager->DeleteCookies(CefString(), CefString(), nullptr);
+  }
+}
 - (void)schedulePump:(int64_t)delay {
   [self armPump:MIN(33, MAX(0, delay)) / 1000.0];
 }
@@ -1107,6 +1313,7 @@ static NSString *const CredentialPromptFailure =
   _running = NO;
   loopbackContexts_.clear();
   loopbackReady_.clear();
+  cookieState_.clear();
   CefShutdown();
   app_ = nullptr;
   loader_.reset();

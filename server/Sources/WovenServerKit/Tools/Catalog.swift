@@ -1493,7 +1493,8 @@ private let uiTools: [WovenTool] = [
       browser, a web fetch or search. It is the window on the Mac they sent their message from, else the one they \
       used most recently with Woven Matter open; if `note` says it used another, or a tab is gone, list `tabs` again. \
       To show them a page a chat session serves, such as a dev server, `open` its localhost URL: the tab reaches the \
-      session's own machine's localhost from a window on any Mac. `navigate` keeps a tab's machine. \
+      session's own machine's localhost from a window on any Mac. `navigate` keeps a tab's machine. Every Mac has \
+      the same tabs, so a `tabId` still works when the person moves to another Mac. \
       Start with `tabs` or `open` (url), then `snapshot` a tab before acting on it. Every action but tabs and open needs `tabId`. Actions: \
       navigate (url), snapshot, screenshot, click (selector, or x and y in CSS pixels; button, clickCount), fill \
       (selector, text), type (text, selector), press (key, selector), scroll (x, y), hover (selector or x, y), select \

@@ -87,6 +87,24 @@ extension Library {
     try await write { try $0.delete(table, id: id) }
   }
 
+  /// Writes rows of one synced table, then deletes (or, in a natural-key
+  /// table, unsets) others, all in one transaction.
+  public func put(_ table: String, rows: [(id: String, values: [String: SQLValue])], deleting: [String] = []) async throws {
+    try await write { writer in
+      for row in rows { try writer.put(table, id: row.id, row.values) }
+      for id in deleting { try writer.delete(table, id: id) }
+    }
+  }
+
+  /// Every live row of a synced table.
+  public func rows(_ table: String) async throws -> [SyncRow] {
+    guard let declared = Schema.byName[table], declared.synced else { throw LibraryError(.invalid, "\(table) is not synced.") }
+    return try await read { db in
+      try db.query("SELECT \(declared.syncSelection) FROM \(declared.name) WHERE deleted = 0 ORDER BY id")
+        .map { SyncRow($0, table: declared.name) }
+    }
+  }
+
   /// A synced row as stored here, with its standard columns, or nil.
   public func row(_ table: String, id: String) async throws -> SyncRow? {
     guard let declared = Schema.byName[table], declared.synced else { throw LibraryError(.invalid, "\(table) is not synced.") }
