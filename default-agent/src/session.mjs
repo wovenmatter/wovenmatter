@@ -14,8 +14,9 @@ import { openNodeSqliteDatabase } from '@earendil-works/pi-durable/storage/sqlit
 import { createCodingTools } from '@earendil-works/pi-durable/tools';
 import { claudeProvider } from './claude.mjs';
 import { AgentError, humanMessage } from './rpc.mjs';
-import { availableModels, defaultThinkingLevel, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
+import { availableModels, catalog, defaultThinkingLevel, localLimitError, modelReference, offeredModels, refreshCatalogs, thinkingLevels } from './models.mjs';
 import { Projection } from './projection.mjs';
+import { speedNames, standard } from './speed.mjs';
 import { Subagents, Workflow, connectMcp, createSearch } from './tools.mjs';
 import { countingSummaries, createUsageTable, saveSummaryUsage } from './usage.mjs';
 
@@ -107,23 +108,35 @@ const usageTotals = state => {
   return total;
 };
 
+// `models` with each streamed request at the speed `speed()` gives, where its model offers it.
+export function atSpeed(models, speeds, speed) {
+  return new Proxy(models, {
+    get(target, key) {
+      const value = Reflect.get(target, key, target);
+      if (key !== 'streamSimple' || typeof value !== 'function') return typeof value === 'function' ? value.bind(target) : value;
+      return (model, input, options) => value.call(target, model, input, speeds.apply(model, speed(), options));
+    },
+  });
+}
+
 export class Session {
-  // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so a code mode
-  // change applies from the next turn.
-  static async open({ models, settings = {}, readSettings = async () => settings, dataDirectory, sessionId, cwd, mcpServers, systemPrompt, notify, create }) {
+  // `readSettings` asks the server for this machine's Pi Durable settings again; each prompt does, so changes to code
+  // mode and local model limits apply from the next turn.
+  static async open({ models, settings = {}, readSettings = async () => settings, dataDirectory, sessionId, cwd, mcpServers, systemPrompt, configOptions, notify, create }) {
     const path = databasePath(dataDirectory);
     if (!create && (!uuid.test(sessionId ?? '') || !sessionExists(path, sessionId))) throw new AgentError('There is no Pi Durable session with that ID.', SESSION_NOT_FOUND);
     const root = await directory(cwd);
     const session = new Session(models, settings, readSettings, sessionId, root, notify);
-    await session.start(path, mcpServers ?? [], systemPrompt);
+    await session.start(path, mcpServers ?? [], systemPrompt, configOptions);
     return session;
   }
   constructor(models, settings, readSettings, sessionId, cwd, notify) {
     this.models = models; this.settings = settings; this.readSettings = readSettings; this.sessionId = sessionId; this.cwd = cwd;
     this.send = update => notify('session/update', { sessionId, update });
     this.busy = false;
+    this.speed = standard;
   }
-  async start(path, mcpServers, systemPrompt) {
+  async start(path, mcpServers, systemPrompt, configOptions = []) {
     this.mcp = await connectMcp(mcpServers, this.cwd);
     const instructions = await projectInstructions(this.cwd);
     const registry = createRegistry();
@@ -146,7 +159,7 @@ export class Session {
     const database = await openNodeSqliteDatabase(path);
     this.storage = await SqliteStorage.open(database, { prefix: tablePrefix(this.sessionId) });
     try {
-      await this.begin(database, registry);
+      await this.begin(database, registry, configOptions);
     } catch (error) {
       // A session that could not start leaves its store closed.
       await this.harness?.close(context).catch(() => {});
@@ -154,11 +167,13 @@ export class Session {
       throw error;
     }
   }
-  async begin(database, registry) {
+  async begin(database, registry, configOptions) {
     // Each compaction summary's usage is saved with its time once it returns.
-    const models = await createUsageTable(database)
+    const counted = await createUsageTable(database)
       ? countingSummaries(this.models.runtime, reply => saveSummaryUsage(database, this.sessionId, reply))
       : this.models.runtime;
+    // Every request of the chat runs at its speed; compaction summaries at the standard one.
+    const models = atSpeed(counted, this.models.speeds, () => this.speed);
     this.harness = await Harness.open(this.storage, {
       models, registry,
       env: target => new NodeExecutionEnv({ cwd: target.cwd ?? this.cwd }),
@@ -173,10 +188,27 @@ export class Session {
     await this.applyContextWindows(this.settings);
     this.projection = new Projection(this.send);
     this.projection.attach(await this.conversation.watch(context));
-    // Work a crash or restart left unfinished continues now.
+    // A discovery process lives only until the server has read its options.
+    if (process.env.WOVEN_PI_DISCOVERY === '1') {
+      this.harness.resume();
+      await Promise.all([catalog(this.models, { refresh: true }), this.models.speeds.refresh()]);
+      return;
+    }
+    // Work left unfinished can make a request as soon as scheduling resumes.
+    // Apply the chat's choices first, leaving each unavailable option alone.
+    await this.ensureModel();
+    await this.models.speeds.ready(await this.currentModel());
+    for (const { configId, value } of configOptions) {
+      try { await this.applyOption(configId, value); } catch (error) {
+        if (!(error instanceof AgentError && error.code === -32602)) throw error;
+      }
+    }
     this.harness.resume();
-    void refreshCatalogs(this.models).then(async changed => {
-      if (changed) await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
+    void Promise.all([refreshCatalogs(this.models), this.models.speeds.refresh()]).then(async changed => {
+      if (!changed.some(Boolean)) return;
+      // A speed the account's catalog no longer offers the model goes back to the standard one.
+      if (!this.models.speeds.offered(await this.currentModel()).includes(this.speed)) this.speed = standard;
+      await this.send({ sessionUpdate: 'config_option_update', configOptions: await this.configOptions() });
     }).catch(() => {});
   }
   // The conversation's code mode, from what its agent selects.
@@ -223,7 +255,7 @@ export class Session {
     const available = await this.offered();
     const current = await this.currentModel();
     const { thinkingLevel } = await this.agentState();
-    const options = available.map(model => ({ value: modelReference(model), name: model.name, description: this.models.runtime.getProvider(model.provider)?.name }));
+    const options = available.map(model => ({ value: modelReference(model), name: model.name, description: localLimitError(model) ?? this.models.runtime.getProvider(model.provider)?.name }));
     if (current && !options.some(option => option.value === modelReference(current))) options.unshift({ value: modelReference(current), name: current.name });
     const levels = thinkingLevels(current);
     // A model server's own default level says so.
@@ -232,39 +264,70 @@ export class Session {
       const name = value[0].toUpperCase() + value.slice(1);
       return value === serverDefault ? { value, name: `${name} (default)`, description: "The model server's default" } : { value, name };
     };
+    const speeds = this.models.speeds.offered(current);
     return [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ? modelReference(current) : null, options },
       ...(levels.length > 1 ? [{ id: 'thinking', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: levels.includes(thinkingLevel) ? thinkingLevel : levels[0],
         options: levels.map(level) }] : []),
+      // The speed is the chat's while its process runs; Woven gives it again when the chat opens.
+      ...(speeds.length > 1 ? [{ id: 'speed', name: 'Speed', category: 'speed', type: 'select', currentValue: speeds.includes(this.speed) ? this.speed : standard,
+        options: speeds.map(value => ({ value, name: speedNames[value] })) }] : []),
     ];
   }
   async setConfigOption(configId, value) {
+    await this.applyOption(configId, value);
+    return this.configOptions();
+  }
+  async applyOption(configId, value) {
     // Also during a turn: pi-durable applies a change from the turn's next model request.
     if (configId === 'model') {
       const slash = String(value).indexOf('/');
       const model = slash > 0 ? this.models.runtime.getModel(value.slice(0, slash), value.slice(slash + 1)) : undefined;
       if (!model) throw new AgentError('That model is not available.', -32602);
+      const current = await this.currentModel();
+      if (current && modelReference(current) === value) return;
       // A level the person chose carries over when the new model offers it. Otherwise, including when the level
       // was only the last model's default, the new model starts on its own default.
       const { thinkingLevel } = await this.agentState();
-      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(await this.currentModel());
+      const chosen = thinkingLevels(model).includes(thinkingLevel) && thinkingLevel !== defaultThinkingLevel(current);
       await this.conversation.configure({ model: { provider: model.provider, modelId: model.id }, thinkingLevel: chosen ? thinkingLevel : defaultThinkingLevel(model) ?? null }, context);
+      // The account's tiers, read when a ChatGPT model is first chosen, so the options it answers with offer its
+      // speeds. A speed carries over to a model that offers it, as the harnesses carry theirs.
+      await this.models.speeds.ready(model);
+      if (!this.models.speeds.offered(model).includes(this.speed)) this.speed = standard;
     } else if (configId === 'thinking') {
       if (!thinkingLevels(await this.currentModel()).includes(value)) throw new AgentError('That thinking level is not available for this model.', -32602);
-      await this.conversation.configure({ thinkingLevel: value }, context);
+      if ((await this.agentState()).thinkingLevel !== value) await this.conversation.configure({ thinkingLevel: value }, context);
+    } else if (configId === 'speed') {
+      if (!this.models.speeds.offered(await this.currentModel()).includes(value)) throw new AgentError('That speed is not available for this model.', -32602);
+      this.speed = value;
     } else throw new AgentError('Unknown option.', -32602);
-    return this.configOptions();
   }
+  async idleForUpdate() {
+    const live = await this.harness.inspect(context);
+    return !this.busy && !live.tasks.length && !live.submissions.length;
+  }
+
   async prompt(blocks) {
     if (this.busy) throw new AgentError('This session is already answering. Wait or cancel it first.');
     this.busy = true;
     try {
       const content = promptContent(blocks);
       const settings = await this.readSettings().catch(() => undefined);
+      const selected = (await this.agentState()).model;
+      if (selected?.provider.startsWith('local-server-')) {
+        if (!settings) throw new AgentError('Could not read the local model limits. Try again.');
+        if (!this.models.runtime.getModel(selected.provider, selected.modelId)) {
+          throw new AgentError('That local model is no longer available. Check the server in Settings or choose another model.');
+        }
+      }
       if (settings) await this.applyCodeMode(codeModeOf(settings));
       await this.ensureModel();
       if (settings) await this.applyContextWindows(settings);
-      if (!await this.currentModel()) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
+      const model = await this.currentModel();
+      if (!model) throw new AgentError('No model is available. Sign in to a provider or add an API key in Settings.');
+      const error = localLimitError(model);
+      if (error) throw new AgentError(error);
       const before = usageTotals(await this.harness.snapshot(UsageDoc, this.conversation.id, context));
       const submission = await this.conversation.submit({ type: 'input', content, requestId: randomUUID(), whenBusy: 'reject' }, context);
       const settled = await submission.wait(context);

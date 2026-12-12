@@ -3,10 +3,10 @@
 // (CODEX_PATH / CLAUDE_CODE_EXECUTABLE), never a copy bundled inside its package. That bundled
 // copy arrives only as npm optional platform packages (@openai/codex-<platform>,
 // @anthropic-ai/claude-agent-sdk-<platform>), each a full CLI build, so they are never installed.
-// Once the new generation is verified and linked, the generation it replaced is deleted.
+// Old adapters may still be serving a chat until the server releases them.
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile, rm, symlink, rename, realpath } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile, rm, symlink, rename, realpath } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -130,8 +130,17 @@ export async function installAdapter({ prefix, adapter, adapterVersion, npm, cli
     await symlink(executable, temporary);
     await rename(temporary, link);
     promoted = true;
-    // The copy this one replaced goes now, even if a running chat still uses it.
-    if (replaced && replaced !== generation) await rm(replaced, { recursive: true, force: true }).catch(() => {});
+    // Do not remove lazy imports from under a running chat. Reclaim
+    // retired generations on a later install after their server exits.
+    if (replaced) await writeFile(join(replaced, '.retired'), String(process.ppid)).catch(() => {});
+    const base = join(prefix, 'Installations');
+    for (const entry of await readdir(base)) {
+      const owner = Number(await readFile(join(base, entry, '.retired'), 'utf8').catch(() => ''));
+      if (owner > 1) {
+        try { process.kill(owner, 0); }
+        catch (error) { if (error.code === 'ESRCH') await rm(join(base, entry), { recursive: true, force: true }); }
+      }
+    }
     return link;
   } finally {
     await rm(temporary, { force: true });

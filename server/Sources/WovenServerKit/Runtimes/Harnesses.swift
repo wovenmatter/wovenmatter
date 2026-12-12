@@ -98,7 +98,7 @@ struct Harness: Decodable, Sendable {
 /// Adapters, Pi Durable's data and runtime logs live under `dataFolder`.
 public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
   [
-    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH") { error in
+    acpHarness(.codex, dataFolder: dataFolder, cliVariable: "CODEX_PATH", environment: codexEnvironment) { error in
       error.code == ACPError.notFound || (error.code == -32603 && error.message.localizedCaseInsensitiveContains("no rollout found"))
     },
     acpHarness(.claudeCode, dataFolder: dataFolder, cliVariable: "CLAUDE_CODE_EXECUTABLE") { $0.code == ACPError.notFound },
@@ -106,6 +106,22 @@ public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
     OpenCodeRuntime(dataFolder: dataFolder),
     PiDurableRuntime(dataFolder: dataFolder),
   ]
+}
+
+/// What Codex's adapter starts with. Codex's model catalog, which lists the
+/// speeds each model offers the account, is the one for Woven's originator
+/// from the moment it starts, as its requests are (`clientInfo`), not the
+/// plain CLI's. Supply the chat's model and effort as Codex settings so
+/// thread/resume gets them even before the adapter applies its ACP options.
+/// Leave a model or effort absent from this machine's catalog to Codex.
+func codexEnvironment(_ start: RuntimeStart) -> [String: String] {
+  var environment = ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE": ACPProfile.clientName]
+  if let model = start.launchModel {
+    var config = ["model": model]
+    config["model_reasoning_effort"] = start.launchThinking
+    if let data = try? JSONEncoder().encode(config) { environment["CODEX_CONFIG"] = String(decoding: data, as: UTF8.self) }
+  }
+  return environment
 }
 
 private func logFile(_ dataFolder: URL, _ kind: RuntimeKind, _ sessionID: String) -> URL {
@@ -118,7 +134,9 @@ private func logFile(_ dataFolder: URL, _ kind: RuntimeKind, _ sessionID: String
 /// person's own CLI. The server installs the adapter itself, with the npm that
 /// ships beside it, as soon as it sees the CLI without one, and a session that
 /// starts meanwhile waits for it. Installing an adapter never touches the CLI.
-func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: [String]? = Resources.npm,
+func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
+                environment: @escaping @Sendable (RuntimeStart) -> [String: String] = { _ in [:] },
+                npm: [String]? = Resources.npm,
                 findCLI: @escaping @Sendable (String) -> String? = { ChildProcess.find($0) },
                 missing: @escaping @Sendable (ACPError) -> Bool) -> ACPRuntime {
   let prefix = dataFolder.appendingPathComponent("harnesses", isDirectory: true)
@@ -126,7 +144,7 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: 
   let name = harness?.displayName ?? kind.rawValue
   let adapter = prefix.appendingPathComponent("bin").appendingPathComponent(harness?.command ?? "")
   let key = adapter.path
-  @Sendable func cli() -> String? { harness?.cliCommand.flatMap(findCLI) }
+  @Sendable func cliPath() -> String? { harness?.cliCommand.flatMap(findCLI) }
   @Sendable func hasAdapter() -> Bool { FileManager.default.isExecutableFile(atPath: adapter.path) }
   @Sendable func installTask(_ cli: String) async -> Task<Void, any Error> {
     await AdapterInstalls.shared.start(key, cli: cli) {
@@ -135,15 +153,16 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: 
     }
   }
   return ACPRuntime(kind: kind, profile: { start in
-    guard let harness, let cli = cli() else {
+    guard let harness, let cli = cliPath() else {
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
     if !hasAdapter() { try await installTask(cli).value }
-    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: [cliVariable: cli],
+    return ACPProfile(kind: kind, executable: adapter.path, arguments: harness.arguments, environment: environment(start).merging([cliVariable: cli]) { $1 },
+                      launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
                       isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
-    let cli = cli()
+    let cli = cliPath()
     var installing = false, failure: String?
     if let cli, !hasAdapter() {
       failure = await AdapterInstalls.shared.failure(key, cli: cli)
@@ -163,8 +182,8 @@ func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String, npm: 
     // The CLI is installed when it is missing and updated only when everything
     // is here already (the person asked for an update); a missing adapter is
     // installed alone.
-    if cli() == nil || hasAdapter() { try await installCLI(harness) }
-    guard let cli = cli() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
+    if cliPath() == nil || hasAdapter() { try await installCLI(harness) }
+    guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
     await AdapterInstalls.shared.forget(key)
     try await installTask(cli).value
   })
@@ -231,6 +250,13 @@ actor AdapterInstalls {
   }
 }
 
+func grokFlags(_ start: RuntimeStart, permission: String) -> [String] {
+  var flags = ["--permission-mode", permission]
+  if let model = start.launchModel { flags += ["--model", model] }
+  if let thinking = start.launchThinking { flags += ["--reasoning-effort", thinking] }
+  return flags
+}
+
 private func grokBuild(dataFolder: URL) -> ACPRuntime {
   let kind = RuntimeKind.grokBuild
   let harness = Harness.named(kind)
@@ -243,8 +269,9 @@ private func grokBuild(dataFolder: URL) -> ACPRuntime {
     // Grok takes its permission mode as a launch flag.
     let permission = start.choices.permission.flatMap { choice in modes.contains { $0.id == choice } ? choice : nil }
       ?? harness.defaultPermission ?? "auto"
-    return ACPProfile(kind: kind, executable: grok, arguments: ["--permission-mode", permission] + harness.arguments,
-                      environment: [:], launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
+    return ACPProfile(kind: kind, executable: grok, arguments: grokFlags(start, permission: permission) + harness.arguments,
+                      environment: [:], launchFiles: { RuntimeFiles([ChildProcess.find(harness.command) ?? ""]) },
+                      launchPermissions: modes, launchedPermission: permission, steering: .interject, ownTurnsEndQuietly: true,
                       logFile: logFile(dataFolder, kind, start.sessionID), tools: start.tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }

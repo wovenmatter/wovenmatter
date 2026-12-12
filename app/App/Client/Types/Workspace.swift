@@ -98,8 +98,8 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var pinOrder: Int64
     var isPinned: Bool { pinOrder != 0 }
     var isArchived: Bool
-    /// The person settled it in the Inbox, and nothing newer has come since.
-    var isSettled: Bool = false
+    /// Sort key for the latest settle action, or nil when the chat is unsettled.
+    var settledOrder: String?
     /// Its place among those pinned in the Inbox, lowest first; 0 when not pinned there.
     var inboxPinOrder: Int64 = 0
     var activity: SessionActivity
@@ -111,7 +111,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
-    /// The chat session that started it as its subagent.
+    /// The chat session, or bot chat, that started it as its subagent.
     var parentID: String? = nil
     /// What its running turn waits on the person for, as `activity` is `.blocked`.
     var awaiting: Prompt.Kind? = nil

@@ -4,30 +4,34 @@ import WovenProtocol
 // The one adapter interface. Codex, Claude Code, Grok Build, OpenCode, Pi
 // Durable and bots each implement it and are treated alike.
 
-/// The model, thinking level and permission mode a session asks for, by the
-/// runtime's own identifiers. Nil leaves one as it is.
+/// The model, thinking level, permission mode and speed a session asks for,
+/// by the runtime's own identifiers. Nil leaves one as it is. A speed the
+/// model does not offer is left alone, without a refusal.
 public struct SessionChoices: Sendable, Hashable {
   public var model: String?
   public var thinking: String?
   public var permission: String?
+  public var speed: String?
 
-  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil) {
+  public init(model: String? = nil, thinking: String? = nil, permission: String? = nil, speed: String? = nil) {
     self.model = model
     self.thinking = thinking
     self.permission = permission
+    self.speed = speed
   }
 
-  public var isEmpty: Bool { model == nil && thinking == nil && permission == nil }
+  public var isEmpty: Bool { model == nil && thinking == nil && permission == nil && speed == nil }
 
   /// These choices with `newer`'s over them.
   func merging(_ newer: SessionChoices) -> SessionChoices {
-    SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission)
+    SessionChoices(model: newer.model ?? model, thinking: newer.thinking ?? thinking, permission: newer.permission ?? permission,
+                   speed: newer.speed ?? speed)
   }
 
   /// These choices without those `other` makes the same.
   func removing(_ other: SessionChoices) -> SessionChoices {
     SessionChoices(model: model == other.model ? nil : model, thinking: thinking == other.thinking ? nil : thinking,
-                   permission: permission == other.permission ? nil : permission)
+                   permission: permission == other.permission ? nil : permission, speed: speed == other.speed ? nil : speed)
   }
 }
 
@@ -48,6 +52,17 @@ public struct RuntimeStart: Sendable {
   /// How long opening may take before it is given up and its process
   /// stopped; nil for as long as it takes.
   public var openLimit: Duration?
+  /// The models the runtime last offered on this machine; empty while it
+  /// has not reported here.
+  public var offeredModels: [String] = []
+  /// The thinking levels it offered here for the requested model.
+  var offeredThinking: [String] = []
+
+  var launchModel: String? { choices.model.flatMap { offeredModels.contains($0) ? $0 : nil } }
+  var launchThinking: String? {
+    guard launchModel != nil, let level = choices.thinking, offeredThinking.contains(level) else { return nil }
+    return level
+  }
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
               tools: ToolAccess? = nil, openLimit: Duration? = nil) {
@@ -219,4 +234,11 @@ public protocol RuntimeSession: Sendable {
   func interrupt() async throws
   /// Ends the process. The native session stays for a later resume.
   func stop() async
+}
+
+/// A live process knows which installation it loaded and whether it has
+/// work outside the host's current turn.
+protocol UpdatableSession: RuntimeSession {
+  var outdated: Bool { get }
+  func idleForUpdate() async -> Bool
 }

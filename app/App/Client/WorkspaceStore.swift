@@ -116,7 +116,7 @@ final class WorkspaceStore {
             overview.conversations[index].awaiting = Self.activity(state) == .blocked ? state?.awaiting : nil
         }
         // A subagent that now waits for the person's approval is theirs.
-        overview.conversations = Self.quieted(overview.conversations)
+        overview.conversations = Self.quieted(overview.conversations, botChats: overview.botChats)
         if overview != workspaceOverview { workspaceOverview = overview }
     }
 
@@ -200,12 +200,13 @@ final class WorkspaceStore {
         _ = try? await owner.call(InterruptTurn(sessionID: sessionID))
     }
 
-    /// Marks the subagents their parents look after: those whose parent is
-    /// listed and not archived, unless they wait for the person's approval.
-    /// They are never unread. One whose parent is archived or gone is the
-    /// person's again.
-    private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
-        let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
+    /// Marks the subagents their parents look after: those whose parent, a
+    /// chat or the bot chat a bot started it from, is listed and not
+    /// archived, unless they wait for the person's approval. They are never
+    /// unread. One whose parent is archived or gone is the person's again.
+    private static func quieted(_ conversations: [WorkspaceConversationRecord],
+                                botChats: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
+        let parents = Set((conversations + botChats).filter { !$0.isArchived }.map(\.id))
         return conversations.map { chat in
             var chat = chat
             chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
@@ -278,7 +279,7 @@ final class WorkspaceStore {
             }
             let overview = WorkspaceOverview(
                 projects: projects.map(Self.projectRecord),
-                conversations: Self.quieted(conversations),
+                conversations: Self.quieted(conversations, botChats: botRecords),
                 notes: notes?.map(Self.noteRecord) ?? workspaceOverview?.notes ?? [],
                 botChats: botRecords)
             if overview != workspaceOverview { workspaceOverview = overview }
@@ -338,7 +339,7 @@ final class WorkspaceStore {
             unlistedSessions.removeAll { byID[$0.session.id] != nil }
         }
         var updated = current
-        updated.conversations = Self.quieted(ordered(conversations))
+        updated.conversations = Self.quieted(ordered(conversations), botChats: botChats)
         updated.botChats = ordered(botChats)
         if updated != current { workspaceOverview = updated }
     }
@@ -369,7 +370,7 @@ final class WorkspaceStore {
             runtime: session.runtime, runtimeName: runtimeName(session.runtime),
             title: session.title, listedUnread: session.unread, lastMessagePreview: session.preview,
             lastMessageAt: session.lastActivityAt, isScheduledTask: false, folderID: session.folderID,
-            pinOrder: session.pinOrder, isArchived: session.archived, isSettled: session.settled,
+            pinOrder: session.pinOrder, isArchived: session.archived, settledOrder: session.settledOrder,
             inboxPinOrder: session.inboxPinOrder, activity: Self.activity(runState(session.id)),
             model: session.model, thinking: session.thinking, permission: session.permission,
             // A message moves its last activity on from its creation; one of
@@ -390,18 +391,32 @@ final class WorkspaceStore {
 
     // MARK: Sessions
 
+    /// Whether each folder is in a git repository with a commit, as its
+    /// machine's server last said: where a new chat may start in a new worktree.
+    private(set) var folderRepositories: [String: Bool] = [:]
+
+    /// Asks a folder's machine whether it is in a git repository.
+    func loadFolderRepository(_ folderID: String, machineID: String) async {
+        guard let owner = try? server(for: machineID),
+              let reply = try? await owner.call(CheckFolderRepository(folderID: folderID)),
+              folderRepositories[folderID] != reply.isRepository else { return }
+        folderRepositories[folderID] = reply.isRepository
+    }
+
     /// Starts a new chat with its first message on its machine, with what
     /// was chosen in it, and returns its id. It shows at once, from the
     /// owner's reply. Nothing is left on the owner when it could not start.
-    func startChat(_ draft: NewChatDraft, input: AgentMessageInput) async throws -> String {
+    /// `worktree`: it works in a new worktree of its folder's repository.
+    func startChat(_ draft: NewChatDraft, worktree: Bool, input: AgentMessageInput) async throws -> String {
         let owner = try server(for: draft.machineID)
         let session = try await owner.call(StartSession(
             runtime: draft.runtime, title: ConversationTitles.untitled, folderID: draft.folderID,
             model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
-            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            speed: draft.chosen.speed, tools: draft.tools, text: input.text,
+            attachments: try await attachments(input.attachments, on: owner),
             context: input.visibleWorkspace?.promptContext,
             // This Mac, so the turn's browser calls use its window.
-            fromMachine: server?.remote?.machine.id))
+            fromMachine: server?.remote?.machine.id, worktree: worktree))
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)
@@ -453,7 +468,8 @@ final class WorkspaceStore {
     /// comes, unpins it there and marks it read; or brings it back. It moves at once.
     func setSettled(id: String, settled: Bool) {
         updateInInbox([UpdateSession(sessionID: id, read: settled ? true : nil, settled: settled)]) { record, _ in
-            record.isSettled = settled
+            // Pending settles sort ahead of saved clock stamps until the server lists them.
+            record.settledOrder = settled ? "pending-\(Date().timeIntervalSince1970)" : nil
             if settled {
                 record.unread = false
                 record.inboxPinOrder = 0
@@ -466,7 +482,7 @@ final class WorkspaceStore {
     func setInboxPinned(id: String, pinned: Bool) {
         updateInInbox([UpdateSession(sessionID: id, inboxPinned: pinned)]) { record, _ in
             record.inboxPinOrder = pinned ? Int64(Date().timeIntervalSince1970 * 1000) : 0
-            if pinned { record.isSettled = false }
+            if pinned { record.settledOrder = nil }
         }
     }
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  AgentDoc,
   type Conversation,
   type ConversationRecord,
   configure,
@@ -327,7 +328,15 @@ export class Bot {
     const parent = await this.conversation(options.fromConversationId);
     const thread = await parent.fork(
       toEntryId(options.entryId),
-      { ownership: { kind: "ownerless" } },
+      {
+        ownership: { kind: "ownerless" },
+        // Pi rewinds the agent along with the history. The bot's profile
+        // applies now, even when this message predates a profile change.
+        init: async (tx, id) => {
+          const { model, thinkingLevel } = await tx.doc(AgentDoc, parent.id);
+          await configure(tx, id, { model: model ?? null, thinkingLevel: thinkingLevel ?? null });
+        },
+      },
       ctx,
     );
     const record: ThreadRecord = {
@@ -534,6 +543,8 @@ export class ThreadTitles {
   async idle(): Promise<void> {
     while (this.#inFlight.size) await Promise.all(this.#inFlight.values());
   }
+
+  get busy(): boolean { return this.#inFlight.size > 0; }
 
   async close(): Promise<void> {
     this.#abort.abort();
@@ -978,7 +989,6 @@ export class BotManager {
     let report: RecoveryReport;
     try {
       report = await this.#recover(bot);
-      await this.#applyProfile(bot);
     } catch (error) {
       await harness.close(ctx).catch(() => {});
       throw error;
@@ -1008,6 +1018,8 @@ export class BotManager {
     const resumed = new Set<number>();
     for (const submission of live.submissions) resumed.add(submission.conversationId);
     for (const task of live.tasks) resumed.add(task.record.conversationId);
+    // Reconciled threads and Forum seats must run the current profile from their first recovered request.
+    await this.#applyProfile(bot);
     harness.resume();
     const retitledThreads: number[] = [];
     if (this.titles) {
@@ -1275,16 +1287,15 @@ export class BotManager {
 
   /**
    * Live runs across every open bot: queued submissions plus running tasks, from Pi Durable's
-   * inspection. A graceful restart waits for this to reach zero (bounded), and Pi Durable resumes
-   * whatever is still live when the next process opens the bots.
+   * inspection. A failed inspection is never treated as idle.
    */
   async activeWork(): Promise<number> {
     let count = 0;
     for (const pending of [...this.#bots.values()]) {
       const bot = await pending.catch(() => undefined);
       if (!bot) continue;
-      const live = await bot.harness.inspect(ctx).catch(() => undefined);
-      if (live) count += live.submissions.length + live.tasks.length;
+      const live = await bot.harness.inspect(ctx);
+      count += live.submissions.length + live.tasks.length;
     }
     return count;
   }
