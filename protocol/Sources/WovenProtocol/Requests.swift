@@ -133,6 +133,53 @@ public struct StartSession: Request {
   }
 }
 
+/// Starts a fork of a chat with its first message, sent to the server of the
+/// machine that owns the chat: a new chat in the same folder, harness and
+/// directory whose native session carries the chat's conversation through
+/// the turn the item `through` lies in, and then goes on its own. The harness forks
+/// its own native session where it can (`RuntimeStatus.forks`); where it
+/// cannot from that point, the fork's new native session is given that
+/// conversation, as a continued chat's is. Nothing of the chat is copied
+/// or changed. `sideChat` makes it a side chat: a fork of the conversation
+/// so far, kept out of every list and removed with the chat, whose agent is
+/// told it is an aside. The choices left nil are the chat's own. As
+/// `StartSession`, nothing is left when the message cannot go.
+public struct ForkSession: Request {
+  public static let method = "session.fork"
+  public typealias Reply = Session
+  public var sessionID: String
+  /// The id of an item of the turn to fork after: the fork carries the
+  /// conversation through that turn's end. Nil for the newest turn that has ended.
+  public var through: String?
+  public var sideChat: Bool
+  public var model: String?
+  public var thinking: String?
+  public var permission: String?
+  /// The groups of Woven tools it may use; nil for the chat's own.
+  public var tools: Set<ToolGroup>?
+  public var text: String
+  public var attachments: [Attachment]
+  /// What the person had open beside the chat, as `SendTurn.context`.
+  public var context: String?
+  /// The machine whose app the person sent it from, as `SendTurn.fromMachine`.
+  public var fromMachine: String?
+  public init(sessionID: String, through: String? = nil, sideChat: Bool = false, model: String? = nil, thinking: String? = nil,
+              permission: String? = nil, tools: Set<ToolGroup>? = nil, text: String, attachments: [Attachment] = [],
+              context: String? = nil, fromMachine: String? = nil) {
+    self.sessionID = sessionID
+    self.through = through
+    self.sideChat = sideChat
+    self.model = model
+    self.thinking = thinking
+    self.permission = permission
+    self.tools = tools
+    self.text = text
+    self.attachments = attachments
+    self.context = context
+    self.fromMachine = fromMachine
+  }
+}
+
 /// Changes a session's title, folder, archived or pinned flag, or whether the
 /// person has read it. Fields left nil stay. Pinning puts it after the other
 /// pinned ones; `pinOrder` moves it among them.

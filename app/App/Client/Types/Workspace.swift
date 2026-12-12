@@ -113,6 +113,10 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     var hasMessages = true
     /// The chat session that started it as its subagent.
     var parentID: String? = nil
+    /// The chat it was forked from.
+    var forkedFrom: String? = nil
+    /// The chat it is a side chat of: it is in no list, and opens beside that chat.
+    var sideChatOf: String? = nil
     /// What its running turn waits on the person for, as `activity` is `.blocked`.
     var awaiting: Prompt.Kind? = nil
     /// Where it stands as a subagent, from its synced transcript.

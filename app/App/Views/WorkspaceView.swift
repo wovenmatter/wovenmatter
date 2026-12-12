@@ -57,6 +57,7 @@ extension EnvironmentValues {
 @MainActor final class WorkspaceWindowActions {
     private var openDocumentPreview: @MainActor (URL, String?) -> Void = { _, _ in }
     private var openConversation: @MainActor (String) -> Void = { _ in }
+    private var forkConversation: @MainActor (ConversationForkRequest) -> Void = { _ in }
     private var openURL: @MainActor (URL) -> OpenURLAction.Result = { _ in .systemAction }
     private var menu: WorkspaceMenuActions?
 
@@ -66,6 +67,10 @@ extension EnvironmentValues {
     /// SwiftUI calls it on the main thread.
     private lazy var forwardedOpenConversation: (String) -> Void = { [weak self] id in
         MainActor.assumeIsolated { self?.openConversation(id) }
+    }
+    /// SwiftUI calls it on the main thread.
+    private lazy var forwardedForkConversation: (ConversationForkRequest) -> Void = { [weak self] request in
+        MainActor.assumeIsolated { self?.forkConversation(request) }
     }
     /// SwiftUI calls it on the main thread.
     private lazy var forwardedOpenURL = OpenURLAction { [weak self] url in
@@ -87,6 +92,11 @@ extension EnvironmentValues {
         return forwardedOpenConversation
     }
 
+    func forwarding(fork: @escaping @MainActor (ConversationForkRequest) -> Void) -> (ConversationForkRequest) -> Void {
+        forkConversation = fork
+        return forwardedForkConversation
+    }
+
     func forwarding(openURL open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> OpenURLAction {
         openURL = open
         return forwardedOpenURL
@@ -101,6 +111,7 @@ extension EnvironmentValues {
     func forget() {
         openDocumentPreview = { _, _ in }
         openConversation = { _ in }
+        forkConversation = { _ in }
         openURL = { _ in .systemAction }
         menu = nil
     }
@@ -176,10 +187,11 @@ struct WorkspaceView: View {
         model.workspace.workspaceOverview
     }
 
-    /// The chats the sidebar and chat lists show: each that has a message.
-    /// An open panel still finds its chat in `overview`.
+    /// The chats the sidebar and chat lists show: each that has a message,
+    /// other than side chats, unless one waits for the person's approval. An
+    /// open panel still finds its chat in `overview`.
     private var listedConversations: [WorkspaceConversationRecord] {
-        (overview?.conversations ?? []).filter(\.hasMessages)
+        (overview?.conversations ?? []).filter { $0.hasMessages && ($0.sideChatOf == nil || !$0.isQuiet) }
     }
 
     /// The notes the sidebar lists.
@@ -341,6 +353,7 @@ struct WorkspaceView: View {
             destination = .workspace
             selectConversation(id)
         }))
+        .environment(\.forkWorkspaceConversation, windowActions.forwarding(fork: { openFork($0) }))
         .preferredColorScheme(theme.colorScheme)
         .tint(WovenPalette.primary)
         .foregroundStyle(WovenPalette.foreground)
@@ -382,6 +395,12 @@ struct WorkspaceView: View {
             if value != .workspace { DictationModel.shared.leaveWorkspace() }
         }
         .onChange(of: allAgents.map(\.id)) { _, _ in selectDefaults() }
+        // A fork is let go once its panel shows a chat: the next new chat there is one of its own.
+        .onChange(of: chatPanels.panels.map(\.conversationID)) { _, _ in
+            for panel in chatPanels.panels where panel.conversationID != nil && newChatDrafts[panel.id]?.fork != nil {
+                newChatDrafts[panel.id] = nil
+            }
+        }
         .onChange(of: workspaceConversationIDs) { oldIDs, ids in
             reconcileConversations(oldIDs: oldIDs, ids: ids)
         }
@@ -917,7 +936,7 @@ struct WorkspaceView: View {
 
     /// The chats with the latest activity, which are read ahead.
     private var latestChatIDs: [String] {
-        let chats = model.workspace.workspaceOverview?.conversations.filter { !$0.isArchived } ?? []
+        let chats = model.workspace.workspaceOverview?.conversations.filter { !$0.isArchived && $0.sideChatOf == nil } ?? []
         return chats.sorted { ($0.lastMessageAt ?? .distantPast) > ($1.lastMessageAt ?? .distantPast) }
             .prefix(Self.latestChatsReadAhead).map(\.id)
     }
@@ -1114,6 +1133,10 @@ struct WorkspaceView: View {
     }
 
     private func handleConversationAction(_ conversation: WorkspaceConversationRecord, action: ConversationMenuAction) {
+        if case .sideChat(let existing) = action {
+            openFork(ConversationForkRequest(conversationID: conversation.id, through: nil, sideChat: true), sideChat: existing)
+            return
+        }
         if case .rename = action {
             conversationToRename = conversation
             return
@@ -1125,7 +1148,7 @@ struct WorkspaceView: View {
         Task {
             do {
                 switch action {
-                case .rename: break
+                case .rename, .sideChat: break
                 case .setPinned(let pinned):
                     try await model.workspace.mutateConversation(id: conversation.id, mutation: .setPinned(pinned))
                 case .movePin: break
@@ -1232,6 +1255,8 @@ struct WorkspaceView: View {
     private func openNewChat(folderID: String?) {
         let panelID = chatPanels.activePanelID
         _ = chatPanels.setConversation(nil, in: panelID)
+        // A fork the panel had open is let go: this is a new chat of its own.
+        if newChatDrafts[panelID]?.fork != nil { newChatDrafts[panelID] = nil }
         updateNewChat(in: panelID) { $0.move(to: model.workspace.folder(id: folderID), thisMachineID: thisMachineID, harness: harness) }
         selectedAgentID = nil
         destination = .workspace
@@ -1240,6 +1265,43 @@ struct WorkspaceView: View {
     }
 
     private var thisMachineID: String { model.machines.thisMachine?.id ?? "" }
+
+    /// A fork of a chat, in the panel that shows it, or a side chat of it, in a
+    /// panel beside it where one can open, as a new chat that starts with its
+    /// first message; `sideChat` opens one the chat has there instead.
+    private func openFork(_ request: ConversationForkRequest, sideChat: String? = nil) {
+        guard let chat = overview?.conversations.first(where: { $0.id == request.conversationID }) else { return }
+        destination = .workspace
+        compactWorkspacePane = .chat
+        if let open = chatPanels.panels.first(where: { sideChat != nil && $0.conversationID == sideChat }) {
+            _ = chatPanels.activatePanel(open.id)
+            synchronizeSelectionToActivePanel()
+            return
+        }
+        if !chatPanels.panels.contains(where: { $0.conversationID == chat.id }) { selectConversation(chat.id) }
+        guard var panelID = chatPanels.panels.first(where: { $0.conversationID == chat.id })?.id else { return }
+        if request.sideChat {
+            let beside = ChatPanelID(rawValue: UUID().uuidString.lowercased())
+            if let from = ([panelID] + chatPanels.panels.map(\.id)).first(where: { chatPanels.canAddPanel(from: $0) }),
+               chatPanels.addPanel(from: from, newPanelID: beside, conversationID: sideChat) {
+                panelID = beside
+                if assets.tabs.isPresented {
+                    assets.tabs.hide()
+                    noteFocusMode = false
+                }
+            } else {
+                _ = chatPanels.setConversation(sideChat, in: panelID)
+            }
+        } else {
+            _ = chatPanels.setConversation(nil, in: panelID)
+        }
+        if sideChat == nil {
+            newChatDrafts[panelID] = NewChatDraft(forking: chat, through: request.through, sideChat: request.sideChat)
+        }
+        _ = chatPanels.activatePanel(panelID)
+        chatPanels.focusComposer(in: panelID)
+        synchronizeSelectionToActivePanel()
+    }
 
     /// The harness for a new chat on `machineID`: `preferred` when it is
     /// ready there, else the one last started there or anywhere, else the first ready.
@@ -1256,7 +1318,8 @@ struct WorkspaceView: View {
             return NewChatDraft(folder: selectedProject?.preferredFolder,
                                 thisMachineID: thisMachineID, harness: { harness(on: $0) })
         }
-        if model.workspace.workspaceOverview != nil, draft.folderID != nil, model.workspace.folder(id: draft.folderID) == nil {
+        if model.workspace.workspaceOverview != nil, draft.fork == nil, draft.folderID != nil,
+           model.workspace.folder(id: draft.folderID) == nil {
             draft.move(to: nil, thisMachineID: thisMachineID, harness: { harness(on: $0, preferred: $1) })
         }
         return draft
@@ -1272,19 +1335,24 @@ struct WorkspaceView: View {
     private func newChatPresentation(in panelID: ChatPanelID) -> NewChatPresentation {
         let draft = newChatDraft(in: panelID)
         let runtimeKind = AgentRuntimeKind(runtime: draft.runtime)
-        let defaultTools = model.agentTools.defaults(runtime: draft.runtime, machineID: draft.machineID).enabled
+        // A fork starts with the chat's tools, and keeps its harness, project and device.
+        let defaultTools = draft.fork.map { model.agentTools.policy(for: $0.sessionID).enabled }
+            ?? model.agentTools.defaults(runtime: draft.runtime, machineID: draft.machineID).enabled
+        let forks = draft.fork != nil
+        let harnesses = ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime)
         return NewChatPresentation(
             draft: draft,
             runtimeKind: runtimeKind,
             harnessName: runtimeKind?.displayName ?? draft.runtime.rawValue,
             settings: model.settings.newSessionSettings(runtime: draft.runtime, machineID: draft.machineID, chosen: draft.chosen),
-            harnesses: ComposerHarness.list(model.workspace.agents(on: draft.machineID), current: draft.runtime),
+            harnesses: forks ? harnesses.filter { $0.state == .selected } : harnesses,
             projectID: model.workspace.folder(id: draft.folderID)?.projectID,
             projectName: model.projectName(ofFolder: draft.folderID),
-            projectChoices: model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
+            projectChoices: forks ? [] : model.projects.map { ComposerProject(id: $0.id, name: $0.name) },
             deviceName: model.machines.machine(id: draft.machineID)?.name,
-            devices: newChatDevices(draft),
-            worktree: newChatWorktree(draft),
+            devices: forks ? newChatDevices(draft).filter { $0.id == draft.machineID } : newChatDevices(draft),
+            // A fork works where its chat works.
+            worktree: forks ? nil : newChatWorktree(draft),
             tools: NewChatTools(enabled: draft.tools ?? defaultTools) { group, enabled in
                 updateNewChat(in: panelID) { draft in
                     var groups = draft.tools ?? defaultTools
@@ -1353,14 +1421,19 @@ struct WorkspaceView: View {
             : nil
         Task { @MainActor in
             do {
-                // Sent before its folder was known to be in a git repository.
-                if let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
-                    await model.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
+                let input = AgentMessageInput(text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace)
+                let conversationID: String
+                if draft.fork != nil {
+                    conversationID = try await model.workspace.forkChat(draft, input: input)
+                } else {
+                    // Sent before its folder was known to be in a git repository.
+                    if let folderID = draft.folderID, model.workspace.folderRepositories[folderID] == nil {
+                        await model.workspace.loadFolderRepository(folderID, machineID: draft.machineID)
+                    }
+                    let worktree = newChatWorktree(draft) == true
+                    conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: input)
+                    NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
                 }
-                let worktree = newChatWorktree(draft) == true
-                let conversationID = try await model.workspace.startChat(draft, worktree: worktree, input: AgentMessageInput(
-                    text: content, attachments: submittedAttachments, visibleWorkspace: capturedWorkspace))
-                NewChatHarnessMemory.remember(draft.runtime, on: draft.machineID)
                 if draftsByConversationID[key, default: ""] == content { draftsByConversationID[key] = nil }
                 let submittedIDs = Set(submittedAttachments.map(\.id))
                 attachmentDraftsByConversation[key, default: []].removeAll { submittedIDs.contains($0.id) }

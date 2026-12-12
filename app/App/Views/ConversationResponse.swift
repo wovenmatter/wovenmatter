@@ -48,6 +48,8 @@ struct ConversationResponse: View {
     /// under the text, other files as chips after Copy once it settles.
     var handedFiles: [Attachment] = []
     var createdAt: Date?
+    /// Forks the chat after this reply, from its actions.
+    var fork: (() -> Void)?
     /// Drawn right after the text's last line, centred on it (a disclosure chevron).
     var trailingAccessory: AnyView?
     /// The accessory's width, which decides whether it fits after the last line.
@@ -118,12 +120,12 @@ struct ConversationResponse: View {
                         ConversationRunningDots()
                     } else if !isStreaming, !files.isEmpty || !handed.isEmpty {
                         FlowLayout(horizontalSpacing: ConversationMetrics.rowGap, verticalSpacing: ConversationMetrics.rowGap) {
-                            ConversationMessageActions(text: content, createdAt: createdAt)
+                            ConversationMessageActions(text: content, createdAt: createdAt, fork: fork)
                             if let fileRow { fileRow.chips(files, opening: fileOpenRequest) }
                             ConversationHandedFiles.chips(handedFiles)
                         }
                     } else if !isStreaming {
-                        ConversationMessageActions(text: content, createdAt: createdAt)
+                        ConversationMessageActions(text: content, createdAt: createdAt, fork: fork)
                     }
                 }
                 // One height in every state: the dots, Copy alone, and Copy with

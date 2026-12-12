@@ -48,6 +48,9 @@ public struct RuntimeStart: Sendable {
   /// How long opening may take before it is given up and its process
   /// stopped; nil for as long as it takes.
   public var openLimit: Duration?
+  /// Another chat's native session to fork, whole or before a point the
+  /// runtime named, in place of starting a new one; `nativeHandle` is nil.
+  public var fork: (handle: String, cursor: String?)?
 
   public init(sessionID: String, directory: String, nativeHandle: String?, choices: SessionChoices = SessionChoices(),
               tools: ToolAccess? = nil, openLimit: Duration? = nil) {
@@ -109,6 +112,9 @@ public enum RuntimeEvent: Sendable {
   case promptResolved(id: String)
   /// The configuration changed (a model switch, new options, a mode change).
   case configuration(SessionConfiguration)
+  /// A point the native session can be forked at, named as the turn just
+  /// sent began: forking there carries what came before the turn.
+  case forkPoint(cursor: String)
   /// The turn ended; `failure` says why when it failed.
   case turnFinished(failure: String?)
   /// The runtime lost the native session behind this chat.
@@ -147,12 +153,15 @@ public enum RuntimeError: Error, Sendable, CustomStringConvertible {
   case nativeSessionGone
   /// The runtime takes this choice only as it starts.
   case takenAtStart
+  /// The harness would not fork the native session asked for (`RuntimeStart.fork`).
+  case forkRefused(String)
   case failed(String)
 
   public var description: String {
     switch self {
     case .nativeSessionGone: "The runtime no longer has this session."
     case .takenAtStart: "The runtime takes this choice only as it starts."
+    case .forkRefused(let message): message
     case .failed(let message): message
     }
   }
@@ -181,11 +190,14 @@ public protocol Runtime: Sendable {
   /// flight running, so a subagent's report may steer the turn rather than
   /// wait for it to end. The harness catalog's.
   var steersKeepingTools: Bool { get }
+  /// It forks a native session (`RuntimeStart.fork`). The harness catalog's.
+  var forks: Bool { get }
 }
 
 extension Runtime {
   public var permissionRanks: [String: Int]? { Harness.named(kind)?.permissionRanks }
   public var steersKeepingTools: Bool { Harness.named(kind)?.steersKeepingTools ?? false }
+  public var forks: Bool { Harness.named(kind)?.forks ?? false }
   public func discard(_ session: any RuntimeSession) async { await session.stop() }
   public func status() async -> RuntimeStatus {
     RuntimeStatus(runtime: kind, name: kind.rawValue, installed: true)

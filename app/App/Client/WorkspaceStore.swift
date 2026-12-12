@@ -203,14 +203,20 @@ final class WorkspaceStore {
     /// Marks the subagents their parents look after: those whose parent is
     /// listed and not archived, unless they wait for the person's approval.
     /// They are never unread. One whose parent is archived or gone is the
-    /// person's again.
+    /// person's again. So are side chats, unless they wait for approval.
     private static func quieted(_ conversations: [WorkspaceConversationRecord]) -> [WorkspaceConversationRecord] {
         let parents = Set(conversations.filter { !$0.isArchived }.map(\.id))
         return conversations.map { chat in
             var chat = chat
-            chat.isQuiet = chat.parentID.map(parents.contains) == true && chat.awaiting != .approval
+            chat.isQuiet = (chat.parentID.map(parents.contains) == true || chat.sideChatOf != nil) && chat.awaiting != .approval
             return chat
         }
+    }
+
+    /// A chat's side chats, newest first.
+    func sideChats(of id: String) -> [WorkspaceConversationRecord] {
+        (workspaceOverview?.conversations ?? []).filter { $0.sideChatOf == id && $0.hasMessages }
+            .sorted { ($0.lastMessageAt ?? .distantPast) > ($1.lastMessageAt ?? .distantPast) }
     }
 
     /// A subagent its parent looks after: the Inbox leaves it out unless the
@@ -375,7 +381,7 @@ final class WorkspaceStore {
             // A message moves its last activity on from its creation; one of
             // files alone has no preview.
             hasMessages: session.preview != nil || session.lastActivityAt != session.createdAt,
-            parentID: session.parentID,
+            parentID: session.parentID, forkedFrom: session.forkedFrom, sideChatOf: session.sideChatOf,
             awaiting: Self.activity(runState(session.id)) == .blocked ? runState(session.id)?.awaiting : nil,
             subagent: session.subagent)
     }
@@ -415,6 +421,25 @@ final class WorkspaceStore {
             context: input.visibleWorkspace?.promptContext,
             // This Mac, so the turn's browser calls use its window.
             fromMachine: server?.remote?.machine.id, worktree: worktree))
+        return started(session)
+    }
+
+    /// Starts a fork or side chat (`NewChatDraft.fork`) with its first
+    /// message, on the machine of the chat it forks, and returns its id, as
+    /// `startChat` does.
+    func forkChat(_ draft: NewChatDraft, input: AgentMessageInput) async throws -> String {
+        guard let fork = draft.fork else { throw ClientError.notConnected }
+        let owner = try server(for: draft.machineID)
+        let session = try await owner.call(ForkSession(
+            sessionID: fork.sessionID, through: fork.through, sideChat: fork.sideChat,
+            model: draft.chosen.model, thinking: draft.chosen.thinking, permission: draft.chosen.permission,
+            tools: draft.tools, text: input.text, attachments: try await attachments(input.attachments, on: owner),
+            context: input.visibleWorkspace?.promptContext, fromMachine: server?.remote?.machine.id))
+        return started(session)
+    }
+
+    /// A chat just started shows at once, from the owner's reply.
+    private func started(_ session: Session) -> String {
         if workspaceOverview?.conversations.contains(where: { $0.id == session.id }) != true {
             unlistedSessions.insert((session, Date()), at: 0)
             workspaceOverview?.conversations.insert(record(session), at: 0)
@@ -730,7 +755,8 @@ final class WorkspaceStore {
 
     /// Chats in Trash, most recently trashed first.
     func trashedConversations() async throws -> [WorkspaceTrashedConversation] {
-        try await server(for: nil).call(ListSessions(includeArchived: true)).filter { $0.archived && $0.runtime != .bots }.map {
+        try await server(for: nil).call(ListSessions(includeArchived: true))
+            .filter { $0.archived && $0.runtime != .bots && $0.sideChatOf == nil }.map {
             WorkspaceTrashedConversation(id: $0.id, title: $0.title, trashedAt: $0.archivedAt ?? $0.createdAt)
         }.sorted { ($0.trashedAt, $0.id) > ($1.trashedAt, $1.id) }
     }

@@ -9,6 +9,8 @@ import Foundation
 // one containing "thinks" first thinks without text, as Claude Code reports it;
 // after one containing "idle compaction" the agent compacts by itself a moment
 // later, as Claude Code's adapter does a session left idle (see `compactByItself`).
+// A client that takes session cursors is told, as each turn after the first
+// begins, the cursor "before:<n>" that `session/fork` copies the session up to.
 
 let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FAKE_ACP_STORE"] ?? NSTemporaryDirectory())
 let pid = ProcessInfo.processInfo.processIdentifier
@@ -17,6 +19,8 @@ var waiting: [Int: @MainActor ([String: Any]) -> Void] = [:]
 var turns: [String: Int] = [:]
 /// Whether the client takes ACP's `compaction_update`s (`session.compaction`).
 var compactionUpdates = false
+/// Whether the client takes session cursors (`session.cursors`).
+var cursors = false
 
 func send(_ message: [String: Any]) {
   var object = message
@@ -43,6 +47,9 @@ func file(_ session: String) -> URL { store.appendingPathComponent(session) }
   let number = (turns[session] ?? (Int((try? String(contentsOf: file(session), encoding: .utf8)) ?? "") ?? 0)) + 1
   turns[session] = number
   try? String(number).write(to: file(session), atomically: true, encoding: .utf8)
+  if cursors, number > 1 {
+    update(session, ["sessionUpdate": "cursor_update", "cursorId": "before:\(number)", "capabilities": ["fork": [:]]])
+  }
   func finish(_ chosen: String?) {
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "pid \(pid) turn \(number): "]])
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text + (chosen.map { " (\($0))" } ?? "")]])
@@ -124,7 +131,9 @@ while let line = readLine() {
   case "initialize":
     let capabilities = params["clientCapabilities"] as? [String: Any]
     compactionUpdates = (capabilities?["session"] as? [String: Any])?["compaction"] is [String: Any]
-    send(["id": id!, "result": ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]]])
+    cursors = (capabilities?["session"] as? [String: Any])?["cursors"] is [String: Any]
+    send(["id": id!, "result": ["protocolVersion": 1,
+                                "agentCapabilities": ["loadSession": true, "sessionCapabilities": ["fork": [:]]]]])
   case "session/new":
     let session = UUID().uuidString.lowercased()
     try? "0".write(to: file(session), atomically: true, encoding: .utf8)
@@ -138,6 +147,17 @@ while let line = readLine() {
     // A resumed session replays its history first.
     update(session, ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "replayed history"]])
     send(["id": id!, "result": ["configOptions": configOptions]])
+  case "session/fork":
+    // A copy of the session's turns: all of them, or those before the cursor's.
+    let source = params["sessionId"] as? String ?? ""
+    guard let count = (try? String(contentsOf: file(source), encoding: .utf8)).flatMap({ Int($0) }) else {
+      send(["id": id!, "error": ["code": -32002, "message": "Resource not found"]])
+      continue
+    }
+    let cut = (params["cursorId"] as? String).flatMap { Int($0.dropFirst("before:".count)) }.map { $0 - 1 }
+    let session = UUID().uuidString.lowercased()
+    try? String(cut ?? count).write(to: file(session), atomically: true, encoding: .utf8)
+    send(["id": id!, "result": ["sessionId": session, "configOptions": configOptions]])
   case "session/prompt":
     let session = params["sessionId"] as? String ?? ""
     let text = (params["prompt"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: " ")

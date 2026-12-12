@@ -133,6 +133,16 @@ struct CloudConversation: View {
         conversation?.isArchived != false || session?.isOwnerReachable != true || session?.isNativeSessionGone == true
     }
 
+    /// Its finished replies offer a fork where its harness forks and its owner can take the request.
+    private var offersFork: Bool {
+        guard let conversation, !isReadOnly else { return false }
+        return model.machines.forks(conversation.runtime, on: conversation.machineID)
+    }
+
+    private func forkConversation(_ request: ConversationForkRequest) {
+        panelWindow?.forkWorkspaceConversation(request)
+    }
+
     private var interaction: SessionInteraction? {
         guard conversation?.isArchived == false else { return nil }
         return session?.interactions.first
@@ -145,10 +155,10 @@ struct CloudConversation: View {
         let hasRowsAbove = rows.count < held.count
         let showsLoader = session?.hasOlderMessages == true || hasRowsAbove
         // Where the first drawn row starts in the transcript: below its inset and the loader.
-        // A subagent's chat opens with the rule naming its parent.
-        let parentID = showsLoader ? nil : conversation?.parentID
+        // A subagent's chat, a fork or a side chat opens with the rule naming where it came from.
+        let origin = showsLoader ? nil : ConversationOrigin(of: conversation)
         let rowsTop = ConversationMetrics.topInset + (showsLoader ? 1 + ConversationMetrics.turnGap : 0)
-            + (parentID == nil ? 0 : ConversationSubagentOrigin.height + ConversationMetrics.turnGap)
+            + (origin == nil ? 0 : ConversationOrigin.height + ConversationMetrics.turnGap)
         ZStack(alignment: .bottom) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -160,6 +170,10 @@ struct CloudConversation: View {
                         if let startingAgent, session?.hasLoaded != true {
                             newChatEmptyState(runtimeKind: startingAgent.runtimeKind)
                         } else if conversation == nil, let newChat {
+                            if let fork = newChat.draft.fork {
+                                ConversationOrigin(label: fork.sideChat ? "Side chat of" : "Forked from", originID: fork.sessionID)
+                                    .padding(.top, ConversationMetrics.topInset)
+                            }
                             newChatEmptyState(runtimeKind: newChat.runtimeKind, name: newChat.harnessName)
                         } else if conversation == nil {
                             ConversationEmptyState(
@@ -200,9 +214,8 @@ struct CloudConversation: View {
                                         }
                                     }
                             }
-                            if let parentID {
-                                ConversationSubagentOrigin(parentID: parentID)
-                                    .padding(.bottom, ConversationMetrics.turnGap)
+                            if let origin {
+                                origin.padding(.bottom, ConversationMetrics.turnGap)
                             }
                             if let session, let firstRowID = rows.first?.id {
                                 // The rows, drawn again only when what they show changes: a
@@ -212,6 +225,7 @@ struct CloudConversation: View {
                                     session: session,
                                     firstRowID: firstRowID,
                                     offersContinue: conversation?.isArchived == false,
+                                    offersFork: offersFork,
                                     heldRowID: heldRowID,
                                     highlightedRowID: libraryHighlightID,
                                     highlight: theme.palette.themeWhisper,
@@ -495,6 +509,9 @@ struct CloudConversation: View {
         let isOnThisMac = conversation.map { $0.machineID == model.machines.thisMachine?.id } ?? false
         actions.resolveFile = { _, source in try ConversationFileRow.localFile(source, isOnThisMac: isOnThisMac) }
         actions.continueSession = { Task { await session?.continueSession() } }
+        actions.fork = { [conversationID = conversation?.id] itemID in
+            if let conversationID { forkConversation(ConversationForkRequest(conversationID: conversationID, through: itemID, sideChat: false)) }
+        }
         actions.transcriptInteraction = {
             transcriptOwnsScroll = true
             // Pin where the reader is now, so what they opened or chose
@@ -672,7 +689,7 @@ struct CloudConversation: View {
             projectLabel: newChat.projectName ?? "No project",
             projectChoices: newChat.projectChoices,
             selectedProjectID: newChat.projectID,
-            projectSelectionDisabled: sendInProgress,
+            projectSelectionDisabled: sendInProgress || newChat.draft.fork != nil,
             deviceLabel: newChat.deviceName,
             devices: newChat.devices,
             selectedDeviceID: newChat.draft.machineID,
@@ -1351,6 +1368,8 @@ final class ConversationRowActions {
     /// The URL of a file a reply refers to: the item whose library entries carry it, and its source.
     var resolveFile: (_ libraryItemID: String, _ source: String) async throws -> URL = { _, _ in throw CancellationError() }
     var continueSession: () -> Void = {}
+    /// Forks the chat after the turn of the item with this id.
+    var fork: (String) -> Void = { _ in }
     /// The row held in place while older rows are laid out above it moved to this top.
     var heldRowMoved: (CGFloat) -> Void = { _ in }
     var transcriptInteraction: @MainActor () -> Void = {}
@@ -1363,6 +1382,7 @@ final class ConversationRowActions {
         isRetired = true
         openAttachment = { _ in }
         continueSession = {}
+        fork = { _ in }
         heldRowMoved = { _ in }
         transcriptInteraction = {}
         cite = { _ in }
@@ -1397,6 +1417,8 @@ private struct ConversationTranscriptRows: View, Equatable {
     let firstRowID: String
     /// The notice that the chat's native session is gone may offer to continue it.
     let offersContinue: Bool
+    /// Its finished replies offer to fork the chat after them.
+    let offersFork: Bool
     let heldRowID: String?
     let highlightedRowID: String?
     let highlight: Color
@@ -1407,6 +1429,7 @@ private struct ConversationTranscriptRows: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.session === rhs.session && lhs.firstRowID == rhs.firstRowID && lhs.offersContinue == rhs.offersContinue
+            && lhs.offersFork == rhs.offersFork
             && lhs.heldRowID == rhs.heldRowID && lhs.highlightedRowID == rhs.highlightedRowID
             && lhs.highlight == rhs.highlight && lhs.actions === rhs.actions && lhs.band === rhs.band
     }
@@ -1466,6 +1489,7 @@ private struct ConversationTranscriptRows: View, Equatable {
                         run: run.flatMap { $0.status == .queued ? nil : $0 },
                         activities: run.map { activities[$0.id] ?? [] } ?? [],
                         offersContinue: continueNoticeID != nil && row.message.id == continueNoticeID,
+                        offersFork: offersFork,
                         isHeld: row.id == heldRowID,
                         highlight: row.id == highlightedRowID ? highlight : nil,
                         actions: actions,
@@ -1491,6 +1515,7 @@ private struct ConversationTranscriptRow: View, Equatable {
     let run: WorkspaceRunRecord?
     let activities: [WorkspaceRunActivityRecord]
     let offersContinue: Bool
+    let offersFork: Bool
     /// The row keeps its place on screen while older rows are laid out above it.
     let isHeld: Bool
     let highlight: Color?
@@ -1503,6 +1528,7 @@ private struct ConversationTranscriptRow: View, Equatable {
         lhs.layout == rhs.layout && lhs.gap == rhs.gap && lhs.isHeld == rhs.isHeld && lhs.highlight == rhs.highlight
             && lhs.actions === rhs.actions && lhs.band === rhs.band && lhs.message == rhs.message && lhs.run == rhs.run
             && lhs.activities == rhs.activities && lhs.offersContinue == rhs.offersContinue
+            && lhs.offersFork == rhs.offersFork
     }
 
     var body: some View {
@@ -1512,6 +1538,7 @@ private struct ConversationTranscriptRow: View, Equatable {
             activities: activities,
             layout: layout,
             offersContinue: offersContinue,
+            offersFork: offersFork,
             actions: actions
         )
         .equatable()
@@ -1546,6 +1573,8 @@ struct MessageRow: View, Equatable {
     let layout: ConversationMessageLayout.Row
     /// The notice that the chat's native session is gone offers to continue it.
     let offersContinue: Bool
+    /// A finished reply offers to fork the chat after it.
+    let offersFork: Bool
     let actions: ConversationRowActions
     @Environment(\.conversationCopyScope) private var copyScope
     @Environment(\.conversationTranscriptState) private var transcriptState
@@ -1554,7 +1583,7 @@ struct MessageRow: View, Equatable {
     /// scroll or layout leaves the row as it is.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.message == rhs.message && lhs.run == rhs.run && lhs.activities == rhs.activities && lhs.layout == rhs.layout
-            && lhs.offersContinue == rhs.offersContinue && lhs.actions === rhs.actions
+            && lhs.offersContinue == rhs.offersContinue && lhs.offersFork == rhs.offersFork && lhs.actions === rhs.actions
     }
 
     private var isStreaming: Bool {
@@ -1623,6 +1652,8 @@ struct MessageRow: View, Equatable {
     @ViewBuilder
     private func assistantTurn(_ display: AssistantTurnDisplay) -> some View {
         let reply = display.reply
+        let fork: (() -> Void)? = offersFork && run.map({ $0.status != .running && $0.status != .queued }) == true
+            ? { [actions, itemID = message.libraryItemID] in actions.fork(itemID) } : nil
         // Text the work transcript leaves to the response below it.
         let hasResponseText = display.hasResponseText
         // The files the agent handed back show with the reply, even one with no words.
@@ -1668,14 +1699,15 @@ struct MessageRow: View, Equatable {
                             try await actions.resolveFile(libraryItemID, source)
                         },
                         handedFiles: handedFiles,
-                        createdAt: message.createdAt
+                        createdAt: message.createdAt,
+                        fork: fork
                     )
                     // Copy takes the whole answer: the visual replies' text above the reply's.
                     .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                 } else if !hasResponseText, let run, run.status != .running, !visualKeys.isEmpty {
                     // An answer that is only a visual reply can be copied too:
                     // the page's readable text, from the same action row.
-                    ConversationMessageActions(text: nil, createdAt: message.createdAt)
+                    ConversationMessageActions(text: nil, createdAt: message.createdAt, fork: fork)
                         .environment(\.conversationCopyLead, Self.copyLead(visualKeys))
                         .padding(.top, ConversationMetrics.entryGap)
                 }

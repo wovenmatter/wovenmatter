@@ -26,10 +26,11 @@ struct ACPProfile: Sendable {
   /// The client capabilities sent with `initialize`. Forms (`elicitation/create`)
   /// reach the chat as prompts. Context compactions come as ACP's own
   /// `compaction_update`s rather than a made-up tool call, so each has a
-  /// status that always ends, and shows as a compaction.
+  /// status that always ends, and shows as a compaction. Session cursors
+  /// (`cursor_update`) name where a native session can be forked.
   var clientCapabilities: JSONValue = .object([
     "elicitation": .object(["form": .object([:])]),
-    "session": .object(["compaction": .object([:])]),
+    "session": .object(["compaction": .object([:]), "cursors": .object([:])]),
   ])
   /// Whether an error from `session/load` means the native session is gone.
   var isMissingSession: @Sendable (ACPError) -> Bool = { $0.code == ACPError.notFound }
@@ -254,7 +255,31 @@ final class ACPSession: RuntimeSession, @unchecked Sendable {
         ])])])
       }
       let handle: String
-      if let existing = start.nativeHandle {
+      if let fork = start.fork {
+        // Another chat's native session, copied whole or up to a cursor it
+        // named, as a new one this process serves.
+        guard initialized["agentCapabilities"]?["sessionCapabilities"]?["fork"] != nil else {
+          throw RuntimeError.forkRefused("\(profile.kind.rawValue) cannot fork a session.")
+        }
+        var params = sessionParams
+        params["sessionId"] = .string(fork.handle)
+        if let cursor = fork.cursor { params["cursorId"] = .string(cursor) }
+        // Whatever of the copied history it reports is history, as a resumed session's replay is.
+        await state.setReplaying(true)
+        let forked: JSONValue
+        do {
+          forked = try await connection.request("session/fork", .object(params))
+        } catch let error as ACPError {
+          await state.setReplaying(false)
+          throw RuntimeError.forkRefused(error.message)
+        }
+        await state.setReplaying(false)
+        guard let id = forked["sessionId"]?.string, !id.isEmpty else {
+          throw RuntimeError.forkRefused("\(profile.kind.rawValue) did not fork the session.")
+        }
+        handle = id
+        await state.capture(forked)
+      } else if let existing = start.nativeHandle {
         guard initialized["agentCapabilities"]?["loadSession"]?.bool == true else {
           throw RuntimeError.failed("\(profile.kind.rawValue) cannot resume a session.")
         }
@@ -763,6 +788,10 @@ actor ACPState {
       }
     case "compaction_update", "compaction_summary_chunk":
       compaction(update, chunk: kind == "compaction_summary_chunk")
+    case "cursor_update":
+      // A point to fork at, named as a turn begins.
+      guard update["capabilities"]?["fork"] != nil, let cursor = update["cursorId"]?.string, !cursor.isEmpty else { return }
+      emit.yield(.forkPoint(cursor: cursor))
     case "plan":
       let entries = (update["entries"]?.array ?? []).compactMap { entry -> PlanEntry? in
         guard let text = entry["content"]?.string else { return nil }

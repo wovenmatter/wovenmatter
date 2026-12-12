@@ -23,6 +23,7 @@ extension EnvironmentValues {
 @MainActor final class ChatPanelWindowActions {
     var openDocumentPreview: (@MainActor (URL, String?) -> Void)?
     var openWorkspaceConversation: (String) -> Void = { _ in }
+    var forkWorkspaceConversation: (ConversationForkRequest) -> Void = { _ in }
     /// Where the window opens a link clicked in the panel.
     var openURL: OpenURLAction?
     /// Moves the active panel with Command and an arrow key; false when there is nowhere to move.
@@ -47,6 +48,11 @@ extension EnvironmentValues {
     /// SwiftUI calls it on the main thread.
     private(set) lazy var forwardedOpenWorkspaceConversation: (String) -> Void = { [weak self] id in
         MainActor.assumeIsolated { self?.openWorkspaceConversation(id) }
+    }
+    /// One closure for the panel's life that calls the newest `forkWorkspaceConversation`.
+    /// SwiftUI calls it on the main thread.
+    private(set) lazy var forwardedForkWorkspaceConversation: (ConversationForkRequest) -> Void = { [weak self] request in
+        MainActor.assumeIsolated { self?.forkWorkspaceConversation(request) }
     }
     /// One action for the panel's life for Command and an arrow key: key
     /// handlers are part of the environment of what is inside them.
@@ -138,6 +144,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.openDocumentPreview) private var openDocumentPreview
     @Environment(\.openWorkspaceConversation) private var openWorkspaceConversation
+    @Environment(\.forkWorkspaceConversation) private var forkWorkspaceConversation
     @Environment(\.openURL) private var openURL
     @Environment(\.isEnabled) private var isEnabled
 
@@ -167,6 +174,7 @@ struct ChatPanelHost<Inputs: Equatable, Actions: AnyObject, Content: View>: NSVi
         let window = context.coordinator.window
         window.openDocumentPreview = openDocumentPreview
         window.openWorkspaceConversation = openWorkspaceConversation
+        window.forkWorkspaceConversation = forkWorkspaceConversation
         window.openURL = openURL
         window.navigate = navigate
         container.show(keptAs, shown, makeActions: makeActions,
@@ -526,6 +534,7 @@ struct ChatPanelRoot<Content: View>: View {
             .onKeyPress(keys: ChatPanelDirection.arrowKeys, phases: .down, action: window.navigationKeyAction)
             .environment(\.openDocumentPreview, previewsDocuments ? window.forwardedOpenDocumentPreview : nil)
             .environment(\.openWorkspaceConversation, window.forwardedOpenWorkspaceConversation)
+            .environment(\.forkWorkspaceConversation, window.forwardedForkWorkspaceConversation)
             // Links open where the window opens them, beside the panel they came from.
             .environment(\.openURL, window.forwardedOpenURL)
             .environment(\.workspaceApplicationModel, model)

@@ -147,6 +147,16 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
   public var parentID: String?
   /// Its parent is woken when a turn the parent asked for ends.
   public var wakesParent: Bool
+  /// The chat it was forked from, whose conversation through `forkedThrough`
+  /// its native session carries; nil for one that is no fork. Written once,
+  /// when it is created.
+  public var forkedFrom: String?
+  /// The item of the chat it was forked from that the fork carries the
+  /// conversation through: the end of a turn, or 0 for none.
+  public var forkedThrough: Int?
+  /// The chat it is a side chat of: a fork of that chat's conversation so
+  /// far, kept out of every list and removed with it. Written once.
+  public var sideChatOf: String?
   /// Where it stands, for a subagent, in a list (`ListSessions`): read from
   /// its transcript with it.
   public var subagent: SubagentStanding?
@@ -156,7 +166,8 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
               archived: Bool, pinOrder: Int64 = 0, goal: String?, createdAt: Date, lastActivityAt: Date? = nil,
               preview: String? = nil, unread: Bool = false, settled: Bool = false, inboxPinOrder: Int64 = 0,
               tools: Set<ToolGroup>? = nil,
-              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil) {
+              archivedAt: Date? = nil, parentID: String? = nil, wakesParent: Bool = false, subagent: SubagentStanding? = nil,
+              forkedFrom: String? = nil, forkedThrough: Int? = nil, sideChatOf: String? = nil) {
     self.id = id
     self.machineID = machineID
     self.runtime = runtime
@@ -180,7 +191,13 @@ public struct Session: Codable, Sendable, Hashable, Identifiable {
     self.parentID = parentID
     self.wakesParent = wakesParent
     self.subagent = subagent
+    self.forkedFrom = forkedFrom
+    self.forkedThrough = forkedThrough
+    self.sideChatOf = sideChatOf
   }
+
+  /// The chat a fork or side chat carries the conversation of.
+  public var forkOrigin: String? { forkedFrom ?? sideChatOf }
 }
 
 /// A finished item of a transcript, as stored once in the library.

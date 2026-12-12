@@ -479,9 +479,11 @@ actor SessionManager {
   /// `tools`: the groups of Woven tools it may use, saved in the same write;
   /// nil follows the defaults for new chats. `parent`: the chat session whose
   /// subagent it is, and whether it wakes that session (`Subagents`).
+  /// `fork`: the chat it forks, as `Library.createSession` has it.
   func create(runtime kind: RuntimeKind, title: String, folderID: String?, directory chosen: String? = nil,
               byPerson: Bool = false, asked: SessionChoices = SessionChoices(),
-              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil) async throws -> Session {
+              tools: Set<ToolGroup>? = nil, parent: (id: String, wakes: Bool)? = nil,
+              fork: (from: String, through: Int, sideChat: Bool)? = nil) async throws -> Session {
     guard runtimes[kind] != nil else { throw ProtocolError(.badRequest, "This machine has no \(kind.rawValue) runtime.") }
     let id = UUID().uuidString.lowercased()
     let directory: String
@@ -507,7 +509,8 @@ actor SessionManager {
     if let permission = asked.permission { choices.permission = permission }
     let session = try await library.createSession(id: id, runtime: kind, title: title, folderID: folderID, directory: directory,
                                                   model: choices.model, thinking: choices.thinking, permission: choices.permission,
-                                                  tools: tools, parentID: parent?.id, wakesParent: parent?.wakes ?? false)
+                                                  tools: tools, parentID: parent?.id, wakesParent: parent?.wakes ?? false,
+                                                  fork: fork)
     if byPerson {
       createdByPerson.insert(id)
       await configurations.record(kind, asked.model == nil ? used : await newChoices(kind).used)
@@ -532,10 +535,12 @@ actor SessionManager {
   /// or a failed `first` throws `SessionNotStarted`, after removing the
   /// session while nothing was said in it. Returns it with what it runs
   /// with, as its runtime said; nil while the runtime cannot start.
+  /// `directory`: where it works in its folder, else the folder itself.
   /// `worktree`: it works in a new worktree of its folder's git repository
-  /// (`CodeMove.worktree`), removed with it when it is removed here.
-  nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, given: SessionChoices,
-                         tools: Set<ToolGroup>? = nil, byPerson: Bool = false, parent: (id: String, wakes: Bool)? = nil,
+  /// (`CodeMove.worktree`) instead, removed with it when it is removed here.
+  nonisolated func start(runtime kind: RuntimeKind, title: String, folderID: String?, directory: String? = nil,
+                         given: SessionChoices, tools: Set<ToolGroup>? = nil, byPerson: Bool = false,
+                         parent: (id: String, wakes: Bool)? = nil, fork: (from: String, through: Int, sideChat: Bool)? = nil,
                          worktree: Bool = false,
                          created: @Sendable (Session) -> Void = { _ in },
                          first: @Sendable (SessionHost) async throws -> Void) async throws
@@ -544,8 +549,8 @@ actor SessionManager {
     let made = worktree ? try await newWorktree(in: folderID) : nil
     let session: Session
     do {
-      session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory,
-                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent)
+      session = try await create(runtime: kind, title: title, folderID: folderID, directory: made?.directory ?? directory,
+                                 byPerson: byPerson, asked: asked, tools: tools, parent: parent, fork: fork)
     } catch {
       await made?.remove()
       throw error
@@ -593,6 +598,37 @@ actor SessionManager {
     } catch let failure as CodeMove.Failure {
       throw ProtocolError(.failed, failure.description)
     }
+  }
+
+  /// Starts a fork of a chat this machine owns, or a side chat of it
+  /// (`ForkSession`), as `start` starts a chat: in the chat's folder and
+  /// directory, on its harness, with its choices and tools and `given` and
+  /// `tools` over them, none of which changes what a new chat starts with,
+  /// carrying its conversation through the end of the turn `item` lies in,
+  /// or of its newest ended turn without one. Its native session
+  /// forks the chat's as it first opens (`SessionHost.currentOpening`).
+  /// `first` says its first message.
+  nonisolated func fork(_ sourceID: String, item: String?, sideChat: Bool, given: SessionChoices, tools: Set<ToolGroup>?,
+                        first: @escaping @Sendable (SessionHost) async throws -> Void) async throws -> Session {
+    guard let source = try await library.session(sourceID) else { throw ProtocolError(.notFound, "No session \(sourceID).") }
+    guard source.machineID == library.machineID else {
+      throw ProtocolError(.notOwner, "This session runs on another machine.", machineID: source.machineID)
+    }
+    guard let runtime = await runtime(source.runtime), runtime.forks else {
+      throw ProtocolError(.badRequest, "\(SessionHost.harnessName(source.runtime)) cannot fork a chat.")
+    }
+    guard !sideChat || source.sideChatOf == nil else { throw ProtocolError(.badRequest, "A side chat has no side chats of its own.") }
+    let runningAfter = await openHost(for: sourceID)?.runningAfter
+    guard let through = try await library.turnEnd(sessionID: sourceID, containing: item, runningAfter: runningAfter) else {
+      throw ProtocolError(.busy, "That turn is still running. Fork it once it ends.")
+    }
+    // A level goes with its model: one picked alone keeps the chat's level only with the chat's model.
+    let choices = SessionChoices(model: given.model ?? source.model,
+                                 thinking: given.thinking ?? (given.model == nil ? source.thinking : nil),
+                                 permission: given.permission ?? source.permission)
+    return try await start(runtime: source.runtime, title: ConversationTitles.untitled, folderID: source.folderID,
+                           directory: source.directory, given: choices, tools: tools ?? source.tools,
+                           fork: (sourceID, through, sideChat), first: first).session
   }
 
   /// What a new session with `kind` starts with when nothing is asked for.
@@ -1232,6 +1268,12 @@ actor SessionHost {
   private var turnRan: RuntimeStamp?
   /// The running turn ends for a move after which its agent goes on.
   private var movesOn = false
+  /// The last item saved before the running turn's message, while the turn
+  /// has said nothing: a fork point the runtime names now is before it.
+  private var forkPointAfter: Int?
+  /// The last item saved before the running turn's message: a side chat
+  /// meanwhile carries the conversation through it.
+  private var turnBegan: Int?
   /// What the chat's last turn the person or an agent started ran with, read
   /// from the saved turns once (`lastRanRead`), so a change shows at the
   /// next turn (`modelChanged`).
@@ -1462,6 +1504,10 @@ actor SessionHost {
     }
     untaken = !isCommand
     turnRan = ran
+    // Only a turn that gives the native session just its message: one
+    // handed what it missed holds that only as text, not the items.
+    forkPointAfter = if case .message(let after) = start { after } else { nil }
+    turnBegan = before
     setRun(.running)
     do {
       try await live.send(turn)
@@ -1484,8 +1530,11 @@ actor SessionHost {
   private func handover() async throws -> (note: String, again: Bool)? {
     guard let native = try await library.nativeSession(for: sessionID), let after = native.seen else { return nil }
     let missed = try await missed(after: after)
-    guard !missedLines(missed, after: after).isEmpty, let excerpt = conversationExcerpt(missed, after: after) else { return nil }
+    let excerpt = missedLines(missed, after: after).isEmpty ? nil : conversationExcerpt(missed, after: after)
     let readable = if tools != nil { await WovenTools.enabledGroups(sessionID: sessionID, in: library).contains(.history) } else { false }
+    // A fork's new native session is given the conversation it forks first.
+    let forked = native.fresh ? try await forkedConversation(readable: readable) : nil
+    guard let excerpt else { return forked.map { ($0, false) } }
     // One that took part all along and missed only what its own last turn
     // left (it failed, or the server stopped, before it said anything):
     // no switch away since, and all of it read.
@@ -1500,6 +1549,8 @@ actor SessionHost {
       moved
     } else if native.continued {
       "Your earlier session for this chat was lost, so this is a new one."
+    } else if forked != nil {
+      "This chat went on since it was forked."
     } else {
       "Until now \(await lastHarness().map(Self.harnessName) ?? "another harness") answered in this chat, which you have not taken part in yet."
     }
@@ -1509,13 +1560,60 @@ actor SessionHost {
         + "Ask the person for anything you need from it."
     let note = why + " The conversation so far is saved in Woven Matter as session \(sessionID)" + reading
       + (again ? "" : " It is context, not a new request.") + "\n\n" + excerpt
-    return (note, again)
+    return (forked.map { $0 + "\n\n" + note } ?? note, again)
+  }
+
+  /// What a fork's new native session is given of the chat it forks, when
+  /// its harness did not fork that chat's own: that conversation through
+  /// the item it forks after, as `conversationExcerpt` gives it, with where
+  /// to read more. A chat that is itself a fork carries the one it forks, so
+  /// that comes first, and so on. Nil for a chat that is no fork.
+  private func forkedConversation(readable: Bool) async throws -> String? {
+    guard let session = try await library.session(sessionID), session.forkOrigin != nil else { return nil }
+    /// Each chat the conversation comes from, nearest first, with the item carried through.
+    var chain: [(session: Session?, id: String, through: Int, sideChat: Bool)] = []
+    var link: Session? = session
+    while let origin = link?.forkOrigin, let through = link?.forkedThrough, chain.count < 8,
+          !chain.contains(where: { $0.id == origin }) {
+      let sideChat = link?.sideChatOf != nil
+      link = try await library.session(origin)
+      chain.append((link, origin, through, sideChat))
+    }
+    func named(_ chat: Session?) -> String { "“\(chat?.title ?? ConversationTitles.untitled)”" }
+    func what(_ sideChat: Bool) -> String { sideChat ? "a side chat of" : "a fork of" }
+    var note = "This chat is \(what(chain[0].sideChat)) the chat \(named(chain[0].session)), which goes on apart from it: "
+      + "you carry that chat's conversation through its item #\(chain[0].through), and this is a new session for it."
+    for (index, earlier) in chain.enumerated().dropFirst() {
+      note += " \(named(chain[index - 1].session)) was itself \(what(chain[index - 1].sideChat)) \(named(earlier.session)) "
+        + "(session \(earlier.id)), through its item #\(earlier.through)."
+    }
+    let ids = chain.map(\.id)
+    note += ids.count == 1 ? " That conversation is saved in Woven Matter as session \(ids[0])"
+      : " Those conversations are saved in Woven Matter as sessions \(ids.joined(separator: ", "))"
+    note += readable
+      ? "; read anything left out with the Woven tool `read_session` when you need it."
+      : ", but this chat's Woven tools for conversation history are turned off, so you cannot read more of them."
+    note += " It is context, not a new request."
+    // The oldest first, each in its share of what one excerpt may hold.
+    for earlier in chain.reversed() where earlier.through > 0 {
+      let items = try await Self.items(of: earlier.id, after: 0, through: earlier.through, in: library)
+      if let excerpt = conversationExcerpt(items, budget: 64_000 / chain.count) {
+        note += "\n\n" + (chain.count == 1 ? "" : "From \(named(earlier.session)):\n\n") + excerpt
+      }
+    }
+    return note
   }
 
   /// The items a native session missed after `after`: the newest 400, and
   /// for one with none, the person's first message when those start later.
   private func missed(after: Int) async throws -> [SessionItem] {
-    let recent = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 400)
+    try await Self.items(of: sessionID, after: after, through: .max, in: library)
+  }
+
+  /// A session's items after `after` through `through`: the newest 400, and
+  /// from the start, the person's first message when those start later.
+  private static func items(of sessionID: String, after: Int, through: Int, in library: Library) async throws -> [SessionItem] {
+    let recent = try await library.items(sessionID: sessionID, beforeSequence: through == .max ? .max : through + 1, limit: 400)
     var opening: [SessionItem] = []
     if after == 0, let first = recent.first?.sequence, first > 1 {
       opening = try await library.items(sessionID: sessionID, limit: 40).filter {
@@ -1720,6 +1818,8 @@ actor SessionHost {
 
   /// A turn is running.
   var isRunning: Bool { run == .running }
+  /// While a turn runs, the last item saved before it began.
+  var runningAfter: Int? { run == .running ? turnBegan ?? lastSequence ?? 0 : nil }
 
   /// Moves the chat: a running turn stops, as Stop does, its runtime stops,
   /// `relocate` (given the sequence of its last item and whether a turn was
@@ -2219,6 +2319,8 @@ actor SessionHost {
     default: false
     }
     if output, run == .idle { await runtimeStarted() }
+    // A point named once the turn said something is not before it.
+    if output { forkPointAfter = nil }
     await take(event)
     // Saying anything, the turn shows its native session took its message
     // and what it was handed, once that is shown.
@@ -2294,6 +2396,10 @@ actor SessionHost {
     case .configuration(let configuration):
       adopt(configuration)
       await saveChoices()
+    case .forkPoint(let cursor):
+      guard let after = forkPointAfter, let live else { return }
+      forkPointAfter = nil
+      try? await library.recordForkPoint(sessionID: sessionID, handle: live.nativeHandle, after: after, cursor: cursor)
     case .turnFinished(let failure):
       await saving { try await self.finishOpenItems() }
       if let failure {
@@ -2407,21 +2513,39 @@ actor SessionHost {
     let native = try await library.nativeSession(for: sessionID)
     // A continued chat has no handle until its new native session opens.
     let handle = native.flatMap { $0.handle.isEmpty ? nil : $0.handle }
-    let newToChat = native?.fresh == true
+    var newToChat = native?.fresh == true
     lastSequence = try await library.items(sessionID: sessionID, beforeSequence: .max, limit: 1).last?.sequence ?? 0
     let choices = SessionChoices(model: session.model, thinking: session.thinking, permission: session.permission)
-    let start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
+    var start = RuntimeStart(sessionID: sessionID, directory: try await workingDirectory(session), nativeHandle: handle,
                              choices: choices, tools: await tools?())
-    let runtime = runtime, library = library, sessionID = sessionID
+    // A fork's first native session forks the chat it forks, where its
+    // harness can from that point; else it is new, and its first turn is
+    // given that conversation (`handover`).
+    if native == nil, let origin = session.forkOrigin, let through = session.forkedThrough {
+      if runtime.forks, let fork = try await library.nativeFork(of: origin, runtime: runtime.kind, through: through) {
+        start.fork = (fork.handle, fork.cursor)
+      } else {
+        try await library.startForkNativeSession(sessionID, runtime: runtime.kind)
+        newToChat = true
+      }
+    }
+    let runtime = runtime, library = library, sessionID = sessionID, opensFresh = newToChat
     openings += 1
     let opening = Opening(number: openings, handle: handle, task: Task {
       do {
         return try await runtime.open(start)
+      } catch RuntimeError.forkRefused {
+        // The harness would not fork it there after all: a new native
+        // session, given the conversation it forks.
+        try await library.startForkNativeSession(sessionID, runtime: runtime.kind)
+        var fresh = start
+        fresh.fork = nil
+        return try await runtime.open(fresh)
       } catch RuntimeError.nativeSessionGone {
         // Nothing was ever said in this chat, or the native session has
         // taken no part in it yet (as a continued chat's before its first
         // turn), so a new one, given the conversation so far, loses nothing.
-        if !newToChat, try await library.hasItems(sessionID) { throw RuntimeError.nativeSessionGone }
+        if !opensFresh, try await library.hasItems(sessionID) { throw RuntimeError.nativeSessionGone }
         var fresh = start
         fresh.nativeHandle = nil
         return try await runtime.open(fresh)
@@ -2535,6 +2659,8 @@ actor SessionHost {
   /// a write failed. Its caller saves what the turn left open first, and
   /// says whether it ended neither failed nor stopped (`taken`).
   private func endTurn(taken: Bool = false) async {
+    forkPointAfter = nil
+    turnBegan = nil
     clearPrompts()
     if run == .running { await leaveRun(to: .idle, taken: taken) }
     // It stays pending until the move holds the lane, so a message or Stop meanwhile still keeps it here.

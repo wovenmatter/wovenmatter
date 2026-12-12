@@ -704,6 +704,52 @@ thinking level, with their names), and the UI names it at the start of each
 reply, the running one with the chat's live configuration. A turn on the same harness with another model or thinking level than the
 turn before saves a `modelChanged` notice first, with only what changed.
 
+### Forks and side chats
+
+A fork is a new chat that carries a chat's conversation through the end of
+one of its turns and then goes on its own; a side chat is a fork of the
+conversation so far for a short aside that adds nothing to the chat. Both are
+offered only on a harness that forks its native sessions
+(`harnesses/catalog.json`, `forks`: Codex and Claude Code, through ACP's
+`session/fork`), and neither is offered for bots. Like any new chat, one is
+only the UI's own until its first message: its first Send is one request to
+the owner of the chat it forks (`session.fork`), which saves it, starts its
+runtime and sends the message, and removes it while it is still empty if the
+message cannot go. It is in the chat's folder and directory on the chat's
+machine and harness, with the chat's tools and choices, the person's picks
+over them; none of them changes what the next new chat starts with.
+
+Nothing of the chat is copied or changed. The fork's synced row names the
+chat (`forked_from`, or `side_chat_of` for a side chat) and the item it
+carries the conversation through (`forked_through`: the end of the chosen
+turn, or of the newest ended turn for a side chat; a turn still running cannot
+be chosen), written once. A turn ends with its `turnEnded` notice, or, for one
+without (older, or cut short), just before the next message. The harness holds
+the carried conversation: as each turn begins, an ACP runtime names a cursor
+before it (`cursor_update`), and the owner records it locally with the last
+item saved before that turn and the native session it belongs to
+(`native_fork_points`, never synced), for a turn that gives the native session
+only its message: one handed what it missed holds that as text, not as the
+items. The fork's
+first native session is the chat's, forked by its harness before the first
+turn after the chosen one when nothing was said between, or whole when nothing
+was said after it, no turn runs and it has every item. Where neither holds
+(the turn came before the chat's native session, or before Woven recorded
+cursors), its native session is new and is given the conversation it forks,
+the excerpt a continued chat is given, read from the chat's transcript in the
+library and naming that chat's session for `read_session`, and before it, for
+a chat that is itself a fork, the conversation that chat carries, and so on; so
+is a fork that loses its native session later. A side chat begun while a turn
+runs carries the conversation up to that turn.
+
+A side chat's first message tells its agent that it is an aside from the
+chat, which goes on without it, and that nothing it says reaches the chat. It
+is listed only while it waits for the person's approval, and is never unread;
+the chat's menu opens it beside the chat, it goes to the Trash and back with the
+chat, and it is deleted with the chat. Side chats have none of their own. A fork is an
+ordinary chat in the chat's project, and its chat opens with a rule naming the
+chat it was forked from.
+
 ## Usage
 
 Each server counts the usage of every runtime on its own machine, whether the
