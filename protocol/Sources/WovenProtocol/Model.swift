@@ -1099,6 +1099,8 @@ public struct SessionCommand: Codable, Sendable, Hashable {
 /// and its slash commands: one shape for every runtime. The lists are what
 /// the runtime reports while its process runs; they are empty otherwise.
 public struct SessionConfiguration: Codable, Sendable, Hashable {
+  /// Present for machine discovery. An explicit empty list means this model has no thinking levels.
+  public var modelThinkingLevels: [String: [SessionOption]]?
   public var model: String?
   public var thinking: String?
   public var permission: String?

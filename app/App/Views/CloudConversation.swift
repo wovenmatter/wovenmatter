@@ -685,13 +685,16 @@ struct CloudConversation: View {
             newChatTools: newChat.tools
         )
         // Again when any machine reports other options, such as a model server connected meanwhile.
-        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat), options: model.settings.runtimeOptions[newChat.draft.runtime])) {
+        .task(id: NewChatOptionsKey(chat: Self.optionsKey(newChat),
+                                    connected: model.machines.connection(for: newChat.draft.machineID) != nil,
+                                    options: model.settings.runtimeOptions[newChat.draft.runtime])) {
             await loadOptions(of: newChat)
         }
     }
 
     private struct NewChatOptionsKey: Equatable {
         let chat: String
+        let connected: Bool
         let options: RuntimeOptions?
     }
 
@@ -703,9 +706,10 @@ struct CloudConversation: View {
     private func loadOptions(of newChat: NewChatPresentation) async {
         let key = Self.optionsKey(newChat)
         if newChat.settings?.modelOptions.isEmpty ?? true { newChatOptionsLoading = key }
-        await model.settings.loadNewChatOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
-                                                machines: model.machines)
-        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        await model.settings.followOptions(runtime: newChat.draft.runtime, machineID: newChat.draft.machineID,
+                                           machines: model.machines) {
+            if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        }
     }
 
     private var chatComposer: some View {
@@ -857,7 +861,7 @@ struct CloudConversation: View {
     /// The machine and harness picked for the chat's next message.
     private var pickKey: String? {
         guard let conversation, let pick = session?.harnessPick else { return nil }
-        return conversation.machineID + " " + pick.runtime.rawValue
+        return conversation.machineID + " " + pick.runtime.rawValue + (model.machines.connection(for: conversation.machineID) == nil ? " offline" : "")
     }
 
     /// Asks the chat's machine what the harness picked offers there.
@@ -866,8 +870,9 @@ struct CloudConversation: View {
         if session?.pickedSettings(machineID: conversation.machineID, in: model.settings)?.modelOptions.isEmpty ?? true {
             newChatOptionsLoading = key
         }
-        await model.settings.loadNewChatOptions(runtime: pick.runtime, machineID: conversation.machineID, machines: model.machines)
-        if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        await model.settings.followOptions(runtime: pick.runtime, machineID: conversation.machineID, machines: model.machines) {
+            if newChatOptionsLoading == key { newChatOptionsLoading = nil }
+        }
     }
 
     private func openAttachment(_ attachment: SessionMessageAttachment) {

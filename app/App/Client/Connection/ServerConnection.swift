@@ -85,6 +85,7 @@ final class ServerConnection {
         _ request: S,
         reply: @MainActor (S.Reply) -> Void,
         event: @MainActor (S.Event) -> Void,
+        stopOnUnknownMethod: Bool = false,
         failure: @MainActor (ProtocolError) -> Void = { _ in }
     ) async {
         var used = 0
@@ -105,6 +106,7 @@ final class ServerConnection {
                 try? await Task.sleep(for: .seconds(1))
             } catch let error as ProtocolError {
                 failure(error)
+                if stopOnUnknownMethod && error.code == .unknownMethod { return }
                 used = current - 1
                 try? await Task.sleep(for: .seconds(5))
             } catch {

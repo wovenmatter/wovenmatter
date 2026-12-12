@@ -381,17 +381,19 @@ behind one adapter interface in the server and are treated alike:
   write these two settings. A UI draws a chat's choices from the session's
   saved ones and those settings before the owner's snapshot comes, and a
   new chat's from what its machine says its runtime offers there.
-- A server reads what each ready runtime offers, before any chat runs it
-  and again each time it starts: once its first sync with the other
-  machines is done, and when asked about a runtime not read since it
-  started (one that has not reported there yet is read before the answer). It opens the
-  runtime with no chat in a scratch folder, reads its models, chooses each
-  model once for that model's thinking levels, reads its permission modes
-  and slash commands, and closes it, deleting the native session from the
-  runtime's own history where the runtime keeps one from its start. What
-  the runtime opened with becomes what it was last used with only while it
-  has none. The synced slash commands come only from these reads, never
-  from a chat in a folder with project commands of its own.
+- The server discovers each ready runtime’s options after initial sync, after
+  installation and account or provider changes, and periodically while running.
+  A scratch session reads models, each model’s thinking levels, permission modes
+  and slash commands. It sends no prompt. Local model servers are checked with
+  a catalog GET. The server discards the scratch session and saves one complete
+  snapshot per runtime. A failed read retains the last usable data and retries.
+  A signed-out runtime explicitly offers nothing on this machine. A running chat
+  keeps its own configuration and cannot replace a discovered snapshot.
+  A draft follows its machine’s options across changes and reconnections. Shared
+  settings provide initial choices until the machine answers. Discovery seeds
+  last-used choices only where there are none.
+- Pi Durable uses the separately installed SDK when it is newer than the one
+  in the app. Each session keeps the SDK it started with.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

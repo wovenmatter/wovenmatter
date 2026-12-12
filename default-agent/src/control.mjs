@@ -45,6 +45,11 @@ export async function runControl() {
 
 async function perform(request, { data, write, ask, closed }) {
   if (request.action === 'update-sdk') return updateSDK(data);
+  if (request.action === 'local-catalogs') {
+    // One short-lived process for all the local servers. Each failure preserves only that server's old list.
+    return Promise.all(request.servers.map(async ({ url, key }) =>
+      probeLocalServer(url, key, { catalogOnly: true }).catch(() => null)));
+  }
   if (request.action === 'probe-local-server') return probeLocalServer(request.url, request.key);
   // Only the catalog needs credentials and model servers; the server passes them in with the request.
   const credentials = new ServerCredentials({ fetch: async () => ({ credentials: request.credentials ?? {} }), report: async () => {} });

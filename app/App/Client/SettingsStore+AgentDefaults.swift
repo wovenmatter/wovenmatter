@@ -80,8 +80,8 @@ extension SettingsStore {
     }
 
     /// What a new chat with `runtime` on `machineID` can choose from: that
-    /// machine's own lists once it has said them, with each model's thinking
-    /// levels as any machine reported them; until then every machine's.
+    /// machine's own lists once it has said them, including each model’s
+    /// thinking levels. Older servers may only know the current model’s levels.
     private func newChatOptions(_ runtime: RuntimeKind, on machineID: String) -> RuntimeOptions? {
         let synced = runtimeOptions[runtime]
         guard let here = machineOptions[Self.machineKey(runtime, machineID)] else { return synced }
@@ -90,16 +90,27 @@ extension SettingsStore {
         options.permissionModes = here.permissionModes
         options.commands = here.commands
         options.thinkingLevels = here.thinkingLevels
+        if let levels = here.modelThinkingLevels { options.modelThinkingLevels = levels }
         if let model = here.model { options.modelThinkingLevels[model] = here.thinkingLevels }
         return options
     }
 
-    /// Asks `machineID` what `runtime` offers there. Its server reads a
-    /// runtime that has not reported there yet before it answers.
-    func loadNewChatOptions(runtime: RuntimeKind, machineID: String, machines: MachinesStore) async {
-        guard let server = try? machines.requireConnection(for: machineID),
-              let configuration = try? await server.call(GetRuntimeConfiguration(runtime: runtime)) else { return }
-        machineOptions[Self.machineKey(runtime, machineID)] = configuration
+    /// An open draft follows its own machine, including after a server restart.
+    func followOptions(runtime: RuntimeKind, machineID: String, machines: MachinesStore,
+                       loaded: @MainActor () -> Void) async {
+        guard let server = machines.connection(for: machineID) else { loaded(); return }
+        let key = Self.machineKey(runtime, machineID)
+        func apply(_ options: SessionConfiguration) {
+            guard !Task.isCancelled else { return }
+            if machineOptions[key] != options { machineOptions[key] = options }
+            loaded()
+        }
+        await server.follow(SubscribeRuntimeOptions(runtime: runtime), reply: apply, event: apply,
+                            stopOnUnknownMethod: true, failure: { _ in loaded() })
+        // An older machine only answers the one-shot request.
+        if !Task.isCancelled, let configuration = try? await server.call(GetRuntimeConfiguration(runtime: runtime)) {
+            apply(configuration)
+        }
     }
 
     private static func machineKey(_ runtime: RuntimeKind, _ machineID: String) -> String { machineID + " " + runtime.rawValue }
