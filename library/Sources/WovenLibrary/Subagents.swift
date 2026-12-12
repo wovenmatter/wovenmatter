@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-// Subagents: sessions a chat session started (`sessions.parent_id`). What a
+// Subagents: sessions a chat session or a bot chat started (`sessions.parent_id`). What a
 // parent is due is worked out from the transcripts the library already
 // holds, so it needs no record of its own and syncs as they do.
 
@@ -64,10 +64,26 @@ extension Library {
   /// those that wake it.
   public func subagents(of parentID: String, waking: Bool = false) async throws -> [SubagentProgress] {
     let ids = try await read { db in try Self.children(of: parentID, waking: waking, db) }
+    return try await progress(of: ids, parent: parentID, bot: nil, reportsIn: parentID)
+  }
+
+  /// Sessions `botID` started whose bot chat is gone (`botsLeftBehind`),
+  /// each with where it stands, its asks being the bot's messages and its
+  /// reports those saved in `chatID`, the chat that now takes them. A turn
+  /// that ended before its chat went counts as reported: that chat's
+  /// reports went with it.
+  public func subagents(_ children: [(id: String, goneAt: Int64)], ofBot botID: String,
+                        reportsIn chatID: String) async throws -> [SubagentProgress] {
+    try await progress(of: children.map(\.id), parent: chatID, bot: botID, reportsIn: chatID,
+                       goneAt: Dictionary(children.map { ($0.id, $0.goneAt) }, uniquingKeysWith: { first, _ in first }))
+  }
+
+  private func progress(of ids: [String], parent parentID: String, bot: String?, reportsIn: String,
+                        goneAt: [String: Int64] = [:]) async throws -> [SubagentProgress] {
     guard !ids.isEmpty else { return [] }
     let children = try await sessions(ids: ids).sorted { $0.createdAt < $1.createdAt }
     return try await read { db in
-      let rows = try Self.progress(of: children.map(\.id), parent: parentID, db)
+      let rows = try Self.progress(of: children.map(\.id), parent: parentID, bot: bot, reportsIn: reportsIn, goneAt: goneAt, db)
       return try children.enumerated().map { index, child in
         let row = rows[index]
         return SubagentProgress(session: child, lastAsk: row.lastAsk, lastEnd: row.lastEnd, settled: row.settled,
@@ -116,8 +132,12 @@ extension Library {
     var owes: Bool { SubagentProgress.owes(lastAsk: lastAsk, reported: reported, stoppedByParent: stoppedByParent) }
   }
 
-  /// Where each of `children` stands with `parent`, in order.
-  private static func progress(of children: [String], parent parentID: String, _ db: Connection) throws -> [Row] {
+  /// Where each of `children` stands with `parent`, in order: its asks are
+  /// the parent's messages, or a bot chat's bot's (`bot`, else read from the
+  /// parent), and its reports the notices in `reportsIn`, default the parent,
+  /// and its turns that ended by `goneAt` (milliseconds), by child.
+  private static func progress(of children: [String], parent parentID: String, bot: String? = nil, reportsIn: String? = nil,
+                               goneAt: [String: Int64] = [:], _ db: Connection) throws -> [Row] {
     guard !children.isEmpty else { return [] }
     let parent = SQLValue.text(parentID)
     // What the parent's reports cover, by subagent: one pass over its notices.
@@ -128,20 +148,29 @@ extension Library {
       WHERE item.session_id = ? AND item.deleted = 0 AND item.kind = 'notice'
         AND json_extract(item.body, '$.notice.kind') = '\(Notice.Kind.subagentReport.rawValue)'
       GROUP BY child
-      """, [parent]) {
+      """, [.text(reportsIn ?? parentID)]) {
       if let child = row.text("child"), let through = row.integer("through") { reported[child] = Int(through) }
     }
+    // A bot chat's asks are its bot's messages, from whichever of its chats.
+    let bot = SQLValue.text(try bot ?? db.query("SELECT bot_id FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id != ''",
+                                                [parent]).first?.text("bot_id") ?? "")
     return try children.map { child in
       let id = SQLValue.text(child)
       let row = try db.query("""
         SELECT
           (SELECT MAX(sequence) FROM session_items WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage'
-            AND json_extract(author, '$.sessionID') = ? AND json_extract(author, '$.source') IS NULL) AS last_ask,
+            AND (json_extract(author, '$.sessionID') = ? OR json_extract(author, '$.botID') = ?)
+            AND json_extract(author, '$.source') IS NULL) AS last_ask,
           \(settledColumns)
-        """, [id, parent, id, id, id, id, id]).first
+        """, [id, parent, bot, id, id, id, id, id]).first
       let lastEnd = row?.integer("last_end").map(Int.init)
+      let endedBefore = try goneAt[child].flatMap { gone in
+        try db.query("SELECT MAX(sequence) AS sequence FROM session_items WHERE session_id = ? AND deleted = 0 AND \(turnEnd) AND created_at <= ?",
+                     [id, .integer(gone)]).first?.integer("sequence").map(Int.init)
+      }
+      let saidReported = [reported[child], endedBefore].compactMap { $0 }.max()
       return Row(lastAsk: row?.integer("last_ask").map(Int.init), lastEnd: lastEnd, settled: Self.settled(row),
-                 stoppedByParent: row?.integer("parent_stop").map(Int.init), reported: reported[child])
+                 stoppedByParent: row?.integer("parent_stop").map(Int.init), reported: saidReported)
     }
   }
 
@@ -170,6 +199,59 @@ extension Library {
         if let parent = row.text("parent") { parents[parent] = row.text("mark") ?? "" }
       }
       return parents
+    }
+  }
+
+  /// `botID` started the session, which reports to it: its parent is that
+  /// bot's chat, or, with its parent not here (the thread deleted, the bots
+  /// moved to another host, or not synced yet), the bot wrote its first
+  /// message, or nothing is said in it yet, so a message to it now is its
+  /// starter's first.
+  public func reportsToBot(_ botID: String, sessionID: String) async throws -> Bool {
+    try await read { db in
+      guard let row = try db.query("SELECT parent_id FROM sessions WHERE id = ? AND deleted = 0", [.text(sessionID)]).first,
+            let parentID = row.text("parent_id") else { return false }
+      if try !db.query("SELECT 1 FROM sessions WHERE id = ? AND deleted = 0", [.text(parentID)]).isEmpty {
+        return try !db.query("SELECT 1 FROM bot_chats WHERE session_id = ? AND deleted = 0 AND bot_id = ?",
+                             [.text(parentID), .text(botID)]).isEmpty
+      }
+      let first = try db.query("""
+        SELECT json_extract(author, '$.botID') AS bot FROM session_items
+        WHERE session_id = ? AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
+        ORDER BY sequence LIMIT 1
+        """, [.text(sessionID)]).first
+      return first == nil || first?.text("bot") == botID
+    }
+  }
+
+  /// Sessions a bot this machine hosts started from a chat that is gone (its
+  /// thread deleted, or saved under another session as the bots moved here),
+  /// which wake it: each with that bot and conversation, when its chat went
+  /// (the deletion's stamp, in milliseconds), and a mark that changes
+  /// whenever an item is saved in it. A parent not synced yet is not gone.
+  public func botsLeftBehind() async throws -> [(sessionID: String, botID: String, conversationID: Int?, goneAt: Int64, mark: Int)] {
+    let machineID = machineID
+    return try await read { db in
+      guard try !db.query("SELECT 1 FROM bots WHERE machine_id = ? AND deleted = 0 LIMIT 1", [.text(machineID)]).isEmpty
+      else { return [] }
+      return try db.query("""
+        SELECT * FROM (
+          SELECT child.id AS id, parent.stamp AS gone,
+            IFNULL((SELECT MAX(sequence) FROM session_items WHERE session_id = child.id), 0) AS mark,
+            (SELECT json_extract(author, '$.botID') FROM session_items
+              WHERE session_id = child.id AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
+              ORDER BY sequence LIMIT 1) AS bot,
+            (SELECT json_extract(author, '$.botConversation.id') FROM session_items
+              WHERE session_id = child.id AND deleted = 0 AND kind = 'userMessage' AND json_extract(author, '$.source') IS NULL
+              ORDER BY sequence LIMIT 1) AS conversation
+          FROM sessions AS child JOIN sessions AS parent ON parent.id = child.parent_id AND parent.deleted = 1
+          WHERE child.deleted = 0 AND child.parent_wakes = 1
+        ) WHERE bot IN (SELECT id FROM bots WHERE machine_id = ? AND deleted = 0)
+        """, [.text(machineID)]).compactMap { row in
+        guard let id = row.text("id"), let botID = row.text("bot"),
+              let gone = row.text("gone").flatMap(Stamp.init(text:))?.time else { return nil }
+        return (id, botID, row.integer("conversation").map { Int($0) }, gone, Int(row.integer("mark") ?? 0))
+      }
     }
   }
 

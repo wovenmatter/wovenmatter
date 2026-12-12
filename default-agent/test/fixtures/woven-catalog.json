@@ -250,7 +250,7 @@
     "readOnly" : true
   },
   {
-    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. A bot can ask the session to report back with `message_bot`, which defaults to the chat the bot last wrote from.",
+    "description" : "Start a new agent session on a machine and give it a first message; returns its `sessionID` and the model, thinking level and permission mode it runs with.\nWhile its runtime takes long to open, it returns with `pending`: the session exists and the first message goes in once the runtime is open; do not start it again. A call that repeats one within ten minutes (same runtime, place, title and message) returns the session that one started, with `alreadyStarted`.\nIt runs on that machine with the runtime given (from `list_places`). Choose the model, thinking level (also called the reasoning or effort level) and permission mode from `list_models`; each one left out is what a new chat with that runtime starts with there: the person's defaults, else what it was last used with. A choice the runtime does not take starts nothing and says what it offers. Use only when the work needs another agent. `read_session` shows how it is doing. Each turn you ask for reports its result to you when it ends: a bot hears it in the chat it started the session from.",
     "images" : false,
     "inputSchema" : {
       "additionalProperties" : false,
@@ -260,7 +260,7 @@
           "type" : "string"
         },
         "machineID" : {
-          "description" : "Run on this machine; default where a new chat in the project starts now, else this one.",
+          "description" : "Run on this machine; default where a new chat in the project given starts now, else this one.",
           "type" : "string"
         },
         "message" : {
@@ -276,7 +276,7 @@
           "type" : "string"
         },
         "projectID" : {
-          "description" : "Work in this project, in its folder on the machine.",
+          "description" : "Work in this project, in its folder on the machine; default the project of the chat that starts it.",
           "type" : "string"
         },
         "reasoning" : {
@@ -296,7 +296,7 @@
           "type" : "string"
         },
         "wake" : {
-          "description" : "Agent sessions only; ignored for a bot. Whether its turns you ask for wake you with their result when they end (default true).",
+          "description" : "Whether its turns you ask for report their result to you when they end (default true).",
           "type" : "boolean"
         }
       },

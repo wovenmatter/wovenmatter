@@ -90,7 +90,9 @@ final class WovenTools: Sendable {
     self.databases = databases
     self.peers = peers
     self.bots = bots
-    subagents = Subagents(library: library, sessions: sessions, peers: peers)
+    subagents = Subagents(library: library, sessions: sessions, peers: peers) { [bots] request in
+      try await bots.call(request, caller: WovenTools.localCaller)
+    }
     catalog = wovenToolCatalog()
     byName = Dictionary(catalog.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
   }
@@ -137,6 +139,11 @@ final class WovenTools: Sendable {
       caller.permission = ceiling?.mode
       caller.permissionRank = ceiling?.rank
       caller.toolGroups = limited ? await enabledGroups(sessionID: caller.sessionID ?? "") : nil
+      // The bot chat a bot starts a session from, which this machine, its host, holds.
+      if name == "start_session", caller.sessionID == nil, let botID = caller.botID {
+        caller.botChatID = try? await library.botChatSession(botID: botID, conversationID: caller.botConversation?.id,
+                                                              unsaved: true)
+      }
     }
     let call = ToolRequest(arguments: Arguments(value: arguments), caller: caller, tools: self, name: name, forwarded: forwarded,
                            botFile: botFile)
@@ -303,9 +310,9 @@ final class WovenTools: Sendable {
   }
 
   /// How the server's own handlers see a tool's request: a local caller.
-  var localCaller: Caller {
-    Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"), appVersion: ""))
-  }
+  var localCaller: Caller { Self.localCaller }
+  static let localCaller = Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "woven-tools", name: "Woven tools"),
+                                                               appVersion: ""))
 }
 
 func registerTools(_ router: inout Router, tools: WovenTools) {

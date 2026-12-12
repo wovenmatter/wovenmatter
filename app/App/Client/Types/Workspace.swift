@@ -111,7 +111,7 @@ struct WorkspaceConversationRecord: Identifiable, Hashable, Sendable {
     /// Someone or something has sent it a message. The sidebar and chat
     /// lists leave out a chat with none yet.
     var hasMessages = true
-    /// The chat session that started it as its subagent.
+    /// The chat session, or bot chat, that started it as its subagent.
     var parentID: String? = nil
     /// What its running turn waits on the person for, as `activity` is `.blocked`.
     var awaiting: Prompt.Kind? = nil

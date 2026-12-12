@@ -172,8 +172,8 @@ public enum Schema {
       // The tool groups it may use, as a JSON array; null follows the defaults.
       .text("tools"),
       .integer("created_at", 0),
-      // The chat session that started it, whose subagent it is; null for one
-      // the person or a bot started. Written once, at creation.
+      // The chat session or bot chat that started it, whose subagent it is;
+      // null for one the person started. Written once, at creation.
       .text("parent_id"),
       // Whether its parent is woken when a turn the parent asked for ends.
       .integer("parent_wakes", 0),
