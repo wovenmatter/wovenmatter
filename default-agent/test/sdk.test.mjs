@@ -21,6 +21,9 @@ test('an installed SDK never overrides a newer bundled dependency or mixes packa
   assert.equal(sdkRoot(data, bundled), bundled);
   for (const name of sdkPackages) manifest(installed, name, '1.10.0');
   assert.equal(sdkRoot(data, bundled), installed);
+  manifest(installed, sdkPackages[0], '1.11.0-beta.1');
+  assert.equal(sdkRoot(data, bundled), bundled);
+  manifest(installed, sdkPackages[0], '1.10.0');
   manifest(bundled, sdkPackages[1], '1.11.0');
   assert.equal(sdkRoot(data, bundled), bundled);
 });

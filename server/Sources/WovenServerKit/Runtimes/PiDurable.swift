@@ -47,8 +47,10 @@ public final class PiDurableRuntime: Runtime {
     try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     let credentials = credentials
+    var childEnvironment = environment
+    if start.sessionID == "options" { childEnvironment["WOVEN_PI_DISCOVERY"] = "1" }
     let profile = ACPProfile(
-      kind: .piDurable, executable: node, arguments: [entry.path], environment: environment,
+      kind: .piDurable, executable: node, arguments: [entry.path], environment: childEnvironment,
       launchFiles: { [data, agent, entry] in
         let manifest = "node_modules/@earendil-works/pi-durable/package.json"
         return RuntimeFiles([entry.path, agent.appendingPathComponent(manifest).path,
@@ -154,6 +156,16 @@ public final class PiDurableRuntime: Runtime {
       list.append(SignIn(provider: id, name: provider["name"]?.string ?? id, kind: kind, connected: connected, account: account))
     }
     return list
+  }
+
+  /// A catalog with no models can be intentional. An enabled provider that
+  /// failed to answer should leave its last good catalog in place instead.
+  func noProvidersEnabled() async -> Bool {
+    guard let secrets = credentials.current else { return false }
+    let settings = await secrets.piSettings()
+    guard settings["localServers"]?.array?.isEmpty == true, let allowed = settings["providers"]?.array,
+          case .object(let connected) = await secrets.piCredentials(subscriptions: Self.subscriptions) else { return false }
+    return Set(allowed.compactMap(\.string)).isDisjoint(with: connected.keys)
   }
 
   /// The models of every provider and model server this machine's credentials reach.
