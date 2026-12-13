@@ -224,3 +224,24 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(ProviderLimits.codexAccount(accountID: "acct", email: nil) == "")
   #expect(ProviderLimits.codexAccount(accountID: nil, email: "A@example.com") == "/a@example.com")
 }
+
+@Test func anOpenRouterKeyShowsItsOwnCapAndSpendOnly() throws {
+  let account = ProviderLimits.keyAccount("openrouter", "key")
+  let capped = ProviderLimits.openRouter(key: try json("""
+    {"label": "sk-or-v1-abc...xyz", "limit": 20, "limit_remaining": 12.5, "limit_reset": "monthly", "usage": 41.2,
+     "usage_daily": 0.4, "usage_weekly": 3, "usage_monthly": 7.5, "is_free_tier": false}
+    """), account: account)
+  // A monthly cap counts what is left of it this month, not everything the key ever spent.
+  #expect(capped.cap == UsageLimit.Cap(limit: 20, remaining: 12.5, period: "monthly"))
+  #expect(capped.spending.map(\.label) == ["Spent today", "Spent this week", "Spent this month", "Spent in all"])
+  #expect(capped.spending.map(\.dollars) == [0.4, 3, 7.5, 41.2])
+  #expect(capped.accountLabel == "sk-or-v1-abc...xyz" && capped.plan == nil && capped.windows.isEmpty)
+
+  // A key with no cap shows only what it spent.
+  let uncapped = ProviderLimits.openRouter(key: try json("""
+    {"label": "", "limit": null, "limit_remaining": null, "usage": 2, "usage_daily": 0, "is_free_tier": true}
+    """), account: account)
+  #expect(uncapped.cap == nil)
+  #expect(uncapped.spending.map(\.dollars) == [0, 2])
+  #expect(uncapped.accountLabel == "API key" && uncapped.plan == "Free tier")
+}

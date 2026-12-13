@@ -73,7 +73,7 @@ private struct UsageLimitAccountRows: View {
     let now: Date
 
     private var hasLimits: Bool {
-        !account.quotaWindows.isEmpty || account.balance != nil || account.providerBudget != nil
+        !account.quotaWindows.isEmpty || account.balance != nil || account.providerBudget != nil || !account.details.isEmpty
     }
 
     var body: some View {
