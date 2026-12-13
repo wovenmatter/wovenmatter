@@ -30,3 +30,12 @@ test('The ChatGPT subscription gives its current token, and a failure says why',
   const failed = await readLimits({ runtime: failing, credentials }, { dataDirectory: '/data', claude: async () => null });
   assert.match(failed.chatgpt.error, /refresh failed/);
 });
+
+test('A Claude Code that does not answer in time is reported, and ChatGPT is still read', async () => {
+  const credentials = credentialsWith({ 'openai-codex': { type: 'oauth', access: 'a', refresh: 'r', expires: 0 } });
+  const runtime = { getAuth: async () => ({ auth: { apiKey: 'token' } }) };
+  const result = await readLimits({ runtime, credentials },
+    { dataDirectory: '/data', claude: () => new Promise(() => {}), claudeWait: 10 });
+  assert.deepEqual(result.chatgpt, { access: 'token' });
+  assert.match(result.claude.error, /did not answer/);
+});

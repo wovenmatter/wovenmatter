@@ -200,3 +200,36 @@ private let now = Date(timeIntervalSince1970: 1_797_000_000)
   #expect(ProviderLimits.isoDate("2026-12-17T07:00:00Z") == Date(timeIntervalSince1970: 1_797_490_800))
   #expect(ProviderLimits.isoDate("not a date") == nil)
 }
+
+@Test func aReadingWithoutItsWorkspaceJoinsThePersonsOneAccount() {
+  let full = UsageLimit(provider: "codex", account: "acct/a@example.com", accountLabel: "a@example.com", checkedAt: now)
+  let partial = UsageLimit(provider: "codex", account: "/a@example.com", accountLabel: "a@example.com",
+                           checkedAt: now, error: "Codex did not report its limits.")
+  let joined = UsageLimit.merged([(machineID: "mini", limits: [full]), (machineID: "air", limits: [partial])])
+  #expect(joined.count == 1 && joined[0].limit == full && joined[0].machineIDs == ["mini", "air"])
+
+  // With two workspaces for the person it cannot say which, so it stays apart.
+  let team = UsageLimit(provider: "codex", account: "team/a@example.com", accountLabel: "a@example.com", checkedAt: now)
+  #expect(UsageLimit.merged([(machineID: "mini", limits: [full, team]), (machineID: "air", limits: [partial])]).count == 3)
+  // Without the person, nothing is known: the reading is its machine's own.
+  #expect(ProviderLimits.codexAccount(accountID: "acct", email: nil) == "")
+  #expect(ProviderLimits.codexAccount(accountID: nil, email: "A@example.com") == "/a@example.com")
+}
+
+@Test func aRenewedSignInIsKeptOnlyWhileTheOneItRenewsIsStillSignedIn() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-limits-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let library = try await Library.open(folder: folder.appendingPathComponent("library"), machineName: "test")
+  let secrets = try await Secrets.open(library: library, store: FileSecretStore(file: folder.appendingPathComponent("secrets.json")))
+  let old = try json(#"{"access": "old"}"#), renewed = try json(#"{"access": "new"}"#), other = try json(#"{"access": "other"}"#)
+  try await secrets.setSubscription("openai-codex", old)
+  try await secrets.renewSubscription("openai-codex", from: old, to: renewed)
+  #expect(try await secrets.subscription("openai-codex") == renewed)
+  // Signed in as someone else, or signed out, while it was renewed: that stays.
+  try await secrets.setSubscription("openai-codex", other)
+  try await secrets.renewSubscription("openai-codex", from: renewed, to: old)
+  #expect(try await secrets.subscription("openai-codex") == other)
+  try await secrets.setSubscription("openai-codex", nil)
+  try await secrets.renewSubscription("openai-codex", from: other, to: old)
+  #expect(try await secrets.subscription("openai-codex") == nil)
+}

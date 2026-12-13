@@ -6,10 +6,16 @@ import { humanMessage } from './rpc.mjs';
 // access token for the ChatGPT subscription (renewed first when it has expired, as a chat
 // would renew it) and Claude Code's limits. The server reads ChatGPT's limits itself and
 // keeps any renewed credential. Each part is null when this machine has no such sign-in.
-export async function readLimits({ runtime, credentials }, { dataDirectory, claude = claudeReading }) {
+// Claude Code is given up on after `claudeWait`, well before the server stops waiting for the
+// answer, so a slow Claude never costs the ChatGPT reading.
+export async function readLimits({ runtime, credentials }, { dataDirectory, claude = claudeReading, claudeWait = 20000 }) {
+  let timer;
+  const late = new Promise(resolve => {
+    timer = setTimeout(() => resolve({ email: null, error: `Claude Code did not answer within ${claudeWait / 1000} seconds.` }), claudeWait);
+  });
   const [chatgpt, claudeResult] = await Promise.all([
     chatGPTAccess(runtime, credentials),
-    claude(join(dataDirectory, 'claude-workspace')),
+    Promise.race([claude(join(dataDirectory, 'claude-workspace')), late]).finally(() => clearTimeout(timer)),
   ]);
   return { chatgpt, claude: claudeResult };
 }

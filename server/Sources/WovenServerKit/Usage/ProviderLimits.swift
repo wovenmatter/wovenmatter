@@ -53,17 +53,19 @@ struct ProviderLimits: Sendable {
     let chatGPT = (try? await secrets.subscription(Self.chatGPTSubscription)) ?? nil
     var credentials: [String: JSONValue] = [:]
     if let chatGPT { credentials[Self.chatGPTSubscription] = chatGPT }
-    let result: JSONValue
-    do {
-      result = try await pi.control(.object(["action": .string("limits"), "credentials": .object(credentials)]),
-                                    events: { _ in }, answers: nil)
-    } catch {
-      guard let chatGPT else { return [] }
-      return [Self.codexFailure(email: Self.chatGPTEmail(chatGPT["access"]?.string), accountID: chatGPT["accountId"]?.string,
-                                error: "Pi Durable could not read the ChatGPT sign-in: \(error)")]
+    let request = JSONValue.object(["action": .string("limits"), "credentials": .object(credentials)])
+    // Pi Durable gives up on Claude Code before this, so a slow Claude never costs the ChatGPT reading.
+    let answer: Result<JSONValue, any Error>? = await firstOf(seconds: Self.patience - 3, or: nil) {
+      do { return .success(try await pi.control(request, events: { _ in }, answers: nil)) } catch { return .failure(error) }
     }
-    if let renewed = result["renewed"]?[Self.chatGPTSubscription], renewed != .null {
-      try? await secrets.setSubscription(Self.chatGPTSubscription, renewed)
+    guard case .success(let result) = answer else {
+      guard let chatGPT else { return [] }
+      let why = if case .failure(let error) = answer { "\(error)" } else { "it did not answer in time." }
+      return [Self.codexFailure(email: Self.chatGPTEmail(chatGPT["access"]?.string), accountID: chatGPT["accountId"]?.string,
+                                error: "Pi Durable could not read the ChatGPT sign-in: " + why)]
+    }
+    if let chatGPT, let renewed = result["renewed"]?[Self.chatGPTSubscription], renewed != .null {
+      try? await secrets.renewSubscription(Self.chatGPTSubscription, from: chatGPT, to: renewed)
     }
     var limits: [UsageLimit] = []
     if let reading = result["chatgpt"], reading != .null {
@@ -182,13 +184,16 @@ struct ProviderLimits: Sendable {
   }
 
   private static func codexFailure(email: String?, accountID: String?, error: String) -> UsageLimit {
-    UsageLimit(provider: "codex", account: email == nil ? "" : codexAccount(accountID: accountID, email: email),
+    UsageLimit(provider: "codex", account: codexAccount(accountID: accountID, email: email),
                accountLabel: email ?? "ChatGPT", error: error)
   }
 
   /// A ChatGPT account: its workspace and its person, as ChatGPT names them.
+  /// Without the person it is unknown; without the workspace it starts with
+  /// "/", and joins the one account of that person when only one is known.
   static func codexAccount(accountID: String?, email: String?) -> String {
-    [accountID ?? "", email?.lowercased() ?? ""].joined(separator: "/")
+    guard let email, !email.isEmpty else { return "" }
+    return (accountID ?? "") + "/" + email.lowercased()
   }
 
   /// The plan as ChatGPT sells it.
@@ -268,7 +273,14 @@ struct ProviderLimits: Sendable {
   /// plan's billing, which its own /usage shows. Who is signed in comes from
   /// its sign-in file; only the account's names are read from it.
   private func grok() async -> UsageLimit? {
-    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
+    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else {
+      // Only Grok Build reports the limits, and giving it Woven Matter's own sign-in could renew that
+      // sign-in in Grok Build's files and end it in Woven Matter. So that sign-in alone says why.
+      let woven = (try? await secrets.subscription("xai")) ?? nil
+      guard woven != nil else { return nil }
+      return UsageLimit(provider: "grok", account: "", accountLabel: "Grok",
+                        error: "Grok's limits are read from Grok Build. Sign in to Grok Build on this machine to see them.")
+    }
     do {
       return try await ask(grok, ["agent", "stdio"]) { connection in
         _ = try await connection.request("initialize", .object(["protocolVersion": .integer(1), "clientCapabilities": .object([:])]),
@@ -459,6 +471,13 @@ struct ProviderLimits: Sendable {
       // Nothing is run for it: a question it asks is refused.
       if case .request(let id, _, _) = incoming { await connection.respond(id, error: "Woven Matter is only reading limits.", code: -32601) }
     }, ended: {})
+    // One deadline for all its answers, before the reading's own: the process is then stopped,
+    // which ends any answer still awaited, so it never outlives the reading.
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(Self.patience - 3))
+      await connection.stop()
+    }
+    defer { deadline.cancel() }
     do {
       let result = try await body(connection)
       await connection.stop()

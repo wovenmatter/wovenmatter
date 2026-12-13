@@ -120,7 +120,9 @@ public struct UsageLimit: Codable, Sendable, Hashable {
   public var provider: String
   /// Who the account is, worked out the same way on every machine, so one
   /// account signed in on two machines is one account. Empty when it is not
-  /// known: such a reading is that machine's alone.
+  /// known: such a reading is that machine's alone. One that starts with "/"
+  /// lacks its first part (a ChatGPT workspace), and is the one account of
+  /// its provider that ends the same way, when only one is known.
   public var account: String
   /// The account's email, or its name when it has none.
   public var accountLabel: String
@@ -161,9 +163,16 @@ public struct UsageLimit: Codable, Sendable, Hashable {
   public static func merged(_ readings: [(machineID: String, limits: [UsageLimit])]) -> [Merged] {
     var order: [String] = []
     var accounts: [String: Merged] = [:]
+    let whole = Set(readings.flatMap(\.limits).filter { !$0.account.isEmpty && !$0.account.hasPrefix("/") }
+      .map { $0.provider + "\n" + $0.account })
+    func account(_ limit: UsageLimit) -> String {
+      guard limit.account.hasPrefix("/") else { return limit.account }
+      let matches = whole.filter { $0.hasPrefix(limit.provider + "\n") && $0.hasSuffix(limit.account) }
+      return matches.count == 1 ? String(matches.first!.dropFirst(limit.provider.count + 1)) : limit.account
+    }
     for (machineID, limits) in readings {
       for limit in limits {
-        let key = limit.provider + "\n" + (limit.account.isEmpty ? "machine:" + machineID + "\n" + limit.accountLabel : limit.account)
+        let key = limit.provider + "\n" + (limit.account.isEmpty ? "machine:" + machineID + "\n" + limit.accountLabel : account(limit))
         guard var merged = accounts[key] else {
           order.append(key)
           accounts[key] = Merged(limit: limit, machineIDs: [machineID])
