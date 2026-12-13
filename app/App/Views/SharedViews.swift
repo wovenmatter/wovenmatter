@@ -475,23 +475,29 @@ struct ConversationRow: View {
     @Environment(\.workspaceApplicationModel) private var appModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+    @State private var overDisclosure = false
     @State private var hoverCardTask: Task<Void, Never>?
     let presentation: ConversationRowPresentation
     let selected: Bool
     let isRunning: Bool
     @Binding var detailCardState: ConversationDetailCardState
     let onConversationAction: (WorkspaceConversationRecord, ConversationMenuAction) -> Void
-    /// Settle or Un-settle, from a button that replaces the time on hover, in the Inbox.
+    /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// The chat's pin in the Inbox, in the Inbox.
     var inboxPin: RowPin? = nil
     var pinnedNeighbors: PinnedNeighbors? = nil
+    var guide: [Bool] = []
+    var disclosure: SubagentDisclosure? = nil
     /// The row is pressed (true): the chat is made ready while it is held; or let go (false).
     let onPress: (Bool) -> Void
     let action: () -> Void
 
     var body: some View {
         let conversation = presentation.conversation
+        let hoverAction = hovered ? inboxAction : nil
+        let runningChildren = disclosure == nil ? 0 : appModel?.workspace.subagentsBelow(presentation.id)
+            .count(where: { $0.activity == .working }) ?? 0
         let activityPresentation = ConversationActivityPresentation.resolve(
             isRunning: isRunning,
             reduceMotion: reduceMotion
@@ -513,32 +519,69 @@ struct ConversationRow: View {
             detailCardState.completePrimaryAction()
             action()
         } label: {
-            ConversationRowLabel(
-                title: presentation.title,
-                subtitle: meta.agentLabel,
-                time: presentation.time,
-                glyph: agentGlyph,
-                harnessLogo: harnessLogo,
-                sessionID: conversation.id,
-                unread: conversation.unread,
-                selected: selected,
-                hovered: hovered,
-                activity: activityPresentation,
-                showsSettle: hovered && inboxAction != nil
-            )
+            if guide.isEmpty {
+                ConversationRowLabel(
+                    title: presentation.title,
+                    project: meta.projectLabel,
+                    device: meta.locationLabel,
+                    harness: meta.agentLabel,
+                    time: presentation.time,
+                    glyph: agentGlyph,
+                    harnessLogo: harnessLogo,
+                    sessionID: conversation.id,
+                    unread: conversation.unread,
+                    selected: selected,
+                    hovered: hovered,
+                    activity: activityPresentation,
+                    hoverAction: hoverAction,
+                    hasDisclosure: disclosure != nil,
+                    isSubagent: conversation.parentID != nil
+                )
+            } else {
+                SubagentRowLabel(guide: guide, title: presentation.title, logo: harnessLogo,
+                                 status: childStatus, unread: conversation.unread,
+                                 selected: selected, hovered: hovered, activity: activityPresentation,
+                                 hasDisclosure: disclosure != nil)
+            }
         }
         .buttonStyle(RailButtonStyle(onPress: onPress))
+        .overlay(alignment: .bottomTrailing) {
+            if let disclosure {
+                Button(action: disclosure.toggle) {
+                    HStack(spacing: 4) {
+                        SubagentCount(count: runningChildren)
+                        LucideIcon(glyph: .chevronDown, size: 12)
+                            .rotationEffect(.degrees(disclosure.expanded ? 0 : -90))
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(WovenIconButtonStyle())
+                .onHover { overDisclosure = $0 }
+                .onDisappear { overDisclosure = false }
+                .padding(.trailing, 6)
+                .padding(.bottom, guide.isEmpty ? 5 : 3)
+            }
+        }
         .overlay(alignment: .topTrailing) {
-            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+            if let hoverAction { InboxRowActionButton(rowAction: hoverAction) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value
+            + (childStatus.map { ", " + $0.label } ?? "")
+            + (disclosure == nil ? "" : ", \(runningChildren) subagents running")
             + (appModel?.agentTools.timers.contains(where: { $0.sessionID == conversation.id && !$0.isPaused }) == true ? ", active timer" : ""))
         .accessibilityHint(accessibility.hint)
-        .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
+        .accessibilityActions {
+            if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
+            if let disclosure {
+                Button(disclosure.expanded ? "Hide subagents" : "Show subagents", action: disclosure.toggle)
+            }
+        }
         .scrollAwareHover($hovered, token: "conversation:\(conversation.id)")
-        .onChange(of: hovered) { _, isHovered in
+        .onChange(of: hovered && !overDisclosure) { _, isHovered in
             hoverCardTask?.cancel()
             hoverCardTask = nil
             if isHovered {
@@ -546,7 +589,7 @@ struct ConversationRow: View {
                     // So the chat shows the moment it is chosen.
                     await appModel?.sessions.readAheadAfterHover(conversation.id)
                     try? await Task.sleep(for: .milliseconds(440))
-                    guard !Task.isCancelled, hovered, !Self.isMouseButtonPressed else { return }
+                    guard !Task.isCancelled, hovered, !overDisclosure, !Self.isMouseButtonPressed else { return }
                     detailCardState.setHovered(true, conversationID: conversation.id)
                 }
             } else {
@@ -575,6 +618,12 @@ struct ConversationRow: View {
             hoverCardTask = nil
             if detailCardState.presentedConversationID == conversation.id { detailCardState.dismiss() }
         }
+    }
+
+    private var childStatus: SubagentStatus? {
+        guard !guide.isEmpty else { return nil }
+        let chat = presentation.conversation
+        return SubagentStatus(chat, reachable: (try? appModel?.workspace.server(for: chat.machineID)) != nil)
     }
 
     private var agentGlyph: LucideGlyph {
@@ -621,61 +670,71 @@ struct UnreadDot: View {
     }
 }
 
-/// A chat row's two lines and background: the title with its indicators, unread dot
-/// and time, then the agent or bot under it. Chat rows and bot chat rows share it.
+/// The same three lines in a project and the Inbox. Only the top line
+/// changes on hover, so the title always has the full width.
 struct ConversationRowLabel: View {
     let title: String
-    let subtitle: String
+    let project: String
+    let device: String
+    let harness: String
     let time: String
     let glyph: LucideGlyph
     var harnessLogo: HarnessLogo? = nil
-    /// The session whose timers show beside the title.
     var sessionID: String? = nil
     let unread: Bool
     let selected: Bool
     let hovered: Bool
     let activity: ConversationActivityPresentation
-    /// The time gives its place to the settle button laid over the row.
-    var showsSettle = false
+    var hoverAction: InboxRowAction? = nil
+    var hasDisclosure = false
+    var isSubagent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let sessionID { WorkspaceSessionIndicators(sessionID: sessionID) }
-                if unread { UnreadDot() }
-                Text(time)
-                    .font(.system(size: 11))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .monospacedDigit()
-                    .opacity(showsSettle ? 0 : 1)
-            }
             HStack(spacing: 5) {
+                LucideIcon(glyph: sessionID == nil ? glyph : (isSubagent ? .gitBranch : .folder), size: 12)
+                Text(project)
+                if let sessionID { WorkspacePullRequestBadge(sessionID: sessionID).layoutPriority(1) }
+                Spacer(minLength: 0)
+                if unread { UnreadDot() }
+                if let hoverAction {
+                    // Reserve the overlaid button's width without changing the row height.
+                    hoverAction.label.hidden().frame(height: 0)
+                } else {
+                    Text(time).monospacedDigit().fixedSize()
+                }
+            }
+            Text(title)
+                .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                .foregroundStyle(WovenPalette.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                LucideIcon(glyph: .monitor, size: 12)
+                Text(device)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let sessionID {
+                    WorkspaceSessionIndicators(sessionID: sessionID, showsLink: false, showsWorking: !hasDisclosure)
+                }
                 Group {
                     if let harnessLogo {
-                        HarnessLogoIcon(logo: harnessLogo, size: 13)
+                        HarnessLogoIcon(logo: harnessLogo, size: 14)
                     } else {
-                        LucideIcon(glyph: glyph, size: 12)
-                            .foregroundStyle(WovenPalette.foreground)
+                        LucideIcon(glyph: glyph, size: 14)
                     }
                 }
-                .frame(width: 13, height: 13)
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(WovenPalette.foreground)
-                    .lineLimit(1)
+                .help(harness)
             }
+            .padding(.trailing, hasDisclosure ? 55 : 0)
         }
+        .lineLimit(1)
+        .font(.system(size: 11.5))
+        .foregroundStyle(WovenPalette.foreground.opacity(0.74))
         .conversationRowFrame(selected: selected, hovered: hovered, activity: activity)
     }
 }
 
 extension View {
-    /// The size and background of a chat row, which a bot's row in the bot list shares.
+    /// Shared padding and background for chat rows and the two-line bot list.
     func conversationRowFrame(selected: Bool, hovered: Bool, activity: ConversationActivityPresentation) -> some View {
         padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -698,9 +757,10 @@ struct BotChatRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     let chat: BotChatSummary
+    let device: String
     let selected: Bool
     let isRunning: Bool
-    /// Settle or Un-settle, from a button that replaces the time on hover.
+    /// Settle or Un-settle on hover in the Inbox.
     var inboxAction: InboxRowAction? = nil
     /// Its pin in the Inbox.
     let inboxPin: RowPin
@@ -714,22 +774,26 @@ struct BotChatRow: View {
         case .forumThread: ("Forum", .messageSquare, "Untitled thread")
         }
         let title = listPreview(chat.title.isEmpty ? untitled : chat.title, limit: 160)
+        let time = shortTime(chat.lastActivityAt)
+        let hoverAction = hovered ? inboxAction : nil
         Button(action: action) {
             ConversationRowLabel(
                 title: title,
-                subtitle: subtitle,
-                time: shortTime(chat.lastActivityAt),
+                project: subtitle,
+                device: device,
+                harness: "Bots",
+                time: time,
                 glyph: glyph,
                 unread: chat.unread,
                 selected: selected,
                 hovered: hovered,
                 activity: ConversationActivityPresentation.resolve(isRunning: isRunning, reduceMotion: reduceMotion),
-                showsSettle: hovered && inboxAction != nil
+                hoverAction: hoverAction
             )
         }
         .buttonStyle(RailButtonStyle())
         .overlay(alignment: .topTrailing) {
-            if hovered, let inboxAction { InboxRowActionButton(rowAction: inboxAction) }
+            if let hoverAction { InboxRowActionButton(rowAction: hoverAction) }
         }
         .contextMenu {
             if let inboxAction { Button(inboxAction.title, action: inboxAction.action) }
@@ -740,7 +804,8 @@ struct BotChatRow: View {
                             settles: inboxAction?.title, pinnedNeighbors: inboxPin.neighbors))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, chat.preview.map { "Last message \($0)" }]
+        .accessibilityValue(([chat.unread ? "Unread" : nil, subtitle, device, time,
+                              chat.preview.map { "Last message \($0)" }]
             .compactMap { $0 }).joined(separator: ". "))
         .accessibilityHint("Press to open the chat.")
         .accessibilityActions { if let inboxAction { Button(inboxAction.title, action: inboxAction.action) } }
@@ -755,11 +820,22 @@ struct InboxRowAction {
     let glyph: LucideGlyph
     let action: () -> Void
 
+    @MainActor var label: some View {
+        HStack(spacing: 4) {
+            LucideIcon(glyph: glyph, size: 12)
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(WovenPalette.foreground)
+        .padding(.horizontal, 6)
+        .fixedSize()
+    }
+
     static func settle(_ action: @escaping () -> Void) -> Self { Self(title: "Settle", glyph: .check, action: action) }
     static func unsettle(_ action: @escaping () -> Void) -> Self { Self(title: "Un-settle", glyph: .rotate, action: action) }
 }
 
-/// An Inbox row's hover button, an icon and its word in the place of the row's time.
+/// An Inbox row's hover button takes the time's place.
 struct InboxRowActionButton: View {
     @Environment(\.wovenTheme) private var theme
     @State private var hovered = false
@@ -767,37 +843,31 @@ struct InboxRowActionButton: View {
 
     var body: some View {
         Button(action: rowAction.action) {
-            HStack(spacing: 4) {
-                LucideIcon(glyph: rowAction.glyph, size: 12)
-                Text(rowAction.title)
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(WovenPalette.foreground)
-            .padding(.horizontal, 6)
-            .frame(height: 22)
-            .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            rowAction.label
+                .frame(height: 22)
+                .background(hovered ? theme.palette.themeSoft : theme.palette.themeWhisper,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help(rowAction.title)
-        .padding(.top, 6)
+        .padding(.top, 5)
         .padding(.trailing, 6)
     }
 }
 
 /// Hover pop-out for a chat row.
 struct ConversationHoverCard: View {
+    @Environment(\.workspaceApplicationModel) private var model
     let presentation: ConversationRowPresentation
 
     var body: some View {
         let meta = presentation.meta
         VStack(alignment: .leading, spacing: 10) {
-            Text(presentation.title)
+            Text(presentation.conversation.title.isEmpty ? presentation.title : presentation.conversation.title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(WovenPalette.foreground)
-                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 7) {
@@ -815,6 +885,13 @@ struct ConversationHoverCard: View {
                     )
                 }
                 HoverCardRow(icon: meta.locationKind.glyph, text: meta.locationLabel)
+                if let managerID = presentation.conversation.managerID {
+                    let workspace = model?.workspace
+                    let manager = workspace?.conversation(id: managerID) ?? workspace?.botChat(id: managerID)
+                    let name = manager.flatMap { $0.title.isEmpty ? nil : $0.title } ?? "another chat"
+                    HoverCardRow(icon: .gitBranch, text: presentation.conversation.parentID == nil
+                        ? "Managed by \(name)" : "Subagent of \(name)")
+                }
                 if presentation.conversation.isScheduledTask {
                     Text("Scheduled task")
                         .font(.system(size: 12))
@@ -824,7 +901,7 @@ struct ConversationHoverCard: View {
 
             WorkspaceSessionProvenance(sessionID: presentation.id)
 
-            if !presentation.preview.isEmpty {
+            if presentation.conversation.lastMessagePreview != nil, !presentation.preview.isEmpty {
                 Divider().opacity(0.35)
                 Text(presentation.preview)
                     .font(.system(size: 11.5))

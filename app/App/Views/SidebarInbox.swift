@@ -338,6 +338,7 @@ struct SidebarInboxPage: View {
         case .bot(let chat):
             BotChatRow(
                 chat: chat,
+                device: machines.first { $0.id == chat.target.machineID }?.name ?? "Unknown",
                 selected: isSelected(item),
                 isRunning: bots.isRunning(chat.target),
                 inboxAction: inboxAction(item, order: order),

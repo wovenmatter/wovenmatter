@@ -128,6 +128,7 @@ struct ConversationSubagentOverview: View {
 struct WorkspaceSubagentBadge: View {
     @Environment(\.workspaceApplicationModel) private var model
     let sessionID: String
+    var showsWorking = true
 
     var body: some View {
         let children = model?.workspace.subagentsBelow(sessionID) ?? []
@@ -140,15 +141,23 @@ struct WorkspaceSubagentBadge: View {
                 .foregroundStyle(WovenPalette.warning)
                 .lineLimit(1)
                 .help(approval ? "A subagent waits for your approval" : "A subagent waits for an answer")
-        } else if working > 0 {
-            HStack(spacing: 2) {
-                LucideIcon(glyph: .gitBranch, size: 10)
-                Text("\(working)").font(.system(size: 10)).monospacedDigit()
-            }
-            .foregroundStyle(WovenPalette.foreground)
-            .help(working == 1 ? "1 subagent working" : "\(working) subagents working")
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(working == 1 ? "1 subagent working" : "\(working) subagents working")
+        } else if showsWorking && working > 0 {
+            SubagentCount(count: working)
         }
+    }
+}
+
+struct SubagentCount: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 3) {
+            LucideIcon(glyph: .bot, size: 14)
+            Text("\(count)").font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+        }
+        .foregroundStyle(count > 0 ? WovenPalette.success : WovenPalette.mutedForeground)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(count == 1 ? "1 subagent running" : "\(count) subagents running")
     }
 }
